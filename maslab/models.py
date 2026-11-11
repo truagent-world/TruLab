@@ -17,3 +17,4 @@ class HarnessResult:
     text: str
     raw: str
     session_id: str | None = None
+    steps: tuple[str, ...] = ()

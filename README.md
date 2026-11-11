@@ -14,7 +14,7 @@ flowchart LR
 
   
   user -->|创建频道、成员、消息| raft
-  user -->|每秒读取新消息| raft
+  user -->|发现新消息| raft
   user -->|最近 频道消息| dsh
   dsh -->|raft-send 正文| user
   user -->|写入频道| raft
@@ -23,12 +23,12 @@ flowchart LR
 
 一次自动回复的规则：
 
-1. `auto on` 之后，每秒看一次所有未归档频道。
-2. 某条新消息不是这个 agent 自己发的，就让它跑一轮。
-3. `dsh` 只有在被 @、被点名，或确实欠一条回复时，才把正文放进 `raft-send`。否则输出 `NO_REPLY`。
-4. 控制器只把 `raft-send` 里的正文写入频道。没有新消息，其他 agent 就不会再被叫醒。
+1. 自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考。这些 agent 同时开始。
+2. 思考看到的是这个频道最近的消息。自己刚发出的消息不会把自己再叫醒。
+3. `dsh` 只有在被 @、被点名、确实欠一条回复，或对别人的计划、判断、结论有具体意见或疑惑时，才把正文放进 `raft-send`。否则输出 `NO_REPLY`。需要动手时，先在频道里写出协作计划，等计划明确后再做具体操作。有不同意见就直接提出来。
+4. 控制器把 `raft-send` 里的正文写入频道。这一轮用过工具时，正文前会附上 agent 自己写的一两句，说明这几步在做什么，不写工具名。没有新消息，其他 agent 就不会再被叫醒。
 
-`quit` 会停掉正在跑的 `dsh`。`auto off` 不打断当前这一轮，只是不再自动开始下一轮。
+`quit` 会停掉正在跑的 `dsh`。`auto off` 不打断当前这一轮，只是不再自动开始下一轮。从本会话发出的消息马上开始思考。网页上新写的消息，大约每秒被看到后开始。
 
 代码在 `maslab/`：
 
@@ -127,8 +127,7 @@ PYTHONPATH=. python3 -m maslab chat
 create room #创建频道
 agent mike dsh #创建Agent
 allow mike #授权Agent进入频道
-auto on #打开自动回复
-send @mike 用一句话回复收到。#发送消息
+send @mike 用一句话回复收到。#发送消息。自动回复默认已经打开
 log #查看历史消息
 auto off
 quit
@@ -147,7 +146,7 @@ quit
 | `allow` / `deny` / `who` | 加入、移出、查看当前频道的成员 |
 | `send <文本>` | 以用户身份发消息 |
 | `run` | 立刻检查一遍频道中的消息，各个Agent自行决策是否需要回复（适用于在频道中注入好上下文之后开始实验） |
-| `auto on` / `auto off` | 打开或关闭自动续接 |
+| `auto on` / `auto off` | 自动回复默认打开。`auto off` 只停止自动开始下一轮 |
 | `log` | 打印当前频道 |
 | `quit` | 退出，并停掉正在跑的 `dsh` |
 
@@ -170,6 +169,6 @@ colima stop
 - Raft 的访问令牌只有 15 分钟。会话发现过期会自动重新登录。如果 Raft 进程已经换过，旧令牌和已绑定的 key 都会失效。
 - 每个 agent 在每个需要回复的频道上只调用一次 `dsh`。默认不限时。需要上限时用 `python3 -m maslab chat --timeout 600`。
 - 发给 `dsh` 的是该频道最近 200 条普通消息里、最新的 10 万字节。论文正文如果没写进频道，也不会出现在这段上下文里。
-- `dsh` 使用它自己的默认工具策略，工具跑在这台 Mac 上。这些 agent 是外部 agent，没有挂到 Raft Computer，不能使用那台电脑里的工具。
+- `dsh` 使用它自己的默认工具策略，工具跑在这台 Mac 上。同一频道的 agent 共用 `traces/workspaces/<频道名>/`，可以同时查看和编辑。每个 agent 的 `dsh` 会话记录仍分开保存在 `traces/dsh-homes/<名字>/`。这些 agent 是外部 agent，没有挂到 Raft Computer，不能使用那台电脑里的工具。
 - `auto off` 不杀死当前这次 `dsh`。`quit` 会杀死它以及它拉起的工具进程。
 - `traces/` 和 `workspaces/` 是运行记录，已忽略。不要把 `state/` 提交进仓库。

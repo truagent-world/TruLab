@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import queue
 import re
 import subprocess
 import sys
@@ -41,7 +42,7 @@ HELP = """\
   who                              当前频道的 agent
   send <文本>                      往当前频道发一条消息
   run                              立刻检查一次，让有新消息的 agent 各回复一轮
-  auto on|off                     默认关闭。off 不打断正在跑的 harness，只停止自动开始下一轮
+  auto on|off                     默认打开。off 不打断正在跑的这一轮，只停止自动开始下一轮
   log                              打印当前频道的上下文
   help
   quit
@@ -76,15 +77,17 @@ class RaftSession:
         self.api_keys: dict[str, str] = {}
         self.raft_keys: dict[str, str] = {}
         self.current: Optional[str] = None
-        self.auto_run = False
+        self.auto_run = True
         self.stop_runs = threading.Event()
-        self.lock = threading.Lock()
-        self._last_auto = ""
+        self.lock = threading.RLock()
+        self._notes: queue.Queue[str] = queue.Queue()
+        self._thinking_agents: set[str] = set()
+        self._missing_noted: set[str] = set()
         self._seen_seq: dict[tuple[str, str], int] = {}
         self.agents: list[dict] = []
         self.channels: list[dict] = []
         self.archived_channels: list[dict] = []
-        self.reload()
+        self._arm_auto()
 
     def reload(self) -> None:
         self._sync_generation()
@@ -340,6 +343,8 @@ class RaftSession:
         if not isinstance(agent_id, str):
             raise RaftError(f"{name} 没有 agent id")
         self._remember_key(agent_id, key)
+        self._missing_noted.discard(name)
+        self._spawn_thinkers()
         return (
             f"{verb} agent {name}。API key 会保持绑定，"
             "直到删除这个 agent，或停止、重启 Raft server。"
@@ -421,6 +426,7 @@ class RaftSession:
                 "body": body,
             }
         )
+        self._spawn_thinkers()
         return f"#{channel.get('name')} human: {body}"
 
     def _auto(self, rest: str) -> str:
@@ -432,9 +438,8 @@ class RaftSession:
             if isinstance(self.harness, DshHarness):
                 self.harness.allow_runs()
             self.auto_run = True
-            self._last_auto = ""
             self._arm_auto()
-            return "自动回复已打开。别人的新消息会触发一轮，由 agent 自己决定发不发。旧消息和刚加入的 agent 不会补跑。"
+            return "自动回复已打开。别人的新消息会直接进入每个相关 agent 的引导思考，由它自己决定发不发。旧消息和刚加入的 agent 不会补跑。"
         if choice == "off":
             self.auto_run = False
             return "自动回复已关闭。正在跑的这一轮会结束，之后不再自动开始或停止下一轮。"
@@ -443,17 +448,103 @@ class RaftSession:
     def poll(self) -> str:
         if not self.auto_run or self.stop_runs.is_set():
             return ""
+        self._spawn_thinkers()
+        return ""
+
+    def _note(self, text: str) -> None:
+        if text:
+            self._notes.put(text)
+
+    def drain_notes(self) -> list[str]:
+        lines: list[str] = []
+        while True:
+            try:
+                lines.append(self._notes.get_nowait())
+            except queue.Empty:
+                return lines
+
+    def _note_missing(self, name: str) -> None:
+        if name in self._missing_noted:
+            return
+        self._missing_noted.add(name)
+        self._note(f"{name} 还没有这次会话的 API key，新消息暂时不能进入引导思考。")
+
+    def _spawn_thinkers(self) -> None:
+        if not self.auto_run or self.stop_runs.is_set():
+            return
+        self.reload()
+        for agent in list(self.agents):
+            agent_id = str(agent.get("id"))
+            if agent_id in self._thinking_agents:
+                continue
+            if not self._agent_has_unseen(agent):
+                continue
+            if agent_id not in self.api_keys:
+                self._note_missing(str(agent.get("name")))
+                continue
+            self._thinking_agents.add(agent_id)
+            threading.Thread(
+                target=self._think_agent,
+                args=(agent_id,),
+                name=f"think-{agent.get('name')}",
+                daemon=True,
+            ).start()
+
+    def _think_agent(self, agent_id: str) -> None:
+        resume = True
         try:
-            result = self._run(automatic=True)
+            while self.auto_run and not self.stop_runs.is_set():
+                with self.lock:
+                    if not self.auto_run or self.stop_runs.is_set():
+                        return
+                    target = self._claim_target(agent_id)
+                if target is None:
+                    return
+                note = self._reply_once(target[0], target[1], [], True)
+                if note:
+                    self._note(note)
+                elif agent_id not in self.api_keys:
+                    return
+                with self.lock:
+                    if self.auto_run and not self.stop_runs.is_set():
+                        self._spawn_thinkers()
         except RaftError as exc:
-            result = str(exc)
-        if not result or result == "没有 agent 需要回复":
-            self._last_auto = ""
-            return ""
-        if result == self._last_auto:
-            return ""
-        self._last_auto = result
-        return result
+            self._note(str(exc))
+            resume = False
+        finally:
+            with self.lock:
+                self._thinking_agents.discard(agent_id)
+                if resume and self.auto_run and not self.stop_runs.is_set():
+                    try:
+                        self._spawn_thinkers()
+                    except RaftError as exc:
+                        self._note(str(exc))
+
+    def _claim_target(self, agent_id: str) -> Optional[tuple[dict, dict]]:
+        self.reload()
+        agent = next((item for item in self.agents if str(item.get("id")) == agent_id), None)
+        if agent is None or agent_id not in self.api_keys:
+            return None
+        for channel in self.channels:
+            if self._has_unseen(agent, channel):
+                return agent, channel
+        return None
+
+    def _agent_has_unseen(self, agent: dict) -> bool:
+        return any(self._has_unseen(agent, channel) for channel in self.channels)
+
+    def _has_unseen(self, agent: dict, channel: dict) -> bool:
+        channel_id = str(channel.get("id"))
+        members = {item.get("id") for item in self.client.agent_members(channel_id)}
+        if agent.get("id") not in members:
+            return False
+        seen = self._seen_seq.get((str(agent.get("id")), channel_id), 0)
+        for row in self.client.messages(channel_id):
+            if _is_system(row) or not _text(row):
+                continue
+            if int(row.get("seq") or 0) > seen and not _from_agent(row, agent):
+                return True
+        return False
 
     def prompt_text(self) -> str:
         label = "-"
@@ -489,6 +580,9 @@ class RaftSession:
         for agent in self.agents:
             if self._leave_auto_sweep(automatic):
                 break
+            if str(agent.get("id")) in self._thinking_agents:
+                replies.append(f"{agent.get('name')} 正在引导思考。")
+                continue
             for channel in self.channels:
                 if self._leave_auto_sweep(automatic):
                     break
@@ -506,70 +600,81 @@ class RaftSession:
 
     def _reply_once(self, agent: dict, channel: dict, missing: list[str], automatic: bool) -> Optional[str]:
         channel_id = str(channel["id"])
-        rows = self.client.messages(channel_id)
-        members = {item.get("id") for item in self.client.agent_members(channel_id)}
-        if agent.get("id") not in members:
-            return None
-        chat = [row for row in rows if not _is_system(row) and _text(row)]
-        chat.sort(key=lambda row: int(row.get("seq") or 0))
         agent_id = str(agent.get("id"))
         name = str(agent.get("name"))
         mark = (agent_id, channel_id)
-        seen = self._seen_seq.get(mark, 0)
-        consumed = max((int(row.get("seq") or 0) for row in rows), default=0)
-        if automatic:
-            pending = [
-                row for row in chat
-                if int(row.get("seq") or 0) > seen and not _from_agent(row, agent)
-            ]
-            if not pending:
-                if consumed > seen:
-                    self._seen_seq[mark] = consumed
+        with self.lock:
+            rows = self.client.messages(channel_id)
+            members = {item.get("id") for item in self.client.agent_members(channel_id)}
+            if agent.get("id") not in members:
                 return None
-        elif not chat or _from_agent(chat[-1], agent):
-            return None
-        if agent_id not in self.api_keys:
-            if name not in missing:
-                missing.append(name)
-            return None
-        messages = [
-            Message(
-                id=str(row.get("id") or row.get("seq")),
-                channel=str(channel.get("name")),
-                sender=_sender(row),
-                body=_text(row),
-                seq=int(row.get("seq") or 0),
-            )
-            for row in chat
-        ]
-        history = self.policy.render(messages)
-        prompt = _auto_task(name, history) if automatic else history
+            chat = [row for row in rows if not _is_system(row) and _text(row)]
+            chat.sort(key=lambda row: int(row.get("seq") or 0))
+            seen = self._seen_seq.get(mark, 0)
+            consumed = max((int(row.get("seq") or 0) for row in rows), default=0)
+            if automatic:
+                unseen = [
+                    row for row in chat
+                    if int(row.get("seq") or 0) > seen and not _from_agent(row, agent)
+                ]
+                if not unseen:
+                    if consumed > seen:
+                        self._seen_seq[mark] = consumed
+                    return None
+            elif not chat or _from_agent(chat[-1], agent):
+                return None
+            if agent_id not in self.api_keys:
+                if name not in missing:
+                    missing.append(name)
+                return None
+            messages = [
+                Message(
+                    id=str(row.get("id") or row.get("seq")),
+                    channel=str(channel.get("name")),
+                    sender=_sender(row),
+                    body=_text(row),
+                    seq=int(row.get("seq") or 0),
+                )
+                for row in chat
+            ]
+            history = self.policy.render(messages)
+            prompt = _auto_task(name, history) if automatic else history
         try:
-            result = self.harness.turn(str(agent["id"]), prompt, self._workspace(agent))
+            result = self.harness.turn(
+                agent_id,
+                prompt,
+                self._workspace(channel),
+                dsh_home=self._dsh_home(agent),
+            )
         except HarnessStopped:
             self.stop_runs.set()
             return None
         except HarnessError as exc:
-            if automatic and consumed > seen:
-                self._seen_seq[mark] = consumed
+            with self.lock:
+                if automatic and consumed > self._seen_seq.get(mark, 0):
+                    self._seen_seq[mark] = consumed
             return f"#{channel.get('name')} {name}: {exc}"
         body = _explicit_send(result.text) if automatic else result.text.strip()
         if body:
-            seen_up_to = max(int(row.get("seq") or 0) for row in rows) if rows else 0
-            self.client.send_as_agent(self._raft_key(agent), str(channel.get("name")), body, seen_up_to)
-        if consumed > seen:
-            self._seen_seq[mark] = consumed
-        if not body:
-            return None
-        self.trace.append(
-            {
-                "op": "post",
-                "source": "raft",
-                "sender": agent.get("name"),
-                "channel": channel.get("name"),
-                "body": body,
-            }
-        )
+            body = _with_steps(body, tuple(getattr(result, "steps", ()) or ()))
+        seen_up_to = max((int(row.get("seq") or 0) for row in rows), default=0)
+        with self.lock:
+            if body:
+                self.client.send_as_agent(self._raft_key(agent), str(channel.get("name")), body, seen_up_to)
+            current = self._seen_seq.get(mark, 0)
+            if consumed > current:
+                self._seen_seq[mark] = consumed
+            if not body:
+                return None
+            self.trace.append(
+                {
+                    "op": "post",
+                    "source": "raft",
+                    "sender": agent.get("name"),
+                    "channel": channel.get("name"),
+                    "body": body,
+                }
+            )
         return f"#{channel.get('name')} {name}: {body}"
 
     def _raft_key(self, agent: dict) -> str:
@@ -580,8 +685,11 @@ class RaftSession:
             self.raft_keys[agent_id] = key
         return key
 
-    def _workspace(self, agent: dict) -> Path:
-        return self.trace_path.parent / "workspaces" / str(agent.get("name"))
+    def _workspace(self, channel: dict) -> Path:
+        return (self.trace_path.parent / "workspaces" / str(channel.get("name"))).resolve()
+
+    def _dsh_home(self, agent: dict) -> Path:
+        return (self.trace_path.parent / "dsh-homes" / str(agent.get("name"))).resolve()
 
     def _log(self) -> str:
         channel = self._require_current()
@@ -600,6 +708,14 @@ def _is_system(row: dict) -> bool:
 _RAFT_SEND = re.compile(r"```raft-send[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
 
+def _with_steps(body: str, steps: tuple[str, ...]) -> str:
+    if not steps:
+        return body
+    if len(steps) == 1:
+        return f"工作步骤：{steps[0]}\n\n{body}"
+    return "工作步骤：\n" + "\n".join(steps) + "\n\n" + body
+
+
 def _explicit_send(text: str) -> str | None:
     matches = list(_RAFT_SEND.finditer(text))
     if not matches:
@@ -613,9 +729,19 @@ def _explicit_send(text: str) -> str | None:
 def _auto_task(agent_name: str, history: str) -> str:
     return (
         f"你是频道里的 agent {agent_name}。下面是这个频道最近的消息。\n"
-        "只有在有人 @你、消息明确是在对你说、或者你确实欠一条需要交接的回复时才发言。"
+        "只有在有人 @你、消息明确是在对你说、你确实欠一条需要交接的回复、或者你对别人的计划、判断、结论有具体意见或疑惑时才发言。"
         "别人之间的交谈、系统通知，以及没有新内容的附和，都不要发消息。\n"
-        "频道里能看见的只有你明确发出的正文。要发言时，最后只输出：\n"
+        "你和同一频道的其他 agent 共用这个工作目录，可以同时查看和编辑里面的文件。\n"
+        "需要你参与时，先沟通再行动。具体行动包括调用工具、改文件、查资料和直接给出最终结论。"
+        "频道里还没有一份大家都能看见的协作计划时，这一轮只写计划：谁做什么、按什么顺序，并请相关的人确认或补充；不要调用工具，也不要开始做任务。\n"
+        "如果已经有人提出计划，沿着那份计划补充或确认，不要另起一份。计划已经明确、而且轮到你做其中一部分时，再开始行动。\n"
+        "相互之间可以挑战。对别人的计划、判断或结论有不同意见或疑惑时，直接写出来：哪里不同意或哪里没把握，理由是什么，你建议怎么改。只表示同意、或者没有新内容的附和，仍然不要发。\n"
+        "频道里能看见的只有你明确发出的正文。看到别人以「工作步骤：」开头的消息时，把它当作协作进度，不要只为了确认这些步骤而发言。\n"
+        "如果这一轮用了工具，在 raft-send 之前另写一段，用 1 到 3 句中文说明这几步在做什么，不要写工具名或命令：\n"
+        "```raft-steps\n"
+        "查看仓库里有哪些模块\n"
+        "```\n"
+        "要发言时，最后只输出：\n"
         "```raft-send\n"
         "要发送的正文\n"
         "```\n"
@@ -707,7 +833,7 @@ def _loop(session: RaftSession, stdin=None, stdout=None) -> None:
             writer.write("服务器上的 agent: " + names + "\n")
         else:
             writer.write("服务器上还没有 agent 和需要使用的频道。用 create 建频道，用 agent <名字> dsh 创建 agent 并输入 API key。\n")
-        writer.write("自动回复默认关闭。auto on 之后，别人的新消息会触发一轮，由 agent 自己决定发不发。\n")
+        writer.write("自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考，由它自己决定发不发。\n")
         threading.Thread(target=_watch, args=(session, writer, stop), daemon=True).start()
     try:
         while True:
@@ -733,15 +859,26 @@ def _loop(session: RaftSession, stdin=None, stdout=None) -> None:
 
 
 def _watch(session: RaftSession, writer, stop: threading.Event) -> None:
-    while not stop.wait(POLL_SECONDS):
+    last_error = ""
+    while not stop.is_set():
         try:
             with session.lock:
-                result = session.poll()
-                prompt = session.prompt_text()
+                session.poll()
         except Exception as exc:
-            result = str(exc)
-            prompt = session.prompt_text()
-        if not result:
+            text = str(exc)
+            if text != last_error:
+                session._note(text)
+                last_error = text
+        else:
+            last_error = ""
+        try:
+            first = session._notes.get(timeout=POLL_SECONDS)
+        except queue.Empty:
             continue
-        writer.write("\n" + result + "\n" + prompt)
+        if stop.is_set():
+            break
+        lines = [first, *session.drain_notes()]
+        with session.lock:
+            prompt = session.prompt_text()
+        writer.write("\n" + "\n".join(lines) + "\n" + prompt)
         writer.flush()

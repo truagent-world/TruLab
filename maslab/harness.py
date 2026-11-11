@@ -8,10 +8,12 @@ reads a credential file or calls the model HTTP API itself.
 
 import json
 import os
+import re
 import signal
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from maslab.models import HarnessResult
@@ -56,7 +58,14 @@ class DshHarness:
         with self._proc_lock:
             self._stop = False
 
-    def turn(self, agent_id: str, prompt: str, workspace: Path, model: str | None = None) -> HarnessResult:
+    def turn(
+        self,
+        agent_id: str,
+        prompt: str,
+        workspace: Path,
+        model: str | None = None,
+        dsh_home: Path | None = None,
+    ) -> HarnessResult:
         _require_executable(self.binary, "DeepSeek harness (dsh)")
         if model:
             raise HarnessError("dsh headless 没有模型参数，模型使用这个 harness profile 里的默认模型")
@@ -68,7 +77,8 @@ class DshHarness:
             "--json",
             "-",
         ]
-        home = workspace / ".dsh"
+        home = (dsh_home if dsh_home is not None else workspace / ".dsh").resolve()
+        workspace = workspace.resolve()
         home.mkdir(parents=True, exist_ok=True)
         completed = _run(
             command,
@@ -85,7 +95,128 @@ class DshHarness:
                 "dsh exited without an assistant message.\n"
                 f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
             )
-        return HarnessResult(text=text, raw=completed.stdout)
+        steps = extract_dsh_steps(completed.stdout) or _steps_from_session(home, workspace)
+        return HarnessResult(text=text, raw=completed.stdout, steps=tuple(steps))
+
+
+_SKIPPED_TOOLS = {"job_kill", "job_list", "job_output"}
+_PURPOSE_LIMIT = 3
+_PURPOSE_CHARS = 80
+_RAFT_STEPS = re.compile(r"```raft-steps[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_PURPOSE_KEYS = ("description", "objective", "task", "title")
+
+
+def _steps_from_session(home: Path, workspace: Path) -> list[str]:
+    candidates: list[Path] = []
+    for base in (home, workspace / "traces" / "dsh-homes" / home.name):
+        if base.is_dir():
+            candidates.extend(base.rglob("session.v4.jsonl.zstd"))
+    fresh = [path for path in candidates if path.stat().st_mtime >= time.time() - 600]
+    if not fresh:
+        return []
+    latest = max(fresh, key=lambda path: path.stat().st_mtime)
+    completed = subprocess.run(["zstd", "-dc", str(latest)], capture_output=True, check=False)
+    if completed.returncode != 0:
+        return []
+    return extract_dsh_steps(completed.stdout.decode("utf-8", "replace"))
+
+
+def extract_dsh_steps(stdout: str) -> list[str]:
+    texts: list[str] = []
+    purposes: list[str] = []
+    seen: set[str] = set()
+    seen_ids: set[str] = set()
+    for event in _json_lines(stdout):
+        kind = str(event.get("type") or "")
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        if kind == "assistant/message":
+            text = _assistant_text(data)
+            if text:
+                texts.append(text)
+            continue
+        if kind != "tool/call":
+            continue
+        name = str(data.get("name") or "").strip()
+        if not name or name in _SKIPPED_TOOLS:
+            continue
+        call_id = data.get("callId")
+        if isinstance(call_id, str):
+            if call_id in seen_ids:
+                continue
+            seen_ids.add(call_id)
+        for line in _purpose_lines(_argument_purpose(data.get("arguments"))):
+            if line not in seen:
+                seen.add(line)
+                purposes.append(line)
+    stated = _stated_steps("\n".join(texts))
+    if stated:
+        return stated
+    return purposes[:_PURPOSE_LIMIT]
+
+
+def _assistant_text(data: dict) -> str:
+    message = data.get("message")
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    parts: list[str] = []
+    if isinstance(content, list):
+        for item in content:
+            if not isinstance(item, dict) or item.get("type") not in {"text", "output"}:
+                continue
+            text = item.get("text")
+            if isinstance(text, str) and text.strip():
+                parts.append(text)
+    elif isinstance(content, str) and content.strip():
+        parts.append(content)
+    return "\n".join(parts)
+
+
+def _argument_purpose(arguments: object) -> str:
+    payload: dict = {}
+    if isinstance(arguments, dict):
+        payload = arguments
+    elif isinstance(arguments, str) and arguments.strip().startswith("{"):
+        try:
+            parsed = json.loads(arguments)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            payload = parsed
+    for key in _PURPOSE_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def _stated_steps(text: str) -> list[str]:
+    matches = list(_RAFT_STEPS.finditer(text))
+    if not matches:
+        return []
+    return _purpose_lines(matches[-1].group(1))
+
+
+def _purpose_lines(text: str) -> list[str]:
+    raw = text.strip()
+    if not raw:
+        return []
+    parts = [line.strip() for line in raw.splitlines() if line.strip()]
+    if len(parts) == 1:
+        parts = [part.strip() for part in re.split(r"[。；;]", parts[0]) if part.strip()] or parts
+    lines: list[str] = []
+    for part in parts:
+        line = re.sub(r"^(?:[-*]|\d+[.)、])\s*", "", part)
+        line = " ".join(line.split())
+        if not line or line.lower() in _SKIPPED_TOOLS:
+            continue
+        if len(line) > _PURPOSE_CHARS:
+            line = line[: _PURPOSE_CHARS - 1] + "…"
+        if line not in lines:
+            lines.append(line)
+        if len(lines) == _PURPOSE_LIMIT:
+            break
+    return lines
 
 
 def extract_dsh_text(stdout: str) -> str:

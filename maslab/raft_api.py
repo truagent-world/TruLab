@@ -7,6 +7,7 @@ membership, and messages. Harness credentials are not sent here.
 from __future__ import annotations
 
 import json
+import threading
 import urllib.error
 import urllib.request
 from typing import Callable, Optional
@@ -61,11 +62,13 @@ class RaftClient:
         self.token: Optional[str] = None
         self._email: Optional[str] = None
         self._password: Optional[str] = None
+        self._http_lock = threading.Lock()
 
     def login(self, email: str, password: str) -> None:
-        self._email = email
-        self._password = password
-        self._login_once()
+        with self._http_lock:
+            self._email = email
+            self._password = password
+            self._login_once()
 
     def _login_once(self) -> None:
         if not self._email or self._password is None:
@@ -186,22 +189,24 @@ class RaftClient:
         return [item for item in messages if isinstance(item, dict)]
 
     def send_as_agent(self, api_key: str, channel_name: str, content: str, seen_up_to: int) -> None:
-        status, payload = self.transport(
-            "POST",
-            "/internal/agent-api/send",
-            api_key,
-            {"target": f"#{channel_name}", "content": content, "seenUpToSeq": seen_up_to},
-            None,
-        )
+        with self._http_lock:
+            status, payload = self.transport(
+                "POST",
+                "/internal/agent-api/send",
+                api_key,
+                {"target": f"#{channel_name}", "content": content, "seenUpToSeq": seen_up_to},
+                None,
+            )
         if status >= 400:
             raise RaftError(self._message(payload, "agent 发送失败"), status, self._code(payload))
 
     def _call(self, method: str, path: str, body: Optional[dict] = None, retry: bool = True) -> tuple[int, object]:
-        status, payload = self.transport(method, path, self.token, body, self.server_id)
-        if status == 401 and retry and self._email:
-            self._login_once()
-            return self._call(method, path, body, retry=False)
-        return status, payload
+        with self._http_lock:
+            status, payload = self.transport(method, path, self.token, body, self.server_id)
+            if status == 401 and retry and self._email:
+                self._login_once()
+                status, payload = self.transport(method, path, self.token, body, self.server_id)
+            return status, payload
 
     def _data(self, status: int, payload: object, what: str) -> dict:
         if status >= 400 or not isinstance(payload, dict):
