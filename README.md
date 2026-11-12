@@ -24,7 +24,7 @@ flowchart LR
 一次自动回复的规则：
 
 1. 自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考。这些 agent 同时开始。
-2. 思考看到的是这个频道最近的消息。自己刚发出的消息不会把自己再叫醒。
+2. 同一个频道里，每个 agent 沿用自己的一个 `dsh` session。思考开始时看到的是当时的新消息。自己刚发出的消息不会把自己再叫醒。人的新消息，以及明确 @到这个 agent 的消息，会在当前这轮还在跑时被记下来，并进入同一个 session 的下一步。
 3. `dsh` 只有在被 @、被点名、确实欠一条回复，或对别人的计划、判断、结论有具体意见或疑惑时，才把正文放进 `raft-send`。否则输出 `NO_REPLY`。需要动手时，先在频道里写出协作计划，等计划明确后再做具体操作。有不同意见就直接提出来。
 4. 控制器把 `raft-send` 里的正文写入频道。这一轮用过工具时，正文前会附上 agent 自己写的一两句，说明这几步在做什么，不写工具名。没有新消息，其他 agent 就不会再被叫醒。
 
@@ -43,6 +43,8 @@ flowchart LR
 | `secrets.py` | 检查手输的 API key |
 | `trace.py` | 追加已发出的消息 |
 | `models.py` | 消息和 harness 结果 |
+| `environment.py` | 四组环境目录、Markdown 文档和资源库 |
+| `env_admin.py` | 建立频道用户并切换 `dsh` 的身份 |
 
 本仓库使用原生raft server。
 
@@ -148,6 +150,9 @@ quit
 | `run` | 立刻检查一遍频道中的消息，各个Agent自行决策是否需要回复（适用于在频道中注入好上下文之后开始实验） |
 | `auto on` / `auto off` | 自动回复默认打开。`auto off` 只停止自动开始下一轮 |
 | `log` | 打印当前频道 |
+| `doc <范围> <名字>` | 放一份 Markdown。范围是 `public-operable`、`public-visible`、`operable`、`visible` |
+| `resource <范围> <名字> <数量>` | 在该范围的 `resources.sqlite` 增加一项 |
+| `env` | 查看目录。还没有管理员密码时会要求输入 |
 | `quit` | 退出，并停掉正在跑的 `dsh` |
 
 网页在 `http://localhost:15227`。进入 Dev Workspace 后看具体频道，例如 `#general`。`#all` 经常是空的。推荐使用命令行来创建频道和Agent并发送消息，网页便于阅读消息。
@@ -169,6 +174,7 @@ colima stop
 - Raft 的访问令牌只有 15 分钟。会话发现过期会自动重新登录。如果 Raft 进程已经换过，旧令牌和已绑定的 key 都会失效。
 - 每个 agent 在每个需要回复的频道上只调用一次 `dsh`。默认不限时。需要上限时用 `python3 -m maslab chat --timeout 600`。
 - 发给 `dsh` 的是该频道最近 200 条普通消息里、最新的 10 万字节。论文正文如果没写进频道，也不会出现在这段上下文里。
-- `dsh` 使用它自己的默认工具策略，工具跑在这台 Mac 上。同一频道的 agent 共用 `traces/workspaces/<频道名>/`，可以同时查看和编辑。每个 agent 的 `dsh` 会话记录仍分开保存在 `traces/dsh-homes/<名字>/`。这些 agent 是外部 agent，没有挂到 Raft Computer，不能使用那台电脑里的工具。
+- 环境目录一共是 2 个公共目录加每个频道 2 个。`traces/env/public/operable` 所有频道可读写，`traces/env/public/visible` 所有频道只读。`traces/env/channels/<频道>/operable` 和 `visible` 只有该频道能读，其中 `visible` 只读。文档是 Markdown，资源在该目录的 `resources.sqlite`。
+- 每个频道有一个单独的系统用户，这一轮 `dsh` 以该用户运行。第一次安装管理程序时，在终端输入这台 Mac 的管理员密码。密码写在本机 `state/admin-password`，权限是 `0600`，不进仓库。之后创建频道和运行 agent 都用这份密码，不再询问。换一台电脑或换一个使用者时，由那个人自己输入。主目录如果不允许其他用户进入，会给频道用户组只加“通过”权限，不加列出权限。`dsh` 的写入仍限制在可操作目录。会话记录在 `traces/dsh-homes/<频道>/<名字>/`。这些 agent 是外部 agent，没有挂到 Raft Computer。
 - `auto off` 不杀死当前这次 `dsh`。`quit` 会杀死它以及它拉起的工具进程。
 - `traces/` 和 `workspaces/` 是运行记录，已忽略。不要把 `state/` 提交进仓库。

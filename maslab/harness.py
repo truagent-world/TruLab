@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+from maslab.environment import AgentRun, kill_privileged
 from maslab.models import HarnessResult
 
 DSH_BIN = (
@@ -24,7 +25,9 @@ DSH_BIN = (
 
 
 class HarnessError(RuntimeError):
-    pass
+    def __init__(self, message: str, session_id: str | None = None) -> None:
+        super().__init__(message)
+        self.session_id = session_id
 
 
 class HarnessUnavailable(HarnessError):
@@ -65,38 +68,80 @@ class DshHarness:
         workspace: Path,
         model: str | None = None,
         dsh_home: Path | None = None,
+        run: AgentRun | None = None,
+        key_file: Path | None = None,
+        session_id: str | None = None,
     ) -> HarnessResult:
         _require_executable(self.binary, "DeepSeek harness (dsh)")
         if model:
             raise HarnessError("dsh headless 没有模型参数，模型使用这个 harness profile 里的默认模型")
-        workspace.mkdir(parents=True, exist_ok=True)
-        command = [
-            self.binary,
-            "--profile",
-            "headless",
-            "--json",
-            "-",
-        ]
-        home = (dsh_home if dsh_home is not None else workspace / ".dsh").resolve()
-        workspace = workspace.resolve()
-        home.mkdir(parents=True, exist_ok=True)
-        completed = _run(
-            command,
-            prompt,
-            workspace,
-            self.timeout,
-            extra_env={"DSH_HOME": str(home)},
-            api_key=self.api_keys.get(agent_id),
-            harness=self,
-        )
+        api_key = self.api_keys.get(agent_id)
+        if run is None:
+            workspace.mkdir(parents=True, exist_ok=True)
+            command = [
+                self.binary,
+                "--profile",
+                "headless",
+                "--json",
+                "-",
+            ]
+            home = (dsh_home if dsh_home is not None else workspace / ".dsh").resolve()
+            workspace = workspace.resolve()
+            home.mkdir(parents=True, exist_ok=True)
+            extra_env = {"DSH_HOME": str(home)}
+            full = command
+            expose_key = True
+        else:
+            if key_file is None:
+                raise HarnessError("缺少这一轮的 API key 文件")
+            command = [
+                self.binary,
+                "--profile",
+                "headless",
+                "--json",
+                "--permission-mode",
+                "workspace-write",
+            ]
+            for extra in run.add_dirs:
+                command.extend(["--add-dir", str(extra)])
+            if session_id:
+                command.extend(["--session-id", session_id])
+            command.append("-")
+            home = run.dsh_home
+            workspace = run.cwd
+            askpass = os.environ.get("SUDO_ASKPASS")
+            extra_env = {"SUDO_ASKPASS": askpass} if askpass else None
+            full = run.launch(
+                command,
+                key_file,
+                os.environ.get("PATH", "/usr/bin:/bin"),
+                os.environ.get("LANG", ""),
+            )
+            expose_key = False
+        try:
+            completed = _run(
+                full,
+                prompt,
+                workspace,
+                self.timeout,
+                extra_env=extra_env,
+                api_key=api_key,
+                harness=self,
+                expose_key=expose_key,
+            )
+        finally:
+            if key_file is not None:
+                key_file.unlink(missing_ok=True)
+        found_session = extract_dsh_session_id(completed.stdout) or session_id
         text = extract_dsh_text(completed.stdout)
         if not text:
             raise HarnessError(
                 "dsh exited without an assistant message.\n"
-                f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+                f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
+                session_id=found_session,
             )
         steps = extract_dsh_steps(completed.stdout) or _steps_from_session(home, workspace)
-        return HarnessResult(text=text, raw=completed.stdout, steps=tuple(steps))
+        return HarnessResult(text=text, raw=completed.stdout, steps=tuple(steps), session_id=found_session)
 
 
 _SKIPPED_TOOLS = {"job_kill", "job_list", "job_output"}
@@ -108,10 +153,23 @@ _PURPOSE_KEYS = ("description", "objective", "task", "title")
 
 def _steps_from_session(home: Path, workspace: Path) -> list[str]:
     candidates: list[Path] = []
-    for base in (home, workspace / "traces" / "dsh-homes" / home.name):
-        if base.is_dir():
-            candidates.extend(base.rglob("session.v4.jsonl.zstd"))
-    fresh = [path for path in candidates if path.stat().st_mtime >= time.time() - 600]
+    try:
+        bases = [home, workspace / "traces" / "dsh-homes" / home.name]
+    except OSError:
+        return []
+    for base in bases:
+        try:
+            if base.is_dir():
+                candidates.extend(base.rglob("session.v4.jsonl.zstd"))
+        except OSError:
+            continue
+    fresh = []
+    for path in candidates:
+        try:
+            if path.stat().st_mtime >= time.time() - 600:
+                fresh.append(path)
+        except OSError:
+            continue
     if not fresh:
         return []
     latest = max(fresh, key=lambda path: path.stat().st_mtime)
@@ -219,6 +277,18 @@ def _purpose_lines(text: str) -> list[str]:
     return lines
 
 
+def extract_dsh_session_id(stdout: str) -> str | None:
+    for event in _json_lines(stdout):
+        if event.get("type") == "session" and isinstance(event.get("sessionId"), str):
+            return event["sessionId"]
+        data = event.get("data")
+        if isinstance(data, dict) and data.get("type") == "session" and isinstance(data.get("id"), str):
+            return data["id"]
+        if event.get("type") == "final" and isinstance(event.get("sessionId"), str):
+            return event["sessionId"]
+    return None
+
+
 def extract_dsh_text(stdout: str) -> str:
     texts: list[str] = []
     for event in _json_lines(stdout):
@@ -287,11 +357,17 @@ def _require_executable(binary: str, label: str) -> None:
 
 
 def _deepseek_env(api_key: str | None = None) -> dict[str, str]:
-    if not api_key:
+    env = _base_env(api_key)
+    if api_key is None:
         raise HarnessError("这个 agent 还没有这次会话输入的 API key")
-    env = os.environ.copy()
     env["DEEPSEEK_API_KEY"] = api_key
     return env
+
+
+def _base_env(api_key: str | None = None) -> dict[str, str]:
+    if not api_key:
+        raise HarnessError("这个 agent 还没有这次会话输入的 API key")
+    return os.environ.copy()
 
 
 def _run(
@@ -302,10 +378,11 @@ def _run(
     extra_env: dict[str, str] | None = None,
     api_key: str | None = None,
     harness: DshHarness | None = None,
+    expose_key: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     if harness is not None and harness._stop:
         raise HarnessStopped("harness stopped")
-    env = _deepseek_env(api_key)
+    env = _deepseek_env(api_key) if expose_key else _base_env(api_key)
     if extra_env:
         env.update(extra_env)
     try:
@@ -350,6 +427,13 @@ def _run(
 def _kill_process_group(proc: subprocess.Popen[str]) -> None:
     if proc.poll() is not None:
         return
+    argv = proc.args if isinstance(proc.args, (list, tuple)) else []
+    if argv and str(argv[0]).endswith("sudo"):
+        try:
+            kill_privileged(proc.pid)
+            return
+        except OSError:
+            pass
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
