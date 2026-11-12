@@ -1,24 +1,52 @@
 # mas-context-lab
 
-在 Mac 上用原生 Raft server 做多 agent 共享上下文频道实验。Raft 保存频道、成员和消息。每个 agent 用本地的 DeepSeek Harness（`dsh`）工作。
+在 Mac 上用原生 Raft server 做多 agent 实验。实验程序是唯一的 Raft 客户端：它读写频道，保管登记和环境权限，再把裁剪后的上下文交给每个 agent 自己的 DeepSeek Harness（`dsh`）。模型不在 Raft 里，`dsh` 也不拿 Raft 的凭证。
 
-## 项目
+## 抽象
 
-实验程序只做三件事：向 Raft 读写频道，把裁剪后的上下文交给 `dsh`，再把 `dsh` 明确发出的正文写回频道。模型不在 Raft 里，`dsh` 也不拿 Raft 的凭证。
+目前有五样东西。频道留对话，登记留人和 session 索引，环境留可读写的文件。
+
+| 抽象 | 管什么 | 记在哪里 |
+| --- | --- | --- |
+| agent | 唯一名字。角色写在名册上，所有 agent 都看得到 | 登记 |
+| block | 一组 agent。一个 agent 可以同时属于多个 block | 登记 |
+| 频道 | 一段共享对话：当前成员和消息 | Raft |
+| 环境 | 文档和资源。文档是 Markdown，资源在该目录的 `resources.sqlite` | 本机目录 |
+| session | 一个 agent 在一个频道里的思考记录 | 该 agent 自己的目录 |
+
+它们的关系：
+
+- 一个频道里的人如果都属于同一个 block，这个频道可以看成该 block 的内部频道。这只标明组织关系。
+- 环境有三层，都可读写。公共目录给所有 agent。block 目录只给该 block 的成员。频道目录只给当前还在这个频道里的人。一轮里，agent 能用的是公共目录、自己的各个 block，以及当前频道。
+- 加入一个 block 不会因此进入已有频道。退出 block 时，某个频道里剩下的成员如果还和它留下的 block 有交集，它就留在里面；否则离开该频道。离开后，旧 session 还在，状态标成已离开。
+- session 按「agent + 频道」分开。同一个 agent 能读自己各个频道的 session。别的 agent 读不到，要了解就在频道里问。
+- 角色、block、目录授权和 session 索引不写进频道消息。发给 `dsh` 的是短名册，加上这一轮能用的目录。
 
 ```mermaid
-flowchart LR
-  user[终端会话 maslab chat]
-  raft[本机 Raft server]
-  dsh[本机 dsh]
+flowchart TB
+  lab[实验程序]
 
-  
-  user -->|创建频道、成员、消息| raft
-  user -->|发现新消息| raft
-  user -->|最近 频道消息| dsh
-  dsh -->|raft-send 正文| user
-  user -->|写入频道| raft
-  
+  lab --> channel
+  lab --> registry
+  lab --> session
+
+  channel[频道<br/>成员和消息在 Raft]
+  registry[登记<br/>名字、角色、block、本人 session 索引]
+
+  subgraph env [环境，都可读写]
+    public[公共<br/>所有 agent]
+    blockenv[block 目录<br/>该 block 的成员]
+    channelenv[频道目录<br/>当前频道成员]
+  end
+
+  registry -->|block 成员| blockenv
+  channel -->|频道成员| channelenv
+  registry -->|每个 agent| public
+
+  session[dsh session<br/>每个 agent 每个频道一份<br/>只有这个 agent 能读]
+  channel -->|最近的消息| session
+  session -->|raft-send| lab
+  lab -->|写回频道| channel
 ```
 
 一次自动回复的规则：
