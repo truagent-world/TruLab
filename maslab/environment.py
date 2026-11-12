@@ -1,7 +1,7 @@
 """Shared files for one lab.
 
-Writable directories are public, one per block, and one per channel.
-Each agent runs as its own system user. Group membership grants block and
+Writable directories are public, one per group, and one per channel.
+Each agent runs as its own system user. Group membership grants group and
 channel access. The account commands are POSIX-shaped so the Linux port
 can use useradd and groupadd.
 """
@@ -26,7 +26,7 @@ from typing import Callable
 HELPER = Path("/usr/local/libexec/maslab/env_admin.py")
 SUDOERS = Path("/etc/sudoers.d/maslab")
 HELPER_SOURCE = Path(__file__).with_name("env_admin.py")
-SCOPES = ("public", "channel", "block")
+SCOPES = ("public", "channel", "group")
 
 
 class EnvError(RuntimeError):
@@ -43,7 +43,7 @@ class EnvPaths:
             return self.public_dir
         if scope == "channel":
             return self.channel_dir
-        raise EnvError("范围是 public、channel，或 block <名字>")
+        raise EnvError("范围是 public、channel，或 group <名字>")
 
 
 @dataclass(frozen=True)
@@ -119,8 +119,8 @@ class Environment:
             channel_dir=self.env_root / "channels" / segment,
         )
 
-    def block_dir(self, block_name: str) -> Path:
-        return self.env_root / "blocks" / segment_name(block_name)
+    def group_dir(self, group_name: str) -> Path:
+        return self.env_root / "groups" / segment_name(group_name)
 
     def channel_ready(self, channel_id: str) -> bool:
         return channel_id in self._ready
@@ -187,22 +187,22 @@ class Environment:
             "--agent-name", segment_name(name),
         )
 
-    def ensure_block(self, name: str) -> None:
+    def ensure_group(self, name: str) -> None:
         self._sudo(
-            "ensure-block",
+            "ensure-group",
             "--env-root", str(self.env_root),
             "--state", str(self.state_path),
             "--lab-user", _user_name(),
-            "--block-name", segment_name(name),
+            "--group-name", segment_name(name),
         )
 
     def grant(self, agent_name: str, group: str) -> None:
         account = self._agent_account(agent_name)
         self._sudo("grant", "--user", str(account["user"]), "--group", group)
 
-    def grant_block(self, agent_name: str, block_name: str) -> None:
-        self.ensure_block(block_name)
-        group = str(self._block_account(block_name)["group"])
+    def grant_group(self, agent_name: str, group_name: str) -> None:
+        self.ensure_group(group_name)
+        group = str(self._group_account(group_name)["group"])
         self.grant(agent_name, group)
 
     def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
@@ -210,10 +210,10 @@ class Environment:
         group = str(self._channel_account(channel_id)["group"])
         self.grant(agent_name, group)
 
-    def revoke_block(self, agent_name: str, block_name: str) -> None:
+    def revoke_group(self, agent_name: str, group_name: str) -> None:
         account = self._agent_account(agent_name)
-        block = self._block_account(block_name)
-        self._sudo("revoke", "--user", str(account["user"]), "--group", str(block["group"]))
+        group = self._group_account(group_name)
+        self._sudo("revoke", "--user", str(account["user"]), "--group", str(group["group"]))
 
     def revoke_channel(self, agent_name: str, channel_id: str) -> None:
         account = self._agent_account(agent_name)
@@ -225,15 +225,15 @@ class Environment:
         channel_id: str,
         channel_name: str,
         agent_name: str,
-        block_names: list[str],
+        group_names: list[str],
     ) -> AgentRun:
         account = self._agent_account(agent_name)
         paths = self.paths(channel_name)
         agent = segment_name(agent_name)
         channel = segment_name(channel_name)
         extras = [paths.public_dir, self.data_root / "dsh-homes" / agent]
-        for block in block_names:
-            extras.append(self.block_dir(block))
+        for group in group_names:
+            extras.append(self.group_dir(group))
         return AgentRun(
             user=str(account["user"]),
             cwd=paths.channel_dir,
@@ -298,23 +298,23 @@ class Environment:
             connection.close()
         os.chmod(database, 0o660)
 
-    def describe(self, channel_name: str | None, block_names: list[str] | None = None) -> str:
+    def describe(self, channel_name: str | None, group_names: list[str] | None = None) -> str:
         lines = [_describe_dir("公共", self.paths("public").public_dir)]
-        for block in block_names or []:
-            lines.append(_describe_dir(f"block {block}", self.block_dir(block)))
+        for group in group_names or []:
+            lines.append(_describe_dir(f"group {group}", self.group_dir(group)))
         if channel_name:
             lines.append(_describe_dir(f"#{channel_name}", self.paths(channel_name).channel_dir))
         return "\n".join(lines)
 
-    def prompt_block(self, channel_name: str, block_names: list[str] | None = None) -> str:
+    def prompt_dirs(self, channel_name: str, group_names: list[str] | None = None) -> str:
         paths = self.paths(channel_name)
         lines = [
             "这一轮可读写的环境：",
             f"- 公共: {paths.public_dir}",
             f"- 频道 {channel_name}: {paths.channel_dir}",
         ]
-        for block in block_names or []:
-            lines.append(f"- block {block}: {self.block_dir(block)}")
+        for group in group_names or []:
+            lines.append(f"- group {group}: {self.group_dir(group)}")
         lines.append("文档是 Markdown 文件。资源在该目录的 resources.sqlite，表 resources 有 name、capacity、remaining。")
         return "\n".join(lines)
 
@@ -369,11 +369,14 @@ class Environment:
             raise EnvError(f"agent {name} 的系统用户还没有建好")
         return account
 
-    def _block_account(self, name: str) -> dict:
-        blocks = self._load_state().get("blocks")
-        account = blocks.get(name) if isinstance(blocks, dict) else None
+    def _group_account(self, name: str) -> dict:
+        data = self._load_state()
+        groups = data.get("groups")
+        if not isinstance(groups, dict):
+            groups = data.get("blocks")
+        account = groups.get(name) if isinstance(groups, dict) else None
         if not isinstance(account, dict) or not account.get("group"):
-            raise EnvError(f"block {name} 的目录还没有建好")
+            raise EnvError(f"group {name} 的目录还没有建好")
         return account
 
     def _channel_account(self, channel_id: str) -> dict:

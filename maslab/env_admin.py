@@ -32,7 +32,7 @@ PUBLIC_GROUP = "maslabpub"
 ID_START = 1500
 USER_NAME = re.compile(r"^maslab[ac][0-9a-f]{8,32}$")
 GROUP_NAME = re.compile(r"^maslab[a-z][0-9a-f]{8,32}$|^maslabpub$")
-PRIVATE_GROUP = re.compile(r"^maslab[pg][0-9a-f]{8,32}$")
+PRIVATE_GROUP = re.compile(r"^maslabp[0-9a-f]{8,32}$")
 DSH_ROOT = Path("/Applications/DeepSeek Harness.app")
 LANG_NAME = re.compile(r"^[A-Za-z0-9._@-]+$")
 
@@ -52,8 +52,8 @@ def main(argv: list[str]) -> int:
             ensure_public(_public_args(argv[2:]))
         elif command == "ensure-channel":
             ensure_channel(_channel_args(argv[2:]))
-        elif command == "ensure-block":
-            ensure_block(_block_args(argv[2:]))
+        elif command == "ensure-group":
+            ensure_group(_group_args(argv[2:]))
         elif command == "ensure-agent":
             ensure_agent(_agent_args(argv[2:]))
         elif command == "grant":
@@ -105,17 +105,17 @@ def ensure_channel(args: argparse.Namespace) -> None:
         _group_dir(env_root / "channels" / segment, lab, int(group["gid"]))
 
 
-def ensure_block(args: argparse.Namespace) -> None:
+def ensure_group(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
     env_root = _contained(args.env_root, Path(lab.pw_dir))
-    name = _segment(args.block_name)
+    name = _segment(args.group_name)
     with _State(args.state, lab) as state:
         gid = _ensure_public_group(state)
         _add_member(lab.pw_name, PUBLIC_GROUP)
         _public_dirs(env_root, lab, gid)
-        group = _ensure_named_group(state, "blocks", name, "maslabb", f"maslab block {name}")
+        group = _ensure_named_group(state, "groups", name, "maslabg", f"maslab group {name}")
         _add_member(lab.pw_name, str(group["group"]))
-        _group_dir(env_root / "blocks" / name, lab, int(group["gid"]))
+        _group_dir(env_root / "groups" / name, lab, int(group["gid"]))
 
 
 def ensure_agent(args: argparse.Namespace) -> None:
@@ -232,12 +232,12 @@ def _public_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _block_args(argv: list[str]) -> argparse.Namespace:
+def _group_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--env-root", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--lab-user", required=True)
-    parser.add_argument("--block-name", required=True)
+    parser.add_argument("--group-name", required=True)
     return parser.parse_args(argv)
 
 
@@ -456,7 +456,7 @@ def _public_dirs(env_root: Path, lab: pwd.struct_passwd, public_gid: int) -> Non
     os.chmod(env_root, 0o755)
     os.chown(public, lab.pw_uid, lab.pw_gid)
     os.chmod(public, 0o755)
-    for folder_name in ("channels", "blocks"):
+    for folder_name in ("channels", "groups"):
         folder = env_root / folder_name
         folder.mkdir(exist_ok=True)
         os.chown(folder, lab.pw_uid, lab.pw_gid)
@@ -578,7 +578,7 @@ def _set_primary_group(name: str, gid: int) -> None:
         _run_bounded(["usermod", "-g", str(gid), name], 15)
         return
     # Directory updates from dscl are often killed on macOS. Supplementary
-    # groups and the setgid bit still carry block and channel access.
+    # groups and the setgid bit still carry group and channel access.
     _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "PrimaryGroupID", str(gid)], 8)
 
 
@@ -765,7 +765,7 @@ def _member(group: str, user_name: str) -> bool:
 
 def _free_id(state: _State) -> int:
     used = _used_ids() | state.reserved
-    for bucket in ("channels", "agents", "blocks", "channel_groups"):
+    for bucket in ("channels", "agents", "groups", "blocks", "channel_groups"):
         stored = state.data.get(bucket)
         if not isinstance(stored, dict):
             continue
@@ -962,6 +962,8 @@ class _State:
             self.data = loaded
             if not isinstance(channels, dict):
                 self.data["channels"] = {}
+            if "groups" not in self.data and isinstance(self.data.get("blocks"), dict):
+                self.data["groups"] = self.data.pop("blocks")
         return self
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:

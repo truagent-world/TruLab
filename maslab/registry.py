@@ -1,7 +1,8 @@
-"""Registry of agents, blocks, roles, and private session index.
+"""Registry of agents, groups, roles, channel ownership, and private sessions.
 
-Channel transcripts stay on Raft. This file is the formal record of who
-belongs where, and which of an agent's own sessions still exist.
+Channel transcripts stay on Raft. This file records who belongs where,
+which groups a channel belongs to, and which of an agent's own sessions
+still exist.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import json
 from pathlib import Path
 
 
-DEFAULT_BLOCK = "default"
+DEFAULT_GROUP = "default"
 
 
 class RegistryError(RuntimeError):
@@ -20,11 +21,10 @@ class RegistryError(RuntimeError):
 class Registry:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.data = _load(path)
-        self.data.setdefault("blocks", {})
-        self.data.setdefault("agents", {})
-        if DEFAULT_BLOCK not in self.data["blocks"]:
-            self.data["blocks"][DEFAULT_BLOCK] = {}
+        loaded = _load(path)
+        self.data, migrated = _normalize(loaded)
+        if migrated or DEFAULT_GROUP not in self.data["groups"]:
+            self.data["groups"].setdefault(DEFAULT_GROUP, {})
             self.save()
 
     def save(self) -> None:
@@ -33,24 +33,26 @@ class Registry:
         temporary.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(self.path)
 
-    def block_names(self) -> list[str]:
-        return sorted(self.data["blocks"])
+    def group_names(self) -> list[str]:
+        return sorted(self.data["groups"])
 
-    def create_block(self, name: str) -> None:
-        checked = _label(name, "block")
-        if checked in self.data["blocks"]:
-            raise RegistryError(f"已有 block {checked}")
-        self.data["blocks"][checked] = {}
+    def create_group(self, name: str) -> None:
+        checked = _label(name, "group")
+        if checked == DEFAULT_GROUP:
+            raise RegistryError("default 已存在，不能关联频道")
+        if checked in self.data["groups"]:
+            raise RegistryError(f"已有 group {checked}")
+        self.data["groups"][checked] = {}
         self.save()
 
-    def blocks_of(self, agent: str) -> list[str]:
+    def groups_of(self, agent: str) -> list[str]:
         record = self.data["agents"].get(agent)
         if not isinstance(record, dict):
             return []
-        blocks = record.get("blocks")
-        if not isinstance(blocks, list):
+        groups = record.get("groups")
+        if not isinstance(groups, list):
             return []
-        return [item for item in blocks if isinstance(item, str)]
+        return [item for item in groups if isinstance(item, str)]
 
     def role_of(self, agent: str) -> str:
         record = self.data["agents"].get(agent)
@@ -59,14 +61,12 @@ class Registry:
         role = record.get("role")
         return role if isinstance(role, str) else ""
 
-    def ensure_agent(self, name: str, role: str, blocks: list[str]) -> None:
+    def ensure_agent(self, name: str, role: str, groups: list[str]) -> None:
         checked = _label(name, "agent")
-        chosen = [_label(block, "block") for block in blocks] or [DEFAULT_BLOCK]
-        for block in chosen:
-            self.data["blocks"].setdefault(block, {})
+        chosen = self._real_groups(groups)
         record = self.data["agents"].setdefault(checked, {})
         record["role"] = role.strip()
-        record["blocks"] = chosen
+        record["groups"] = chosen or [DEFAULT_GROUP]
         record.setdefault("sessions", {})
         self.save()
 
@@ -75,35 +75,70 @@ class Registry:
         record["role"] = role.strip()
         self.save()
 
-    def join_block(self, name: str, block: str) -> None:
+    def join_group(self, name: str, group: str) -> set[str]:
         record = self._require_agent(name)
-        checked = _label(block, "block")
-        self.data["blocks"].setdefault(checked, {})
-        blocks = self.blocks_of(name)
-        if checked not in blocks:
-            blocks.append(checked)
-        record["blocks"] = blocks
+        checked = _label(group, "group")
+        if checked == DEFAULT_GROUP:
+            raise RegistryError("default 不能加入，也不能关联频道")
+        if checked not in self.data["groups"]:
+            raise RegistryError(f"没有这个 group: {checked}")
+        current = self.groups_of(name)
+        removed = {DEFAULT_GROUP} if DEFAULT_GROUP in current else set()
+        updated = [item for item in current if item != DEFAULT_GROUP]
+        if checked not in updated:
+            updated.append(checked)
+        record["groups"] = updated
         self.save()
+        return removed
 
-    def leave_block(self, name: str, block: str) -> tuple[set[str], set[str]]:
+    def leave_group(self, name: str, group: str) -> tuple[set[str], set[str]]:
         record = self._require_agent(name)
-        checked = _label(block, "block")
-        current = set(self.blocks_of(name))
+        checked = _label(group, "group")
+        if checked == DEFAULT_GROUP:
+            raise RegistryError("default 会在加入其他 group 时退出")
+        current = set(self.groups_of(name))
         if checked not in current:
-            raise RegistryError(f"{name} 不在 block {checked} 里")
+            raise RegistryError(f"{name} 不在 group {checked} 里")
         updated = current - {checked}
         if not updated:
-            updated = {DEFAULT_BLOCK}
-            self.data["blocks"].setdefault(DEFAULT_BLOCK, {})
-        record["blocks"] = sorted(updated)
+            updated = {DEFAULT_GROUP}
+        record["groups"] = sorted(updated)
         self.save()
         return {checked}, set(updated)
 
-    def members_of(self, block: str) -> list[str]:
+    def members_of(self, group: str) -> list[str]:
         return sorted(
             name for name in self.data["agents"]
-            if block in self.blocks_of(name)
+            if group in self.groups_of(name)
         )
+
+    def note_channel(self, channel_id: str, channel_name: str, groups: list[str]) -> None:
+        owners = self.check_channel_groups(groups)
+        self.data["channels"][channel_id] = {"name": channel_name, "groups": owners}
+        self.save()
+
+    def groups_of_channel(self, channel_id: str) -> list[str]:
+        record = self.data["channels"].get(channel_id)
+        if not isinstance(record, dict) or not isinstance(record.get("groups"), list):
+            return []
+        return [item for item in record["groups"] if isinstance(item, str) and item != DEFAULT_GROUP]
+
+    def check_channel_groups(self, groups: list[str]) -> list[str]:
+        if not groups:
+            raise RegistryError("频道至少要属于一个 group")
+        chosen = []
+        for group in groups:
+            checked = _label(group, "group")
+            if checked == DEFAULT_GROUP:
+                raise RegistryError("default 不能关联频道")
+            if checked not in self.data["groups"]:
+                raise RegistryError(f"没有这个 group: {checked}")
+            if checked not in chosen:
+                chosen.append(checked)
+        return chosen
+
+    def can_enter(self, agent: str, channel_id: str) -> bool:
+        return bool(self._qualifying(agent) & set(self.groups_of_channel(channel_id)))
 
     def note_session(
         self,
@@ -113,7 +148,10 @@ class Registry:
         session_id: str,
         status: str,
     ) -> None:
-        record = self.data["agents"].setdefault(agent, {"role": "", "blocks": [DEFAULT_BLOCK], "sessions": {}})
+        record = self.data["agents"].setdefault(
+            agent, {"role": "", "groups": [DEFAULT_GROUP], "sessions": {}}
+        )
+        record.setdefault("groups", [DEFAULT_GROUP])
         sessions = record.setdefault("sessions", {})
         sessions[channel_id] = {
             "channel": channel_name,
@@ -152,12 +190,24 @@ class Registry:
             return "\n".join(lines)
         for name in names:
             role = self.role_of(name) or "未设置"
-            blocks = " ".join(self.blocks_of(name)) or DEFAULT_BLOCK
-            lines.append(f"- {name} 角色:{role} block:{blocks}")
+            groups = " ".join(self.groups_of(name)) or DEFAULT_GROUP
+            lines.append(f"- {name} 角色:{role} group:{groups}")
         return "\n".join(lines)
 
-    def blocks_by_agent(self) -> dict[str, set[str]]:
-        return {name: set(self.blocks_of(name)) for name in self.data["agents"]}
+    def _qualifying(self, agent: str) -> set[str]:
+        return set(self.groups_of(agent)) - {DEFAULT_GROUP}
+
+    def _real_groups(self, groups: list[str]) -> list[str]:
+        chosen = []
+        for group in groups:
+            checked = _label(group, "group")
+            if checked == DEFAULT_GROUP:
+                continue
+            if checked not in self.data["groups"]:
+                raise RegistryError(f"没有这个 group: {checked}")
+            if checked not in chosen:
+                chosen.append(checked)
+        return chosen
 
     def _require_agent(self, name: str) -> dict:
         record = self.data["agents"].get(name)
@@ -168,28 +218,22 @@ class Registry:
 
 def channels_to_leave(
     agent: str,
-    removed: set[str],
-    new_blocks: set[str],
+    new_groups: set[str],
     channels: dict[str, list[str]],
-    blocks_of: dict[str, set[str]],
+    channel_groups: dict[str, set[str]],
 ) -> list[str]:
-    """Channels this agent leaves when `removed` stops being one of its blocks.
+    """Channels this agent must leave because it no longer shares an owning group.
 
-    A channel involves the old block when the agent is in it. The agent stays
-    only when some other member belongs to one of the agent's remaining blocks.
+    default never qualifies. A channel that belongs to several groups still
+    keeps the agent when the agent remains in any one of those groups.
     """
-    if not removed:
-        return []
+    qualifying = set(new_groups) - {DEFAULT_GROUP}
     leaving = []
     for channel_id, members in channels.items():
         if agent not in members:
             continue
-        other_blocks: set[str] = set()
-        for name in members:
-            if name == agent:
-                continue
-            other_blocks |= blocks_of.get(name, set())
-        if other_blocks & new_blocks:
+        owners = set(channel_groups.get(channel_id, set())) - {DEFAULT_GROUP}
+        if qualifying & owners:
             continue
         leaving.append(channel_id)
     return leaving
@@ -205,7 +249,25 @@ def _load(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"blocks": {}, "agents": {}}
-    if not isinstance(data, dict):
-        return {"blocks": {}, "agents": {}}
-    return data
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _normalize(data: dict) -> tuple[dict, bool]:
+    migrated = False
+    if "groups" not in data and isinstance(data.get("blocks"), dict):
+        data["groups"] = data.pop("blocks")
+        migrated = True
+    data.setdefault("groups", {})
+    data.setdefault("agents", {})
+    data.setdefault("channels", {})
+    if DEFAULT_GROUP not in data["groups"]:
+        data["groups"][DEFAULT_GROUP] = {}
+        migrated = True
+    for record in data["agents"].values():
+        if not isinstance(record, dict):
+            continue
+        if "groups" not in record and isinstance(record.get("blocks"), list):
+            record["groups"] = record.pop("blocks")
+            migrated = True
+    return data, migrated
