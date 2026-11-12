@@ -12,6 +12,8 @@ from pathlib import Path
 
 
 DEFAULT_GROUP = "default"
+ACTIVE_GROUP = "active"
+PUBLIC_CHANNEL = "public"
 
 
 class RegistryError(RuntimeError):
@@ -38,8 +40,8 @@ class Registry:
 
     def create_group(self, name: str) -> None:
         checked = _label(name, "group")
-        if checked == DEFAULT_GROUP:
-            raise RegistryError("default 已存在，不能关联频道")
+        if checked in {DEFAULT_GROUP, ACTIVE_GROUP, PUBLIC_CHANNEL}:
+            raise RegistryError(f"{checked} 不能作为工作 group")
         if checked in self.data["groups"]:
             raise RegistryError(f"已有 group {checked}")
         self.data["groups"][checked] = {}
@@ -63,10 +65,10 @@ class Registry:
 
     def ensure_agent(self, name: str, role: str, groups: list[str]) -> None:
         checked = _label(name, "agent")
-        chosen = self._real_groups(groups)
         record = self.data["agents"].setdefault(checked, {})
         record["role"] = role.strip()
-        record["groups"] = chosen or [DEFAULT_GROUP]
+        record.setdefault("intro", "")
+        record["groups"] = self._assign(self._real_groups(groups))
         record.setdefault("sessions", {})
         self.save()
 
@@ -75,34 +77,45 @@ class Registry:
         record["role"] = role.strip()
         self.save()
 
+    def intro_of(self, agent: str) -> str:
+        record = self.data["agents"].get(agent)
+        if not isinstance(record, dict):
+            return ""
+        intro = record.get("intro")
+        return intro.strip() if isinstance(intro, str) else ""
+
+    def set_intro(self, name: str, intro: str) -> None:
+        record = self._require_agent(name)
+        record["intro"] = intro.strip()
+        self.save()
+
     def join_group(self, name: str, group: str) -> set[str]:
         record = self._require_agent(name)
         checked = _label(group, "group")
-        if checked == DEFAULT_GROUP:
-            raise RegistryError("default 不能加入，也不能关联频道")
+        if checked in {DEFAULT_GROUP, ACTIVE_GROUP}:
+            raise RegistryError(f"{checked} 不能手动加入")
         if checked not in self.data["groups"]:
             raise RegistryError(f"没有这个 group: {checked}")
         current = self.groups_of(name)
         removed = {DEFAULT_GROUP} if DEFAULT_GROUP in current else set()
-        updated = [item for item in current if item != DEFAULT_GROUP]
-        if checked not in updated:
-            updated.append(checked)
-        record["groups"] = updated
+        work = self.work_groups_of(name)
+        if checked not in work:
+            work.append(checked)
+        record["groups"] = self._assign(work)
         self.save()
         return removed
 
     def leave_group(self, name: str, group: str) -> tuple[set[str], set[str]]:
         record = self._require_agent(name)
         checked = _label(group, "group")
-        if checked == DEFAULT_GROUP:
-            raise RegistryError("default 会在加入其他 group 时退出")
-        current = set(self.groups_of(name))
-        if checked not in current:
+        if checked in {DEFAULT_GROUP, ACTIVE_GROUP}:
+            raise RegistryError(f"{checked} 不能手动退出")
+        work = self.work_groups_of(name)
+        if checked not in work:
             raise RegistryError(f"{name} 不在 group {checked} 里")
-        updated = current - {checked}
-        if not updated:
-            updated = {DEFAULT_GROUP}
-        record["groups"] = sorted(updated)
+        work.remove(checked)
+        updated = set(self._assign(work))
+        record["groups"] = self._assign(work)
         self.save()
         return {checked}, set(updated)
 
@@ -114,8 +127,75 @@ class Registry:
 
     def note_channel(self, channel_id: str, channel_name: str, groups: list[str]) -> None:
         owners = self.check_channel_groups(groups)
-        self.data["channels"][channel_id] = {"name": channel_name, "groups": owners}
+        current = self.data["channels"].get(channel_id)
+        if isinstance(current, dict) and current.get("kind") in {"public", "group"}:
+            raise RegistryError(f"#{channel_name} 不是工作频道，不能改归属")
+        if isinstance(current, dict) and current.get("groups"):
+            return
+        self.data["channels"][channel_id] = {
+            "name": channel_name,
+            "groups": owners,
+            "kind": "scenario",
+        }
         self.save()
+
+    def note_public_channel(self, channel_id: str, channel_name: str) -> None:
+        self.data["public_channel"] = {"id": channel_id, "name": channel_name}
+        home = self.data["groups"].setdefault(ACTIVE_GROUP, {})
+        if not isinstance(home, dict):
+            home = {}
+            self.data["groups"][ACTIVE_GROUP] = home
+        home["channel_id"] = channel_id
+        home["channel"] = channel_name
+        self.data["channels"][channel_id] = {
+            "name": channel_name,
+            "groups": [ACTIVE_GROUP],
+            "kind": "public",
+        }
+        self.save()
+
+    def public_channel(self) -> dict | None:
+        item = self.data.get("public_channel")
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("name"), str):
+            return {"id": item["id"], "name": item["name"]}
+        return None
+
+    def attach_group_channel(self, group: str, channel_id: str, channel_name: str) -> None:
+        if group not in self.data["groups"] or group == DEFAULT_GROUP:
+            raise RegistryError(f"没有这个 group: {group}")
+        record = self.data["groups"][group]
+        if not isinstance(record, dict):
+            record = {}
+            self.data["groups"][group] = record
+        record["channel_id"] = channel_id
+        record["channel"] = channel_name
+        self.data["channels"][channel_id] = {
+            "name": channel_name,
+            "groups": [group],
+            "kind": "group",
+        }
+        self.save()
+
+    def group_channel(self, group: str) -> dict | None:
+        record = self.data["groups"].get(group)
+        if not isinstance(record, dict):
+            return None
+        channel_id = record.get("channel_id")
+        channel_name = record.get("channel")
+        if isinstance(channel_id, str) and isinstance(channel_name, str):
+            return {"id": channel_id, "name": channel_name}
+        return None
+
+    def channel_kind(self, channel_id: str) -> str:
+        record = self.data["channels"].get(channel_id)
+        if not isinstance(record, dict):
+            return ""
+        kind = record.get("kind")
+        if kind in {"public", "group", "scenario"}:
+            return str(kind)
+        if record.get("groups"):
+            return "scenario"
+        return ""
 
     def groups_of_channel(self, channel_id: str) -> list[str]:
         record = self.data["channels"].get(channel_id)
@@ -131,13 +211,26 @@ class Registry:
             checked = _label(group, "group")
             if checked == DEFAULT_GROUP:
                 raise RegistryError("default 不能关联频道")
+            if checked == ACTIVE_GROUP:
+                raise RegistryError("active 目前只有公共频道 #public，不能把工作频道挂到 active 上")
             if checked not in self.data["groups"]:
                 raise RegistryError(f"没有这个 group: {checked}")
             if checked not in chosen:
                 chosen.append(checked)
         return chosen
 
+    def work_groups_of(self, agent: str) -> list[str]:
+        skipped = {DEFAULT_GROUP, ACTIVE_GROUP}
+        return [group for group in self.groups_of(agent) if group not in skipped]
+
+    def is_active(self, agent: str) -> bool:
+        return ACTIVE_GROUP in self.groups_of(agent)
+
     def can_enter(self, agent: str, channel_id: str) -> bool:
+        if not self.is_active(agent):
+            return False
+        if self.channel_kind(channel_id) == "public":
+            return True
         return bool(self._qualifying(agent) & set(self.groups_of_channel(channel_id)))
 
     def note_session(
@@ -149,8 +242,9 @@ class Registry:
         status: str,
     ) -> None:
         record = self.data["agents"].setdefault(
-            agent, {"role": "", "groups": [DEFAULT_GROUP], "sessions": {}}
+            agent, {"role": "", "intro": "", "groups": [DEFAULT_GROUP], "sessions": {}}
         )
+        record.setdefault("intro", "")
         record.setdefault("groups", [DEFAULT_GROUP])
         sessions = record.setdefault("sessions", {})
         sessions[channel_id] = {
@@ -190,18 +284,24 @@ class Registry:
             return "\n".join(lines)
         for name in names:
             role = self.role_of(name) or "未设置"
+            intro = self.intro_of(name) or "（空）"
             groups = " ".join(self.groups_of(name)) or DEFAULT_GROUP
-            lines.append(f"- {name} 角色:{role} group:{groups}")
+            lines.append(f"- {name} 角色:{role} 自我介绍:{intro} group:{groups}")
         return "\n".join(lines)
 
     def _qualifying(self, agent: str) -> set[str]:
         return set(self.groups_of(agent)) - {DEFAULT_GROUP}
 
+    def _assign(self, work: list[str]) -> list[str]:
+        if not work:
+            return [DEFAULT_GROUP]
+        return [ACTIVE_GROUP, *work]
+
     def _real_groups(self, groups: list[str]) -> list[str]:
         chosen = []
         for group in groups:
             checked = _label(group, "group")
-            if checked == DEFAULT_GROUP:
+            if checked in {DEFAULT_GROUP, ACTIVE_GROUP}:
                 continue
             if checked not in self.data["groups"]:
                 raise RegistryError(f"没有这个 group: {checked}")
@@ -221,16 +321,19 @@ def channels_to_leave(
     new_groups: set[str],
     channels: dict[str, list[str]],
     channel_groups: dict[str, set[str]],
+    pinned: set[str] | None = None,
 ) -> list[str]:
     """Channels this agent must leave because it no longer shares an owning group.
 
     default never qualifies. A channel that belongs to several groups still
     keeps the agent when the agent remains in any one of those groups.
+    Pinned channels, such as the global public channel, stay.
     """
     qualifying = set(new_groups) - {DEFAULT_GROUP}
+    held = pinned or set()
     leaving = []
     for channel_id, members in channels.items():
-        if agent not in members:
+        if channel_id in held or agent not in members:
             continue
         owners = set(channel_groups.get(channel_id, set())) - {DEFAULT_GROUP}
         if qualifying & owners:
@@ -263,6 +366,9 @@ def _normalize(data: dict) -> tuple[dict, bool]:
     data.setdefault("channels", {})
     if DEFAULT_GROUP not in data["groups"]:
         data["groups"][DEFAULT_GROUP] = {}
+        migrated = True
+    if ACTIVE_GROUP not in data["groups"]:
+        data["groups"][ACTIVE_GROUP] = {}
         migrated = True
     for record in data["agents"].values():
         if not isinstance(record, dict):

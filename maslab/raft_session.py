@@ -22,7 +22,14 @@ from maslab.harness import DshHarness, HarnessError, HarnessStopped
 from maslab.key_store import load_keys, save_keys
 from maslab.models import Message
 from maslab.policy import ContextPolicy
-from maslab.registry import DEFAULT_GROUP, Registry, RegistryError, channels_to_leave
+from maslab.registry import (
+    ACTIVE_GROUP,
+    DEFAULT_GROUP,
+    PUBLIC_CHANNEL,
+    Registry,
+    RegistryError,
+    channels_to_leave,
+)
 from maslab.raft_api import AGENT_DESCRIPTION, CHANNEL_DESCRIPTION, RaftClient, RaftError, urllib_transport
 from maslab.secrets import CredentialError, normalize_api_key
 from maslab.trace import Trace
@@ -31,31 +38,30 @@ HELP = """\
 命令:
   channels                         列出服务器上未归档的频道
   archived                         列出已归档的频道
-  create <频道> <group> [group...] 创建频道并进入。频道属于这些 group
+  create <频道> <group> [group...] 创建工作频道并进入。频道属于这些 group
   use <频道>                       选择当前频道，归档的也可以进入
-  archive [频道]                   归档频道：历史保留，不能再写入
+  archive [频道]                   归档工作频道：历史保留，不能再写入
   unarchive [频道]                 恢复已归档的频道
-  agents                           列出 agent、角色和 group
+  agents                           列出 agent、角色、自我介绍和 group
   removed                          列出已归档的 agent
-  groups                           列出 group 和成员
-  group <名字>                     创建 group。default 不能关联频道
-  agent <名字> dsh                 创建 agent。需要 API key、group 和角色
+  groups                           列出 group、成员和组内公共频道
+  group <名字>                     创建 group，并带上它的组内公共频道
+  agent <名字> dsh                 创建 agent。需要 API key、group、角色和自我介绍
   role <agent> <角色>              设置角色。所有 agent 都看得到
-  join <agent> <group>             把 agent 加入 group，并退出 default
+  intro <agent> <文本>             设置自我介绍。文本留空则清空
+  join <agent> <group>             加入工作 group，进入 active、#public 和组内公共频道
   leave <agent> <group>            退出 group。不再共享所属 group 的频道会离开
   remove <agent>                   归档 agent，并解除它的 API key
-  allow <agent> [agent...]         把这些 agent 加入当前频道。必须先属于该频道的某个 group
-  deny <agent> [agent...]          把这些 agent 移出当前频道
-  who                              当前频道的 agent、角色和 group
+  allow <agent> [agent...]         把这些 agent 加入当前工作频道
+  deny <agent> [agent...]          把这些 agent 移出当前工作频道
+  who                              当前频道的 agent、角色、自我介绍和 group
   send <文本>                      往当前频道发一条消息
   run                              立刻检查一次，让有新消息的 agent 各回复一轮
   auto on|off                     默认打开。off 不打断正在跑的这一轮，只停止自动开始下一轮
   log                              打印当前频道的上下文
-  doc public|channel <名字>       在公共或当前频道目录放一份 Markdown
-  doc group <group> <名字>         在 group 目录放一份 Markdown
-  resource public|channel <名字> <数量>
-  resource group <group> <名字> <数量>
-  env                             查看公共、当前频道和各 group 的目录
+  doc <名字>                       在当前频道放一份 Markdown
+  resource <名字> <数量>           在当前频道的资源库增加一项
+  env                             查看全局公共频道、组内公共频道和当前频道
   help
   quit
 
@@ -204,6 +210,8 @@ class RaftSession:
                 return self._group(rest)
             if command == "role":
                 return self._role(rest)
+            if command == "intro":
+                return self._intro(rest)
             if command == "join":
                 return self._join_group(rest)
             if command == "leave":
@@ -259,9 +267,17 @@ class RaftSession:
             return empty
         lines = []
         for channel in channels:
+            channel_id = str(channel.get("id"))
             mark = "*" if channel.get("id") == self.current else " "
-            owners = " ".join(self.registry.groups_of_channel(str(channel.get("id")))) or "（未关联 group）"
-            lines.append(f"{mark} {channel.get('name')}  {owners}")
+            kind = self.registry.channel_kind(channel_id)
+            owners = " ".join(self.registry.groups_of_channel(channel_id))
+            if kind == "public":
+                label = "全局公共"
+            elif kind == "group":
+                label = f"组内公共 {owners}".strip()
+            else:
+                label = owners or "（未关联 group）"
+            lines.append(f"{mark} {channel.get('name')}  {label}")
         return "\n".join(lines)
 
     def _find_channel(self, name: str) -> Optional[dict]:
@@ -281,6 +297,16 @@ class RaftSession:
         if len(parts) < 2 or "/" in parts[0] or parts[0] in {".", ".."}:
             return "用法: create <频道> <group> [group...]。default 不能关联频道"
         name, groups = parts[0], parts[1:]
+        if name == PUBLIC_CHANNEL:
+            channel = self._ensure_public_channel()
+            self.current = channel.get("id")
+            return "已进入 #public。这是全局公共频道，其中的环境资源是公共资源。"
+        for group_name in self.registry.group_names():
+            home = self.registry.group_channel(group_name)
+            if home and home["name"] == name:
+                self.current = home["id"]
+                self.env.ensure_channels([(home["id"], home["name"])], force=True)
+                return f"已进入 #{name}。这是 group {group_name} 的组内公共频道，其中的环境资源归这个 group 共用。"
         try:
             owners = self.registry.check_channel_groups(groups)
         except RegistryError as exc:
@@ -298,6 +324,12 @@ class RaftSession:
                 channel_id = str(existing.get("id"))
                 self.current = channel_id
                 self.env.ensure_channels(self._env_pairs(), force=True)
+                kind = self.registry.channel_kind(channel_id)
+                if kind == "public":
+                    return "已进入 #public。这是全局公共频道，其中的环境资源是公共资源。"
+                if kind == "group":
+                    owners_now = " ".join(self.registry.groups_of_channel(channel_id))
+                    return f"已进入 #{name}。这是 group {owners_now} 的组内公共频道。"
                 current = self.registry.groups_of_channel(channel_id)
                 if not current:
                     self.registry.note_channel(channel_id, name, owners)
@@ -323,6 +355,11 @@ class RaftSession:
 
     def _archive(self, name: str) -> str:
         channel = self._named_or_current(name, "用法: archive [频道]")
+        kind = self.registry.channel_kind(str(channel.get("id")))
+        if kind == "public":
+            return "全局公共频道不能归档。"
+        if kind == "group":
+            return "组内公共频道跟着 group 走，不能单独归档。"
         self.client.archive_channel(str(channel["id"]))
         self.reload()
         return f"已归档 #{channel.get('name')}。历史还在，这个频道不能再写入。"
@@ -353,8 +390,9 @@ class RaftSession:
             name = str(agent.get("name"))
             state = "已绑定 key" if agent.get("id") in self.api_keys else "还没有 key"
             role = self.registry.role_of(name) or "未设置"
+            intro = self.registry.intro_of(name) or "（空）"
             groups = " ".join(self.registry.groups_of(name)) or DEFAULT_GROUP
-            lines.append(f"{name}  角色:{role}  group:{groups}  {state}")
+            lines.append(f"{name}  角色:{role}  自我介绍:{intro}  group:{groups}  {state}")
         return "\n".join(lines)
 
     def _removed(self) -> str:
@@ -402,15 +440,29 @@ class RaftSession:
             f"请输入 {name} 要加入的 group，多个用空格分开。直接回车则留在 {DEFAULT_GROUP}: "
         ).split()
         role = self._prompt_line(f"请输入 {name} 的角色，可留空: ").strip()
+        intro = self._prompt_line(f"请输入 {name} 的自我介绍，可留空: ").strip()
         self.registry.ensure_agent(name, role, groups)
+        self.registry.set_intro(name, intro)
         self.env.ensure_agent(name)
-        for group in self.registry.groups_of(name):
-            self.env.grant_group(name, group)
+        self._ensure_public_channel()
+        entered = []
+        if self.registry.is_active(name):
+            public = self.registry.public_channel()
+            if public is not None:
+                entered.append(f"#{public['name']}")
+            for group in self.registry.groups_of(name):
+                home = self.registry.group_channel(group)
+                if home is None:
+                    raise RegistryError(f"group {group} 还没有组内公共频道")
+                self._enroll(name, self._channel_by_id(home["id"]))
+                entered.append(f"#{home['name']}")
         self._missing_noted.discard(name)
         self._spawn_thinkers()
+        access = f"已进入 {' '.join(entered)}。" if entered else "仍在 default，还不能进入任何频道。"
         return (
-            f"{verb} agent {name}。角色:{role or '未设置'}。"
+            f"{verb} agent {name}。角色:{role or '未设置'}。自我介绍:{intro or '（空）'}。"
             f"group:{' '.join(self.registry.groups_of(name))}。"
+            f"{access}"
             "API key 会保持绑定，直到删除这个 agent，或停止、重启 Raft server。"
         )
 
@@ -436,7 +488,8 @@ class RaftSession:
     def prepare_admin(self) -> str:
         try:
             self.env.ensure_admin()
-        except EnvError as exc:
+            self._ensure_public_channel()
+        except (EnvError, RaftError, RegistryError) as exc:
             return str(exc)
         return ""
 
@@ -462,14 +515,17 @@ class RaftSession:
             return "用法: allow <agent> [agent...]"
         self.reload()
         channel_id = str(channel["id"])
+        kind = self.registry.channel_kind(channel_id)
         owners = self.registry.groups_of_channel(channel_id)
-        if not owners:
+        if kind != "public" and not owners:
             return f"#{channel.get('name')} 还没有所属 group，不能加入 agent。"
         for name in names:
             agent = self._agent_by_name(name)
             if agent is None:
                 return f"没有这个 agent: {name}"
             if not self.registry.can_enter(name, channel_id):
+                if not self.registry.is_active(name):
+                    return f"{name} 还在 default，没有有效 group，不能进入频道。"
                 joined = " ".join(self.registry.groups_of(name)) or DEFAULT_GROUP
                 return (
                     f"{name} 还不能进入 #{channel.get('name')}。"
@@ -487,6 +543,11 @@ class RaftSession:
         if not names:
             return "用法: deny <agent> [agent...]"
         self.reload()
+        kind = self.registry.channel_kind(str(channel.get("id")))
+        if kind == "public":
+            return "全局公共频道不能移出 agent。"
+        if kind == "group":
+            return "组内公共频道跟着 group 走。要离开它，用 leave。"
         for name in names:
             agent = self._agent_by_name(name)
             if agent is None:
@@ -506,23 +567,45 @@ class RaftSession:
         for agent in members:
             name = str(agent.get("name"))
             role = self.registry.role_of(name) or "未设置"
+            intro = self.registry.intro_of(name) or "（空）"
             groups = " ".join(self.registry.groups_of(name)) or DEFAULT_GROUP
-            shown.append(f"{name}(角色:{role} group:{groups})")
+            shown.append(f"{name}(角色:{role} 自我介绍:{intro} group:{groups})")
         return f"#{channel.get('name')} 可见: {', '.join(shown)}"
 
     def _groups(self) -> str:
         lines = []
         for name in self.registry.group_names():
             members = " ".join(self.registry.members_of(name)) or "（无）"
-            lines.append(f"{name}  {members}")
+            home = self.registry.group_channel(name)
+            channel = f"  频道 #{home['name']}" if home else ""
+            if name == ACTIVE_GROUP:
+                title = "全局活跃"
+            elif name == DEFAULT_GROUP:
+                title = "未活跃"
+            else:
+                title = "工作组"
+            lines.append(f"{name}  {title}  {members}{channel}")
         return "\n".join(lines)
 
     def _group(self, name: str) -> str:
         if not name or " " in name:
             return "用法: group <名字>"
-        self.registry.create_group(name)
-        self.env.ensure_group(name)
-        return f"已创建 group {name}。"
+        if name in {DEFAULT_GROUP, ACTIVE_GROUP, PUBLIC_CHANNEL}:
+            return f"{name} 不能作为工作 group"
+        self._ensure_public_channel()
+        self.reload()
+        existing = self._find_channel(name)
+        if existing is not None and self.registry.channel_kind(str(existing.get("id"))) not in {"", "group"}:
+            return f"#{name} 已经是别的频道，不能当作组内公共频道。"
+        if name in self.registry.group_names() and self.registry.group_channel(name):
+            return f"已有 group {name}。组内公共频道是 #{name}。"
+        if name not in self.registry.group_names():
+            self.registry.create_group(name)
+        channel = self._open_named_channel(name)
+        channel_id = str(channel.get("id"))
+        self.registry.attach_group_channel(name, channel_id, name)
+        self.env.ensure_channels([(channel_id, name)], force=True)
+        return f"已创建 group {name}。组内公共频道是 #{name}，里面的环境资源归这个 group 共用。"
 
     def _role(self, rest: str) -> str:
         name, _, role = rest.partition(" ")
@@ -532,6 +615,17 @@ class RaftSession:
         self.registry.set_role(name, role)
         return f"{name} 的角色是 {role}。"
 
+    def _intro(self, rest: str) -> str:
+        name, _, intro = rest.partition(" ")
+        name = name.strip()
+        if not name:
+            return "用法: intro <agent> <文本>"
+        if self._agent_by_name(name) is None:
+            return f"没有这个 agent: {name}"
+        self.registry.set_intro(name, intro)
+        shown = self.registry.intro_of(name) or "（空）"
+        return f"{name} 的自我介绍是 {shown}。"
+
     def _join_group(self, rest: str) -> str:
         name, _, group = rest.partition(" ")
         group = group.strip()
@@ -539,16 +633,15 @@ class RaftSession:
             return "用法: join <agent> <group>"
         if self._agent_by_name(name) is None:
             return f"没有这个 agent: {name}"
-        removed = self.registry.join_group(name, group)
+        self.registry.join_group(name, group)
         self.env.ensure_agent(name)
-        self.env.grant_group(name, group)
-        for old in removed:
-            try:
-                self.env.revoke_group(name, old)
-            except EnvError:
-                pass
+        self._ensure_public_channel()
+        home = self.registry.group_channel(group)
+        if home is None:
+            raise RegistryError(f"group {group} 还没有组内公共频道")
+        self._enroll(name, self._channel_by_id(home["id"]))
         stayed = " ".join(self.registry.groups_of(name))
-        return f"{name} 加入 group {group}。现在的 group: {stayed}。"
+        return f"{name} 加入 group {group}，并进入 #public 和 #{home['name']}。现在的 group: {stayed}。"
 
     def _leave_group(self, rest: str) -> str:
         name, _, group = rest.partition(" ")
@@ -559,17 +652,6 @@ class RaftSession:
         if self._agent_by_name(name) is None:
             return f"没有这个 agent: {name}"
         _removed, new_groups = self.registry.leave_group(name, group)
-        notes: list[str] = []
-        try:
-            self.env.ensure_agent(name)
-            self.env.revoke_group(name, group)
-        except EnvError as exc:
-            notes.append(f"目录权限没有改完：{exc}")
-        if DEFAULT_GROUP in new_groups:
-            try:
-                self.env.grant_group(name, DEFAULT_GROUP)
-            except EnvError as exc:
-                notes.append(f"default 的目录没有授权：{exc}")
         roster = self.channels + self.archived_channels
         memberships = {}
         channel_groups = {}
@@ -578,7 +660,11 @@ class RaftSession:
             members = self.client.agent_members(channel_id)
             memberships[channel_id] = [str(item.get("name")) for item in members if item.get("name")]
             channel_groups[channel_id] = set(self.registry.groups_of_channel(channel_id))
-        leaving = channels_to_leave(name, new_groups, memberships, channel_groups)
+        public = self.registry.public_channel()
+        still_active = bool(set(new_groups) - {DEFAULT_GROUP})
+        pinned = {public["id"]} if public and still_active else set()
+        leaving = channels_to_leave(name, new_groups, memberships, channel_groups, pinned)
+        notes: list[str] = []
         dropped_names = []
         for channel_id in leaving:
             channel = next(item for item in roster if str(item.get("id")) == channel_id)
@@ -592,11 +678,74 @@ class RaftSession:
         suffix = "".join(f" {item}" for item in notes)
         return f"{name} 现在的 group: {stayed}。离开的频道: {dropped or '（无）'}。{suffix}".rstrip()
 
+    def _ensure_public_channel(self) -> dict:
+        self.reload()
+        saved = self.registry.public_channel()
+        if saved is not None and self._find_channel(saved["name"]) is not None:
+            channel = self._channel_by_id(saved["id"])
+        else:
+            channel = self._open_named_channel(PUBLIC_CHANNEL)
+            self.registry.note_public_channel(str(channel.get("id")), PUBLIC_CHANNEL)
+        channel_id = str(channel.get("id"))
+        self.env.ensure_channels([(channel_id, PUBLIC_CHANNEL)], force=True)
+        for agent in self.agents:
+            agent_name = agent.get("name")
+            if isinstance(agent_name, str) and self.registry.is_active(agent_name):
+                self._enroll(agent_name, channel)
+        return channel
+
+    def _open_named_channel(self, name: str) -> dict:
+        self.reload()
+        found = self._find_channel(name)
+        if found is not None:
+            return found
+        self.client.create_channel(name)
+        self.reload()
+        found = self._find_channel(name)
+        if found is None:
+            raise RaftError(f"频道 #{name} 没有建出来")
+        return found
+
+    def _channel_by_id(self, channel_id: str) -> dict:
+        self.reload()
+        for channel in self.channels + self.archived_channels:
+            if str(channel.get("id")) == channel_id:
+                return channel
+        raise RaftError("没有这个频道")
+
+    def _enroll(self, agent_name: str, channel: dict) -> None:
+        agent = self._agent_by_name(agent_name)
+        if agent is None:
+            return
+        channel_id = str(channel.get("id"))
+        members = {item.get("id") for item in self.client.agent_members(channel_id)}
+        if agent.get("id") not in members:
+            self.client.add_agent(channel_id, str(agent["id"]))
+            self._seen_seq[(str(agent["id"]), channel_id)] = self._latest_seq(channel_id)
+        self.env.ensure_agent(agent_name)
+        self.env.grant_channel(agent_name, channel_id, str(channel.get("name")))
+
+    def _shared_channels(self, agent_name: str) -> list[tuple[str, str]]:
+        found = []
+        if not self.registry.is_active(agent_name):
+            return found
+        public = self.registry.public_channel()
+        if public is not None:
+            found.append((public["id"], public["name"]))
+        for group in self.registry.groups_of(agent_name):
+            if group == DEFAULT_GROUP:
+                continue
+            home = self.registry.group_channel(group)
+            if home is not None:
+                found.append((home["id"], home["name"]))
+        return found
+
     def _bind_channel(self, agent_name: str, channel: dict) -> None:
         self.env.ensure_agent(agent_name)
-        for group in self.registry.groups_of(agent_name) or [DEFAULT_GROUP]:
-            self.env.grant_group(agent_name, group)
         self.env.grant_channel(agent_name, str(channel["id"]), str(channel.get("name")))
+        for channel_id, channel_name in self._shared_channels(agent_name):
+            self.env.ensure_channels([(channel_id, channel_name)], force=True)
+            self.env.grant_channel(agent_name, channel_id, channel_name)
 
     def _release_channel(self, agent_name: str, channel: dict) -> None:
         channel_id = str(channel["id"])
@@ -873,7 +1022,10 @@ class RaftSession:
             return f"#{channel_name} 的环境还没有准备好。执行 env 重试。"
         self._bind_channel(name, channel)
         run = self.env.agent_run(
-            channel_id, channel_name, name, self.registry.groups_of(name),
+            channel_id,
+            channel_name,
+            name,
+            [channel_name for _channel_id, channel_name in self._shared_channels(name)],
         )
         key_file = self.env.write_key(self.api_keys[agent_id])
         stop_watch = threading.Event()
@@ -1010,11 +1162,18 @@ class RaftSession:
         self._note(text)
 
     def _context_header(self, agent_name: str, channel_name: str) -> str:
-        groups = self.registry.groups_of(agent_name)
+        extras = []
+        public = self.registry.public_channel()
+        if public is not None and self.registry.is_active(agent_name):
+            extras.append(("全局公共频道", public["name"]))
+        for group in self.registry.groups_of(agent_name):
+            home = self.registry.group_channel(group)
+            if home is not None:
+                extras.append((f"group {group} 的组内公共频道", home["name"]))
         lines = [
             self.registry.roster(),
-            self.env.prompt_dirs(channel_name, groups),
-            "你自己的 session（只有你能读；别的 agent 要了解时，在频道里问你）：",
+            self.env.prompt_dirs(channel_name, extras),
+            "你自己的经历（只有你能读；别的 agent 要了解时，在频道里问你）：",
         ]
         sessions = self.registry.own_sessions(agent_name)
         if not sessions:
@@ -1025,64 +1184,55 @@ class RaftSession:
             lines.append(f"- #{item.get('channel')} {status} {path}")
         return "\n".join(lines)
 
-    def _place_directory(self, parts: list[str]) -> tuple[Path, str]:
-        if not parts:
-            raise EnvError("用法: doc public|channel <名字>，或 doc group <group> <名字>")
-        scope = parts[0]
-        if scope == "public":
-            self.env.ensure_channels([], force=True)
-            return self.env.paths("public").public_dir, "public"
-        if scope == "channel":
-            channel = self._require_current()
-            self.env.ensure_channels([(str(channel["id"]), str(channel.get("name")))], force=True)
-            return self.env.paths(str(channel.get("name"))).channel_dir, f"#{channel.get('name')}"
-        if scope == "group":
-            if len(parts) < 2:
-                raise EnvError("用法: doc group <group> <名字>")
-            self.env.ensure_group(parts[1])
-            return self.env.group_dir(parts[1]), f"group {parts[1]}"
-        raise EnvError("范围是 public、channel，或 group <名字>")
+    def _current_directory(self) -> tuple[Path, str]:
+        channel = self._require_current()
+        channel_id = str(channel.get("id"))
+        channel_name = str(channel.get("name"))
+        self.env.ensure_channels([(channel_id, channel_name)], force=True)
+        return self.env.paths(channel_name).channel_dir, f"#{channel_name}"
 
     def _doc(self, rest: str) -> str:
-        parts = rest.split()
-        if len(parts) < 2:
-            return "用法: doc public|channel <名字>，或 doc group <group> <名字>"
-        if parts[0] == "group":
-            directory, where = self._place_directory(parts[:2])
-            name = " ".join(parts[2:])
-        else:
-            directory, where = self._place_directory(parts[:1])
-            name = " ".join(parts[1:])
+        name = rest.strip()
         if not name:
-            return "用法: doc public|channel <名字>，或 doc group <group> <名字>"
+            return "用法: doc <名字>。文档放在当前频道。"
+        directory, where = self._current_directory()
         path = self.env.place_document(directory, name)
         return f"已放入 {where}: {path}"
 
     def _resource(self, rest: str) -> str:
         parts = rest.split()
-        if len(parts) < 3 or not parts[-1].isdigit():
-            return "用法: resource public|channel <名字> <数量>，或 resource group <group> <名字> <数量>"
+        if len(parts) < 2 or not parts[-1].isdigit():
+            return "用法: resource <名字> <数量>。资源放在当前频道。"
         capacity = int(parts[-1])
-        if parts[0] == "group":
-            directory, where = self._place_directory(parts[:2])
-            name = " ".join(parts[2:-1])
-        else:
-            directory, where = self._place_directory(parts[:1])
-            name = " ".join(parts[1:-1])
-        if not name:
-            return "用法: resource public|channel <名字> <数量>，或 resource group <group> <名字> <数量>"
+        name = " ".join(parts[:-1])
+        directory, where = self._current_directory()
         self.env.place_resource(directory, name, capacity)
         return f"已放入 {where}: {name} 剩余 {capacity}/{capacity}"
 
     def _env(self) -> str:
         self.reload()
-        self.env.ensure_channels(self._env_pairs(), force=True)
-        channel_name = None
-        if self.current is not None:
-            channel_name = str(self._require_current().get("name"))
+        self._ensure_public_channel()
+        entries: list[tuple[str, str]] = []
+        pairs: list[tuple[str, str]] = []
+        public = self.registry.public_channel()
+        if public is not None:
+            entries.append(("全局公共", public["name"]))
+            pairs.append((public["id"], public["name"]))
         for group in self.registry.group_names():
-            self.env.ensure_group(group)
-        return self.env.describe(channel_name, self.registry.group_names())
+            home = self.registry.group_channel(group)
+            if home is None:
+                continue
+            entries.append((f"group {group}", home["name"]))
+            pairs.append((home["id"], home["name"]))
+        if self.current is not None:
+            channel = self._require_current()
+            channel_id = str(channel.get("id"))
+            channel_name = str(channel.get("name"))
+            entries.append((f"当前 #{channel_name}", channel_name))
+            pairs.append((channel_id, channel_name))
+        if pairs:
+            self.env.ensure_channels(pairs, force=True)
+        return self.env.describe_channels(entries)
 
     def _log(self) -> str:
         channel = self._require_current()
@@ -1142,7 +1292,7 @@ def _resume_task(agent_name: str, fresh: str, env_text: str, automatic: bool) ->
             "要发言时，最后只输出：\n```raft-send\n要发送的正文\n```\n"
         )
     return (
-        f"你是频道里的 agent {agent_name}。继续你在这个频道里的同一个 session。\n"
+        f"你是频道里的 agent {agent_name}。继续你在这个频道里的同一段经历。\n"
         f"{rules}"
         "下面只是这次新出现的消息。\n\n"
         f"{env_text}\n\n"

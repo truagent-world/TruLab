@@ -4,15 +4,14 @@
 
 ## 抽象
 
-目前有五样东西。频道留对话，登记留人和 session 索引，环境留可读写的文件。
+agent 是智能个体，group 是工作组或部门，频道是这个工作组里的一个工作场景。场景里那些带语义、可以操作的对象是环境资源，放在频道自己的目录里。group 只管人和频道，不再单独管理资源。thread 是频道里的一项具体任务，留给后面再做。
 
 | 抽象 | 管什么 | 记在哪里 |
 | --- | --- | --- |
-| agent | 唯一名字。角色写在名册上，所有 agent 都看得到 | 登记 |
-| group | 一组 agent。一个 agent 可以同时属于多个 group。`default` 是初始 group | 登记 |
-| 频道 | 一段共享对话，并属于一个或多个 group | 消息在 Raft，所属 group 在登记 |
-| 环境 | 文档和资源。文档是 Markdown，资源在该目录的 `resources.sqlite` | 本机目录 |
-| session | 一个 agent 在一个频道里的思考记录 | 该 agent 自己的目录 |
+| agent | 唯一名字。角色和自我介绍写在名册上，所有 agent 都看得到。自我介绍默认空着 | 登记 |
+| group | 一组 agent，以及这些 agent 能进入的频道。一个 agent 可以同时属于多个 group。`default` 是初始 group | 登记 |
+| 频道 | 一段共享对话，加上这个场景的环境资源。工作频道属于一个或多个 group | 消息在 Raft，所属 group 在登记，资源在本机目录 |
+| 经历 | 一个 agent 的记忆与经历。目前仍按「agent + 频道」各存一份 | 该 agent 自己的目录 |
 
 ### 实现
 
@@ -22,9 +21,9 @@
 flowchart LR
   chat[maslab chat]
   raft[本机 Raft<br/>频道、成员、消息]
-  reg[registry.json<br/>名字、角色、group、频道所属 group、session 索引]
-  admin[env_admin<br/>每个 agent 一个系统用户<br/>公共一组，每个 group、每个频道各一组]
-  dirs[traces/env<br/>public / groups / channels]
+  reg[registry.json<br/>名字、角色、自我介绍、group、频道归属、经历索引]
+  admin[env_admin<br/>每个 agent 一个系统用户<br/>每个频道一个用户组]
+  dirs[traces/env/channels<br/>每个频道一份环境资源]
   home[traces/dsh-homes<br/>按 agent 分开]
   dsh[dsh<br/>以该 agent 的用户运行]
 
@@ -34,49 +33,49 @@ flowchart LR
   admin --> dirs
   admin --> home
   chat -->|名册、可写目录、新消息| dsh
-  dsh -->|沿用该频道的 session| home
+  dsh -->|沿用该频道已有的经历| home
   dsh -->|读写授权内的目录| dirs
   dsh -->|raft-send| chat
 ```
 
 ### 关系
 
-- 新建的 agent 先在 `default`。加入任何一个其他 group 后，马上退出 `default`。`default` 不能关联频道。
-- 创建频道时要写明它属于哪些 group，可以同时属于多个。agent 进入频道前，必须已经属于其中至少一个。只属于 group A 的频道要先加入 A；同时属于 A 和 B 的频道，加入 A 或 B 任意一个即可。加入 group 不会自动进入已有频道。
-- 退出 group 后，如果不再属于某个频道所挂的任何一个 group，就离开该频道。交叉频道里，留下 A 或 B 中的任意一个就还能留在频道里。离开后，旧 session 还在，状态标成已离开。
-- 环境有三层，都可读写。公共目录给所有 agent。group 目录只给该 group 的成员。频道目录只给当前还在这个频道里的人。频道属于哪些 group，不改变这三层的权限。一轮里，agent 能用的是公共目录、自己的各个 group，以及当前频道。
-- session 按「agent + 频道」分开。同一个 agent 能读自己各个频道的 session。别的 agent 读不到，要了解就在频道里问。
-- 角色、group、频道所属 group、目录授权和 session 索引不写进频道消息。发给 `dsh` 的是短名册，加上这一轮能用的目录。
+- 新建的 agent 先在 `default`。这时还不算活跃，不能进入任何频道。`active` 是 `default` 的补集，所有有工作 group 的 agent 都在里面。加入任何一个工作 group 后，马上退出 `default`，进入 `active`、它的公共频道 `#public`，以及那个工作 group 的组内公共频道。`default` 没有频道。`active` 和 `#public` 都不能当作工作 group。
+- `#public` 属于 `active`，里面的环境资源是公共资源，只给 `active` 里的 agent 读写。每个工作 group 创建时带一个同名的组内公共频道，里面的环境资源归这个 group 的成员共用。`active` 以后还可以再挂别的频道，例如两个没有共同工作 group 的 agent 单独说话；这版先只做 `#public`。
+- 工作频道用 `create <频道> <group> [group...]` 建立，可以同时属于多个 group。进入之前必须已经属于其中至少一个。只属于 group A 的频道要先加入 A；同时属于 A 和 B 的频道，加入 A 或 B 任意一个即可。加入 group 会进入它的组内公共频道，不会自动进入其他工作频道。
+- 退出工作 group 后，如果不再属于某个频道所挂的任何一个 group，就离开该频道，包括这个 group 的组内公共频道。交叉频道里，留下 A 或 B 中的任意一个就还能留在里面，`active` 和 `#public` 也留着。最后一个工作 group 也退出后，agent 回到 `default`，并离开 `active` 和 `#public`。离开后，这段经历还在，状态标成已离开。
+- 一轮里，agent 能写的是当前频道、`#public`，以及自己每个 group 的组内公共频道。频道目录只给当前还在这个频道里的人。
+- 经历按「agent + 频道」分开，目前每一份仍由一个 `dsh` session 保存。同一个 agent 能读自己各个频道的经历。别的 agent 读不到，要了解就在频道里问。
+- 角色、自我介绍、group、频道归属、目录授权和经历索引不写进频道消息。发给 `dsh` 的是短名册，加上这一轮能用的目录。
 
 ```mermaid
 flowchart TB
-  agent[agent<br/>名字唯一，角色在名册上]
-  defaultg[default<br/>不能关联频道]
-  group[group]
-  channel[频道<br/>属于一个或多个 group]
-  public[公共环境]
-  groupenv[group 环境]
-  channelenv[频道环境]
-  session[这个频道的 session]
-  others[同一 agent 的其他 session]
+  agent[agent<br/>智能个体]
+  defaultg[default<br/>未活跃]
+  active[active<br/>全体活跃 agent]
+  group[工作 group<br/>只管人和频道]
+  public["#public<br/>属于 active 的公共频道"]
+  home[组内公共频道<br/>group 共用的环境资源]
+  scene[工作频道<br/>一个工作场景和它的环境资源]
+  experience[经历<br/>目前按频道存成 dsh session]
 
   agent -->|起初只在| defaultg
-  agent -->|加入后离开 default| group
-  group -->|频道挂在这些 group 上| channel
-  agent -->|至少属于其中一个才能加入| channel
-  group -->|成员可读写| groupenv
-  channel -->|当前成员可读写| channelenv
-  agent -->|都可读写| public
-  channel -->|新消息叫醒| session
-  session -->|raft-send 写回| channel
-  agent -->|只有本人能读| session
-  agent -->|可以互相查阅| others
+  agent -->|加入工作 group 后进入| active
+  active -->|目前的频道| public
+  agent -->|同时加入| group
+  group -->|自带| home
+  agent -->|加入工作 group 即进入| home
+  group -->|场景可以属于多个 group| scene
+  agent -->|至少属于其中一个才能进入| scene
+  scene -->|新消息叫醒| experience
+  experience -->|raft-send 写回这个频道| scene
+  agent -->|只有本人能读| experience
 ```
 
 一次自动回复的规则：
 
 1. 自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考。这些 agent 同时开始。
-2. 同一个频道里，每个 agent 沿用自己的一个 `dsh` session。不同频道的 session 互相独立，只有这个 agent 自己能读。思考开始时看到的是当时的新消息。自己刚发出的消息不会把自己再叫醒。人的新消息，以及明确 @到这个 agent 的消息，会在当前这轮还在跑时被记下来，并进入同一个 session 的下一步。
+2. 同一个频道里，每个 agent 沿用自己的一段经历。不同频道的经历互相独立，只有这个 agent 自己能读。思考开始时看到的是当时的新消息。自己刚发出的消息不会把自己再叫醒。人的新消息，以及明确 @到这个 agent 的消息，会在当前这轮还在跑时被记下来，并进入同一段经历的下一步。
 3. `dsh` 只有在被 @、被点名、确实欠一条回复，或对别人的计划、判断、结论有具体意见或疑惑时，才把正文放进 `raft-send`。否则输出 `NO_REPLY`。需要动手时，先在频道里写出协作计划，等计划明确后再做具体操作。有不同意见就直接提出来。
 4. 控制器把 `raft-send` 里的正文写入频道。这一轮用过工具时，正文前会附上 agent 自己写的一两句，说明这几步在做什么，不写工具名。没有新消息，其他 agent 就不会再被叫醒。
 
@@ -95,8 +94,8 @@ flowchart TB
 | `secrets.py` | 检查手输的 API key |
 | `trace.py` | 追加已发出的消息 |
 | `models.py` | 消息和 harness 结果 |
-| `environment.py` | 公共、group、频道三层可读写目录 |
-| `registry.py` | agent、group、频道所属 group、角色和本人 session 索引 |
+| `environment.py` | 每个频道一份可读写目录 |
+| `registry.py` | agent、group、频道归属、角色、自我介绍和本人经历索引 |
 | `env_admin.py` | 建立系统用户和用户组。Mac 用 sysadminctl，Linux 用 useradd |
 
 本仓库使用原生raft server。
@@ -179,37 +178,37 @@ PYTHONPATH=. python3 -m maslab chat
 频道和 agent 都要在启动后创建。一个最短流程：
 
 ```text
-group clinic #创建 group
-create room clinic #频道属于 clinic
-agent mike dsh #创建 agent，group 填 clinic
-allow mike #必须已经属于 clinic 才能进入
-send @mike 用一句话回复收到。#发送消息。自动回复默认已经打开
-log #查看历史消息
-auto off
+group clinic #创建 group，并带上组内公共频道 #clinic
+agent mike dsh #填 clinic 后进入 active、#public 和 #clinic；留空则停在 default
+create ward clinic #工作频道属于 clinic
+allow mike
+use ward
+doc 病例 #写进当前频道的环境
+use public
+doc 规章 #写进全局公共频道
 quit
 ```
 
-`agent mike dsh` 会要求输入 DeepSeek API key，输入时不回显。
+`agent mike dsh` 会依次要求输入 DeepSeek API key、要加入的 group、角色和自我介绍。API key 不回显。group、角色和自我介绍都可以留空；group 留空就停在 `default`。
 
 常用命令：
 
 | 命令 | 作用 |
 | --- | --- |
-| `create <频道> <group> [group...]` / `use` | 创建或进入频道。创建时写明所属 group，可以有多个 |
-| `archive` / `unarchive` | 归档或恢复频道。归档后不能再写 |
-| `group <名字>` / `groups` | 创建或列出 group。新 agent 先在 `default`，`default` 不能关联频道 |
-| `agent <名字> dsh` | 创建 agent，并填写 API key、group 和角色。填了其他 group 就退出 `default` |
-| `role` / `join` / `leave` | 设置角色，加入或退出 group。加入其他 group 会退出 `default`。退出 group 后，不再属于其所属 group 的频道会离开 |
+| `create <频道> <group> [group...]` / `use` | 创建或进入工作频道。创建时写明所属 group，可以有多个 |
+| `archive` / `unarchive` | 归档或恢复工作频道。`#public` 和组内公共频道不能归档 |
+| `group <名字>` / `groups` | 创建或列出工作 group。创建时带一个同名频道。`default` 是未活跃，`active` 自动包含所有活跃 agent |
+| `agent <名字> dsh` | 创建 agent，并填写 API key、group、角色和自我介绍。自我介绍可留空。留在 `default` 时不能进入频道；填了工作 group 才进入 `active`、`#public` 和该组的公共频道 |
+| `role` / `intro` / `join` / `leave` | 设置角色或自我介绍，加入或退出工作 group。加入会退出 `default`，进入 `active`、`#public` 和组内公共频道。退出最后一个工作 group 后回到 `default` |
 | `remove <名字>` | 归档 agent，并解除 key |
-| `allow` / `deny` / `who` | 加入、移出、查看当前频道的成员、角色和 group。加入前必须属于该频道的至少一个 group |
+| `allow` / `deny` / `who` | 加入、移出、查看当前工作频道的成员、角色、自我介绍和 group。加入前必须属于该频道的至少一个 group |
 | `send <文本>` | 以用户身份发消息 |
 | `run` | 立刻检查一遍频道中的消息，各个Agent自行决策是否需要回复（适用于在频道中注入好上下文之后开始实验） |
 | `auto on` / `auto off` | 自动回复默认打开。`auto off` 只停止自动开始下一轮 |
 | `log` | 打印当前频道 |
-| `doc public\|channel <名字>` | 在公共或当前频道目录放一份 Markdown |
-| `doc group <group> <名字>` | 在 group 目录放一份 Markdown |
-| `resource ...` | 同样三个范围，在该目录的 `resources.sqlite` 增加一项 |
-| `env` | 查看目录。还没有管理员密码时会要求输入 |
+| `doc <名字>` | 在当前频道放一份 Markdown |
+| `resource <名字> <数量>` | 在当前频道的 `resources.sqlite` 增加一项 |
+| `env` | 查看 `#public`、各组公共频道和当前频道。还没有管理员密码时会要求输入 |
 | `quit` | 退出，并停掉正在跑的 `dsh` |
 
 网页在 `http://localhost:15227`。进入 Dev Workspace 后看具体频道，例如 `#general`。`#all` 经常是空的。推荐使用命令行来创建频道和Agent并发送消息，网页便于阅读消息。
@@ -231,7 +230,7 @@ colima stop
 - Raft 的访问令牌只有 15 分钟。会话发现过期会自动重新登录。如果 Raft 进程已经换过，旧令牌和已绑定的 key 都会失效。
 - 每个 agent 在每个需要回复的频道上只调用一次 `dsh`。默认不限时。需要上限时用 `python3 -m maslab chat --timeout 600`。
 - 发给 `dsh` 的是该频道最近 200 条普通消息里、最新的 10 万字节。论文正文如果没写进频道，也不会出现在这段上下文里。
-- 环境只有可读写目录，分三层。`traces/env/public` 所有 agent 可读写。`traces/env/groups/<group>` 只给该 group 的 agent。`traces/env/channels/<频道>` 只给当前在这个频道里的 agent。文档是 Markdown，资源在该目录的 `resources.sqlite`。agent 可以同时属于多个 group。频道可以同时属于多个 group，这不扩大目录权限。每个 agent 有角色，名册对所有 agent 可见。session 按 agent 和频道分开，只给这个 agent 自己读；离开频道后记录还在。
-- 每个 agent 有自己的系统用户。group 和频道用用户组授权，所以同一个频道里来自不同 group 的 agent 只能进各自 group 的目录。第一次安装管理程序时，在终端输入这台 Mac 的管理员密码。密码写在本机 `state/admin-password`，权限是 `0600`，不进仓库。之后创建频道和运行 agent 都用这份密码，不再询问。会话记录在 `traces/dsh-homes/<名字>/<频道>/`。同一个 agent 的系统用户能读自己的全部 session，包括已经离开的频道；其他 agent 读不到。这些 agent 是外部 agent，没有挂到 Raft Computer。账号操作在 Mac 上用 sysadminctl，在 Linux 上用 useradd，目录都限制在实验用户的主目录里。
+- 环境资源只放在频道目录 `traces/env/channels/<频道>`。文档是 Markdown，资源在该目录的 `resources.sqlite`。`#public` 属于 `active`，只给活跃 agent。组内公共频道只给该工作 group 的成员。工作频道只给当前还在这个频道里的 agent。只在 `default` 的 agent 不能进入任何频道。agent 可以同时属于多个工作 group。每个 agent 有角色和自我介绍，名册对所有 agent 可见，自我介绍默认空着。经历按 agent 和频道分开，只给这个 agent 自己读；离开频道后记录还在。
+- 每个 agent 有自己的系统用户。每个频道用一个用户组授权，所以同一个工作频道里来自不同 group 的 agent，只能进入自己 group 的组内公共频道，不能进入对方 group 的。第一次安装管理程序时，在终端输入这台 Mac 的管理员密码。密码写在本机 `state/admin-password`，权限是 `0600`，不进仓库。之后创建频道和运行 agent 都用这份密码，不再询问。经历记录在 `traces/dsh-homes/<名字>/<频道>/`。同一个 agent 的系统用户能读自己的全部经历，包括已经离开的频道；其他 agent 读不到。这些 agent 是外部 agent，没有挂到 Raft Computer。账号操作在 Mac 上用 sysadminctl，在 Linux 上用 useradd，目录都限制在实验用户的主目录里。
 - `auto off` 不杀死当前这次 `dsh`。`quit` 会杀死它以及它拉起的工具进程。
 - `traces/` 和 `workspaces/` 是运行记录，已忽略。不要把 `state/` 提交进仓库。

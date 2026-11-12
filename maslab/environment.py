@@ -1,9 +1,10 @@
 """Shared files for one lab.
 
-Writable directories are public, one per group, and one per channel.
-Each agent runs as its own system user. Group membership grants group and
-channel access. The account commands are POSIX-shaped so the Linux port
-can use useradd and groupadd.
+Writable directories belong to channels. The global public channel and
+each group's own channel are ordinary channels. Each agent runs as its
+own system user, and channel membership grants access to that channel's
+directory. The account commands are POSIX-shaped so the Linux port can
+use useradd and groupadd.
 """
 
 from __future__ import annotations
@@ -119,9 +120,6 @@ class Environment:
             channel_dir=self.env_root / "channels" / segment,
         )
 
-    def group_dir(self, group_name: str) -> Path:
-        return self.env_root / "groups" / segment_name(group_name)
-
     def channel_ready(self, channel_id: str) -> bool:
         return channel_id in self._ready
 
@@ -187,33 +185,14 @@ class Environment:
             "--agent-name", segment_name(name),
         )
 
-    def ensure_group(self, name: str) -> None:
-        self._sudo(
-            "ensure-group",
-            "--env-root", str(self.env_root),
-            "--state", str(self.state_path),
-            "--lab-user", _user_name(),
-            "--group-name", segment_name(name),
-        )
-
     def grant(self, agent_name: str, group: str) -> None:
         account = self._agent_account(agent_name)
         self._sudo("grant", "--user", str(account["user"]), "--group", group)
-
-    def grant_group(self, agent_name: str, group_name: str) -> None:
-        self.ensure_group(group_name)
-        group = str(self._group_account(group_name)["group"])
-        self.grant(agent_name, group)
 
     def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
         self.ensure_channels([(channel_id, channel_name)], force=True)
         group = str(self._channel_account(channel_id)["group"])
         self.grant(agent_name, group)
-
-    def revoke_group(self, agent_name: str, group_name: str) -> None:
-        account = self._agent_account(agent_name)
-        group = self._group_account(group_name)
-        self._sudo("revoke", "--user", str(account["user"]), "--group", str(group["group"]))
 
     def revoke_channel(self, agent_name: str, channel_id: str) -> None:
         account = self._agent_account(agent_name)
@@ -225,15 +204,17 @@ class Environment:
         channel_id: str,
         channel_name: str,
         agent_name: str,
-        group_names: list[str],
+        extra_channels: list[str],
     ) -> AgentRun:
         account = self._agent_account(agent_name)
         paths = self.paths(channel_name)
         agent = segment_name(agent_name)
         channel = segment_name(channel_name)
-        extras = [paths.public_dir, self.data_root / "dsh-homes" / agent]
-        for group in group_names:
-            extras.append(self.group_dir(group))
+        extras = [self.data_root / "dsh-homes" / agent]
+        for name in extra_channels:
+            directory = self.paths(name).channel_dir
+            if directory != paths.channel_dir and directory not in extras:
+                extras.append(directory)
         return AgentRun(
             user=str(account["user"]),
             cwd=paths.channel_dir,
@@ -298,23 +279,27 @@ class Environment:
             connection.close()
         os.chmod(database, 0o660)
 
-    def describe(self, channel_name: str | None, group_names: list[str] | None = None) -> str:
-        lines = [_describe_dir("公共", self.paths("public").public_dir)]
-        for group in group_names or []:
-            lines.append(_describe_dir(f"group {group}", self.group_dir(group)))
-        if channel_name:
-            lines.append(_describe_dir(f"#{channel_name}", self.paths(channel_name).channel_dir))
-        return "\n".join(lines)
+    def describe_channels(self, entries: list[tuple[str, str]]) -> str:
+        lines = []
+        seen: set[str] = set()
+        for label, name in entries:
+            if name in seen:
+                continue
+            seen.add(name)
+            lines.append(_describe_dir(label, self.paths(name).channel_dir))
+        return "\n".join(lines) or "还没有频道环境"
 
-    def prompt_dirs(self, channel_name: str, group_names: list[str] | None = None) -> str:
-        paths = self.paths(channel_name)
+    def prompt_dirs(self, channel_name: str, extras: list[tuple[str, str]] | None = None) -> str:
         lines = [
             "这一轮可读写的环境：",
-            f"- 公共: {paths.public_dir}",
-            f"- 频道 {channel_name}: {paths.channel_dir}",
+            f"- 当前频道 {channel_name}: {self.paths(channel_name).channel_dir}",
         ]
-        for group in group_names or []:
-            lines.append(f"- group {group}: {self.group_dir(group)}")
+        seen = {channel_name}
+        for label, name in extras or []:
+            if name in seen:
+                continue
+            seen.add(name)
+            lines.append(f"- {label}: {self.paths(name).channel_dir}")
         lines.append("文档是 Markdown 文件。资源在该目录的 resources.sqlite，表 resources 有 name、capacity、remaining。")
         return "\n".join(lines)
 
@@ -367,16 +352,6 @@ class Environment:
         account = agents.get(name) if isinstance(agents, dict) else None
         if not isinstance(account, dict) or not account.get("user"):
             raise EnvError(f"agent {name} 的系统用户还没有建好")
-        return account
-
-    def _group_account(self, name: str) -> dict:
-        data = self._load_state()
-        groups = data.get("groups")
-        if not isinstance(groups, dict):
-            groups = data.get("blocks")
-        account = groups.get(name) if isinstance(groups, dict) else None
-        if not isinstance(account, dict) or not account.get("group"):
-            raise EnvError(f"group {name} 的目录还没有建好")
         return account
 
     def _channel_account(self, channel_id: str) -> dict:
