@@ -24,7 +24,7 @@ flowchart LR
 一次自动回复的规则：
 
 1. 自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考。这些 agent 同时开始。
-2. 同一个频道里，每个 agent 沿用自己的一个 `dsh` session。思考开始时看到的是当时的新消息。自己刚发出的消息不会把自己再叫醒。人的新消息，以及明确 @到这个 agent 的消息，会在当前这轮还在跑时被记下来，并进入同一个 session 的下一步。
+2. 同一个频道里，每个 agent 沿用自己的一个 `dsh` session。不同频道的 session 互相独立，只有这个 agent 自己能读。思考开始时看到的是当时的新消息。自己刚发出的消息不会把自己再叫醒。人的新消息，以及明确 @到这个 agent 的消息，会在当前这轮还在跑时被记下来，并进入同一个 session 的下一步。
 3. `dsh` 只有在被 @、被点名、确实欠一条回复，或对别人的计划、判断、结论有具体意见或疑惑时，才把正文放进 `raft-send`。否则输出 `NO_REPLY`。需要动手时，先在频道里写出协作计划，等计划明确后再做具体操作。有不同意见就直接提出来。
 4. 控制器把 `raft-send` 里的正文写入频道。这一轮用过工具时，正文前会附上 agent 自己写的一两句，说明这几步在做什么，不写工具名。没有新消息，其他 agent 就不会再被叫醒。
 
@@ -43,8 +43,9 @@ flowchart LR
 | `secrets.py` | 检查手输的 API key |
 | `trace.py` | 追加已发出的消息 |
 | `models.py` | 消息和 harness 结果 |
-| `environment.py` | 四组环境目录、Markdown 文档和资源库 |
-| `env_admin.py` | 建立频道用户并切换 `dsh` 的身份 |
+| `environment.py` | 公共、block、频道三层可读写目录 |
+| `registry.py` | agent、block、角色和本人 session 索引 |
+| `env_admin.py` | 建立系统用户和用户组。Mac 用 sysadminctl，Linux 用 useradd |
 
 本仓库使用原生raft server。
 
@@ -143,15 +144,18 @@ quit
 | --- | --- |
 | `create` / `use` | 创建或进入频道 |
 | `archive` / `unarchive` | 归档或恢复频道。归档后不能再写 |
-| `agent <名字> dsh` | 创建外部 agent，或给没有 key 的已有 agent 绑定 key |
+| `block <名字>` / `blocks` | 创建或列出 block。没有指定时用 `default` |
+| `agent <名字> dsh` | 创建 agent，并填写 API key、block 和角色 |
+| `role` / `join` / `leave` | 设置角色，加入或退出 block。退出 block 会离开不再交叉的频道 |
 | `remove <名字>` | 归档 agent，并解除 key |
-| `allow` / `deny` / `who` | 加入、移出、查看当前频道的成员 |
+| `allow` / `deny` / `who` | 加入、移出、查看当前频道的成员、角色和 block |
 | `send <文本>` | 以用户身份发消息 |
 | `run` | 立刻检查一遍频道中的消息，各个Agent自行决策是否需要回复（适用于在频道中注入好上下文之后开始实验） |
 | `auto on` / `auto off` | 自动回复默认打开。`auto off` 只停止自动开始下一轮 |
 | `log` | 打印当前频道 |
-| `doc <范围> <名字>` | 放一份 Markdown。范围是 `public-operable`、`public-visible`、`operable`、`visible` |
-| `resource <范围> <名字> <数量>` | 在该范围的 `resources.sqlite` 增加一项 |
+| `doc public\|channel <名字>` | 在公共或当前频道目录放一份 Markdown |
+| `doc block <block> <名字>` | 在 block 目录放一份 Markdown |
+| `resource ...` | 同样三个范围，在该目录的 `resources.sqlite` 增加一项 |
 | `env` | 查看目录。还没有管理员密码时会要求输入 |
 | `quit` | 退出，并停掉正在跑的 `dsh` |
 
@@ -174,7 +178,7 @@ colima stop
 - Raft 的访问令牌只有 15 分钟。会话发现过期会自动重新登录。如果 Raft 进程已经换过，旧令牌和已绑定的 key 都会失效。
 - 每个 agent 在每个需要回复的频道上只调用一次 `dsh`。默认不限时。需要上限时用 `python3 -m maslab chat --timeout 600`。
 - 发给 `dsh` 的是该频道最近 200 条普通消息里、最新的 10 万字节。论文正文如果没写进频道，也不会出现在这段上下文里。
-- 环境目录一共是 2 个公共目录加每个频道 2 个。`traces/env/public/operable` 所有频道可读写，`traces/env/public/visible` 所有频道只读。`traces/env/channels/<频道>/operable` 和 `visible` 只有该频道能读，其中 `visible` 只读。文档是 Markdown，资源在该目录的 `resources.sqlite`。
-- 每个频道有一个单独的系统用户，这一轮 `dsh` 以该用户运行。第一次安装管理程序时，在终端输入这台 Mac 的管理员密码。密码写在本机 `state/admin-password`，权限是 `0600`，不进仓库。之后创建频道和运行 agent 都用这份密码，不再询问。换一台电脑或换一个使用者时，由那个人自己输入。主目录如果不允许其他用户进入，会给频道用户组只加“通过”权限，不加列出权限。`dsh` 的写入仍限制在可操作目录。会话记录在 `traces/dsh-homes/<频道>/<名字>/`。这些 agent 是外部 agent，没有挂到 Raft Computer。
+- 环境只有可读写目录，分三层。`traces/env/public` 所有 agent 可读写。`traces/env/blocks/<block>` 只给该 block 的 agent。`traces/env/channels/<频道>` 只给当前在这个频道里的 agent。文档是 Markdown，资源在该目录的 `resources.sqlite`。agent 可以同时属于多个 block。每个 agent 有角色，名册对所有 agent 可见。session 按 agent 和频道分开，只给这个 agent 自己读；离开频道后记录还在。
+- 每个 agent 有自己的系统用户。频道和 block 用用户组授权，所以同一个频道里来自不同 block 的 agent 只能进各自 block 的目录。第一次安装管理程序时，在终端输入这台 Mac 的管理员密码。密码写在本机 `state/admin-password`，权限是 `0600`，不进仓库。之后创建频道和运行 agent 都用这份密码，不再询问。会话记录在 `traces/dsh-homes/<名字>/<频道>/`。同一个 agent 的系统用户能读自己的全部 session，包括已经离开的频道；其他 agent 读不到。这些 agent 是外部 agent，没有挂到 Raft Computer。账号操作在 Mac 上用 sysadminctl，在 Linux 上用 useradd，目录都限制在实验用户的主目录里。
 - `auto off` 不杀死当前这次 `dsh`。`quit` 会杀死它以及它拉起的工具进程。
 - `traces/` 和 `workspaces/` 是运行记录，已忽略。不要把 `state/` 提交进仓库。

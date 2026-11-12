@@ -1,8 +1,9 @@
-"""Shared files for one lab: two public directories plus two per channel.
+"""Shared files for one lab.
 
-Documents are Markdown files. Resources are rows in resources.sqlite in the
-same directory. Channel agents run as that channel's system user, so another
-channel cannot read these directories.
+Writable directories are public, one per block, and one per channel.
+Each agent runs as its own system user. Group membership grants block and
+channel access. The account commands are POSIX-shaped so the Linux port
+can use useradd and groupadd.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from typing import Callable
 HELPER = Path("/usr/local/libexec/maslab/env_admin.py")
 SUDOERS = Path("/etc/sudoers.d/maslab")
 HELPER_SOURCE = Path(__file__).with_name("env_admin.py")
-SCOPES = ("public-operable", "public-visible", "operable", "visible")
+SCOPES = ("public", "channel", "block")
 
 
 class EnvError(RuntimeError):
@@ -34,25 +35,15 @@ class EnvError(RuntimeError):
 
 @dataclass(frozen=True)
 class EnvPaths:
-    public_operable: Path
-    public_visible: Path
-    channel_operable: Path
-    channel_visible: Path
+    public_dir: Path
+    channel_dir: Path
 
     def directory(self, scope: str) -> Path:
-        if scope == "public-operable":
-            return self.public_operable
-        if scope == "public-visible":
-            return self.public_visible
-        if scope == "operable":
-            return self.channel_operable
-        if scope == "visible":
-            return self.channel_visible
-        raise EnvError("范围是 public-operable、public-visible、operable、visible")
-
-    def writable(self, scope: str) -> bool:
-        self.directory(scope)
-        return scope in {"public-operable", "operable"}
+        if scope == "public":
+            return self.public_dir
+        if scope == "channel":
+            return self.channel_dir
+        raise EnvError("范围是 public、channel，或 block <名字>")
 
 
 @dataclass(frozen=True)
@@ -124,11 +115,12 @@ class Environment:
     def paths(self, channel_name: str) -> EnvPaths:
         segment = segment_name(channel_name)
         return EnvPaths(
-            public_operable=self.env_root / "public" / "operable",
-            public_visible=self.env_root / "public" / "visible",
-            channel_operable=self.env_root / "channels" / segment / "operable",
-            channel_visible=self.env_root / "channels" / segment / "visible",
+            public_dir=self.env_root / "public",
+            channel_dir=self.env_root / "channels" / segment,
         )
+
+    def block_dir(self, block_name: str) -> Path:
+        return self.env_root / "blocks" / segment_name(block_name)
 
     def channel_ready(self, channel_id: str) -> bool:
         return channel_id in self._ready
@@ -185,24 +177,76 @@ class Environment:
                 raise
             self._blocked = False
 
-    def agent_run(self, channel_id: str, channel_name: str, agent_name: str) -> AgentRun:
-        account = self._account(channel_id)
+    def ensure_agent(self, name: str) -> None:
+        self._sudo(
+            "ensure-agent",
+            "--env-root", str(self.env_root),
+            "--data-root", str(self.data_root),
+            "--state", str(self.state_path),
+            "--lab-user", _user_name(),
+            "--agent-name", segment_name(name),
+        )
+
+    def ensure_block(self, name: str) -> None:
+        self._sudo(
+            "ensure-block",
+            "--env-root", str(self.env_root),
+            "--state", str(self.state_path),
+            "--lab-user", _user_name(),
+            "--block-name", segment_name(name),
+        )
+
+    def grant(self, agent_name: str, group: str) -> None:
+        account = self._agent_account(agent_name)
+        self._sudo("grant", "--user", str(account["user"]), "--group", group)
+
+    def grant_block(self, agent_name: str, block_name: str) -> None:
+        self.ensure_block(block_name)
+        group = str(self._block_account(block_name)["group"])
+        self.grant(agent_name, group)
+
+    def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
+        self.ensure_channels([(channel_id, channel_name)], force=True)
+        group = str(self._channel_account(channel_id)["group"])
+        self.grant(agent_name, group)
+
+    def revoke_block(self, agent_name: str, block_name: str) -> None:
+        account = self._agent_account(agent_name)
+        block = self._block_account(block_name)
+        self._sudo("revoke", "--user", str(account["user"]), "--group", str(block["group"]))
+
+    def revoke_channel(self, agent_name: str, channel_id: str) -> None:
+        account = self._agent_account(agent_name)
+        channel = self._channel_account(channel_id)
+        self._sudo("revoke", "--user", str(account["user"]), "--group", str(channel["group"]))
+
+    def agent_run(
+        self,
+        channel_id: str,
+        channel_name: str,
+        agent_name: str,
+        block_names: list[str],
+    ) -> AgentRun:
+        account = self._agent_account(agent_name)
         paths = self.paths(channel_name)
-        segment = segment_name(channel_name)
         agent = segment_name(agent_name)
+        channel = segment_name(channel_name)
+        extras = [paths.public_dir, self.data_root / "dsh-homes" / agent]
+        for block in block_names:
+            extras.append(self.block_dir(block))
         return AgentRun(
             user=str(account["user"]),
-            cwd=paths.channel_operable,
-            home=self.data_root / "homes" / segment,
-            tmpdir=self.data_root / "tmp" / segment,
-            dsh_home=self.data_root / "dsh-homes" / segment / agent,
-            add_dirs=(paths.public_operable,),
+            cwd=paths.channel_dir,
+            home=self.data_root / "homes" / agent,
+            tmpdir=self.data_root / "tmp" / agent,
+            dsh_home=self.data_root / "dsh-homes" / agent / channel,
+            add_dirs=tuple(extras),
             lab_uid=os.getuid(),
             data_root=self.data_root,
             env_root=self.env_root,
         )
 
-    def place_document(self, directory: Path, name: str, writable: bool) -> Path:
+    def place_document(self, directory: Path, name: str) -> Path:
         filename = document_name(name)
         path = directory / filename
         if path.exists():
@@ -211,17 +255,17 @@ class Environment:
             raise EnvError("环境目录还没有准备好")
         title = filename[:-3]
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640)
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o660)
         except OSError as exc:
             raise EnvError(f"写不了文档 {filename}") from exc
         try:
             os.write(fd, f"# {title}\n".encode("utf-8"))
         finally:
             os.close(fd)
-        os.chmod(path, 0o660 if writable else 0o640)
+        os.chmod(path, 0o660)
         return path
 
-    def place_resource(self, directory: Path, name: str, capacity: int, writable: bool) -> None:
+    def place_resource(self, directory: Path, name: str, capacity: int) -> None:
         resource = resource_name(name)
         if capacity < 1:
             raise EnvError("数量要是正整数")
@@ -252,32 +296,27 @@ class Environment:
             connection.commit()
         finally:
             connection.close()
-        os.chmod(database, 0o660 if writable else 0o640)
+        os.chmod(database, 0o660)
 
-    def describe(self, channel_name: str | None) -> str:
-        public = self.paths(channel_name or "channel")
-        lines = [
-            _describe_dir("公共可操作", public.public_operable),
-            _describe_dir("公共仅可见", public.public_visible),
-        ]
+    def describe(self, channel_name: str | None, block_names: list[str] | None = None) -> str:
+        lines = [_describe_dir("公共", self.paths("public").public_dir)]
+        for block in block_names or []:
+            lines.append(_describe_dir(f"block {block}", self.block_dir(block)))
         if channel_name:
-            paths = self.paths(channel_name)
-            lines.append(_describe_dir(f"#{channel_name} 可操作", paths.channel_operable))
-            lines.append(_describe_dir(f"#{channel_name} 仅可见", paths.channel_visible))
+            lines.append(_describe_dir(f"#{channel_name}", self.paths(channel_name).channel_dir))
         return "\n".join(lines)
 
-    def prompt_block(self, channel_name: str) -> str:
+    def prompt_block(self, channel_name: str, block_names: list[str] | None = None) -> str:
         paths = self.paths(channel_name)
-        return (
-            "环境目录：\n"
-            f"- 频道可操作（可读写）: {paths.channel_operable}\n"
-            f"- 频道仅可见（只读）: {paths.channel_visible}\n"
-            f"- 公共可操作（可读写）: {paths.public_operable}\n"
-            f"- 公共仅可见（只读）: {paths.public_visible}\n"
-            "文档是这些目录里的 Markdown 文件。资源在该目录的 resources.sqlite，"
-            "表 resources 有 name、capacity、remaining。\n"
-            "只读目录拒绝写入。别的频道的目录这个身份读不到。"
-        )
+        lines = [
+            "这一轮可读写的环境：",
+            f"- 公共: {paths.public_dir}",
+            f"- 频道 {channel_name}: {paths.channel_dir}",
+        ]
+        for block in block_names or []:
+            lines.append(f"- block {block}: {self.block_dir(block)}")
+        lines.append("文档是 Markdown 文件。资源在该目录的 resources.sqlite，表 resources 有 name、capacity、remaining。")
+        return "\n".join(lines)
 
     def write_key(self, api_key: str) -> Path:
         self.key_dir.mkdir(parents=True, exist_ok=True)
@@ -298,17 +337,50 @@ class Environment:
     def kill(self, pid: int) -> None:
         self._sudo("kill", "--pid", str(pid))
 
-    def _account(self, channel_id: str) -> dict:
+    def access_report(self, agent_name: str, paths: list[Path]) -> str:
+        account = self._agent_account(agent_name)
+        return self._sudo_output(
+            "probe",
+            "--user",
+            str(account["user"]),
+            "--data-root",
+            str(self.data_root),
+            "--lab-uid",
+            str(os.getuid()),
+            "--",
+            *[str(path) for path in paths],
+        )
+
+    def _load_state(self) -> dict:
         if not self.state_path.is_file():
             raise EnvError("环境用户还没有建好。执行 env 重试。")
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise EnvError("环境账号记录无法读取") from exc
-        channels = data.get("channels") if isinstance(data, dict) else None
-        account = channels.get(channel_id) if isinstance(channels, dict) else None
+        if not isinstance(data, dict):
+            raise EnvError("环境账号记录无法读取")
+        return data
+
+    def _agent_account(self, name: str) -> dict:
+        agents = self._load_state().get("agents")
+        account = agents.get(name) if isinstance(agents, dict) else None
         if not isinstance(account, dict) or not account.get("user"):
-            raise EnvError("环境用户还没有建好。执行 env 重试。")
+            raise EnvError(f"agent {name} 的系统用户还没有建好")
+        return account
+
+    def _block_account(self, name: str) -> dict:
+        blocks = self._load_state().get("blocks")
+        account = blocks.get(name) if isinstance(blocks, dict) else None
+        if not isinstance(account, dict) or not account.get("group"):
+            raise EnvError(f"block {name} 的目录还没有建好")
+        return account
+
+    def _channel_account(self, channel_id: str) -> dict:
+        groups = self._load_state().get("channel_groups")
+        account = groups.get(channel_id) if isinstance(groups, dict) else None
+        if not isinstance(account, dict) or not account.get("group"):
+            raise EnvError("频道目录还没有建好")
         return account
 
     def _ensure_admin(self, force: bool) -> None:
@@ -366,11 +438,15 @@ class Environment:
         os.environ["SUDO_ASKPASS"] = str(self.askpass_path)
 
     def _sudo(self, *args: str) -> None:
+        self._sudo_output(*args)
+
+    def _sudo_output(self, *args: str) -> str:
         self._ensure_admin(force=False)
         completed = _sudo_askpass([str(HELPER), *args], self.askpass_path)
         if completed.returncode != 0:
             detail = _safe_detail(completed.stderr or completed.stdout)
             raise EnvError(detail or "环境权限设置失败")
+        return completed.stdout
 
 
 def segment_name(name: str) -> str:
@@ -521,8 +597,9 @@ def _install_helper(password: str) -> None:
     quoted_sudoers = shlex.quote(str(SUDOERS))
     script = f"""#!/bin/bash
 set -euo pipefail
+owner_group=$(id -gn root 2>/dev/null || echo root)
 mkdir -p /usr/local/libexec/maslab
-install -m 755 -o root -g wheel {quoted_payload} /usr/local/libexec/maslab/env_admin.py
+install -m 755 -o root -g "$owner_group" {quoted_payload} /usr/local/libexec/maslab/env_admin.py
 if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py; then
   echo "管理程序没有安装成功" >&2
   exit 1

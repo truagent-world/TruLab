@@ -1,9 +1,14 @@
 #!/usr/bin/python3
-"""Root helper for per-channel environment users.
+"""Root helper for per-agent environment users.
 
 The installed copy is /usr/local/libexec/maslab/env_admin.py. It is stdlib
 only. The lab user runs it through sudo with the administrator password
 saved on first install. It never opens a shell.
+
+Account commands stay on POSIX names. macOS uses sysadminctl and
+dseditgroup; Linux uses useradd, groupadd, usermod, and gpasswd.
+Paths have to stay inside the lab user's home, not a platform-specific
+prefix.
 """
 
 from __future__ import annotations
@@ -15,16 +20,19 @@ import os
 import pwd
 import re
 import secrets
-import time
+import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
 PUBLIC_GROUP = "maslabpub"
 ID_START = 1500
-USER_NAME = re.compile(r"^maslabc[0-9a-f]{8,32}$")
+USER_NAME = re.compile(r"^maslab[ac][0-9a-f]{8,32}$")
+GROUP_NAME = re.compile(r"^maslab[a-z][0-9a-f]{8,32}$|^maslabpub$")
+PRIVATE_GROUP = re.compile(r"^maslab[pg][0-9a-f]{8,32}$")
 DSH_ROOT = Path("/Applications/DeepSeek Harness.app")
 LANG_NAME = re.compile(r"^[A-Za-z0-9._@-]+$")
 
@@ -44,12 +52,22 @@ def main(argv: list[str]) -> int:
             ensure_public(_public_args(argv[2:]))
         elif command == "ensure-channel":
             ensure_channel(_channel_args(argv[2:]))
+        elif command == "ensure-block":
+            ensure_block(_block_args(argv[2:]))
+        elif command == "ensure-agent":
+            ensure_agent(_agent_args(argv[2:]))
+        elif command == "grant":
+            grant_member(_member_args(argv[2:]))
+        elif command == "revoke":
+            revoke_member(_member_args(argv[2:]))
         elif command == "run":
             run_dsh(_run_args(argv[2:]))
         elif command == "kill":
             kill_tree(_kill_args(argv[2:]))
         elif command == "delete-account":
             delete_account(_delete_args(argv[2:]))
+        elif command == "probe":
+            probe_paths(_probe_args(argv[2:]))
         else:
             return _fail("未知子命令")
     except AdminError as exc:
@@ -61,48 +79,86 @@ def main(argv: list[str]) -> int:
 
 
 def ensure_public(args: argparse.Namespace) -> None:
-    env_root = _users_dir(args.env_root)
     lab = _lab(args.lab_user)
+    env_root = _contained(args.env_root, Path(lab.pw_dir))
     with _State(args.state, lab) as state:
         gid = _ensure_public_group(state)
+        _add_member(lab.pw_name, PUBLIC_GROUP)
         _public_dirs(env_root, lab, gid)
 
 
 def ensure_channel(args: argparse.Namespace) -> None:
-    env_root = _users_dir(args.env_root)
-    data_root = _users_dir(args.data_root)
+    lab = _lab(args.lab_user)
+    home = Path(lab.pw_dir)
+    env_root = _contained(args.env_root, home)
+    data_root = _contained(args.data_root, home)
     if env_root != data_root / "env":
         raise AdminError("环境目录不在数据目录里")
     segment = _segment(args.dir_name)
     channel_id = _channel_id(args.channel_id)
-    lab = _lab(args.lab_user)
     with _State(args.state, lab) as state:
         gid = _ensure_public_group(state)
+        _add_member(lab.pw_name, PUBLIC_GROUP)
         _public_dirs(env_root, lab, gid)
-        account = _ensure_account(state, channel_id, args.channel_name, lab)
-        _channel_dirs(env_root, data_root, segment, lab, account, gid)
+        group = _ensure_named_group(state, "channel_groups", channel_id, "maslabh", f"maslab channel {channel_id}")
+        _add_member(lab.pw_name, str(group["group"]))
+        _group_dir(env_root / "channels" / segment, lab, int(group["gid"]))
+
+
+def ensure_block(args: argparse.Namespace) -> None:
+    lab = _lab(args.lab_user)
+    env_root = _contained(args.env_root, Path(lab.pw_dir))
+    name = _segment(args.block_name)
+    with _State(args.state, lab) as state:
+        gid = _ensure_public_group(state)
+        _add_member(lab.pw_name, PUBLIC_GROUP)
+        _public_dirs(env_root, lab, gid)
+        group = _ensure_named_group(state, "blocks", name, "maslabb", f"maslab block {name}")
+        _add_member(lab.pw_name, str(group["group"]))
+        _group_dir(env_root / "blocks" / name, lab, int(group["gid"]))
+
+
+def ensure_agent(args: argparse.Namespace) -> None:
+    lab = _lab(args.lab_user)
+    home = Path(lab.pw_dir)
+    env_root = _contained(args.env_root, home)
+    data_root = _contained(args.data_root, home)
+    if env_root != data_root / "env":
+        raise AdminError("环境目录不在数据目录里")
+    name = _segment(args.agent_name)
+    with _State(args.state, lab) as state:
+        public_gid = _ensure_public_group(state)
+        _add_member(lab.pw_name, PUBLIC_GROUP)
+        _public_dirs(env_root, lab, public_gid)
+        account = _ensure_agent_account(state, name, lab)
+        for parent in ("homes", "tmp", "dsh-homes"):
+            _service_dir(data_root / parent, lab)
+            _private(data_root / parent / name, int(account["uid"]), int(account["gid"]))
+        _add_member(str(account["user"]), PUBLIC_GROUP)
 
 
 def run_dsh(args: argparse.Namespace) -> None:
     user = _channel_user(args.user)
-    data_root = _users_dir(args.data_root)
-    env_root = _users_dir(args.env_root)
+    lab_home = Path(pwd.getpwuid(args.lab_uid).pw_dir)
+    data_root = _contained(args.data_root, lab_home)
+    env_root = _contained(args.env_root, lab_home)
     if env_root != data_root / "env":
         raise AdminError("环境目录不在数据目录里")
-    marker = env_root / "public" / "operable"
+    marker = env_root / "public"
     if not marker.is_dir() or marker.stat().st_uid != args.lab_uid:
-        raise AdminError("公共可操作目录还没有建好")
-    cwd = _under(env_root / "channels", _existing_dir(args.cwd))
-    if cwd.name != "operable":
-        raise AdminError("工作目录必须是频道可操作目录")
-    home = _leaf(data_root / "homes", args.home)
-    tmpdir = _leaf(data_root / "tmp", args.tmpdir)
+        raise AdminError("公共目录还没有建好")
+    cwd = _under(env_root / "channels", _existing_dir(args.cwd, lab_home))
+    if cwd.parent != (env_root / "channels").resolve():
+        raise AdminError("工作目录必须是频道目录")
+    home = _leaf(data_root / "homes", args.home, lab_home)
+    tmpdir = _leaf(data_root / "tmp", args.tmpdir, lab_home)
     dsh_home = _under(data_root / "dsh-homes", Path(args.dsh_home))
     if dsh_home.parent.parent != (data_root / "dsh-homes").resolve():
         raise AdminError("dsh 会话目录位置不正确")
     command = list(args.command)
     if command and command[0] == "--":
         command = command[1:]
+    command = _checked_command(command, data_root)
     if not command:
         raise AdminError("缺少 dsh 命令")
     binary = Path(command[0]).resolve()
@@ -121,7 +177,7 @@ def run_dsh(args: argparse.Namespace) -> None:
     os.setgid(user.pw_gid)
     os.setuid(user.pw_uid)
     if os.geteuid() != user.pw_uid:
-        raise AdminError("没有切换到频道用户")
+        raise AdminError("没有切换到 agent 用户")
     os.umask(0o007)
     os.chdir(cwd)
     os.execve(
@@ -176,6 +232,32 @@ def _public_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _block_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--env-root", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--lab-user", required=True)
+    parser.add_argument("--block-name", required=True)
+    return parser.parse_args(argv)
+
+
+def _agent_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--env-root", type=Path, required=True)
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--lab-user", required=True)
+    parser.add_argument("--agent-name", required=True)
+    return parser.parse_args(argv)
+
+
+def _member_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--user", required=True)
+    parser.add_argument("--group", required=True)
+    return parser.parse_args(argv)
+
+
 def _channel_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--env-root", type=Path, required=True)
@@ -207,35 +289,59 @@ def _run_args(argv: list[str]) -> argparse.Namespace:
 
 def delete_account(args: argparse.Namespace) -> None:
     user = _channel_user(args.user)
-    if not re.fullmatch(r"maslabg[0-9a-f]{8,32}", args.group):
-        raise AdminError("不是频道用户组")
-    if not _real_name(user.pw_name).startswith("maslab:"):
-        raise AdminError("只删除实验频道用户")
-    subprocess.run(
-        ["dseditgroup", "-o", "edit", "-d", user.pw_name, "-t", "user", PUBLIC_GROUP],
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["dseditgroup", "-o", "edit", "-d", user.pw_name, "-t", "user", args.group],
-        capture_output=True,
-        text=True,
-    )
-    completed = subprocess.run(
-        ["sysadminctl", "-deleteUser", user.pw_name],
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        _run_text(["dscl", ".", "-delete", f"/Users/{user.pw_name}"], "删除用户失败")
-    group_delete = subprocess.run(
-        ["dscl", ".", "-delete", f"/Groups/{args.group}"],
-        capture_output=True,
-        text=True,
-    )
-    if group_delete.returncode != 0 and _group_id(args.group) is not None:
-        detail = (group_delete.stderr or group_delete.stdout).strip()
-        raise AdminError(detail or "删除用户组失败")
+    if not PRIVATE_GROUP.fullmatch(args.group):
+        raise AdminError("不是这个 agent 的私有用户组")
+    real = _real_name(user.pw_name)
+    if not real.startswith("maslab:") and not real.startswith("maslab-agent:"):
+        raise AdminError("只删除实验用户")
+    _remove_member(user.pw_name, PUBLIC_GROUP)
+    _remove_member(user.pw_name, args.group)
+    if _linux():
+        _run_text(["userdel", user.pw_name], "删除用户失败")
+    else:
+        _run_bounded(["/usr/sbin/sysadminctl", "-deleteUser", user.pw_name], 20)
+        if _directory_has_user(user.pw_name):
+            _run_bounded(["dscl", ".", "-delete", f"/Users/{user.pw_name}"], 15)
+        for _ in range(20):
+            if not _directory_has_user(user.pw_name):
+                break
+            time.sleep(0.1)
+        if _directory_has_user(user.pw_name):
+            raise AdminError("删除用户失败")
+    if _group_id(args.group) is None:
+        return
+    if _linux():
+        _run_text(["groupdel", args.group], "删除用户组失败")
+        return
+    _run_text(["dseditgroup", "-o", "delete", args.group], "删除用户组失败")
+
+
+def probe_paths(args: argparse.Namespace) -> None:
+    user = _channel_user(args.user)
+    home = Path(pwd.getpwuid(args.lab_uid).pw_dir)
+    data_root = _contained(args.data_root, home)
+    raw_paths = list(args.paths)
+    if raw_paths and raw_paths[0] == "--":
+        raw_paths = raw_paths[1:]
+    if not raw_paths:
+        raise AdminError("缺少要检查的路径")
+    checked = [_under(data_root, Path(raw)) for raw in raw_paths]
+    os.initgroups(user.pw_name, user.pw_gid)
+    os.setgid(user.pw_gid)
+    os.setuid(user.pw_uid)
+    os.umask(0o007)
+    for path in checked:
+        sys.stdout.write(_access_line(path) + "\n")
+        sys.stdout.flush()
+
+
+def _probe_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--user", required=True)
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--lab-uid", type=int, required=True)
+    parser.add_argument("paths", nargs=argparse.REMAINDER)
+    return parser.parse_args(argv)
 
 
 def _delete_args(argv: list[str]) -> argparse.Namespace:
@@ -262,91 +368,85 @@ def _ensure_public_group(state: _State) -> int:
     return gid
 
 
-def _ensure_account(state: _State, channel_id: str, channel_name: str, lab: pwd.struct_passwd) -> dict:
-    channels = state.data.setdefault("channels", {})
-    saved = channels.get(channel_id)
-    if isinstance(saved, dict) and _account_live(saved, channel_id):
-        _join(str(saved["user"]), str(saved["group"]), lab.pw_name)
+def _ensure_named_group(state: _State, bucket: str, key: str, prefix: str, real: str) -> dict:
+    store = state.data.setdefault(bucket, {})
+    saved = store.get(key)
+    if isinstance(saved, dict) and _group_id(str(saved.get("group"))) is not None:
         return saved
-    user_name, group_name = _names(channel_id, state)
-    group_id = _group_id(group_name)
-    if group_id is None:
-        group_id = _free_id(state)
-        _create_group(group_name, group_id, f"maslab {channel_id}")
-    user_id = _user_id(user_name)
-    real = f"maslab:{channel_id}"
-    if user_id is None:
-        user_id = _free_id(state)
-        home = "/var/empty"
-        _create_user(user_name, user_id, group_id, home, real)
-    else:
-        current = _real_name(user_name)
-        if current and current != real:
-            raise AdminError(f"频道用户 {user_name} 已经属于别的频道")
-        if current != real:
-            _dscl_create(f"/Users/{user_name}", "RealName", real)
-    account = {
-        "user": user_name,
-        "uid": user_id,
-        "group": group_name,
-        "gid": group_id,
-        "name": channel_name,
-    }
-    channels[channel_id] = account
-    _join(user_name, group_name, lab.pw_name)
-    return account
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    group_name = f"{prefix}{digest[:8]}"
+    gid = _group_id(group_name)
+    if gid is None:
+        gid = _free_id(state)
+        _create_group(group_name, gid, real)
+    record = {"group": group_name, "gid": gid, "name": key}
+    store[key] = record
+    return record
 
 
-def _account_live(saved: dict, channel_id: str) -> bool:
-    user_name = saved.get("user")
-    group_name = saved.get("group")
-    if not isinstance(user_name, str) or not isinstance(group_name, str):
-        return False
-    if _user_id(user_name) is None or _group_id(group_name) is None:
-        return False
-    return _real_name(user_name) == f"maslab:{channel_id}"
+def _ensure_agent_account(state: _State, name: str, lab: pwd.struct_passwd) -> dict:
+    del lab
+    agents = state.data.setdefault("agents", {})
+    saved = agents.get(name)
+    if isinstance(saved, dict) and _user_id(str(saved.get("user"))) is not None:
+        return saved
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()
+    user_name = f"maslaba{digest[:8]}"
+    group_name = f"maslabp{digest[:8]}"
+    gid = _group_id(group_name)
+    if gid is None:
+        gid = _free_id(state)
+        _create_group(group_name, gid, f"maslab agent {name}")
+    uid = _user_id(user_name)
+    if uid is None:
+        uid = _free_id(state)
+        _create_user(user_name, uid, gid, "/var/empty", f"maslab-agent:{name}")
+    elif pwd.getpwnam(user_name).pw_gid != gid:
+        _set_primary_group(user_name, gid)
+    _add_member(user_name, group_name)
+    record = {"user": user_name, "uid": uid, "group": group_name, "gid": gid, "name": name}
+    agents[name] = record
+    return record
 
 
-def _names(channel_id: str, state: _State) -> tuple[str, str]:
-    digest = hashlib.sha256(channel_id.encode("utf-8")).hexdigest()
-    taken = {
-        str(item.get("user"))
-        for item in state.data.get("channels", {}).values()
-        if isinstance(item, dict)
-    }
-    for length in (8, 16, 32):
-        user_name = f"maslabc{digest[:length]}"
-        if user_name in taken and not _owned_by(state, user_name, channel_id):
-            continue
-        existing = _real_name(user_name)
-        if existing and existing != f"maslab:{channel_id}":
-            continue
-        return user_name, f"maslabg{digest[:length]}"
-    raise AdminError("没有可用的频道用户名")
+def grant_member(args: argparse.Namespace) -> None:
+    if not USER_NAME.fullmatch(args.user) or not GROUP_NAME.fullmatch(args.group):
+        raise AdminError("用户或用户组不在实验范围内")
+    _add_member(args.user, args.group)
 
 
-def _owned_by(state: _State, user_name: str, channel_id: str) -> bool:
-    for key, item in state.data.get("channels", {}).items():
-        if isinstance(item, dict) and item.get("user") == user_name:
-            return key == channel_id
-    return False
+def revoke_member(args: argparse.Namespace) -> None:
+    if not USER_NAME.fullmatch(args.user) or not GROUP_NAME.fullmatch(args.group):
+        raise AdminError("用户或用户组不在实验范围内")
+    _remove_member(args.user, args.group)
 
 
-def _join(user_name: str, channel_group: str, lab_user: str) -> None:
-    for group, member in (
-        (channel_group, user_name),
-        (PUBLIC_GROUP, user_name),
-        (channel_group, lab_user),
-        (PUBLIC_GROUP, lab_user),
-    ):
-        if _member(group, member):
-            continue
-        subprocess.run(
-            ["dseditgroup", "-o", "edit", "-a", member, "-t", "user", group],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+def _add_member(user_name: str, group: str) -> None:
+    if _member(group, user_name):
+        return
+    if _linux():
+        _run_text(["usermod", "-aG", group, user_name], "加入用户组失败")
+        return
+    _run_text(
+        ["dseditgroup", "-o", "edit", "-a", user_name, "-t", "user", group],
+        "加入用户组失败",
+    )
+
+
+def _remove_member(user_name: str, group: str) -> None:
+    if not _listed_member(group, user_name):
+        return
+    if _linux():
+        _run_text(["gpasswd", "-d", user_name, group], "移出用户组失败")
+        return
+    _run_text(
+        ["dseditgroup", "-o", "edit", "-d", user_name, "-t", "user", group],
+        "移出用户组失败",
+    )
+
+
+def _linux() -> bool:
+    return sys.platform.startswith("linux")
 
 
 def _public_dirs(env_root: Path, lab: pwd.struct_passwd, public_gid: int) -> None:
@@ -356,45 +456,38 @@ def _public_dirs(env_root: Path, lab: pwd.struct_passwd, public_gid: int) -> Non
     os.chmod(env_root, 0o755)
     os.chown(public, lab.pw_uid, lab.pw_gid)
     os.chmod(public, 0o755)
-    channels = env_root / "channels"
-    channels.mkdir(exist_ok=True)
-    os.chown(channels, lab.pw_uid, lab.pw_gid)
-    os.chmod(channels, 0o711)
-    _shared(public / "operable", lab, public_gid, 0o2770)
-    _shared(public / "visible", lab, public_gid, 0o2750)
+    for folder_name in ("channels", "blocks"):
+        folder = env_root / folder_name
+        folder.mkdir(exist_ok=True)
+        os.chown(folder, lab.pw_uid, lab.pw_gid)
+        os.chmod(folder, 0o711)
+    _group_dir(public, lab, public_gid)
+    for legacy in ("visible", "operable"):
+        _drop_empty(public / legacy)
     _open_ancestors(env_root, lab)
 
 
-def _channel_dirs(
-    env_root: Path,
-    data_root: Path,
-    segment: str,
-    lab: pwd.struct_passwd,
-    account: dict,
-    public_gid: int,
-) -> None:
-    del public_gid
-    base = env_root / "channels" / segment
-    base.mkdir(parents=True, exist_ok=True)
-    os.chown(base, lab.pw_uid, lab.pw_gid)
-    os.chmod(base, 0o711)
-    gid = int(account["gid"])
-    uid = int(account["uid"])
-    _shared(base / "operable", lab, gid, 0o2770)
-    _shared(base / "visible", lab, gid, 0o2750)
-    for parent in ("homes", "tmp", "dsh-homes"):
-        folder = data_root / parent
-        folder.mkdir(parents=True, exist_ok=True)
-        os.chown(folder, lab.pw_uid, lab.pw_gid)
-        os.chmod(folder, 0o711)
-        _private(folder / segment, uid, gid)
-
-
-def _shared(path: Path, lab: pwd.struct_passwd, gid: int, mode: int) -> None:
+def _group_dir(path: Path, lab: pwd.struct_passwd, gid: int) -> None:
     path.mkdir(parents=True, exist_ok=True)
     os.chown(path, lab.pw_uid, gid)
-    os.chmod(path, mode)
-    _grant_lab(path, lab.pw_name)
+    os.chmod(path, 0o2770)
+
+
+def _service_dir(path: Path, lab: pwd.struct_passwd) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    os.chown(path, lab.pw_uid, lab.pw_gid)
+    os.chmod(path, 0o711)
+
+
+def _drop_empty(path: Path) -> None:
+    if not path.is_dir():
+        return
+    try:
+        if any(path.iterdir()):
+            return
+        path.rmdir()
+    except OSError:
+        return
 
 
 def _private(path: Path, uid: int, gid: int) -> None:
@@ -416,6 +509,13 @@ def _open_ancestors(start: Path, lab: pwd.struct_passwd) -> None:
 
 
 def _grant_traverse(path: Path) -> None:
+    if _linux():
+        subprocess.run(
+            ["setfacl", "-m", f"g:{PUBLIC_GROUP}:x", str(path)],
+            capture_output=True,
+            text=True,
+        )
+        return
     listed = subprocess.run(["ls", "-led", str(path)], capture_output=True, text=True, check=True)
     marker = f"group:{PUBLIC_GROUP} allow search"
     if marker in listed.stdout:
@@ -428,28 +528,10 @@ def _grant_traverse(path: Path) -> None:
     )
 
 
-def _grant_lab(path: Path, lab_user: str) -> None:
-    listed = subprocess.run(["ls", "-led", str(path)], capture_output=True, text=True, check=True)
-    marker = f"user:{lab_user} allow"
-    if marker in listed.stdout and "file_inherit" in listed.stdout:
-        return
-    subprocess.run(
-        [
-            "chmod",
-            "+a",
-            (
-                f"user:{lab_user} allow read,write,execute,delete,"
-                "add_file,add_subdirectory,file_inherit,directory_inherit"
-            ),
-            str(path),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
 def _create_group(name: str, gid: int, real: str) -> None:
+    if _linux():
+        _run_text(["groupadd", "-g", str(gid), name], "创建用户组失败")
+        return
     _run_text(
         ["dseditgroup", "-o", "create", "-i", str(gid), "-r", real, name],
         "创建用户组失败",
@@ -457,43 +539,74 @@ def _create_group(name: str, gid: int, real: str) -> None:
 
 
 def _create_user(name: str, uid: int, gid: int, home: str, real: str) -> None:
-    # dscl record creation is killed on this Mac. sysadminctl is the path that works.
     password = secrets.token_urlsafe(18)
-    completed = subprocess.run(
-        [
-            "/usr/sbin/sysadminctl",
-            "-addUser",
-            name,
-            "-fullName",
-            real,
-            "-UID",
-            str(uid),
-            "-GID",
-            str(gid),
-            "-shell",
-            "/usr/bin/false",
-            "-home",
-            home,
-            "-password",
-            password,
-        ],
-        capture_output=True,
-        text=True,
-    )
-    del password
-    if _user_id(name) is None and completed.returncode != 0:
-        detail = _without_secrets(completed.stderr or completed.stdout)
-        raise AdminError(detail or "创建用户失败")
-    subprocess.run(
-        ["dscl", ".", "-create", f"/Users/{name}", "IsHidden", "1"],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        if _linux():
+            code, stdout, stderr = _run_bounded(
+                [
+                    "useradd", "-u", str(uid), "-g", str(gid), "-d", home,
+                    "-s", "/usr/sbin/nologin", "-M", "-c", real, name,
+                ],
+                30,
+            )
+        else:
+            # dscl record creation is killed on this Mac. sysadminctl is the path that works.
+            code, stdout, stderr = _run_bounded(
+                [
+                    "/usr/sbin/sysadminctl", "-addUser", name,
+                    "-fullName", real, "-UID", str(uid), "-GID", str(gid),
+                    "-shell", "/usr/bin/false", "-home", home, "-password", password,
+                ],
+                30,
+            )
+            _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "IsHidden", "1"], 5)
+    finally:
+        del password
     for _ in range(20):
         if _user_id(name) is not None:
-            return
+            break
         time.sleep(0.1)
-    raise AdminError("创建用户后系统还没有认出这个账户")
+    if _user_id(name) is None:
+        detail = _without_secrets(stderr or stdout)
+        raise AdminError(detail or f"创建用户失败 ({code})")
+    if pwd.getpwnam(name).pw_gid != gid:
+        _set_primary_group(name, gid)
+
+
+def _set_primary_group(name: str, gid: int) -> None:
+    if _linux():
+        _run_bounded(["usermod", "-g", str(gid), name], 15)
+        return
+    # Directory updates from dscl are often killed on macOS. Supplementary
+    # groups and the setgid bit still carry block and channel access.
+    _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "PrimaryGroupID", str(gid)], 8)
+
+
+def _run_bounded(command: list[str], timeout: float) -> tuple[int, str, str]:
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(process.pid)
+        stdout, stderr = process.communicate()
+        return 124, stdout or "", stderr or ""
+    return process.returncode or 0, stdout or "", stderr or ""
+
+
+def _kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            return
 
 
 def _without_secrets(text: str) -> str:
@@ -507,13 +620,6 @@ def _without_secrets(text: str) -> str:
     return "\n".join(lines)
 
 
-def _dscl_create(record: str, key: str | None = None, value: str | None = None) -> None:
-    command = ["dscl", ".", "-create", record]
-    if key is not None:
-        command.extend([key, "" if value is None else value])
-    _run_text(command, "创建用户失败")
-
-
 def _run_text(command: list[str], label: str) -> None:
     completed = subprocess.run(command, capture_output=True, text=True)
     if completed.returncode == 0:
@@ -523,13 +629,9 @@ def _run_text(command: list[str], label: str) -> None:
 
 
 def _read_key(path: Path, lab_uid: int) -> str:
-    resolved = path.expanduser().resolve()
-    if (
-        len(resolved.parts) < 4
-        or resolved.parts[1] != "Users"
-        or resolved.parent.name != "run-keys"
-        or resolved.parent.parent.name != "state"
-    ):
+    home = Path(pwd.getpwuid(lab_uid).pw_dir)
+    resolved = _contained(path, home)
+    if resolved.parent.name != "run-keys" or resolved.parent.parent.name != "state":
         raise AdminError("API key 文件位置不正确")
     try:
         info = resolved.stat()
@@ -546,13 +648,13 @@ def _read_key(path: Path, lab_uid: int) -> str:
 
 def _channel_user(name: str) -> pwd.struct_passwd:
     if not USER_NAME.fullmatch(name):
-        raise AdminError("不是频道用户")
+        raise AdminError("不是 agent 用户")
     try:
         user = pwd.getpwnam(name)
     except KeyError as exc:
-        raise AdminError("频道用户不存在") from exc
+        raise AdminError("agent 用户不存在") from exc
     if user.pw_uid < ID_START:
-        raise AdminError("频道用户编号不在实验范围内")
+        raise AdminError("agent 用户编号不在实验范围内")
     return user
 
 
@@ -583,17 +685,11 @@ def _processes() -> list[tuple[int, int, int, str]]:
 
 
 def _group_id(name: str) -> int | None:
-    completed = subprocess.run(
-        ["dscl", ".", "-read", f"/Groups/{name}", "PrimaryGroupID"],
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
+    import grp
+    try:
+        return grp.getgrnam(name).gr_gid
+    except KeyError:
         return None
-    for line in completed.stdout.splitlines():
-        if line.startswith("PrimaryGroupID:"):
-            return int(line.split(":", 1)[1].strip())
-    return None
 
 
 def _user_id(name: str) -> int | None:
@@ -603,7 +699,27 @@ def _user_id(name: str) -> int | None:
         return None
 
 
+def _directory_has_user(name: str) -> bool:
+    if _linux():
+        completed = subprocess.run(["getent", "passwd", name], capture_output=True, text=True)
+        return completed.returncode == 0
+    completed = subprocess.run(
+        ["dscl", ".", "-read", f"/Users/{name}", "UniqueID"],
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode == 0
+
+
 def _real_name(name: str) -> str:
+    try:
+        gecos = pwd.getpwnam(name).pw_gecos
+    except KeyError:
+        gecos = ""
+    if gecos:
+        return gecos.split(",", 1)[0].strip()
+    if _linux():
+        return ""
     completed = subprocess.run(
         ["dscl", ".", "-read", f"/Users/{name}", "RealName"],
         capture_output=True,
@@ -622,19 +738,40 @@ def _real_name(name: str) -> str:
     return ""
 
 
-def _member(group: str, user_name: str) -> bool:
+def _listed_member(group: str, user_name: str) -> bool:
+    import grp
+    if _linux():
+        try:
+            return user_name in grp.getgrnam(group).gr_mem
+        except KeyError:
+            return False
     completed = subprocess.run(
         ["dseditgroup", "-o", "checkmember", "-m", user_name, group],
         capture_output=True,
         text=True,
     )
-    return completed.returncode == 0 and "yes" in completed.stdout.lower()
+    return completed.returncode == 0
+
+
+def _member(group: str, user_name: str) -> bool:
+    if _listed_member(group, user_name):
+        return True
+    import grp
+    try:
+        return pwd.getpwnam(user_name).pw_gid == grp.getgrnam(group).gr_gid
+    except KeyError:
+        return False
 
 
 def _free_id(state: _State) -> int:
     used = _used_ids() | state.reserved
-    for item in state.data.get("channels", {}).values():
-        if isinstance(item, dict):
+    for bucket in ("channels", "agents", "blocks", "channel_groups"):
+        stored = state.data.get(bucket)
+        if not isinstance(stored, dict):
+            continue
+        for item in stored.values():
+            if not isinstance(item, dict):
+                continue
             for key in ("uid", "gid"):
                 value = item.get(key)
                 if isinstance(value, int):
@@ -650,6 +787,11 @@ def _free_id(state: _State) -> int:
 
 
 def _used_ids() -> set[int]:
+    if _linux():
+        import grp
+        used = {item.pw_uid for item in pwd.getpwall()}
+        used.update(item.gr_gid for item in grp.getgrall())
+        return used
     used: set[int] = set()
     for kind in ("/Users", "/Groups"):
         field = "UniqueID" if kind == "/Users" else "PrimaryGroupID"
@@ -668,10 +810,11 @@ def _used_ids() -> set[int]:
     return used
 
 
-def _users_dir(path: Path) -> Path:
+def _contained(path: Path, home: Path) -> Path:
     resolved = path.expanduser().resolve()
-    if len(resolved.parts) < 3 or resolved.parts[1] != "Users":
-        raise AdminError("环境目录必须在 /Users 下面")
+    base = home.expanduser().resolve()
+    if resolved != base and base not in resolved.parents:
+        raise AdminError("路径必须在实验用户的主目录里")
     return resolved
 
 
@@ -683,18 +826,85 @@ def _under(root: Path, path: Path) -> Path:
     return resolved
 
 
-def _leaf(root: Path, path: Path) -> Path:
-    resolved = _existing_dir(path)
+def _leaf(root: Path, path: Path, home: Path) -> Path:
+    resolved = _existing_dir(path, home)
     if resolved.parent != root.resolve():
         raise AdminError("路径超出环境目录")
     return resolved
 
 
-def _existing_dir(path: Path) -> Path:
-    resolved = _users_dir(path)
+def _existing_dir(path: Path, home: Path) -> Path:
+    resolved = _contained(path, home)
     if not resolved.is_dir():
         raise AdminError(f"目录不存在: {resolved}")
     return resolved
+
+
+def _checked_command(command: list[str], data_root: Path) -> list[str]:
+    checked: list[str] = []
+    index = 0
+    while index < len(command):
+        item = command[index]
+        if item == "--add-dir":
+            if index + 1 >= len(command):
+                raise AdminError("add-dir 缺少路径")
+            target = _under(data_root, Path(command[index + 1]))
+            checked.extend(["--add-dir", str(target)])
+            index += 2
+            continue
+        checked.append(item)
+        index += 1
+    return checked
+
+
+def _access_line(path: Path) -> str:
+    try:
+        is_file = path.is_file()
+    except OSError:
+        return f"0 0 -1 -1 {path}"
+    if is_file:
+        read = _can_open(path, os.O_RDONLY)
+        write = _can_open(path, os.O_WRONLY | os.O_APPEND)
+        try:
+            gid = path.stat().st_gid
+        except OSError:
+            gid = -1
+        return f"{read} {write} {gid} {gid} {path}"
+    read = 0
+    try:
+        os.listdir(path)
+        read = 1
+    except OSError:
+        read = 0
+    write = 0
+    file_gid = -1
+    probe = path / ".maslab-probe"
+    try:
+        fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o660)
+        file_gid = os.fstat(fd).st_gid
+        os.close(fd)
+        os.unlink(probe)
+        write = 1
+    except OSError:
+        try:
+            if probe.exists():
+                probe.unlink()
+        except OSError:
+            pass
+    try:
+        dir_gid = path.stat().st_gid
+    except OSError:
+        dir_gid = -1
+    return f"{read} {write} {file_gid} {dir_gid} {path}"
+
+
+def _can_open(path: Path, flags: int) -> int:
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return 0
+    os.close(fd)
+    return 1
 
 
 def _segment(name: str) -> str:
@@ -723,7 +933,7 @@ def _fail(message: str) -> int:
 
 class _State:
     def __init__(self, path: Path, lab: pwd.struct_passwd) -> None:
-        self.path = _users_dir(path.parent) / path.name
+        self.path = _contained(path.parent, Path(lab.pw_dir)) / path.name
         if self.path.name != "env-accounts.json" or self.path.parent.name != "state":
             raise AdminError("账号记录路径不正确")
         self.lab = lab
