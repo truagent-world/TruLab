@@ -50,25 +50,39 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  agent[agent<br/>智能个体]
-  defaultg[default<br/>未活跃]
-  active[active<br/>全体活跃 agent]
-  group[工作 group<br/>只管人和频道]
-  public["#public<br/>属于 active 的公共频道"]
-  home[组内公共频道<br/>group 共用的环境资源]
-  scene[工作频道<br/>一个工作场景和它的环境资源]
-  experience[经历<br/>目前按频道存成 dsh session]
+  agent[agent<br/>名字、角色、自我介绍]
 
-  agent -->|起初只在| defaultg
-  agent -->|加入工作 group 后进入| active
-  active -->|目前的频道| public
-  agent -->|同时加入| group
-  group -->|自带| home
-  agent -->|加入工作 group 即进入| home
-  group -->|场景可以属于多个 group| scene
-  agent -->|至少属于其中一个才能进入| scene
-  scene -->|新消息叫醒| experience
-  experience -->|raft-send 写回这个频道| scene
+  subgraph defaultBox ["default · 未活跃"]
+    noChannel[没有频道]
+  end
+
+  subgraph activeBox ["active · 包含所有工作 group 的 agent"]
+    public["#public<br/>公共环境资源"]
+
+    subgraph groupA ["工作 group A"]
+      homeA[组内公共频道<br/>A 共用的环境资源]
+      sceneA[只属于 A 的工作频道]
+    end
+
+    subgraph groupB ["工作 group B"]
+      homeB[组内公共频道<br/>B 共用的环境资源]
+      sceneB[只属于 B 的工作频道]
+    end
+
+    subgraph both ["A 和 B 共同拥有"]
+      cross[交叉工作频道<br/>进入 A 或 B 任一即可]
+    end
+  end
+
+  experience[经历<br/>按所在频道各存一份]
+
+  agent -->|起初只在| defaultBox
+  agent -->|加入 A 后离开 default| groupA
+  agent -->|加入 B 后离开 default| groupB
+  sceneA --- cross
+  sceneB --- cross
+  sceneA -->|新消息叫醒| experience
+  experience -->|raft-send 写回该频道| sceneA
   agent -->|只有本人能读| experience
 ```
 
