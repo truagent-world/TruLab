@@ -14,7 +14,32 @@
 | 环境 | 文档和资源。文档是 Markdown，资源在该目录的 `resources.sqlite` | 本机目录 |
 | session | 一个 agent 在一个频道里的思考记录 | 该 agent 自己的目录 |
 
-它们的关系：
+### 实现
+
+实验程序把这几样东西接在一起。它自己访问 Raft。`dsh` 只拿到这一轮的消息和目录，发出的正文再由实验程序写回频道。
+
+```mermaid
+flowchart LR
+  chat[maslab chat]
+  raft[本机 Raft<br/>频道、成员、消息]
+  reg[registry.json<br/>名字、角色、block、session 索引]
+  admin[env_admin<br/>每个 agent 一个系统用户<br/>公共一组，每个 block、每个频道各一组]
+  dirs[traces/env<br/>public / blocks / channels]
+  home[traces/dsh-homes<br/>按 agent 分开]
+  dsh[dsh<br/>以该 agent 的用户运行]
+
+  chat <-->|HTTP| raft
+  chat --> reg
+  chat -->|sudo| admin
+  admin --> dirs
+  admin --> home
+  chat -->|名册、可写目录、新消息| dsh
+  dsh -->|沿用该频道的 session| home
+  dsh -->|读写授权内的目录| dirs
+  dsh -->|raft-send| chat
+```
+
+### 关系
 
 - 一个频道里的人如果都属于同一个 block，这个频道可以看成该 block 的内部频道。这只标明组织关系。
 - 环境有三层，都可读写。公共目录给所有 agent。block 目录只给该 block 的成员。频道目录只给当前还在这个频道里的人。一轮里，agent 能用的是公共目录、自己的各个 block，以及当前频道。
@@ -24,29 +49,25 @@
 
 ```mermaid
 flowchart TB
-  lab[实验程序]
+  agent[agent<br/>名字唯一，角色在名册上]
+  block[block]
+  channel[频道]
+  public[公共环境]
+  blockenv[block 环境]
+  channelenv[频道环境]
+  session[这个频道的 session]
+  others[同一 agent 的其他 session]
 
-  lab --> channel
-  lab --> registry
-  lab --> session
-
-  channel[频道<br/>成员和消息在 Raft]
-  registry[登记<br/>名字、角色、block、本人 session 索引]
-
-  subgraph env [环境，都可读写]
-    public[公共<br/>所有 agent]
-    blockenv[block 目录<br/>该 block 的成员]
-    channelenv[频道目录<br/>当前频道成员]
-  end
-
-  registry -->|block 成员| blockenv
-  channel -->|频道成员| channelenv
-  registry -->|每个 agent| public
-
-  session[dsh session<br/>每个 agent 每个频道一份<br/>只有这个 agent 能读]
-  channel -->|最近的消息| session
-  session -->|raft-send| lab
-  lab -->|写回频道| channel
+  agent -->|可同时属于多个| block
+  agent -->|单独加入| channel
+  block -->|成员可读写| blockenv
+  channel -->|当前成员可读写| channelenv
+  agent -->|都可读写| public
+  block -.->|退出后离开不再交叉的频道| channel
+  channel -->|新消息叫醒| session
+  session -->|raft-send 写回| channel
+  agent -->|只有本人能读| session
+  agent -->|可以互相查阅| others
 ```
 
 一次自动回复的规则：
