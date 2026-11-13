@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from uuid import uuid4
+from pathlib import Path
+from typing import Any
+
+
+def read_trace(path: Path, *, strict=False):
+    """Read complete records; reports never repair their source."""
+    if not path.exists():
+        return [], ["事件日志缺失；活动未采集"], b""
+    raw = path.read_bytes()
+    boundary = raw.rfind(b"\n") + 1
+    tail = raw[boundary:]
+    events, notes = [], []
+    for number, line in enumerate(raw[:boundary].splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                raise ValueError("event must be an object")
+            events.append(event)
+        except (ValueError, UnicodeError):
+            message = f"事件日志第 {number} 行损坏"
+            if strict:
+                raise ValueError(message) from None
+            notes.append(message + "；已跳过，统计不完整")
+    if tail:
+        notes.append("日志末尾存在未完成片段；不计入统计")
+    if not events:
+        notes.append("没有完整事件记录；活动未采集")
+    if any(not e.get("timestamp") for e in events):
+        notes.append("包含无时间戳的旧事件；无法据此计算运行时长")
+    return events, notes, tail
+
+
+class Trace:
+    def __init__(self, path: Path, *, recover=False) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self.events, self.notes, tail = read_trace(path, strict=True)
+        self._incomplete = bool(tail)
+        if tail and recover:
+            # Caller must hold the Run controller lease. Preserve bytes first.
+            backup = path.with_name(f"{path.name}.tail-{uuid4().hex}")
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as writer:
+                writer.write(tail)
+                writer.flush()
+                os.fsync(writer.fileno())
+            with path.open("r+b") as writer:
+                writer.truncate(path.stat().st_size - len(tail))
+                writer.flush()
+                os.fsync(writer.fileno())
+            self._incomplete = False
+
+    def append(self, event: dict[str, Any]) -> None:
+        event = dict(event, timestamp=datetime.now(timezone.utc).isoformat(), event_version=2)
+        line = json.dumps(event, ensure_ascii=False) + "\n"
+        with self._lock:
+            if self._incomplete:
+                raise ValueError("日志尾行未完成；需要持有 Run 控制器锁后恢复")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                os.fchmod(handle.fileno(), 0o600)
+                handle.write(line)
+                handle.flush()
+            self.events.append(event)
+
+

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import grp
 import json
 import os
 import pwd
@@ -50,6 +51,8 @@ def main(argv: list[str]) -> int:
     try:
         if command == "ensure-public":
             ensure_public(_public_args(argv[2:]))
+        elif command == "sync-shared":
+            sync_shared(_public_args(argv[2:]))
         elif command == "ensure-channel":
             ensure_channel(_channel_args(argv[2:]))
         elif command == "ensure-group":
@@ -62,6 +65,10 @@ def main(argv: list[str]) -> int:
             revoke_member(_member_args(argv[2:]))
         elif command == "run":
             run_dsh(_run_args(argv[2:]))
+        elif command == "stop-user":
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--user", required=True)
+            stop_user(parser.parse_args(argv[2:]).user)
         elif command == "kill":
             kill_tree(_kill_args(argv[2:]))
         elif command == "delete-account":
@@ -78,12 +85,45 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+
+def sync_shared(args: argparse.Namespace) -> None:
+    """Normalize atomic tool outputs without following links into private data."""
+    lab = _lab(args.lab_user)
+    root = _contained(args.env_root, Path(lab.pw_dir))
+    with _State(args.state, lab) as state:
+        if state.path.name == "env-accounts.json":
+            raise AdminError("共享文件同步只用于独立 Run")
+        scopes = [(root / "public", int(state.data["public_gid"]))]
+        scopes.extend((root / "groups" / _segment(key), int(value["gid"])) for key, value in state.data.get("groups", {}).items())
+        scopes.extend((root / "channels" / _segment(key), int(value["gid"])) for key, value in state.data.get("channel_groups", {}).items())
+        for directory, gid in scopes:
+            if directory.is_symlink() or not directory.is_dir():
+                raise AdminError("共享目录不存在或是符号链接")
+            for _path, _dirs, files, dirfd in os.fwalk(directory, follow_symlinks=False):
+                os.fchown(dirfd, -1, gid)
+                os.fchmod(dirfd, 0o2770)
+                for name in files:
+                    try:
+                        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+                    except (FileNotFoundError, OSError):
+                        continue  # a concurrently replaced file or a symlink
+                    try:
+                        info = os.fstat(fd)
+                        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                            continue  # do not chmod a hardlink to private data
+                        os.fchown(fd, -1, gid)
+                        mode = 0o770 if info.st_mode & 0o111 else 0o660
+                        os.fchmod(fd, mode)
+                    finally:
+                        os.close(fd)
+
+
 def ensure_public(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
     env_root = _contained(args.env_root, Path(lab.pw_dir))
     with _State(args.state, lab) as state:
         gid = _ensure_public_group(state)
-        _add_member(lab.pw_name, PUBLIC_GROUP)
+        _add_member(lab.pw_name, str(state.data.get("public_group", PUBLIC_GROUP)))
         _public_dirs(env_root, lab, gid)
 
 
@@ -92,13 +132,13 @@ def ensure_channel(args: argparse.Namespace) -> None:
     home = Path(lab.pw_dir)
     env_root = _contained(args.env_root, home)
     data_root = _contained(args.data_root, home)
-    if env_root != data_root / "env":
+    if env_root not in (data_root / "env", data_root):
         raise AdminError("环境目录不在数据目录里")
     segment = _segment(args.dir_name)
     channel_id = _channel_id(args.channel_id)
     with _State(args.state, lab) as state:
         gid = _ensure_public_group(state)
-        _add_member(lab.pw_name, PUBLIC_GROUP)
+        _add_member(lab.pw_name, str(state.data.get("public_group", PUBLIC_GROUP)))
         _public_dirs(env_root, lab, gid)
         group = _ensure_named_group(state, "channel_groups", channel_id, "maslabh", f"maslab channel {channel_id}")
         _add_member(lab.pw_name, str(group["group"]))
@@ -111,7 +151,7 @@ def ensure_group(args: argparse.Namespace) -> None:
     name = _segment(args.group_name)
     with _State(args.state, lab) as state:
         gid = _ensure_public_group(state)
-        _add_member(lab.pw_name, PUBLIC_GROUP)
+        _add_member(lab.pw_name, str(state.data.get("public_group", PUBLIC_GROUP)))
         _public_dirs(env_root, lab, gid)
         group = _ensure_named_group(state, "groups", name, "maslabg", f"maslab group {name}")
         _add_member(lab.pw_name, str(group["group"]))
@@ -123,18 +163,25 @@ def ensure_agent(args: argparse.Namespace) -> None:
     home = Path(lab.pw_dir)
     env_root = _contained(args.env_root, home)
     data_root = _contained(args.data_root, home)
-    if env_root != data_root / "env":
+    if env_root not in (data_root / "env", data_root):
         raise AdminError("环境目录不在数据目录里")
     name = _segment(args.agent_name)
     with _State(args.state, lab) as state:
         public_gid = _ensure_public_group(state)
-        _add_member(lab.pw_name, PUBLIC_GROUP)
+        _add_member(lab.pw_name, str(state.data.get("public_group", PUBLIC_GROUP)))
         _public_dirs(env_root, lab, public_gid)
         account = _ensure_agent_account(state, name, lab)
-        for parent in ("homes", "tmp", "dsh-homes"):
-            _service_dir(data_root / parent, lab)
-            _private(data_root / parent / name, int(account["uid"]), int(account["gid"]))
-        _add_member(str(account["user"]), PUBLIC_GROUP)
+        if env_root == data_root:
+            _service_dir(data_root / "agents", lab)
+            for directory in (data_root / "agents" / name, data_root / "agents" / name / "tmp", data_root / "agents" / name / "sessions"):
+                if directory.is_symlink():
+                    raise AdminError("私有目录不能是符号链接")
+                _private(directory, int(account["uid"]), int(account["gid"]))
+        else:
+            for parent in ("homes", "tmp", "dsh-homes"):
+                _service_dir(data_root / parent, lab)
+                _private(data_root / parent / name, int(account["uid"]), int(account["gid"]))
+        _add_member(str(account["user"]), str(state.data.get("public_group", PUBLIC_GROUP)))
 
 
 def run_dsh(args: argparse.Namespace) -> None:
@@ -142,7 +189,7 @@ def run_dsh(args: argparse.Namespace) -> None:
     lab_home = Path(pwd.getpwuid(args.lab_uid).pw_dir)
     data_root = _contained(args.data_root, lab_home)
     env_root = _contained(args.env_root, lab_home)
-    if env_root != data_root / "env":
+    if env_root not in (data_root / "env", data_root):
         raise AdminError("环境目录不在数据目录里")
     marker = env_root / "public"
     if not marker.is_dir() or marker.stat().st_uid != args.lab_uid:
@@ -150,11 +197,23 @@ def run_dsh(args: argparse.Namespace) -> None:
     cwd = _under(env_root / "channels", _existing_dir(args.cwd, lab_home))
     if cwd.parent != (env_root / "channels").resolve():
         raise AdminError("工作目录必须是频道目录")
-    home = _leaf(data_root / "homes", args.home, lab_home)
-    tmpdir = _leaf(data_root / "tmp", args.tmpdir, lab_home)
-    dsh_home = _under(data_root / "dsh-homes", Path(args.dsh_home))
-    if dsh_home.parent.parent != (data_root / "dsh-homes").resolve():
-        raise AdminError("dsh 会话目录位置不正确")
+    if env_root == data_root:
+        home = _leaf(data_root / "agents", args.home, lab_home)
+        tmpdir = _existing_dir(args.tmpdir, lab_home)
+        dsh_home = _under(home / "sessions", Path(args.dsh_home))
+        if tmpdir != home / "tmp" or dsh_home.parent != home / "sessions":
+            raise AdminError("Run 会话路径不正确")
+        for private in (home, tmpdir, dsh_home.parent):
+            if private.stat().st_uid != user.pw_uid or private.stat().st_mode & 0o077:
+                raise AdminError("Run 私有目录不属于这个 Agent")
+        if Path(args.dsh_home).is_symlink():
+            raise AdminError("Session 目录不能是符号链接")
+    else:
+        home = _leaf(data_root / "homes", args.home, lab_home)
+        tmpdir = _leaf(data_root / "tmp", args.tmpdir, lab_home)
+        dsh_home = _under(data_root / "dsh-homes", Path(args.dsh_home))
+        if dsh_home.parent.parent != (data_root / "dsh-homes").resolve():
+            raise AdminError("dsh 会话目录位置不正确")
     command = list(args.command)
     if command and command[0] == "--":
         command = command[1:]
@@ -193,6 +252,21 @@ def run_dsh(args: argparse.Namespace) -> None:
             "LC_ALL": lang,
         },
     )
+
+
+def stop_user(name: str) -> None:
+    user = _channel_user(name)
+    for _ in range(20):
+        pids = [pid for pid, _ppid, uid, _cmd in _processes() if uid == user.pw_uid]
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    raise AdminError("Agent 进程未停止，拒绝撤销权限")
 
 
 def kill_tree(args: argparse.Namespace) -> None:
@@ -358,6 +432,11 @@ def _kill_args(argv: list[str]) -> argparse.Namespace:
 
 
 def _ensure_public_group(state: _State) -> int:
+    if state.path.name != "env-accounts.json":
+        record = _ensure_named_group(state, "run_public", "public", "maslabr", "maslab Run public")
+        state.data["public_group"] = record["group"]
+        state.data["public_gid"] = record["gid"]
+        return int(record["gid"])
     existing = _group_id(PUBLIC_GROUP)
     if existing is not None:
         state.data["public_gid"] = existing
@@ -373,7 +452,8 @@ def _ensure_named_group(state: _State, bucket: str, key: str, prefix: str, real:
     saved = store.get(key)
     if isinstance(saved, dict) and _group_id(str(saved.get("group"))) is not None:
         return saved
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    namespace = "" if state.path.name == "env-accounts.json" else str(state.path) + ":"
+    digest = hashlib.sha256((namespace + key).encode("utf-8")).hexdigest()
     group_name = f"{prefix}{digest[:8]}"
     gid = _group_id(group_name)
     if gid is None:
@@ -390,7 +470,8 @@ def _ensure_agent_account(state: _State, name: str, lab: pwd.struct_passwd) -> d
     saved = agents.get(name)
     if isinstance(saved, dict) and _user_id(str(saved.get("user"))) is not None:
         return saved
-    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()
+    namespace = "" if state.path.name == "env-accounts.json" else str(state.path) + ":"
+    digest = hashlib.sha256((namespace + name).encode("utf-8")).hexdigest()
     user_name = f"maslaba{digest[:8]}"
     group_name = f"maslabp{digest[:8]}"
     gid = _group_id(group_name)
@@ -464,13 +545,15 @@ def _public_dirs(env_root: Path, lab: pwd.struct_passwd, public_gid: int) -> Non
     _group_dir(public, lab, public_gid)
     for legacy in ("visible", "operable"):
         _drop_empty(public / legacy)
-    _open_ancestors(env_root, lab)
+    _open_ancestors(env_root, lab, grp.getgrgid(public_gid).gr_name)
 
 
 def _group_dir(path: Path, lab: pwd.struct_passwd, gid: int) -> None:
     path.mkdir(parents=True, exist_ok=True)
     os.chown(path, lab.pw_uid, gid)
     os.chmod(path, 0o2770)
+    if _linux():
+        _run_text(["setfacl", "-m", "d:u::rwx,d:g::rwx,d:m::rwx,d:o::---", str(path)], "设置共享目录继承权限失败")
 
 
 def _service_dir(path: Path, lab: pwd.struct_passwd) -> None:
@@ -496,28 +579,28 @@ def _private(path: Path, uid: int, gid: int) -> None:
     os.chmod(path, 0o700)
 
 
-def _open_ancestors(start: Path, lab: pwd.struct_passwd) -> None:
+def _open_ancestors(start: Path, lab: pwd.struct_passwd, group: str = PUBLIC_GROUP) -> None:
     home = Path(lab.pw_dir).resolve()
     current = start.resolve()
     while True:
         mode = current.stat().st_mode
         if current == home or (mode & 0o001) == 0:
-            _grant_traverse(current)
+            _grant_traverse(current, group)
         if current == home or current.parent == current:
             break
         current = current.parent
 
 
-def _grant_traverse(path: Path) -> None:
+def _grant_traverse(path: Path, group: str = PUBLIC_GROUP) -> None:
     if _linux():
         subprocess.run(
-            ["setfacl", "-m", f"g:{PUBLIC_GROUP}:x", str(path)],
+            ["setfacl", "-m", f"g:{group}:x", str(path)],
             capture_output=True,
             text=True,
         )
         return
     listed = subprocess.run(["ls", "-led", str(path)], capture_output=True, text=True, check=True)
-    marker = f"group:{PUBLIC_GROUP} allow search"
+    marker = f"group:{group} allow search"
     if marker in listed.stdout:
         return
     subprocess.run(
@@ -934,7 +1017,7 @@ def _fail(message: str) -> int:
 class _State:
     def __init__(self, path: Path, lab: pwd.struct_passwd) -> None:
         self.path = _contained(path.parent, Path(lab.pw_dir)) / path.name
-        if self.path.name != "env-accounts.json" or self.path.parent.name != "state":
+        if not re.fullmatch(r"env-accounts(?:-[A-Za-z0-9_-]+)?\.json", self.path.name) or self.path.parent.name != "state":
             raise AdminError("账号记录路径不正确")
         self.lab = lab
         self.lock_fd: int | None = None

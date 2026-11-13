@@ -92,11 +92,11 @@ class RaftClient:
             raise RaftError(self._message(payload, "读取 agent 失败"), status)
         return [item for item in payload if isinstance(item, dict)]
 
-    def create_agent(self, name: str) -> dict:
+    def create_agent(self, name: str, description: str = AGENT_DESCRIPTION) -> dict:
         status, payload = self._call(
             "POST",
             "/api/agents",
-            {"name": name, "description": AGENT_DESCRIPTION, "external": True},
+            {"name": name, "description": description, "external": True},
         )
         data = self._data(status, payload, f"创建 agent {name}")
         agent = data.get("agent") if isinstance(data.get("agent"), dict) else data
@@ -104,18 +104,6 @@ class RaftClient:
             raise RaftError(f"创建 agent {name} 没有返回 id")
         return agent
 
-    def archived_agents(self) -> list[dict]:
-        status, payload = self._call("GET", "/api/agents/archived")
-        data = self._data(status, payload, "读取已归档 agent")
-        agents = data.get("agents")
-        if not isinstance(agents, list):
-            return []
-        return [item for item in agents if isinstance(item, dict)]
-
-    def archive_agent(self, agent_id: str) -> None:
-        status, payload = self._call("DELETE", f"/api/agents/{agent_id}")
-        if status >= 400:
-            raise RaftError(self._message(payload, "归档 agent 失败"), status, self._code(payload))
 
     def mint_agent_key(self, agent_id: str) -> str:
         status, payload = self._call("POST", f"/api/agents/{agent_id}/credentials", {})
@@ -125,17 +113,12 @@ class RaftClient:
             raise RaftError("签发 agent 凭证没有返回 apiKey")
         return key
 
-    def list_channels(self, archived: str) -> list[dict]:
-        status, payload = self._call("GET", f"/api/channels?archived={archived}")
-        if status >= 400 or not isinstance(payload, list):
-            raise RaftError(self._message(payload, "读取频道失败"), status)
-        return [item for item in payload if isinstance(item, dict)]
 
-    def create_channel(self, name: str) -> dict:
+    def create_channel(self, name: str, visibility: str = "private", description: str = CHANNEL_DESCRIPTION) -> dict:
         status, payload = self._call(
             "POST",
             "/api/channels",
-            {"name": name, "visibility": "public", "description": CHANNEL_DESCRIPTION},
+            {"name": name, "visibility": visibility, "description": description},
         )
         data = self._data(status, payload, f"创建频道 {name}")
         channel = data.get("channel") if isinstance(data.get("channel"), dict) else data
@@ -143,15 +126,6 @@ class RaftClient:
             raise RaftError(f"创建频道 {name} 没有返回 id")
         return channel
 
-    def archive_channel(self, channel_id: str) -> None:
-        status, payload = self._call("POST", f"/api/channels/{channel_id}/archive", {})
-        if status >= 400:
-            raise RaftError(self._message(payload, "归档频道失败"), status, self._code(payload))
-
-    def unarchive_channel(self, channel_id: str) -> None:
-        status, payload = self._call("POST", f"/api/channels/{channel_id}/unarchive", {})
-        if status >= 400:
-            raise RaftError(self._message(payload, "恢复频道失败"), status, self._code(payload))
 
     def agent_members(self, channel_id: str) -> list[dict]:
         status, payload = self._call("GET", f"/api/channels/{channel_id}/members")
@@ -175,30 +149,85 @@ class RaftClient:
         if status >= 400:
             raise RaftError(self._message(payload, "移出频道失败"), status, self._code(payload))
 
-    def post_message(self, channel_id: str, content: str) -> None:
-        status, payload = self._call("POST", "/api/messages", {"channelId": channel_id, "content": content})
-        if status >= 400:
-            raise RaftError(self._message(payload, "发送消息失败"), status, self._code(payload))
+    def get_channel(self, channel_id: str) -> dict:
+        status, payload = self._call("GET", f"/api/channels/{channel_id}")
+        data = self._data(status, payload, "读取频道/Thread")
+        channel = data.get("channel", data)
+        if channel.get("type") == "thread" and not channel.get("parentChannelId"):
+            root = channel.get("parentMessageId")
+            status, payload = self._call("GET", f"/api/messages/context/{root}")
+            context = self._data(status, payload, "解析 Thread 父频道")
+            if context.get("targetMessageId") != root or not context.get("channelId"):
+                raise RaftError("Thread 根消息关联无效")
+            channel["parentChannelId"] = context["channelId"]
+        return channel
 
-    def messages(self, channel_id: str) -> list[dict]:
-        status, payload = self._call("GET", f"/api/messages/channel/{channel_id}?limit=200")
-        data = self._data(status, payload, "读取消息")
-        messages = data.get("messages")
-        if not isinstance(messages, list):
-            return []
-        return [item for item in messages if isinstance(item, dict)]
+    def create_thread(self, channel_id: str, root_id: str) -> dict:
+        status, payload = self._call("POST", f"/api/channels/{channel_id}/threads", {"parentMessageId": root_id})
+        return self._data(status, payload, "创建 Thread")
 
-    def send_as_agent(self, api_key: str, channel_name: str, content: str, seen_up_to: int) -> None:
+    def thread_followers(self, thread_id: str) -> list[dict]:
+        status, payload = self._call("GET", f"/api/channels/threads/followers?threadChannelIds={thread_id}")
+        data = self._data(status, payload, "读取 Thread 关注者")
+        return [a for t in data.get("threads", []) for a in t.get("agents", [])]
+
+    def threads(self, channel_id: str) -> list[dict]:
+        # Native lookup is keyed by root messages. Request explicit windows;
+        # the unfiltered legacy endpoint deliberately caps thread summaries.
+        rows = self.messages(channel_id)
+        found = {}
+        for offset in range(0, len(rows), 50):
+            ids = ",".join(r["id"] for r in rows[offset:offset+50])
+            status, payload = self._call("GET", f"/api/channels/{channel_id}/threads?parentMessageIds={ids}")
+            data = self._data(status, payload, "读取 Thread")
+            for item in data.get("threads", data).values():
+                if isinstance(item, dict) and item.get("threadChannelId"):
+                    tid = item["threadChannelId"]
+                    found[tid] = self.get_channel(tid)
+        return list(found.values())
+
+    def post_message(self, channel_id: str, content: str, random_id: str | None = None) -> dict:
+        body = {"channelId": channel_id, "content": content}
+        if random_id:
+            body["randomId"] = random_id
+        status, payload = self._call("POST", "/api/messages", body)
+        data = self._data(status, payload, "发送消息")
+        return data.get("message", data)
+
+    def messages(self, channel_id: str, after: int = 0) -> list[dict]:
+        found = {}
+        cursor = after
+        while True:
+            status, payload = self._call("GET", f"/api/messages/channel/{channel_id}?limit=200&after={cursor}")
+            data = self._data(status, payload, "读取消息")
+            rows = data.get("messages", [])
+            if not isinstance(rows, list):
+                raise RaftError("消息分页响应不正确")
+            rows = [r for r in rows if isinstance(r, dict)]
+            if not rows:
+                break
+            newest = max(int(r.get("seq", 0)) for r in rows)
+            if newest <= cursor:
+                raise RaftError("消息分页没有前进，拒绝跳过历史")
+            found.update({r["id"]: r for r in rows})
+            cursor = newest
+            if len(rows) < 200:
+                break
+        return sorted(found.values(), key=lambda r: int(r.get("seq", 0)))
+
+    def send_as_agent(self, api_key: str, channel_name: str, content: str, seen_up_to: int,
+                      *, target: str | None = None, idempotency_key: str | None = None, continue_anyway: bool = False) -> dict:
+        body = {"target": target or f"#{channel_name}", "content": content, "seenUpToSeq": seen_up_to}
+        if continue_anyway:
+            body["continueAnyway"] = True
+        if idempotency_key:
+            body["idempotencyKey"] = idempotency_key
         with self._http_lock:
-            status, payload = self.transport(
-                "POST",
-                "/internal/agent-api/send",
-                api_key,
-                {"target": f"#{channel_name}", "content": content, "seenUpToSeq": seen_up_to},
-                None,
-            )
-        if status >= 400:
-            raise RaftError(self._message(payload, "agent 发送失败"), status, self._code(payload))
+            status, payload = self.transport("POST", "/internal/agent-api/send", api_key, body, None)
+        data = self._data(status, payload, "agent 发送")
+        if data.get("state") == "held":
+            raise RaftError("消息被 Raft 暂缓，结果已保留。检查 log 后可用 flush <agent> <target-id> 发送，不会重跑模型", code="send_held")
+        return data
 
     def _call(self, method: str, path: str, body: Optional[dict] = None, retry: bool = True) -> tuple[int, object]:
         with self._http_lock:

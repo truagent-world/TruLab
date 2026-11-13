@@ -5,3 +5,37 @@ state/
 traces/
 workspaces/
 .venv/
+
+# Local configuration and credentials; keep reusable templates visible.
+.env
+.env.*
+!.env.example
+!.env.*.example
+.dev-env*.json
+
+# Machine-specific launchers and compatibility helpers.
+/start.py
+/start.cmd
+/local_compat.py
+/README.local.md
+
+# Keep live Run state private; publish only reviewed SchoolTest example files.
+/runs/**
+!/runs/SchoolTest/
+!/runs/SchoolTest/README.md
+!/runs/SchoolTest/report.md
+!/runs/SchoolTest/public/
+!/runs/SchoolTest/public/README.md
+!/runs/SchoolTest/groups/
+!/runs/SchoolTest/groups/*/
+!/runs/SchoolTest/groups/*/students.csv
+!/runs/SchoolTest/channels/
+!/runs/SchoolTest/channels/*/
+!/runs/SchoolTest/channels/*/handoff.txt
+
+# Publish core tests; keep machine-specific tests local.
+!/tests/
+/tests/*
+!/tests/test_run.py
+!/tests/test_scenario.py
+!/tests/test_report.py

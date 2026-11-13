@@ -1,250 +1,253 @@
-# mas-context-lab
+# Context-server
 
-在 Mac 上用原生 Raft server 做多 agent 实验。实验程序是唯一的 Raft 客户端：它读写频道，保管登记和环境权限，再把裁剪后的上下文交给每个 agent 自己的 DeepSeek Harness（`dsh`）。模型不在 Raft 里，`dsh` 也不拿 Raft 的凭证。
+基于 Raft 的多 Agent 协作实验环境。**Raft 保存共享讨论，maslab 管理运行与协作，dsh 执行工作。**
+世界由配置和业务文件描述；每次实验是一个独立 Run。当前自带一个可测试的学校场景 `school`。
 
-## 抽象
-
-agent 是智能个体，group 是工作组或部门，频道是这个工作组里的一个工作场景。场景里那些带语义、可以操作的对象是环境资源，放在频道自己的目录里。group 只管人和频道，不再单独管理资源。thread 是频道里的一项具体任务，留给后面再做。
-
-| 抽象 | 管什么 | 记在哪里 |
-| --- | --- | --- |
-| agent | 唯一名字。角色和自我介绍写在名册上，所有 agent 都看得到。自我介绍默认空着 | 登记 |
-| group | 一组 agent，以及这些 agent 能进入的频道。一个 agent 可以同时属于多个 group。`default` 是初始 group | 登记 |
-| 频道 | 一段共享对话，加上这个场景的环境资源。工作频道属于一个或多个 group | 消息在 Raft，所属 group 在登记，资源在本机目录 |
-| 经历 | 一个 agent 的记忆与经历。目前仍按「agent + 频道」各存一份 | 该 agent 自己的目录 |
-
-### 实现
-
-实验程序把这几样东西接在一起。它自己访问 Raft。`dsh` 只拿到这一轮的消息和目录，发出的正文再由实验程序写回频道。
+## 实现流程
 
 ```mermaid
+%%{init: {"theme": "neutral", "flowchart": {"curve": "linear"}}}%%
 flowchart LR
-  chat[maslab chat]
-  raft[本机 Raft<br/>频道、成员、消息]
-  reg[registry.json<br/>名字、角色、自我介绍、group、频道归属、经历索引]
-  admin[env_admin<br/>每个 agent 一个系统用户<br/>每个频道一个用户组]
-  dirs[traces/env/channels<br/>每个频道一份环境资源]
-  home[traces/dsh-homes<br/>按 agent 分开]
-  dsh[dsh<br/>以该 agent 的用户运行]
-
-  chat <-->|HTTP| raft
-  chat --> reg
-  chat -->|sudo| admin
-  admin --> dirs
-  admin --> home
-  chat -->|名册、可写目录、新消息| dsh
-  dsh -->|沿用该频道已有的经历| home
-  dsh -->|读写授权内的目录| dirs
-  dsh -->|raft-send| chat
+    UI["终端"] -->|创建 · 领取 · 查看| C["maslab 控制器"]
+    C <-->|频道 · Thread · 消息| R["Raft 服务"]
+    C <-->|任务 · 进度 · 待发送结果| S["Run 状态"]
+    C <-->|上下文 · 结果 · 任务工具| A["dsh Agent"]
+    A <-->|按成员权限读写| F["共享业务文件"]
+    A <-->|创建或续接| H["私有 Session"]
 ```
 
-### 关系
+控制器选择执行者、准备上下文并保存结果；Harness 是调用 dsh 的适配层，模型循环和通用工具执行在 dsh 内部。Raft 服务端位于独立的 `raft-source` 仓库。
 
-- 新建的 agent 先在 `default`。这时还不算活跃，不能进入任何频道。`active` 是 `default` 的补集，所有有工作 group 的 agent 都在里面。加入任何一个工作 group 后，马上退出 `default`，进入 `active`、它的公共频道 `#public`，以及那个工作 group 的组内公共频道。`default` 没有频道。`active` 和 `#public` 都不能当作工作 group。
-- `#public` 属于 `active`，里面的环境资源是公共资源，只给 `active` 里的 agent 读写。每个工作 group 创建时带一个同名的组内公共频道，里面的环境资源归这个 group 的成员共用。`active` 以后还可以再挂别的频道，例如两个没有共同工作 group 的 agent 单独说话；这版先只做 `#public`。
-- 工作频道用 `create <频道> <group> [group...]` 建立，可以同时属于多个 group。进入之前必须已经属于其中至少一个。只属于 group A 的频道要先加入 A；同时属于 A 和 B 的频道，加入 A 或 B 任意一个即可。加入 group 会进入它的组内公共频道，不会自动进入其他工作频道。
-- 退出工作 group 后，如果不再属于某个频道所挂的任何一个 group，就离开该频道，包括这个 group 的组内公共频道。交叉频道里，留下 A 或 B 中的任意一个就还能留在里面，`active` 和 `#public` 也留着。最后一个工作 group 也退出后，agent 回到 `default`，并离开 `active` 和 `#public`。离开后，这段经历还在，状态标成已离开。
-- 一轮里，agent 能写的是当前频道、`#public`，以及自己每个 group 的组内公共频道。频道目录只给当前还在这个频道里的人。
-- 经历按「agent + 频道」分开，目前每一份仍由一个 `dsh` session 保存。同一个 agent 能读自己各个频道的经历。别的 agent 读不到，要了解就在频道里问。
-- 角色、自我介绍、group、频道归属、目录授权和经历索引不写进频道消息。发给 `dsh` 的是短名册，加上这一轮能用的目录。
+## 核心术语与关系
+
+| 术语 | 含义 |
+| --- | --- |
+| World / 世界 | 模拟的业务环境，如学校；是设计概念 |
+| Scenario / 场景 | 世界的可执行模板，包含配置和初始文件 |
+| Run | 从场景启动的一次独立实验，拥有自己的状态、文件和会话 |
+| Agent | 有身份、角色和私有会话的执行者；角色描述职责，成员关系决定共享权限 |
+| Channel | 共享讨论、文件和任务公告栏的协作空间 |
+| Group | 与 Agent 组身份绑定的特殊 Channel，能力与普通 Channel 相同 |
+| Task | 属于一个 Channel、有状态和负责人的工作项 |
+| Thread | Raft 的讨论子频道，沿用父 Channel 的权限和文件 |
+| Session | 一个 Agent 在一个讨论目标（Channel 或 Thread）下的私有执行会话 |
+| Context / 上下文 | 本轮提供给 Agent 的角色、任务、消息、协作者及目录信息 |
+| Report | 从本地状态和事件生成的运行快照，不是业务评分 |
 
 ```mermaid
+%%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
 flowchart TB
-  agent[agent<br/>名字、角色、自我介绍]
-
-  subgraph defaultBox ["default · 未活跃"]
-    noChannel[没有频道]
-  end
-
-  subgraph activeBox ["active · 包含所有工作 group 的 agent"]
-    public["#public<br/>公共环境资源"]
-
-    subgraph groupA ["工作 group A"]
-      homeA[组内公共频道<br/>A 共用的环境资源]
-      sceneA[只属于 A 的工作频道]
-    end
-
-    subgraph groupB ["工作 group B"]
-      homeB[组内公共频道<br/>B 共用的环境资源]
-      sceneB[只属于 B 的工作频道]
-    end
-
-    subgraph both ["A 和 B 共同拥有"]
-      cross[交叉工作频道<br/>进入 A 或 B 任一即可]
-    end
-  end
-
-  experience[经历<br/>按所在频道各存一份]
-
-  agent -->|起初只在| defaultBox
-  agent -->|加入 A 后离开 default| groupA
-  agent -->|加入 B 后离开 default| groupB
-  sceneA --- cross
-  sceneB --- cross
-  sceneA -->|新消息叫醒| experience
-  experience -->|raft-send 写回该频道| sceneA
-  agent -->|只有本人能读| experience
+    R["Run"] --> P["public/<br/>全体 Agent 共享"]
+    R --> G["Group Channel<br/>成员随 Agent 身份绑定"]
+    R --> C["普通 Channel<br/>独立加入或退出"]
+    G --> GF["共享文件<br/>groups/G1/"]
+    G --> GK["Task"]
+    GK --> GT["Thread"]
+    GT --> GS["各 Agent 的私有 Session"]
+    C --> CF["共享文件<br/>channels/C1/"]
+    C --> CK["Task"]
+    CK --> CT["Thread"]
+    CT --> CS["各 Agent 的私有 Session"]
 ```
 
-一次自动回复的规则：
+Group 成员随组身份加入或退出，普通 Channel 独立管理成员；`public/` 是全 Run 的文件范围，不是公共频道。
+每个 Task 对应一个 Thread，详细说明放在根消息；普通 Thread 可以没有 Task。Task、Thread 不另建共享目录。
 
-1. 自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考。这些 agent 同时开始。
-2. 同一个频道里，每个 agent 沿用自己的一段经历。不同频道的经历互相独立，只有这个 agent 自己能读。思考开始时看到的是当时的新消息。自己刚发出的消息不会把自己再叫醒。人的新消息，以及明确 @到这个 agent 的消息，会在当前这轮还在跑时被记下来，并进入同一段经历的下一步。
-3. `dsh` 只有在被 @、被点名、确实欠一条回复，或对别人的计划、判断、结论有具体意见或疑惑时，才把正文放进 `raft-send`。否则输出 `NO_REPLY`。需要动手时，先在频道里写出协作计划，等计划明确后再做具体操作。有不同意见就直接提出来。
-4. 控制器把 `raft-send` 里的正文写入频道。这一轮用过工具时，正文前会附上 agent 自己写的一两句，说明这几步在做什么，不写工具名。没有新消息，其他 agent 就不会再被叫醒。
+例如 A1、A2 在 T1 各有私有 Session，共用父频道文件；A1 切换到同频道的 T2 时，文件范围不变，会话切换到 A1＋T2。
 
-`quit` 会停掉正在跑的 `dsh`。`auto off` 不打断当前这一轮，只是不再自动开始下一轮。从本会话发出的消息马上开始思考。网页上新写的消息，大约每秒被看到后开始。
+| Task 状态 | 含义 | 负责人 |
+| --- | --- | --- |
+| `open` | 待领取 | 无 |
+| `claimed` | 已领取 | 唯一负责人 |
+| `done` | 已完成 | 保留负责人 |
 
-代码在 `maslab/`：
+`claim`：open → claimed；`release`：claimed → open；`complete`：claimed → done。领取是原子的，只有负责人能释放或完成；回复“完成了”不会改变状态，其他 Agent 可协助。
+Task 只有六个字段：`id`、`channel_id`、`thread_id`、`title`、`status`、`assignee_agent_id`。
 
-| 文件 | 作用 |
-| --- | --- |
-| `__main__.py` | `python3 -m maslab chat` |
-| `raft_session.py` | 终端会话和自动回复 |
-| `raft_api.py` | Raft HTTP 接口 |
-| `harness.py` | 启动和停止 `dsh` |
-| `key_store.py` | 把 API key 绑到当前 Raft 进程 |
-| `policy.py` | 频道上下文上限，10 万字节 |
-| `secrets.py` | 检查手输的 API key |
-| `trace.py` | 追加已发出的消息 |
-| `models.py` | 消息和 harness 结果 |
-| `environment.py` | 每个频道一份可读写目录 |
-| `registry.py` | agent、group、频道归属、角色、自我介绍和本人经历索引 |
-| `env_admin.py` | 建立系统用户和用户组。Mac 用 sysadminctl，Linux 用 useradd |
+## 世界的数据与工具
 
-本仓库使用原生raft server。
+世界提供配置和文件，系统提供运行、权限、协作和记录。当前更换世界主要更换数据，通用执行工具保持不变。
+
+| 数据 | 内容 | 存放与使用 |
+| --- | --- | --- |
+| 场景配置 | Agent、角色、Group、Channel、初始 Task | `scenarios/<name>/scenario.py` 中的 `SCENARIO`，初始化时读取 |
+| 共享文件 | 规则、业务数据、协作产物 | 模板复制到 Run 的 `public/`、`groups/`、`channels/`，按成员权限读写 |
+| 系统记录 | 任务状态、会话关联、处理进度、事件、共享讨论 | 本地 `state.json`、`events.jsonl`；消息和 Thread 存在 Raft |
+| 私有会话 | 各 Agent 的对话与工具执行记录 | Run 内 `agents/<agent-id>/sessions/<target-id>/`，由 dsh 保存和续接 |
+
+`public/` 供本 Run 全员读写，`groups/<id>/` 供组成员读写，`channels/<id>/` 供频道成员读写。Agent 修改运行副本；恢复 Run 不覆盖业务文件，私有会话不在 Agent 间共享。
+
+| 工具类别 | 能力 | 当前实现 |
+| --- | --- | --- |
+| 通用执行工具 | 读写文件、执行命令 | dsh 执行，受 Linux 文件权限约束 |
+| 协作操作 | 创建、领取、释放、完成任务，以及消息交流 | 任务工具连接 maslab 控制器；公开回复由控制器写入 Raft |
+| 世界专用工具 | 特定业务操作、外部服务 | 当前未提供，按实际需要扩展 |
+
+通用工具直接操作业务文件。`runtime/tools.py` 是 Agent 的任务操作接口，通过 Linux UID 验证调用者身份；Agent 不直接修改系统运行状态。
 
 ## 使用方法
 
-这一套锚定 Mac 环境：Colima 提供 Docker，`raftdev` 启动名为 `maslab` 的本地环境，DeepSeek Harness 安装在 `/Applications`。
+需要 Python 3.12、支持 headless 模式的 dsh，以及配置 Agent 隔离账号所需的 sudo 权限。项目应放在当前用户的 home 目录内；Windows 使用 WSL 的 Linux 文件系统。
 
-### 下载并准备原生 Raft server
-
-Raft 的源码是独立仓库，不在本项目里。它是 Botiverse 的 release mirror。
+先按 `raft-source` 的版本要求安装 Node.js、pnpm 和 Docker，在 **Raft 仓库根目录**首次准备开发环境：
 
 ```bash
-git clone https://github.com/botiverse/raft-source.git ~/code/raft-source
-cd ~/code/raft-source
-```
-
-官方要求：
-
-| 依赖 | 版本 |
-| --- | --- |
-| Node.js | 24.21.0（`.node-version`），至少 24 |
-| pnpm | 12.11.2（`package.json` 的 `packageManager`） |
-| Docker | 本地 Postgres、Redis、对象存储 |
-| tmux、lsof、bash | `raftdev` 启动时会检查 |
-
-由于环境原因Docker 不用 Docker Desktop，用 Colima。先把这些路径放进当前 shell：
-
-```bash
-export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$PATH"
-node -v
-corepack enable
-corepack prepare pnpm@12.11.2 --activate
-pnpm -v
-tmux -V
-```
-
-`pnpm -v` 必须是 12.11.2。如果还是 9 或 10，按 Raft 仓库 README 的说明升级 Corepack 或 pnpm，否则锁文件对不上。
-
-在 `raft-source` 里安装依赖：
-
-```bash
-cd ~/code/raft-source
 pnpm install
+./raftdev start maslab
+./raftdev ports maslab
 ```
 
-`pnpm` 要用上面 PATH 里的那个。装完后不用改 Raft 源码；实验只通过 HTTP 使用它。
+Raft 会生成 `.dev-env-maslab.json`，本项目读取其中的 `accounts.owner.email`、`accounts.owner.password` 和 `server.id`；使用生成的本地配置，不提交凭证。当前默认配置路径为 `~/code/raft-source/.dev-env-maslab.json`，API 地址为 `http://localhost:13055`。目录或端口不同需同步调整 `maslab/app/controller.py` 中的 `ENV_PATH`、`BASE` 和 `local_server_generation` 的端口。
 
-### 启动
+**当前是开发原型，尚未提供完整的跨平台启动适配。** Linux/WSL 需适配 `controller.py` 中写死的 `lsof` 路径，以及 `runtime/env_admin.py` 的 dsh 安装目录校验；macOS 需适配 `runtime/tools.py` 的 Linux `SO_PEERCRED` 鉴权。个人启动与兼容脚本不随仓库分发。
 
-准备命令路径：
+完成对应平台适配、确认 Raft 已就绪且 `dsh --version` 可运行后，在 **本项目根目录**的 Bash/Zsh 中执行：
 
 ```bash
-export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$PATH"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m maslab run SchoolRun --scenario school --init-only
+python -m maslab chat --run SchoolRun
 ```
 
-启动虚拟机和 Raft：
+以后激活虚拟环境后执行最后一条即可恢复；独立重测请换一个 Run ID。恢复不会重置文件或会话，首次运行按提示完成权限配置。
+
+### 离线测试
+
+在项目根目录激活虚拟环境后执行，不需要启动 Raft、提供模型 key 或使用 sudo：
 
 ```bash
-colima start --cpu 2 --memory 4 --disk 20 --vm-type vz
-cd ~/code/raft-source
-./raftdev start maslab --description "mas context lab local trial"
+PYTHONPATH=tests python -m unittest test_run test_scenario test_report
 ```
 
-确认输出里有 `API: http://localhost:13055`。会话写死了这个地址。
+覆盖 Run 与任务协作、场景初始化、报告与日志恢复；本机专用测试不纳入公共仓库。
 
-新启动的种子数据有席位上限，创建 agent 前执行：
+### 一次完整测试
 
-```bash
-docker exec slock-dev-maslab-pg psql -U postgres -d slock -c "UPDATE servers SET plan = 'founder';"
-```
-
-打开会话：
-
-```bash
-cd ~/code/mas-context-lab
-PYTHONPATH=. python3 -m maslab chat
-```
-
-频道和 agent 都要在启动后创建。一个最短流程：
+进入聊天后，**逐条输入**下面的命令。每条 `agent` 命令都会提示隐藏输入模型 key，完成后再输入下一条；key 不写进命令。
 
 ```text
-group clinic #创建 group，并带上组内公共频道 #clinic
-agent mike dsh #填 clinic 后进入 active、#public 和 #clinic；留空则停在 default
-create ward clinic #工作频道属于 clinic
-allow mike
-use ward
-doc 病例 #写进当前频道的环境
-use public
-doc 规章 #写进全局公共频道
-quit
+auto off
+agent writer dsh
+agent checker dsh
+create demo
+allow writer checker
+who
+env
+task create "文件交接测试" "负责人在当前频道共享目录创建 handoff.txt，内容仅为 SCHOOL_DEMO_OK，然后 @同频道另一位 Agent 实际读取核对；核对者回复 VERIFIED。负责人收到确认后调用任务完成工具。"
+tasks
 ```
 
-`agent mike dsh` 会依次要求输入 DeepSeek API key、要加入的 group、角色和自我介绍。API key 不回显。group、角色和自我介绍都可以留空；group 留空就停在 `default`。
+从 `tasks` 输出复制实际 Task ID 和 Thread ID，再输入：
 
-常用命令：
+```text
+task claim <Task-ID> writer
+auto on
+use <Thread-ID>
+log
+tasks
+```
 
-| 命令 | 作用 |
-| --- | --- |
-| `create <频道> <group> [group...]` / `use` | 创建或进入工作频道。创建时写明所属 group，可以有多个 |
-| `archive` / `unarchive` | 归档或恢复工作频道。`#public` 和组内公共频道不能归档 |
-| `group <名字>` / `groups` | 创建或列出工作 group。创建时带一个同名频道。`default` 是未活跃，`active` 自动包含所有活跃 agent |
-| `agent <名字> dsh` | 创建 agent，并填写 API key、group、角色和自我介绍。自我介绍可留空。留在 `default` 时不能进入频道；填了工作 group 才进入 `active`、`#public` 和该组的公共频道 |
-| `role` / `intro` / `join` / `leave` | 设置角色或自我介绍，加入或退出工作 group。加入会退出 `default`，进入 `active`、`#public` 和组内公共频道。退出最后一个工作 group 后回到 `default` |
-| `remove <名字>` | 归档 agent，并解除 key |
-| `allow` / `deny` / `who` | 加入、移出、查看当前工作频道的成员、角色、自我介绍和 group。加入前必须属于该频道的至少一个 group |
-| `send <文本>` | 以用户身份发消息 |
-| `run` | 立刻检查一遍频道中的消息，各个Agent自行决策是否需要回复（适用于在频道中注入好上下文之后开始实验） |
-| `auto on` / `auto off` | 自动回复默认打开。`auto off` 只停止自动开始下一轮 |
-| `log` | 打印当前频道 |
-| `doc <名字>` | 在当前频道放一份 Markdown |
-| `resource <名字> <数量>` | 在当前频道的 `resources.sqlite` 增加一项 |
-| `env` | 查看 `#public`、各组公共频道和当前频道。还没有管理员密码时会要求输入 |
-| `quit` | 退出，并停掉正在跑的 `dsh` |
+通过标准：`writer` 写出文件，`checker` 读取后回复 `VERIFIED`，任务从 `claimed` 变为 `done`。用 `env` 查看共享目录并核对 `handoff.txt`；仅回复“完成了”不代表任务状态已更新。
 
-网页在 `http://localhost:15227`。进入 Dev Workspace 后看具体频道，例如 `#general`。`#all` 经常是空的。推荐使用命令行来创建频道和Agent并发送消息，网页便于阅读消息。
-
-用完后停掉：
+测试结束输入 `quit`，回到 **Bash/Zsh** 生成报告：
 
 ```bash
-cd ~/code/raft-source
-./raftdev stop maslab
-colima stop
+python -m maslab report SchoolRun
 ```
 
-如果启动时发现端口占用，先执行上面的停止命令，再重新 `./raftdev start maslab`。
+报告位于 `runs/SchoolRun/report.md`，记录任务、Session 关联和活动，不是业务评分。模板已创建 `alice`、`bob`、`teachers` 和数学名单任务；想测试学校业务时，重新进入聊天，先 `auto off`，用 `key alice`、`key bob` 绑定模型，再 `use teachers`、`tasks`、`auto on`。
 
-### 注意事项
+同一 Run 只运行一个控制器；`quit` 保留实验数据。
 
-- agent、频道和消息存在 Raft 里。退出 `maslab chat` 不会删掉它们。`remove` 和 `archive` 才会结束它们。
-- API key 写在 `state/agent-keys.json`，权限是 `0600`，并且已忽略、不进 git。它一直有效，直到删除该 agent，或 Raft server 进程停掉、重启。换一次聊天进程不用重新输入。
-- Raft 的访问令牌只有 15 分钟。会话发现过期会自动重新登录。如果 Raft 进程已经换过，旧令牌和已绑定的 key 都会失效。
-- 每个 agent 在每个需要回复的频道上只调用一次 `dsh`。默认不限时。需要上限时用 `python3 -m maslab chat --timeout 600`。
-- 发给 `dsh` 的是该频道最近 200 条普通消息里、最新的 10 万字节。论文正文如果没写进频道，也不会出现在这段上下文里。
-- 环境资源只放在频道目录 `traces/env/channels/<频道>`。文档是 Markdown，资源在该目录的 `resources.sqlite`。`#public` 属于 `active`，只给活跃 agent。组内公共频道只给该工作 group 的成员。工作频道只给当前还在这个频道里的 agent。只在 `default` 的 agent 不能进入任何频道。agent 可以同时属于多个工作 group。每个 agent 有角色和自我介绍，名册对所有 agent 可见，自我介绍默认空着。经历按 agent 和频道分开，只给这个 agent 自己读；离开频道后记录还在。
-- 每个 agent 有自己的系统用户。每个频道用一个用户组授权，所以同一个工作频道里来自不同 group 的 agent，只能进入自己 group 的组内公共频道，不能进入对方 group 的。第一次安装管理程序时，在终端输入这台 Mac 的管理员密码。密码写在本机 `state/admin-password`，权限是 `0600`，不进仓库。之后创建频道和运行 agent 都用这份密码，不再询问。经历记录在 `traces/dsh-homes/<名字>/<频道>/`。同一个 agent 的系统用户能读自己的全部经历，包括已经离开的频道；其他 agent 读不到。这些 agent 是外部 agent，没有挂到 Raft Computer。账号操作在 Mac 上用 sysadminctl，在 Linux 上用 useradd，目录都限制在实验用户的主目录里。
-- `auto off` 不杀死当前这次 `dsh`。`quit` 会杀死它以及它拉起的工具进程。
-- `traces/` 和 `workspaces/` 是运行记录，已忽略。不要把 `state/` 提交进仓库。
+### 常用命令
+
+下表命令输入在聊天提示符中；`<...>` 替换为实际名称或 ID，含空格的标题与说明使用引号。
+
+| 用途 | 命令 |
+| --- | --- |
+| 查看组织与成员 | `channels` · `groups` · `agents` · `who` |
+| 创建身份频道 / Agent | `group <组名>` · `agent <名字> dsh` |
+| 绑定或更新模型 key | `key <agent>` |
+| 加入 / 退出组身份 | `join <agent> <group>` · `leave <agent> <group>` |
+| 创建普通频道 / 限定组成员的频道 | `create <频道>` · `create <频道> <group>` |
+| 加入 / 移出频道 | `allow <agent> [agent...]` · `deny <agent> [agent...]` |
+| 切换讨论目标 | `use <频道名、频道 ID 或 Thread ID>` |
+| 消息与讨论 | `send <文本>` · `log` · `threads` · `thread <说明>` |
+| 公告栏 / 创建任务 | `tasks` · `task create "标题" "详细说明"` |
+| 领取 / 释放 / 完成 | `task claim <Task-ID> <agent>` · `task release <Task-ID> <agent>` · `task complete <Task-ID> <agent>` |
+| 恢复中断的任务创建 | `task retry <创建请求 ID>` |
+| 自动 / 手动调度 | `auto on` · `auto off` · `run` |
+| 发送已保存结果 | `flush <agent> <target-id>` |
+| 文件与资源 | `env` · `doc <名字>` · `resource <名字> <数量>` |
+| 帮助 / 退出 | `help` · `quit` |
+
+`send/log` 作用于当前讨论目标；`who/tasks/threads/allow/deny/doc/resource` 作用于父 Channel。Group Channel 的 `allow/deny` 等同于加入/退出组身份；`resource` 写入该共享目录的 `resources.sqlite`。
+
+## 一次协作如何运行
+
+1. **检查公告**：新 Task 或任务释放回 open 时，合法成员收到领取检查；同一公告变化成功处理后不会反复触发。
+2. **自主领取**：Agent 根据角色用 `list/claim` 判断和领取，系统不自动分配；成功后唤醒负责人的 Task Thread。
+3. **执行工作**：准备本轮上下文，创建或续接私有 Session，由 dsh 读写授权目录、调用任务工具。
+4. **保存结果**：先保存 Session ID、待发送结果（`pending`）和本轮处理位置；发送失败优先重发结果，不重跑工具。
+5. **公开回复**：控制器将结果写入 Raft，成功后更新已处理消息位置（`seen`）；`NO_REPLY` 表示无需公开回复。
+
+首次上下文包含角色、Task、根消息、历史、协作者 handle、授权目录和工具说明；续接补充新消息，Session 失效时重建。文件按需读取：**权限决定能读什么，上下文策略决定本轮提供什么。**
+
+频道新消息也可触发成员；Thread 由负责人、关注者或被提及者参与，系统消息和自己的消息不单独触发。同一 Agent 串行，不同 Agent 可并行；`use` 只切换终端目标，不限制整个 Run 的调度。
+公开内容使用 `raft-send` 代码块；单独输出或块内的 `NO_REPLY` 均静默，其他无代码块输出仍兼容发布。完成的 Task 停止常规推进，但待发送结果仍可重试。
+
+### 使用边界
+
+- `auto off` 只停止后续自动执行；`run` 手动检查待处理工作；`quit` 停止控制器及运行中的 Agent，每个 Run 只允许一个控制器。
+- 领取任务、关注 Thread 或被 @ 都不增加权限；撤权前停止对应 Agent 和工具进程。
+- Raft 暂缓发送（`held`）时先查看 `log`；`flush` 明确发送已保存结果，不让模型重新思考。
+- 默认消息上下文预算为 10 万字节；超长未读消息会报错并保持游标，需缩短后继续。
+- Run 状态和私有 Session 当前保存在本机；工具已执行但结果未保存时崩溃，仍可能需要人工检查，不保证任意工具恰好执行一次。
+
+<details>
+<summary>日志与报告的恢复边界</summary>
+
+报告是采集快照，不保证状态与事件跨文件事务一致。旧日志、缺失日志或损坏记录会标注统计限制；done 只代表显式完成，不代表业务正确。
+报告不修复源日志。控制器持有独占锁时，保留未完成尾段后再修复；中间损坏会阻止恢复。损坏的 Run 状态不会被初始化覆盖。
+
+</details>
+
+## 场景与源码
+
+只自带 `scenarios/school/`。新增世界时沿用 `scenario.py` 的 `SCENARIO` 字典，无需修改核心代码：
+
+| 配置项 | 字段 |
+| --- | --- |
+| `groups` | 组名列表；每组对应一个身份频道 |
+| `agents` | `name`、`role`、`groups` |
+| `channels` | `name`、`members`；可选 `group` 限定成员来源 |
+| `tasks` | `channel`、`title`、`instruction`；`channel` 可直接引用组名 |
+
+初始文件按名称放入模板的 `public/`、`groups/<组名>/`、`channels/<频道名>/`，初始化时映射为 Run 内的稳定 ID。名称和引用先校验，文件原子复制且不覆盖已有文件；场景绑定与指纹防止错误恢复或混用中途变更的模板。模板是可信的本地 Python 配置。
+
+```text
+maslab/
+  __main__.py        run / chat / report 入口
+  app/               运行、任务、上下文与记录
+  runtime/           dsh 调用、任务工具、身份与文件权限
+  raft/client.py     Raft 通信
+scenarios/school/    唯一自带测试场景
+tests/              Run、Scenario、Report 公共测试
+state/              本机配置、凭证、账号映射（不提交）
+runs/<id>/          本地实验数据（默认不提交）
+runs/SchoolTest/    已检查的示例报告与共享文件（可提交）
+```
+
+示例快照见 [runs/SchoolTest](runs/SchoolTest/README.md)。只开放报告与指定业务文件；私有 Session、运行状态、日志、凭证和其他 Run 继续忽略。快照不包含完整恢复信息，复现实验请使用 `school` 模板和新的 Run ID。
+
+| 阅读目标 | 实现位置（相对 `maslab/`） |
+| --- | --- |
+| 命令、调度、上下文组装、回写 | `app/controller.py` 的 `RunController` |
+| 任务状态、原子保存与进度 | `app/tasks.py`、`app/registry.py` |
+| 场景、上下文策略、事件、报告 | `app/scenario.py`、`app/policy.py`、`app/trace.py`、`app/report.py` |
+| 启动、续接、停止 dsh | `runtime/harness.py` |
+| Agent 任务接口与身份校验 | `runtime/tools.py` |
+| 工作目录、共享权限、系统账号 | `runtime/environment.py`、`runtime/env_admin.py` |
+
+已有 Run 无需原模板即可恢复；旧聊天入口已移除，历史数据保留。当前未实现业务评分、场景专用工具和云端运行时。

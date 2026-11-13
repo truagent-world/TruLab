@@ -16,8 +16,8 @@ import threading
 import time
 from pathlib import Path
 
-from maslab.environment import AgentRun, kill_privileged
-from maslab.models import HarnessResult
+from maslab.runtime.environment import AgentRun, kill_privileged
+from maslab.app.models import HarnessResult
 
 DSH_BIN = (
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
@@ -83,8 +83,10 @@ class DshHarness:
                 "--profile",
                 "headless",
                 "--json",
-                "-",
             ]
+            if session_id:
+                command.extend(["--session-id", session_id])
+            command.append("-")
             home = (dsh_home if dsh_home is not None else workspace / ".dsh").resolve()
             workspace = workspace.resolve()
             home.mkdir(parents=True, exist_ok=True)
@@ -133,6 +135,15 @@ class DshHarness:
             if key_file is not None:
                 key_file.unlink(missing_ok=True)
         found_session = extract_dsh_session_id(completed.stdout) or session_id
+        for event in reversed(_json_lines(completed.stdout)):
+            if event.get("type") == "final":
+                reason = event.get("reason")
+                if isinstance(reason, dict) and reason.get("kind") not in {None, "completed"}:
+                    raise HarnessError(
+                        f"dsh run did not complete: {reason['kind']}",
+                        session_id=found_session,
+                    )
+                break
         text = extract_dsh_text(completed.stdout)
         if not text:
             raise HarnessError(
@@ -172,8 +183,11 @@ def _steps_from_session(home: Path, workspace: Path) -> list[str]:
             continue
     if not fresh:
         return []
-    latest = max(fresh, key=lambda path: path.stat().st_mtime)
-    completed = subprocess.run(["zstd", "-dc", str(latest)], capture_output=True, check=False)
+    try:
+        latest = max(fresh, key=lambda path: path.stat().st_mtime)
+        completed = subprocess.run(["zstd", "-dc", str(latest)], capture_output=True, check=False)
+    except OSError:
+        return []
     if completed.returncode != 0:
         return []
     return extract_dsh_steps(completed.stdout.decode("utf-8", "replace"))
@@ -186,15 +200,20 @@ def extract_dsh_steps(stdout: str) -> list[str]:
     seen_ids: set[str] = set()
     for event in _json_lines(stdout):
         kind = str(event.get("type") or "")
-        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        data = event.get("data") if isinstance(event.get("data"), dict) else event
         if kind == "assistant/message":
             text = _assistant_text(data)
             if text:
                 texts.append(text)
             continue
-        if kind != "tool/call":
+        if kind in {"text", "final"}:
+            text = _text_field(event)
+            if text:
+                texts.append(text)
             continue
-        name = str(data.get("name") or "").strip()
+        if kind not in {"tool/call", "tool_call"}:
+            continue
+        name = str(data.get("name") or data.get("tool") or "").strip()
         if not name or name in _SKIPPED_TOOLS:
             continue
         call_id = data.get("callId")
@@ -202,7 +221,8 @@ def extract_dsh_steps(stdout: str) -> list[str]:
             if call_id in seen_ids:
                 continue
             seen_ids.add(call_id)
-        for line in _purpose_lines(_argument_purpose(data.get("arguments"))):
+        arguments = data.get("arguments") if "arguments" in data else data.get("input")
+        for line in _purpose_lines(_argument_purpose(arguments)):
             if line not in seen:
                 seen.add(line)
                 purposes.append(line)
@@ -293,13 +313,18 @@ def extract_dsh_text(stdout: str) -> str:
     texts: list[str] = []
     for event in _json_lines(stdout):
         kind = str(event.get("type") or event.get("event") or "")
-        if kind in {"result", "final", "assistant", "message", "item.completed"}:
+        if kind == "assistant/message":
+            data = event.get("data")
+            found = _assistant_text(data) if isinstance(data, dict) else ""
+            if found:
+                texts.append(found)
+        elif kind in {"result", "final", "assistant", "message", "item.completed"}:
             found = _text_field(event)
             if found:
                 texts.append(found)
         elif "content" in event or "text" in event or "message" in event:
             found = _text_field(event)
-            if found and kind not in {"session", "status"}:
+            if found and kind not in {"session", "status", "thinking", "tool_call", "tool_result", "error"}:
                 texts.append(found)
     if texts:
         return texts[-1].strip()

@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 
-from maslab.secrets import normalize_api_key, CredentialError
+from maslab.runtime.secrets import normalize_api_key, CredentialError
 
 
 def load_keys(path: Path, generation: str) -> dict[str, str]:

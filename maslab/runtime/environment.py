@@ -1,11 +1,4 @@
-"""Shared files for one lab.
-
-Writable directories belong to channels. The global public channel and
-each group's own channel are ordinary channels. Each agent runs as its
-own system user, and channel membership grants access to that channel's
-directory. The account commands are POSIX-shaped so the Linux port can
-use useradd and groupadd.
-"""
+"""Run file scopes, private Agent sessions and permission helper access."""
 
 from __future__ import annotations
 
@@ -27,7 +20,6 @@ from typing import Callable
 HELPER = Path("/usr/local/libexec/maslab/env_admin.py")
 SUDOERS = Path("/etc/sudoers.d/maslab")
 HELPER_SOURCE = Path(__file__).with_name("env_admin.py")
-SCOPES = ("public", "channel", "group")
 
 
 class EnvError(RuntimeError):
@@ -38,13 +30,6 @@ class EnvError(RuntimeError):
 class EnvPaths:
     public_dir: Path
     channel_dir: Path
-
-    def directory(self, scope: str) -> Path:
-        if scope == "public":
-            return self.public_dir
-        if scope == "channel":
-            return self.channel_dir
-        raise EnvError("范围是 public、channel，或 group <名字>")
 
 
 @dataclass(frozen=True)
@@ -96,11 +81,13 @@ class AgentRun:
         ]
 
 
-class Environment:
+class RunEnvironment:
+    """Run directories, Agent identities and shared-file permissions."""
+
     def __init__(self, data_root: Path, state_dir: Path) -> None:
         self.data_root = data_root.expanduser().resolve()
-        self.env_root = self.data_root / "env"
-        self.state_path = state_dir.expanduser().resolve() / "env-accounts.json"
+        self.env_root = self.data_root
+        self.state_path = state_dir.expanduser().resolve() / f"env-accounts-{segment_name(data_root.name)}.json"
         self.key_dir = state_dir.expanduser().resolve() / "run-keys"
         self.password_path = state_dir.expanduser().resolve() / "admin-password"
         self.askpass_path = state_dir.expanduser().resolve() / "askpass"
@@ -112,22 +99,19 @@ class Environment:
         self._admin_failed = False
         self._blocked = False
         self._lock = threading.RLock()
+        self.group_channels = {}
 
-    def paths(self, channel_name: str) -> EnvPaths:
-        segment = segment_name(channel_name)
-        return EnvPaths(
-            public_dir=self.env_root / "public",
-            channel_dir=self.env_root / "channels" / segment,
-        )
-
-    def channel_ready(self, channel_id: str) -> bool:
-        return channel_id in self._ready
+    def paths(self, channel_name):
+        gid = self.group_channels.get(channel_name)
+        if gid:
+            return EnvPaths(self.data_root / 'public', self.group_path(gid))
+        return EnvPaths(self.data_root / "public", self.data_root / "channels" / segment_name(channel_name))
 
     def ensure_channels(self, channels: list[tuple[str, str]], force: bool = False) -> None:
         with self._lock:
             if self._blocked and not force:
                 return
-            pending = [(channel_id, name) for channel_id, name in channels if channel_id not in self._ready]
+            pending = [(channel_id, name) for channel_id, name in channels if channel_id not in self._ready and channel_id not in self.group_channels]
             if self._public_ready and not pending:
                 return
             try:
@@ -190,42 +174,19 @@ class Environment:
         self._sudo("grant", "--user", str(account["user"]), "--group", group)
 
     def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
+        if channel_id in self.group_channels:
+            return self.grant_group(agent_name, self.group_channels[channel_id])
         self.ensure_channels([(channel_id, channel_name)], force=True)
         group = str(self._channel_account(channel_id)["group"])
         self.grant(agent_name, group)
 
     def revoke_channel(self, agent_name: str, channel_id: str) -> None:
+        if channel_id in self.group_channels:
+            return self.revoke_group(agent_name, self.group_channels[channel_id])
+        self.stop_agent(agent_name)
         account = self._agent_account(agent_name)
         channel = self._channel_account(channel_id)
         self._sudo("revoke", "--user", str(account["user"]), "--group", str(channel["group"]))
-
-    def agent_run(
-        self,
-        channel_id: str,
-        channel_name: str,
-        agent_name: str,
-        extra_channels: list[str],
-    ) -> AgentRun:
-        account = self._agent_account(agent_name)
-        paths = self.paths(channel_name)
-        agent = segment_name(agent_name)
-        channel = segment_name(channel_name)
-        extras = [self.data_root / "dsh-homes" / agent]
-        for name in extra_channels:
-            directory = self.paths(name).channel_dir
-            if directory != paths.channel_dir and directory not in extras:
-                extras.append(directory)
-        return AgentRun(
-            user=str(account["user"]),
-            cwd=paths.channel_dir,
-            home=self.data_root / "homes" / agent,
-            tmpdir=self.data_root / "tmp" / agent,
-            dsh_home=self.data_root / "dsh-homes" / agent / channel,
-            add_dirs=tuple(extras),
-            lab_uid=os.getuid(),
-            data_root=self.data_root,
-            env_root=self.env_root,
-        )
 
     def place_document(self, directory: Path, name: str) -> Path:
         filename = document_name(name)
@@ -279,30 +240,6 @@ class Environment:
             connection.close()
         os.chmod(database, 0o660)
 
-    def describe_channels(self, entries: list[tuple[str, str]]) -> str:
-        lines = []
-        seen: set[str] = set()
-        for label, name in entries:
-            if name in seen:
-                continue
-            seen.add(name)
-            lines.append(_describe_dir(label, self.paths(name).channel_dir))
-        return "\n".join(lines) or "还没有频道环境"
-
-    def prompt_dirs(self, channel_name: str, extras: list[tuple[str, str]] | None = None) -> str:
-        lines = [
-            "这一轮可读写的环境：",
-            f"- 当前频道 {channel_name}: {self.paths(channel_name).channel_dir}",
-        ]
-        seen = {channel_name}
-        for label, name in extras or []:
-            if name in seen:
-                continue
-            seen.add(name)
-            lines.append(f"- {label}: {self.paths(name).channel_dir}")
-        lines.append("文档是 Markdown 文件。资源在该目录的 resources.sqlite，表 resources 有 name、capacity、remaining。")
-        return "\n".join(lines)
-
     def write_key(self, api_key: str) -> Path:
         self.key_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.key_dir, 0o700)
@@ -318,23 +255,6 @@ class Environment:
     def ensure_admin(self) -> None:
         with self._lock:
             self._ensure_admin(force=True)
-
-    def kill(self, pid: int) -> None:
-        self._sudo("kill", "--pid", str(pid))
-
-    def access_report(self, agent_name: str, paths: list[Path]) -> str:
-        account = self._agent_account(agent_name)
-        return self._sudo_output(
-            "probe",
-            "--user",
-            str(account["user"]),
-            "--data-root",
-            str(self.data_root),
-            "--lab-uid",
-            str(os.getuid()),
-            "--",
-            *[str(path) for path in paths],
-        )
 
     def _load_state(self) -> dict:
         if not self.state_path.is_file():
@@ -426,6 +346,40 @@ class Environment:
             raise EnvError(detail or "环境权限设置失败")
         return completed.stdout
 
+    def ensure_group(self, group_id):
+        self.ensure_channels([])
+        self._sudo("ensure-group", "--env-root", str(self.env_root), "--state", str(self.state_path),
+                   "--lab-user", _user_name(), "--group-name", segment_name(group_id))
+
+    def group_path(self, group_id):
+        return self.data_root / "groups" / segment_name(group_id)
+
+    def grant_group(self, agent_id, group_id):
+        self.ensure_group(group_id)
+        self.grant(agent_id, str(self._load_state()["groups"][group_id]["group"]))
+
+    def revoke_group(self, agent_id, group_id):
+        account = self._agent_account(agent_id)
+        self._sudo("stop-user", "--user", str(account["user"]))
+        self._sudo("revoke", "--user", str(account["user"]), "--group", str(self._load_state()["groups"][group_id]["group"]))
+
+    def stop_agent(self, agent_id):
+        account = self._agent_account(agent_id)
+        self._sudo("stop-user", "--user", str(account["user"]))
+
+    def agent_run(self, channel_id, target_id, agent_id, channels, groups=()):
+        account = self._agent_account(agent_id)
+        home = self.data_root / "agents" / segment_name(agent_id)
+        directories = [self.data_root / "public"]
+        directories.extend(self.group_path(gid) for gid in groups)
+        directories.extend(self.paths(cid).channel_dir for cid in channels if cid != channel_id)
+        return AgentRun(user=str(account["user"]), cwd=self.paths(channel_id).channel_dir,
+                        home=home, tmpdir=home / "tmp", dsh_home=home / "sessions" / segment_name(target_id),
+                        add_dirs=tuple(dict.fromkeys(p for p in directories if p != self.paths(channel_id).channel_dir)), lab_uid=os.getuid(), data_root=self.data_root, env_root=self.env_root)
+
+    def sync_files(self):
+        self._sudo("sync-shared", "--env-root", str(self.env_root), "--state", str(self.state_path), "--lab-user", _user_name())
+
 
 def segment_name(name: str) -> str:
     if not name or name in {".", ".."} or "/" in name or "\0" in name or name.startswith("."):
@@ -447,45 +401,6 @@ def resource_name(name: str) -> str:
     if not cleaned or "/" in cleaned or "\0" in cleaned or cleaned in {".", ".."}:
         raise EnvError("资源名字不能包含斜杠")
     return cleaned
-
-
-def _describe_dir(label: str, directory: Path) -> str:
-    if not directory.is_dir():
-        return f"{label}  {directory}\n  （还没有建好）"
-    documents = sorted(path.name for path in directory.glob("*.md") if path.is_file())
-    resources = _read_resources(directory / "resources.sqlite")
-    lines = [f"{label}  {directory}"]
-    if documents:
-        lines.append("  文档: " + " ".join(documents))
-    if resources:
-        shown = " ".join(f"{name} {remaining}/{capacity}" for name, capacity, remaining in resources)
-        lines.append("  资源: " + shown)
-    if not documents and not resources:
-        lines.append("  （空）")
-    return "\n".join(lines)
-
-
-def _read_resources(database: Path) -> list[tuple[str, int, int]]:
-    if not database.is_file():
-        return []
-    uri = f"file://{database.as_posix()}?mode=ro"
-    try:
-        connection = sqlite3.connect(uri, uri=True, timeout=1)
-    except sqlite3.Error:
-        return [("资源库无法读取", 0, 0)]
-    try:
-        rows = connection.execute(
-            "SELECT name, capacity, remaining FROM resources ORDER BY name"
-        ).fetchall()
-    except sqlite3.Error:
-        return [("资源库无法读取", 0, 0)]
-    finally:
-        connection.close()
-    found = []
-    for name, capacity, remaining in rows:
-        if isinstance(name, str):
-            found.append((name, int(capacity), int(remaining)))
-    return found
 
 
 def _user_name() -> str:
@@ -604,3 +519,5 @@ rm -f {quoted_sudoers}
     installed = HELPER.read_bytes() if HELPER.is_file() else b""
     if hashlib.sha256(installed).hexdigest() != digest:
         raise EnvError("管理程序安装后和源码不一致")
+
+

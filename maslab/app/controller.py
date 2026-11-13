@@ -1,0 +1,806 @@
+"""Run commands, task scheduling and durable Agent conversations."""
+from __future__ import annotations
+
+import getpass
+import json
+import queue
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from maslab.app.models import Message
+from maslab.app.policy import ContextPolicy, collaboration_context
+from maslab.app.registry import RunRegistry, RegistryError
+from maslab.app.tasks import Tasks
+from maslab.app.trace import Trace
+from maslab.raft.client import RaftClient, RaftError, urllib_transport
+from maslab.runtime.environment import EnvError, RunEnvironment
+from maslab.runtime.harness import DshHarness, HarnessError
+from maslab.runtime.key_store import load_keys, save_keys
+from maslab.runtime.secrets import CredentialError, normalize_api_key
+from maslab.runtime.tools import TaskServer
+
+
+ENV_PATH = Path.home() / "code/raft-source/.dev-env-maslab.json"
+
+
+BASE = "http://localhost:13055"
+
+
+POLL_SECONDS = 1.0
+
+
+def _is_system(row: dict) -> bool:
+    return row.get("messageType") == "system" or row.get("senderType") == "system"
+
+
+_RAFT_SEND = re.compile(r"```raft-send[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def _explicit_send(text: str) -> str | None:
+    matches = list(_RAFT_SEND.finditer(text))
+    if not matches:
+        return None
+    body = matches[-1].group(1).strip()
+    if not body or body == "NO_REPLY":
+        return None
+    return body
+
+
+def _rows_to_messages(rows: list[dict], channel_name: str) -> list[Message]:
+    return [
+        Message(
+            id=str(row.get("id") or row.get("seq")),
+            channel=channel_name,
+            sender=_sender(row),
+            body=_text(row),
+            seq=int(row.get("seq") or 0),
+        )
+        for row in rows
+        if _text(row)
+    ]
+
+
+def _session_rejected(message: str) -> bool:
+    text = message.lower()
+    return "does not exist" in text or "was recorded in" in text or "cannot be adopted" in text
+
+
+def _mentions(text: str, name: str) -> bool:
+    return f"@{name}" in text
+
+
+def _text(row: dict) -> str:
+    for key in ("content", "text", "body"):
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _sender(row: dict) -> str:
+    for key in ("senderHandle", "senderName"):
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "unknown"
+
+
+def local_server_generation(port: int = 13055) -> str:
+    listed = subprocess.run(
+        ["/usr/sbin/lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    pids = sorted({line.strip() for line in listed.stdout.splitlines() if line.strip()})
+    if not pids:
+        raise RaftError("本机 Raft server 没有在监听")
+    stamps = []
+    for pid in pids:
+        started = subprocess.run(
+            ["/bin/ps", "-o", "lstart=", "-p", pid],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        stamp = started.stdout.strip()
+        if stamp:
+            stamps.append(f"{pid}:{stamp}")
+    if not stamps:
+        raise RaftError("读不到 Raft server 的启动时间")
+    return "|".join(stamps)
+
+
+def connect(env_path: Path = ENV_PATH, base: str = BASE) -> RaftClient:
+    env = json.loads(env_path.read_text(encoding="utf-8"))
+    owner = env["accounts"]["owner"]
+    server_id = env["server"]["id"]
+
+    def transport(method, path, token, body, server_id_header):
+        return urllib_transport(method, path, token, body, server_id_header, base=base)
+
+    client = RaftClient(server_id, transport)
+    client.login(owner["email"], owner["password"])
+    return client
+
+
+def _loop(session: RunController, stdin=None, stdout=None) -> None:
+    reader = sys.stdin if stdin is None else stdin
+    writer = sys.stdout if stdout is None else stdout
+    interactive = stdin is None and sys.stdin.isatty()
+    stop = threading.Event()
+    if interactive:
+        writer.write(RUN_HELP)
+        names = " ".join(str(agent.get("name")) for agent in session.agents)
+        if names:
+            writer.write("服务器上的 agent: " + names + "\n")
+        else:
+            writer.write("服务器上还没有 agent 和需要使用的频道。用 create 建频道，用 agent <名字> dsh 创建 agent 并输入 API key。\n")
+        writer.write("自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考，由它自己决定发不发。\n")
+        admin_note = session.prepare_admin()
+        if admin_note:
+            writer.write(admin_note + "\n")
+        threading.Thread(target=_watch, args=(session, writer, stop), daemon=True).start()
+    try:
+        while True:
+            if interactive:
+                writer.write(session.prompt_text())
+                writer.flush()
+            try:
+                line = reader.readline()
+            except KeyboardInterrupt:
+                writer.write("\n")
+                break
+            if line == "":
+                break
+            result = session.execute(line)
+            if result is None:
+                break
+            if result:
+                writer.write(result + "\n")
+                writer.flush()
+    finally:
+        session._halt_agents()
+        stop.set()
+
+
+def _watch(session: RunController, writer, stop: threading.Event) -> None:
+    last_error = ""
+    while not stop.is_set():
+        try:
+            with session.lock:
+                session.poll()
+        except Exception as exc:
+            text = str(exc)
+            if text != last_error:
+                session._note(text)
+                last_error = text
+        else:
+            last_error = ""
+        try:
+            first = session._notes.get(timeout=POLL_SECONDS)
+        except queue.Empty:
+            continue
+        if stop.is_set():
+            break
+        lines = [first, *session.drain_notes()]
+        with session.lock:
+            prompt = session.prompt_text()
+        writer.write("\n" + "\n".join(lines) + "\n" + prompt)
+        writer.flush()
+
+
+RUN_HELP = """
+Run 命令:
+  group <名字>                           创建身份绑定的 Group Channel
+  agent <名字> dsh                       创建 Run Agent（模型 key 仅保存在本机）
+  key <agent>                            绑定/更新已有 Agent 的本机模型 key
+  create <频道> [group]                  创建独立频道或组内频道
+  join <agent> <group> / leave <agent> <group>
+  allow <agent> / deny <agent>           当前父频道的成员操作
+  channels / groups / agents / who
+  use <频道名或 Thread ID>
+  thread <说明>                         在当前频道创建闲聊 Thread
+  threads                               列出当前父频道原生 Thread
+  task create "标题" "详细说明"          创建六字段 Task 和原生 Thread
+  tasks                                 当前父频道公告栏
+  task claim|release|complete <K-ID> <agent>
+  task retry <创建请求 ID>               恢复中断的创建
+  send <文本> / log / run / auto on|off
+  flush <agent> <target-id>              明确发送已保存结果（即使期间有新消息）
+  env / doc <名字> / resource <名字> <数量>
+  quit                                  保留 Run、文件和私有 Session
+"""
+
+
+class RunController:
+    def __init__(self, client, harness, directory, *, create=False, state_dir=Path("state"), read_secret=None):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", directory.name):
+            raise RegistryError("Run ID 只允许 1–32 位字母、数字、下划线和短横线")
+        self.client, self.harness = client, harness
+        self.registry = RunRegistry(directory, create=create)
+        self.registry.acquire_controller()
+        self.lock = threading.RLock()
+        self._notes = queue.Queue()
+        self._thinking_agents = set()
+        self._retry_after = {}
+        self._last_file_sync = 0.0
+        self.stop_runs = threading.Event()
+        self.auto_run = True
+        self.current = None
+        self.read_secret = read_secret
+        self.env = RunEnvironment(directory, state_dir)
+        self.env.read_secret = self._prompt_secret
+        self.trace = Trace(directory / "events.jsonl", recover=True)
+        self.policy = ContextPolicy()
+        self.key_path = state_dir / f"agent-keys-{directory.name}.json"
+        self.generation = local_server_generation()
+        self.api_keys = load_keys(self.key_path, self.generation)
+        self.raft_keys = {}
+        self.socket = None
+        self.tasks = Tasks(self.registry, self.client, self.require_member, self.trace)
+        self.agents = []
+        self.reload()
+
+    def reload(self):
+        state = self.registry.read()
+        self.agents = [dict(id=aid, **a) for aid, a in state["agents"].items()]
+        self.channels = [dict(id=cid, **c) for cid, c in state["channels"].items()]
+        self.env.group_channels = {cid: c['owner_group_id'] for cid, c in state['channels'].items() if c.get('kind') == 'group'}
+
+    def _prompt_secret(self, prompt):
+        return self.read_secret(prompt) if self.read_secret else getpass.getpass(prompt)
+
+
+    def prepare_admin(self):
+        try:
+            self.env.ensure_admin()
+            state = self.registry.read()
+            self.env.ensure_channels([(cid, cid) for cid in state["channels"]], force=True)
+            for gid in state["groups"]:
+                self.env.ensure_group(gid)
+                self.create_group(state['groups'][gid]['name'])
+            state = self.registry.read()
+            for aid, agent in state["agents"].items():
+                self.env.ensure_agent(aid)
+                for gid in agent["groups"]:
+                    self.env.grant_group(aid, gid)
+                    self.set_member(aid, state['groups'][gid]['channel_id'], True)
+            self.reconcile_members()
+            if self.socket is None:
+                self.socket = TaskServer(self.registry.directory / "tools.sock", self.identify, self.tool_dispatch)
+            self.tasks.recover()
+            return ""
+        except (OSError, EnvError, RaftError, RegistryError) as exc:
+            return str(exc)
+
+    def identify(self, uid):
+        accounts = self.env._load_state().get("agents", {})
+        matches = [aid for aid, record in accounts.items() if record.get("uid") == uid and aid in self.registry.read()["agents"]]
+        if len(matches) != 1:
+            raise RegistryError("这个进程身份不是本 Run 的 Agent")
+        return matches[0]
+
+    def require_member(self, aid, cid):
+        state = self.registry.read()
+        if aid not in state["agents"] or cid not in state["channels"]:
+            raise RegistryError("Agent/Channel 不属于本 Run")
+        owner = state["channels"][cid]["owner_group_id"]
+        if owner and owner not in state["agents"][aid]["groups"]:
+            raise RegistryError("不是所属 Group 的成员")
+        if aid not in {a["id"] for a in self.client.agent_members(cid)}:
+            raise RegistryError("只有 Channel 成员可以操作任务")
+
+    def tool_dispatch(self, aid, request):
+        with self.lock:
+            action = request.get("action")
+            if action == "list":
+                return self.tasks.list(request["channel"], aid)
+            if action == "create":
+                self.require_member(aid, request["channel"])
+                if not request.get("request_id"):
+                    raise RegistryError("创建工具必须提供稳定 request_id，失败后使用同一 ID 重试")
+                return self.tasks.create(request["channel"], request["title"], request["instruction"], request_id=request["request_id"])
+            return self.change_task(request['task'], aid, action)
+
+    def change_task(self, task_id, aid, action):
+        try:
+            if action == 'complete':
+                self.env.sync_files()
+            return self.tasks.change(task_id, aid, action)
+        except Exception as exc:
+            self.trace.append({'op': 'task_failed', 'action': action, 'agent_id': aid,
+                               'task_id': task_id, 'error_type': type(exc).__name__})
+            raise
+
+    def _named(self, bucket, name):
+        items = self.registry.read()[bucket]
+        if name in items:
+            return name
+        matches = [key for key, item in items.items() if item["name"] == name]
+        if len(matches) != 1:
+            raise RegistryError(f"找不到唯一的 {bucket}: {name}")
+        return matches[0]
+
+    def _server_name(self, kind, name):
+        # Display names need not be globally unique; Raft handles must be.
+        safe = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:24] or kind
+        return f"{self.registry.directory.name.lower()}-{safe}-{uuid4().hex[:8]}"
+
+    def create_agent(self, name, role="", api_key=None):
+        if any(a["name"] == name for a in self.registry.read()["agents"].values()):
+            raise RegistryError("已有同名 Agent")
+        agent = self.client.create_agent(self._server_name("agent", name), description=f"mas-context-lab run:{self.registry.directory.name}")
+        aid = agent["id"]
+        with self.registry.transaction() as state:
+            state["agents"][aid] = {"name": name, "raft_name": agent["name"], "role": role, "groups": []}
+        self.env.ensure_agent(aid)
+        if api_key:
+            self.bind_key(aid, api_key)
+        self.reload()
+        return aid
+
+    def bind_key(self, aid, api_key):
+        self.api_keys[aid] = api_key
+        self.harness.set_api_key(aid, api_key)
+        save_keys(self.key_path, self.generation, {key: value for key, value in self.api_keys.items() if key in self.registry.read()["agents"]})
+
+    def create_channel(self, name, owner=None, *, kind='channel'):
+        if any(c["name"] == name for c in self.registry.read()["channels"].values()):
+            raise RegistryError("已有同名 Channel")
+        channel = self.client.create_channel(self._server_name("channel", name), visibility="private", description=f"mas-context-lab run:{self.registry.directory.name}")
+        cid = channel["id"]
+        with self.registry.transaction() as state:
+            if owner is not None and owner not in state["groups"]:
+                raise RegistryError("没有这个 Group")
+            state["channels"][cid] = {"name": name, "raft_name": channel["name"], "owner_group_id": owner, "members": [], 'kind': kind}
+        self.reload()
+        self.env.ensure_channels([(cid, cid)], force=True)
+        return cid
+
+    def create_group(self, name):
+        gid = next((gid for gid, g in self.registry.read()["groups"].items() if g["name"] == name), None)
+        gid = gid or "G" + uuid4().hex
+        with self.registry.transaction() as state:
+            state["groups"].setdefault(gid, {"name": name, "default_channels": []})
+        self.env.ensure_group(gid)
+        state = self.registry.read()
+        cid = state['groups'][gid].get('channel_id')
+        if not cid:
+            cid = next((cid for cid, c in state['channels'].items() if c.get('kind') == 'group' and c['owner_group_id'] == gid), None)
+            # Existing ordinary channels keep their names and histories.
+            channel_name = name if all(c['name'] != name for c in state['channels'].values()) else f'group:{name}'
+            cid = cid or self.create_channel(channel_name, gid, kind='group')
+            with self.registry.transaction() as state:
+                state['groups'][gid]['channel_id'] = cid
+        return gid
+
+    def set_member(self, aid, cid, joined):
+        state = self.registry.read()
+        channel = state["channels"][cid]
+        owner = channel["owner_group_id"]
+        if joined and owner and owner not in state["agents"][aid]["groups"]:
+            raise RegistryError("内部频道仅允许所属 Group 成员加入")
+        # A durable desired membership also repairs interrupted revoke/grant.
+        with self.registry.transaction() as data:
+            opkey = f"membership:{aid}:{cid}"
+            data["operations"][opkey] = {"kind": "membership", "agent": aid, "channel": cid, "joined": joined}
+        if joined:
+            self.client.add_agent(cid, aid)
+            self.env.ensure_agent(aid)
+            self.env.grant_channel(aid, cid, cid)
+        else:
+            self.env.stop_agent(aid)
+            self.client.remove_agent(cid, aid)
+            self.env.revoke_channel(aid, cid)
+        with self.registry.transaction() as data:
+            members = data["channels"][cid]["members"]
+            if joined and aid not in members:
+                members.append(aid)
+            if not joined and aid in members:
+                members.remove(aid)
+            data["operations"].pop(opkey, None)
+
+    def join_group(self, aid, gid):
+        with self.registry.transaction() as state:
+            state["operations"][f"join:{aid}:{gid}"] = {"kind": "join_group", "agent": aid, "group": gid}
+            if gid not in state["agents"][aid]["groups"]:
+                state["agents"][aid]["groups"].append(gid)
+        self.env.grant_group(aid, gid)
+        group = self.registry.read()['groups'][gid]
+        for cid in dict.fromkeys([group['channel_id'], *group.get('default_channels', [])]):
+            self.set_member(aid, cid, True)
+        with self.registry.transaction() as state:
+            state["operations"].pop(f"join:{aid}:{gid}", None)
+
+    def leave_group(self, aid, gid):
+        self.env.stop_agent(aid)
+        # Persist removal intent before network calls; resume replays it.
+        with self.registry.transaction() as state:
+            state["operations"][f"leave:{aid}:{gid}"] = {"kind": "leave_group", "agent": aid, "group": gid}
+        for cid, channel in self.registry.read()["channels"].items():
+            if channel["owner_group_id"] == gid:
+                if aid in {a["id"] for a in self.client.agent_members(cid)}:
+                    self.set_member(aid, cid, False)
+        self.env.revoke_group(aid, gid)
+        with self.registry.transaction() as state:
+            groups = state["agents"][aid]["groups"]
+            if gid in groups:
+                groups.remove(gid)
+            state["operations"].pop(f"leave:{aid}:{gid}", None)
+
+    def reconcile_members(self):
+        state = self.registry.read()
+        for op in list(state["operations"].values()):
+            if op.get("kind") == "membership":
+                self.set_member(op["agent"], op["channel"], op["joined"])
+            elif op.get("kind") == "leave_group":
+                self.leave_group(op["agent"], op["group"])
+            elif op.get("kind") == "join_group":
+                self.join_group(op["agent"], op["group"])
+        state = self.registry.read()
+        for cid, channel in state["channels"].items():
+            actual = {a["id"] for a in self.client.agent_members(cid)}
+            owner = channel["owner_group_id"]
+            for aid, agent in state["agents"].items():
+                if aid in actual and (not owner or owner in agent["groups"]):
+                    self.env.grant_channel(aid, cid, cid)
+                elif aid in actual:
+                    self.set_member(aid, cid, False)
+                elif aid in channel["members"]:
+                    self.env.revoke_channel(aid, cid)
+            with self.registry.transaction() as data:
+                data["channels"][cid]["members"] = [a for a in actual if a in state["agents"] and (not owner or owner in state["agents"][a]["groups"])]
+
+    def target(self, target_id=None):
+        tid = target_id or self.current
+        if not tid:
+            raise RegistryError("先 use 频道或 Thread")
+        info = self.client.get_channel(tid)
+        parent = info.get("parentChannelId") if info.get("type") == "thread" else tid
+        if parent not in self.registry.read()["channels"]:
+            raise RegistryError("目标不属于本 Run")
+        return info, parent
+
+    def board(self, cid):
+        tasks = self.tasks.list(cid)
+        return "\n".join(f"[{status}]\n" + "\n".join(f"  {t['id']}  {t['title']}  {t['assignee_agent_id'] or '-'}  Thread={t['thread_id']}" for t in tasks if t["status"] == status) for status in ("open", "claimed", "done"))
+
+    def execute(self, line):
+        with self.lock:
+            try:
+                parts = shlex.split(line)
+                if not parts:
+                    return ""
+                cmd, *args = parts
+                if cmd in {"quit", "exit"}:
+                    return None
+                if cmd == "help":
+                    return RUN_HELP
+                if cmd == "group" and len(args) == 1:
+                    return self.create_group(args[0])
+                if cmd == "agent" and len(args) == 2 and args[1] == "dsh":
+                    key = normalize_api_key(self._prompt_secret("请输入模型 API key（不会回显）: "))
+                    return self.create_agent(args[0], api_key=key)
+                if cmd == "key" and len(args) == 1:
+                    aid = self._named("agents", args[0])
+                    self.bind_key(aid, normalize_api_key(self._prompt_secret("请输入模型 API key（不会回显）: ")))
+                    return "模型 key 已绑定在本机"
+                if cmd == "create" and len(args) in {1, 2}:
+                    self.current = self.create_channel(args[0], self._named("groups", args[1]) if len(args) == 2 else None)
+                    return f"当前 Channel: {self.current}"
+                if cmd in {"agents", "groups", "channels"}:
+                    return json.dumps(self.registry.read()[cmd], ensure_ascii=False, indent=2)
+                if cmd in {"join", "leave"} and len(args) == 2:
+                    aid, gid = self._named("agents", args[0]), self._named("groups", args[1])
+                    (self.join_group if cmd == "join" else self.leave_group)(aid, gid)
+                    return "成员与文件权限已同步"
+                if cmd == "use" and len(args) == 1:
+                    try:
+                        tid = self._named("channels", args[0])
+                    except RegistryError:
+                        tid = args[0]
+                    info, _cid = self.target(tid)
+                    self.current = tid
+                    return f"当前目标: {info['id']} ({info.get('type')})"
+                if cmd == "auto" and args in (["on"], ["off"]):
+                    self.auto_run = args[0] == "on"
+                    return "自动调度已" + ("开启" if self.auto_run else "关闭")
+                if cmd == "run":
+                    self._spawn_thinkers(force=True)
+                    return "已检查待处理消息；结果会异步显示"
+                if cmd == "flush" and len(args) == 2:
+                    aid = self._named("agents", args[0])
+                    target, _ = self.target(args[1])
+                    pending = self.registry.progress(aid, target["id"]).get("pending")
+                    if not pending:
+                        return "没有待发送结果"
+                    self._deliver(aid, target, pending, continue_anyway=True)
+                    return "保存的结果已发送；新消息仍会在下一轮处理"
+                if cmd == "task" and args and args[0] == "retry" and len(args) == 2:
+                    op = self.registry.read()["operations"][args[1]]
+                    return str(self.tasks.create(op["channel_id"], op["title"], op["instruction"], request_id=args[1]))
+                if cmd == "task" and len(args) == 3 and args[0] in {"claim", "release", "complete"}:
+                    return str(self.change_task(args[1], self._named("agents", args[2]), args[0]))
+                info, cid = self.target()
+                if cmd in {"allow", "deny"} and args:
+                    channel = self.registry.read()['channels'][cid]
+                    for name in args:
+                        aid = self._named('agents', name)
+                        if channel.get('kind') == 'group':
+                            (self.join_group if cmd == 'allow' else self.leave_group)(aid, channel['owner_group_id'])
+                        else:
+                            self.set_member(aid, cid, cmd == "allow")
+                    return "父 Channel 成员与文件权限已同步"
+                if cmd == "who":
+                    return str(self.client.agent_members(cid))
+                if cmd == "tasks":
+                    return self.board(cid)
+                if cmd == "threads":
+                    return json.dumps(self.client.threads(cid), ensure_ascii=False, indent=2)
+                if cmd == "task" and len(args) == 3 and args[0] == "create":
+                    rid = str(uuid4())
+                    self._note(f"Task 创建请求: {rid}（失败时 task retry {rid}）")
+                    return str(self.tasks.create(cid, args[1], args[2], request_id=rid))
+                if cmd == "thread" and args:
+                    root = self.client.post_message(cid, " ".join(args), random_id=str(uuid4()))
+                    result = self.client.create_thread(cid, root["id"])
+                    self.current = result["threadChannelId"]
+                    return f"当前 Thread: {self.current}"
+                if cmd == "send" and args:
+                    return str(self.client.post_message(info["id"], " ".join(args), random_id=str(uuid4()))["id"])
+                if cmd == "log":
+                    return "\n".join(f"{_sender(r)}: {_text(r)}" for r in self.client.messages(info["id"]))
+                if cmd == "doc" and len(args) == 1:
+                    return str(self.env.place_document(self.env.paths(cid).channel_dir, args[0]))
+                if cmd == "resource" and len(args) == 2:
+                    self.env.place_resource(self.env.paths(cid).channel_dir, args[0], int(args[1]))
+                    return "资源已添加"
+                if cmd == "env":
+                    return f"public: {self.env.data_root / 'public'}\ngroups: {self.env.data_root / 'groups'}\n当前 cwd: {self.env.paths(cid).channel_dir}"
+                return RUN_HELP
+            except (ValueError, KeyError, CredentialError, RegistryError, RaftError, EnvError) as exc:
+                return str(exc)
+
+    def _targets(self):
+        # ponytail: polling scans Run history; use incremental target discovery
+        # if experiments grow beyond a few channels and Threads.
+        state = self.registry.read()
+        targets = [self.client.get_channel(cid) for cid in state["channels"]]
+        known = {t["id"] for t in targets}
+        for cid in state["channels"]:
+            for info in self.client.threads(cid):
+                if info["id"] not in known:
+                    targets.append(info)
+                    known.add(info["id"])
+        return [t for t in targets if not t.get("archivedAt")]
+
+    def _board_check(self, aid, cid, state):
+        opened = [t for t in state['tasks'].values() if t['channel_id'] == cid and t['status'] == 'open']
+        revision = state.get('board_revisions', {}).get(cid, 1 if opened else 0)
+        checked = state['sessions'].get(f'{aid}:{cid}', {}).get('board_seen', 0)
+        return revision, opened if revision > checked else []
+
+    def _eligible(self, aid, target, state):
+        tid = target["id"]
+        cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
+        try:
+            self.require_member(aid, cid)
+        except RegistryError:
+            return False
+        progress = state["sessions"].get(f"{aid}:{tid}", {})
+        if progress.get("pending"):
+            return True
+        task = next((t for t in state["tasks"].values() if t["thread_id"] == tid), None)
+        if task and task["status"] == "done":
+            return False
+        if progress.get("wake"):
+            return True
+        if target.get('type') != 'thread' and self._board_check(aid, cid, state)[1]:
+            return True
+        rows = self.client.messages(tid, int(progress.get("seen", 0)))
+        fresh = [r for r in rows if not _is_system(r) and r.get("senderId") != aid and _text(r)]
+        if not fresh:
+            return False
+        if target.get("type") != "thread":
+            # Task roots are bulletin entries, not a broadcast to every member.
+            roots = {op.get("root_id") for op in state["operations"].values() if op.get("kind") == "create_task"}
+            return any(r["id"] not in roots for r in fresh)
+        if task and task["assignee_agent_id"] == aid:
+            return True
+        if aid in {a["id"] for a in self.client.thread_followers(tid)}:
+            return True
+        agent = state["agents"][aid]
+        return any(_mentions(_text(r), agent["raft_name"]) or any(m.get("targetId") == aid for m in r.get("mentions", []) if isinstance(m, dict)) for r in fresh)
+
+    def poll(self):
+        if self._thinking_agents and time.monotonic() - self._last_file_sync > 2:
+            self.env.sync_files()
+            self._last_file_sync = time.monotonic()
+        self._spawn_thinkers()
+        return ""
+
+    def _spawn_thinkers(self, force=False):
+        if self.stop_runs.is_set() or (not force and not self.auto_run):
+            return
+        state = self.registry.read()
+        targets = self._targets()
+        for aid in state["agents"]:
+            if aid in self._thinking_agents or self._retry_after.get(aid, 0) > time.monotonic():
+                continue
+            if aid not in self.api_keys:
+                continue
+            for target in targets:
+                if self._eligible(aid, target, state):
+                    self._thinking_agents.add(aid)
+                    threading.Thread(target=self._work, args=(aid, target), daemon=True).start()
+                    break
+
+    def _work(self, aid, target):
+        try:
+            self.reply_once(aid, target)
+        except Exception as exc:
+            self.trace.append({'op': 'work_failed', 'agent_id': aid, 'target_id': target['id'], 'error_type': type(exc).__name__})
+            self._note(f"{self.registry.read()['agents'][aid]['name']}: {exc}")
+            self._retry_after[aid] = time.monotonic() + 15
+        finally:
+            with self.lock:
+                self._thinking_agents.discard(aid)
+
+    def _raft_key(self, aid):
+        if aid not in self.raft_keys:
+            self.raft_keys[aid] = self.client.mint_agent_key(aid)
+        return self.raft_keys[aid]
+
+    def _deliver(self, aid, target, pending, continue_anyway=False):
+        tid = target["id"]
+        cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
+        self.require_member(aid, cid)
+        name = self.registry.read()["channels"][cid]["raft_name"]
+        ref = f"#{name}" + (":" + target["parentMessageId"][:8] if target.get("type") == "thread" else "")
+        self.env.sync_files()
+        if pending["body"]:
+            self.client.send_as_agent(self._raft_key(aid), name, pending["body"], pending["seen"],
+                                      target=ref, idempotency_key=pending["id"], continue_anyway=continue_anyway)
+        board = {'board_seen': pending['board_seen']} if 'board_seen' in pending else {}
+        self.registry.update_progress(aid, tid, pending=None, seen=pending["seen"], wake=False, **board)
+        self.trace.append({"op": "delivered", "agent_id": aid, "target_id": tid,
+                           "result_id": pending["id"], "seen": pending["seen"], 'published': bool(pending['body'])})
+        self._note(f"{self.registry.read()['agents'][aid]['name']} → {tid}: {pending['body'] or '(无需公开回复)'}")
+
+    def reply_once(self, aid, target):
+        tid = target["id"]
+        cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
+        self.require_member(aid, cid)
+        progress = self.registry.progress(aid, tid)
+        if progress.get("pending"):
+            # Never run tools again merely because the result could not send.
+            self._deliver(aid, target, progress["pending"])
+            return
+        state = self.registry.read()
+        task = next((t for t in state["tasks"].values() if t["thread_id"] == tid), None)
+        if task and task["status"] == "done":
+            return
+        rows = self.client.messages(tid)
+        board_revision, opened = self._board_check(aid, cid, state) if target.get('type') != 'thread' else (None, [])
+        if target.get('type') != 'thread':
+            roots = {op.get('root_id') for op in state['operations'].values() if op.get('kind') == 'create_task'}
+            rows = [r for r in rows if r['id'] not in roots]
+        unread = [r for r in rows if int(r.get("seq", 0)) > int(progress.get("seen", 0))]
+        batch = self.policy.pending_batch(_rows_to_messages(unread, tid))
+        consumed = max((m.seq for m in batch), default=int(progress.get("seen", 0)))
+        fresh = [r for r in unread if int(r.get("seq", 0)) <= consumed]
+        context_rows = [r for r in rows if int(r.get("seq", 0)) <= consumed]
+        root = None
+        if target.get("type") == "thread":
+            root = next((r for r in self.client.messages(cid) if r["id"] == target["parentMessageId"]), None)
+            if root is None:
+                raise RegistryError("读不到 Thread 根消息，拒绝用不完整上下文执行")
+            if len(_text(root).encode('utf-8')) > getattr(self.policy, 'max_bytes', 100_000):
+                raise ValueError('Thread 根消息超过上下文预算；本轮未消费')
+        agent = state["agents"][aid]
+        accessible = [c for c in state["channels"] if aid in {a["id"] for a in self.client.agent_members(c)}
+                      and (not state["channels"][c]["owner_group_id"] or state["channels"][c]["owner_group_id"] in agent["groups"])]
+        self.env.ensure_agent(aid)
+        for channel_id in accessible:
+            self.env.grant_channel(aid, channel_id, channel_id)
+        run = self.env.agent_run(cid, tid, aid, accessible, agent["groups"])
+        members = {a['id'] for a in self.client.agent_members(cid)}
+        owner = state['channels'][cid]['owner_group_id']
+        collaborators = [a for other, a in state['agents'].items() if other in members and (not owner or owner in a['groups'])]
+        labels = [('当前频道资料', run.cwd), ('公共资料', self.env.data_root / 'public')]
+        labels.extend((f"{state['groups'][gid]['name']} 组资料", self.env.group_path(gid)) for gid in agent['groups'])
+        labels.extend((f"{state['channels'][other]['name']} 频道资料", self.env.paths(other).channel_dir) for other in accessible if other != cid and state['channels'][other].get('kind') != 'group')
+        context = collaboration_context(state['channels'][cid], cid, state['groups'][owner]['name'] if owner else None, collaborators, list(dict.fromkeys(labels)))
+        if opened:
+            context += '领取检查：使用 list 查看最新公告栏，仅在适合自己角色时 claim；竞争失败后重新 list。不必附和或宣布无任务。成功领取后结束本轮，具体工作将在该 Task 的 Thread Session 继续。\n'
+            context += '\n'.join(f"- {t['id']}: {t['title']}" for t in opened) + '\n'
+        tools_path = Path(__file__).resolve().parents[1] / "runtime/tools.py"
+        header = (f"你是 {agent['name']}，Raft handle @{agent['raft_name']}，角色：{agent['role']}。\n"
+                  f"Task: {json.dumps(task, ensure_ascii=False)}\n"
+                  f"根消息：{_text(root) if root else '(普通频道)'}\n"
+                  f"cwd: {run.cwd}\n全部可读写目录：{[str(run.cwd), *map(str, run.add_dirs)]}\n"
+                  f"任务工具：/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
+                  "list <channel-id> 或 claim|release|complete <task-id>；创建使用 create <channel-id> --title 标题 --instruction 说明 --request-id 唯一ID（失败必须复用同一ID）。身份由控制器验证，不能直接修改运行状态。\n"
+                  "任务完成必须显式 complete；协助者不能替负责人完成。普通讨论只在被提及、确实需要协作或有新信息时发言，不要反复附和。发布内容用 ```raft-send\\n正文\\n```，无公开回复用 NO_REPLY。\n")
+        header += context
+        full = header + "\n完整讨论：\n" + self.policy.render(_rows_to_messages(context_rows, tid))
+        prompt = header + "\n新增消息：\n" + self.policy.render(_rows_to_messages(fresh, tid)) if progress.get("id") else full
+        session_id = progress.get("id")
+        self.harness.set_api_key(aid, self.api_keys[aid])
+        key = self.env.write_key(self.api_keys[aid])
+        def turn(prompt, session_id):
+            self.trace.append({'op': 'model_start', 'agent_id': aid, 'target_id': tid, 'resume': bool(session_id), 'claim_check': bool(opened)})
+            try:
+                return self.harness.turn(aid, prompt, run.cwd, run=run, key_file=key, session_id=session_id)
+            except Exception as exc:
+                self.trace.append({'op': 'model_failed', 'agent_id': aid, 'target_id': tid, 'error_type': type(exc).__name__})
+                raise
+        try:
+            try:
+                result = turn(prompt, session_id)
+            except HarnessError as exc:
+                if not (session_id and _session_rejected(str(exc))):
+                    # A failed run may have partially executed tools. Keep its
+                    # session for inspection/retry, but never advance seen.
+                    if exc.session_id:
+                        self.registry.update_progress(aid, tid, id=exc.session_id)
+                    raise
+                self.registry.update_progress(aid, tid, id=None)
+                key.unlink(missing_ok=True)
+                key = self.env.write_key(self.api_keys[aid])
+                result = turn(full, None)
+            body = _explicit_send(result.text)
+            if body is None and "```raft-send" not in result.text and result.text.strip() != 'NO_REPLY':
+                body = result.text.strip()
+            pending = {"id": str(uuid4()), "body": body or "", "seen": consumed}
+            if board_revision is not None:
+                pending['board_seen'] = board_revision
+            self.registry.update_progress(aid, tid, id=result.session_id or session_id, pending=pending)
+            self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": tid, "result_id": pending["id"]})
+            self._deliver(aid, target, pending)
+        finally:
+            key.unlink(missing_ok=True)
+            self.env.sync_files()
+
+    def _note(self, text):
+        if text:
+            self._notes.put(text)
+
+    def drain_notes(self):
+        result = []
+        while True:
+            try:
+                result.append(self._notes.get_nowait())
+            except queue.Empty:
+                return result
+
+    def prompt_text(self):
+        return f"[{self.registry.directory.name}] {self.current or '-'}{' auto' if self.auto_run else ''}> "
+
+    def _halt_agents(self):
+        if self.stop_runs.is_set():
+            return
+        self.stop_runs.set()
+        self.auto_run = False
+        self.harness.cancel_all()
+        # Do not close the state lease while worker completion is still writing.
+        deadline = time.monotonic() + 10
+        while self._thinking_agents and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if self.socket:
+            self.socket.close()
+            self.socket = None
+        if not self._thinking_agents:
+            self.registry.close()
+
+
+def run_experiment(directory, timeout=None, *, create=False, client=None):
+    session = RunController(client or connect(), DshHarness(timeout=timeout), directory, create=create)
+    _loop(session)
