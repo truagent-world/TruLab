@@ -1,0 +1,8 @@
+{
+  "business_task_id": "ADM_TRAVEL_001",
+  "case_id": "ADM_TRAVEL_FULL_001",
+  "database_sha256": "623d2bd4dc8c2eb77f71b0056e79a3f14f1389194a523f10e2087ea9aa6c1c04",
+  "input_semantics": "read_only_by_instruction_not_os_enforced",
+  "owner": "coordinator",
+  "reviewer": "reviewer"
+}

@@ -1,0 +1,10 @@
+{
+  "case_id": "FIN_PAYMENT_FULL_001",
+  "invoices": [],
+  "approval": {
+    "status": "pending",
+    "approver": "treasury_manager"
+  },
+  "supplier_messages": [],
+  "evidence": []
+}

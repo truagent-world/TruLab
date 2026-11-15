@@ -1,0 +1,13 @@
+{
+  "case_id": "ADM_TRAVEL_FULL_001",
+  "facts": {
+    "permit": [],
+    "declarations": [],
+    "prepaid_requests": [],
+    "event_summary": [],
+    "timeline": [],
+    "case_progress": []
+  },
+  "actions": [],
+  "evidence": []
+}

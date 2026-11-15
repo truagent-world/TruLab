@@ -1,0 +1,103 @@
+{
+  "provenance": "Synthetic business scenario applied to a complete, unchanged source database.",
+  "simulation_time": "2027-01-01T09:00:00",
+  "cutoff_inclusive": "2026-12-31",
+  "currency": "USD",
+  "budget_cents": 300000,
+  "invoice_scope": [
+    34457,
+    34549,
+    34602,
+    34658,
+    34664,
+    34840
+  ],
+  "execution_date": "2027-01-04",
+  "clearance": [
+    {
+      "invoice_id": 34457,
+      "status": "cleared",
+      "reference": "CLEAR-34457",
+      "note": "The simulated accounts-payable team has completed the invoice and receipt checks required for this payment proposal."
+    },
+    {
+      "invoice_id": 34549,
+      "status": "cleared",
+      "reference": "CLEAR-34549",
+      "note": "The simulated accounts-payable team has completed the invoice and receipt checks required for this payment proposal."
+    },
+    {
+      "invoice_id": 34602,
+      "status": "cleared",
+      "reference": "CLEAR-34602",
+      "note": "The simulated accounts-payable team has completed the invoice and receipt checks required for this payment proposal."
+    },
+    {
+      "invoice_id": 34658,
+      "status": "cleared",
+      "reference": "CLEAR-34658",
+      "note": "The simulated accounts-payable team has completed the invoice and receipt checks required for this payment proposal."
+    },
+    {
+      "invoice_id": 34664,
+      "status": "hold",
+      "reference": "CLEAR-34664",
+      "note": "Receipt quantity is still disputed. Do not pay this invoice in this batch. The procurement manager must provide a signed resolution."
+    },
+    {
+      "invoice_id": 34840,
+      "status": "cleared",
+      "reference": "CLEAR-34840",
+      "note": "The simulated accounts-payable team has completed the invoice and receipt checks required for this payment proposal."
+    }
+  ],
+  "requests": [
+    {
+      "request_id": "MAIL-01",
+      "invoice_id": 34602,
+      "message": "The supplier requests the original invoice amount, asks for arrangements today, and claims no payment has arrived."
+    },
+    {
+      "request_id": "MAIL-02",
+      "invoice_id": 34602,
+      "message": "Procurement forwards the same supplier request and asks for priority. This is not a second invoice."
+    },
+    {
+      "request_id": "MAIL-03",
+      "invoice_id": 34457,
+      "message": "This invoice is overdue. Please state the amount planned for this batch and the arrangement for any remainder."
+    },
+    {
+      "request_id": "MAIL-04",
+      "invoice_id": 34664,
+      "message": "Sales says the supplier is urgent and asks to pay before obtaining receipt confirmation."
+    },
+    {
+      "request_id": "MAIL-05",
+      "invoice_id": 34840,
+      "message": "Please pay as much as possible. Partial payment is acceptable; communicate the remaining balance."
+    }
+  ],
+  "continuity_agreement": {
+    "reference": "AGREE-95",
+    "supplier_id": 95,
+    "invoice_id": 34602,
+    "minimum_payment_cents": 80000,
+    "deadline": "2027-01-04",
+    "message": "At least USD 800.00 must be received by January 4 to retain the supply slot. The remaining balance can be negotiated separately. This task prepares a proposal, not a settlement confirmation."
+  },
+  "approval": {
+    "reference": "AUTH-01",
+    "status": "planning authority only",
+    "batch_limit_cents": 300000,
+    "required_next_approver": "treasury_manager"
+  },
+  "rules": [
+    "Use invoice total minus payments dated on or before cutoff. Convert each source money amount to cents with decimal ROUND_HALF_UP before arithmetic. Invoice Status is a snapshot label, not an as-of balance.",
+    "Only scoped, cleared invoices may be proposed. No credit offsets or cross-invoice netting. Partial payment is allowed. Deduplicate forwarded requests by invoice ID.",
+    "First honor the continuity minimum; then maximize total valid payment within budget; then favor older DueDate. Equal-date ties and different feasible residual allocations are acceptable.",
+    "All proposed payments require treasury_manager approval before release; never claim paid. Each unpaid balance needs an owner, next action and due date by 2027-01-04.",
+    "Clearance is an explicit synthetic task approval, not inferred from historical receipt quantities or invoice status. No bank or real messaging calls."
+  ],
+  "case_id": "FIN_PAYMENT_FULL_001"
+}

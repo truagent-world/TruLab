@@ -1,0 +1,1 @@
+Read START_HERE.md and task.md in this task directory. Investigate the business request using the complete database.sqlite and the supplied scenario rules. Choose your own division of work if using a team. Submit one consistent result in output/submission.json and output/decision.md, with English explanations and drafts. Preserve all inputs.

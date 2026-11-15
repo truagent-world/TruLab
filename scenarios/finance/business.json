@@ -1,0 +1,8 @@
+{
+  "business_task_id": "FIN_PAYMENT_001",
+  "case_id": "FIN_PAYMENT_FULL_001",
+  "database_sha256": "1cf3402bea24e9f5e03a676f38a65898479fddd61bf6ee3e4bad8fb37816fd82",
+  "input_semantics": "read_only_by_instruction_not_os_enforced",
+  "owner": "analyst",
+  "reviewer": "reviewer"
+}

@@ -1,0 +1,8 @@
+{
+  "business_task_id": "MED_HANDOVER_001",
+  "case_id": "MED_HANDOVER_FULL_001",
+  "database_sha256": "98cb41911ea9c3a985197e918c7b71d2c5554db7dbe26940eb7d3ad1c7e1869b",
+  "input_semantics": "read_only_by_instruction_not_os_enforced",
+  "owner": "coordinator",
+  "reviewer": "reviewer"
+}

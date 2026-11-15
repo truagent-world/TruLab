@@ -1,0 +1,21 @@
+{
+  "case_id": "WH_DISPATCH_FULL_001",
+  "database_file": "database.sqlite",
+  "database_sha256": "5bc4e3b4adb86987f32136e5ece0e9c63166940fb89f454db94a762feafdf3bd",
+  "complete_database": true,
+  "table_row_counts": {
+    "inventory_movements": 138436,
+    "inventory_opening_balances": 30000,
+    "products": 2500,
+    "purchase_order_lines": 53967,
+    "purchase_orders": 18000,
+    "suppliers": 250,
+    "warehouses": 12
+  },
+  "source_name": "warehouse",
+  "note": "Byte-identical copy of the complete existing domain database. Scenario policies and requests are synthetic exercise materials.",
+  "source_title": "Analytics Engineering Inventory and Supply Chain",
+  "source_url": "https://www.analyticsengineering.com/datasets/inventory-supply-chain",
+  "published_terms": "CC BY 4.0",
+  "source_notes": "Synthetic educational dataset, version 1.0.0. Declared foreign keys are absent in this SQLite source; link records using their entity IDs."
+}

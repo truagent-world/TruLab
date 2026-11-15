@@ -1,0 +1,8 @@
+{
+  "business_task_id": "WH_DISPATCH_001",
+  "case_id": "WH_DISPATCH_FULL_001",
+  "database_sha256": "5bc4e3b4adb86987f32136e5ece0e9c63166940fb89f454db94a762feafdf3bd",
+  "input_semantics": "read_only_by_instruction_not_os_enforced",
+  "owner": "planner",
+  "reviewer": "stock"
+}

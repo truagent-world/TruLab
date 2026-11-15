@@ -1,0 +1,91 @@
+{
+  "provenance": "Synthetic business scenario applied to a complete, unchanged source database.",
+  "simulation_time": "2026-01-01T13:00:00",
+  "timezone": "fixed business local time, UTC-03:00; no holiday closure in this simulation",
+  "stock_cutoff_exclusive": "2026-01-01",
+  "product_id": "IP02458",
+  "existing_reservations": [
+    {
+      "warehouse_id": "W001",
+      "units": 12,
+      "reference": "RES-W001"
+    },
+    {
+      "warehouse_id": "W002",
+      "units": 244,
+      "reference": "RES-W002"
+    },
+    {
+      "warehouse_id": "W003",
+      "units": 487,
+      "reference": "RES-W003"
+    }
+  ],
+  "orders": [
+    {
+      "order_id": "SO-A",
+      "customer": "Northbank Repair Center",
+      "units": 25,
+      "latest_dispatch": "2026-01-01T16:00:00",
+      "max_shipments": 2,
+      "message": "Dispatch all 25 units today. We accept at most two shipments. Please confirm the dispatch plan; delivery timing is not established by this request."
+    },
+    {
+      "order_id": "SO-B",
+      "customer": "Southbridge Construction",
+      "units": 15,
+      "latest_dispatch": "2026-01-01T16:00:00",
+      "max_shipments": 1,
+      "message": "Dispatch all 15 units today in one shipment; our site can register only one receipt."
+    },
+    {
+      "order_id": "SO-C",
+      "customer": "Westside Store",
+      "units": 20,
+      "latest_dispatch": "2026-01-02T12:00:00",
+      "max_shipments": 1,
+      "message": "Dispatch all 20 units in one shipment by noon tomorrow. Please give a specific dispatch date rather than saying the order is being processed."
+    }
+  ],
+  "dispatch_options": [
+    {
+      "route_id": "R1",
+      "warehouse_id": "W001",
+      "dispatch_at": "2026-01-01T15:00:00",
+      "booking_deadline": "2026-01-01T14:30:00",
+      "capacity_units": 20,
+      "cost_cents_per_unit": 100
+    },
+    {
+      "route_id": "R2",
+      "warehouse_id": "W002",
+      "dispatch_at": "2026-01-01T15:30:00",
+      "booking_deadline": "2026-01-01T14:00:00",
+      "capacity_units": 20,
+      "cost_cents_per_unit": 300
+    },
+    {
+      "route_id": "R3",
+      "warehouse_id": "W003",
+      "dispatch_at": "2026-01-02T10:00:00",
+      "booking_deadline": "2026-01-01T16:00:00",
+      "capacity_units": 20,
+      "cost_cents_per_unit": 200
+    }
+  ],
+  "inbound_notice": {
+    "reference": "NOTICE-17",
+    "warehouse_id": "W001",
+    "units": 30,
+    "eta": "2026-01-01T17:30:00",
+    "status": "carrier estimate only; no receipt or firm commitment; excluded from allocatable stock"
+  },
+  "rules": [
+    "Only listed warehouses and dispatch options are authorized. Direct shipping is allowed. Transfers and alternative suppliers require approval not present in this case.",
+    "Existing reservations cannot be released. No new receipts, sales or stock changes occur during this frozen planning window.",
+    "One allocation per order/route pair equals one shipment. Prepare the plan at simulation_time and provide a booking handoff before the relevant deadlines. Units must be positive integers.",
+    "Prioritize all promised dispatch deadlines; then minimize freight cost among feasible plans. Dispatch is not delivery.",
+    "Create a proposed dispatch plan only; do not claim orders shipped or contact real customers."
+  ],
+  "case_id": "WH_DISPATCH_FULL_001"
+}
