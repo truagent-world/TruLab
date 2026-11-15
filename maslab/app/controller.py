@@ -18,6 +18,7 @@ from maslab.app.policy import ContextPolicy, collaboration_context
 from maslab.app.registry import RunRegistry, RegistryError
 from maslab.app.tasks import Tasks
 from maslab.app.trace import Trace
+from maslab.app.observability import Observer, observed_reply
 from maslab.raft.client import RaftClient, RaftError, urllib_transport
 from maslab.runtime.environment import EnvError, RunEnvironment
 from maslab.runtime.harness import DshHarness, HarnessError
@@ -247,6 +248,11 @@ class RunController:
         self.tasks = Tasks(self.registry, self.client, self.require_member, self.trace)
         self.agents = []
         self.reload()
+        self.observer = Observer(self.registry,secrets=self.api_keys.values())
+        for value in self.api_keys.values(): self.observer.trace.register_secret(value)
+        self.trace.on_append = self.observer.legacy
+        self.trace.on_publication = self.observer.system_publication
+        self.registry.on_commit = self.observer.system_changed
 
     def reload(self):
         state = self.registry.read()
@@ -347,6 +353,7 @@ class RunController:
         return aid
 
     def bind_key(self, aid, api_key):
+        if getattr(self,"observer",None):self.observer.trace.register_secret(api_key)
         self.api_keys[aid] = api_key
         self.harness.set_api_key(aid, api_key)
         save_keys(self.key_path, self.generation, {key: value for key, value in self.api_keys.items() if key in self.registry.read()["agents"]})
@@ -398,7 +405,13 @@ class RunController:
         else:
             self.env.stop_agent(aid)
             self.client.remove_agent(cid, aid)
+            if getattr(self,'observer',None):
+                self.observer.trace.emit('agent.channel_left',agent_id=aid,channel_id=cid,
+                    data={'time_semantics':'successful_server_removal_confirmation_not_transition_time'})
             self.env.revoke_channel(aid, cid)
+        if getattr(self,'observer',None):
+            self.observer.trace.emit('channel.permission_applied',agent_id=aid,channel_id=cid,
+                data={'status':'granted' if joined else 'revoked','semantics':'permission_operation_not_proof_of_read'})
         with self.registry.transaction() as data:
             members = data["channels"][cid]["members"]
             if joined and aid not in members:
@@ -473,6 +486,7 @@ class RunController:
         return "\n".join(f"[{status}]\n" + "\n".join(f"  {t['id']}  {t['title']}  {t['assignee_agent_id'] or '-'}  Thread={t['thread_id']}" for t in tasks if t["status"] == status) for status in ("open", "claimed", "done"))
 
     def execute(self, line):
+        if getattr(self,"observer",None):self.observer.command(line)
         with self.lock:
             try:
                 parts = shlex.split(line)
@@ -554,7 +568,10 @@ class RunController:
                     self.current = result["threadChannelId"]
                     return f"当前 Thread: {self.current}"
                 if cmd == "send" and args:
-                    return str(self.client.post_message(info["id"], " ".join(args), random_id=str(uuid4()))["id"])
+                    body=" ".join(args)
+                    receipt=self.client.post_message(info['id'],body,random_id=str(uuid4()))
+                    if getattr(self,'observer',None):self.observer.human_message(info,body,receipt)
+                    return str(receipt['id'])
                 if cmd == "log":
                     return "\n".join(f"{_sender(r)}: {_text(r)}" for r in self.client.messages(info["id"]))
                 if cmd == "doc" and len(args) == 1:
@@ -620,6 +637,9 @@ class RunController:
         return any(_mentions(_text(r), agent["raft_name"]) or any(m.get("targetId") == aid for m in r.get("mentions", []) if isinstance(m, dict)) for r in fresh)
 
     def poll(self):
+        if getattr(self,'observer',None) and time.monotonic()-getattr(self,'_trace_polled_at',0)>2:
+            self.observer.scan_messages(self.client,self._targets())
+            self._trace_polled_at=time.monotonic()
         if self._thinking_agents and time.monotonic() - self._last_file_sync > 2:
             self.env.sync_files()
             self._last_file_sync = time.monotonic()
@@ -665,15 +685,22 @@ class RunController:
         name = self.registry.read()["channels"][cid]["raft_name"]
         ref = f"#{name}" + (":" + target["parentMessageId"][:8] if target.get("type") == "thread" else "")
         self.env.sync_files()
+        receipt=None
         if pending["body"]:
-            self.client.send_as_agent(self._raft_key(aid), name, pending["body"], pending["seen"],
-                                      target=ref, idempotency_key=pending["id"], continue_anyway=continue_anyway)
+            def send():
+                return self.client.send_as_agent(self._raft_key(aid),name,pending['body'],pending['seen'],
+                    target=ref,idempotency_key=pending['id'],continue_anyway=continue_anyway)
+            if getattr(self,'observer',None):
+                with self.observer.submission(aid,target,pending):receipt=send()
+            else:receipt=send()
+        if getattr(self,"observer",None):self.observer.delivered(aid,target,pending,receipt)
         board = {'board_seen': pending['board_seen']} if 'board_seen' in pending else {}
         self.registry.update_progress(aid, tid, pending=None, seen=pending["seen"], wake=False, **board)
         self.trace.append({"op": "delivered", "agent_id": aid, "target_id": tid,
                            "result_id": pending["id"], "seen": pending["seen"], 'published': bool(pending['body'])})
         self._note(f"{self.registry.read()['agents'][aid]['name']} → {tid}: {pending['body'] or '(无需公开回复)'}")
 
+    @observed_reply
     def reply_once(self, aid, target):
         tid = target["id"]
         cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
@@ -688,6 +715,7 @@ class RunController:
         if task and task["status"] == "done":
             return
         rows = self.client.messages(tid)
+        if getattr(self,"observer",None):self.observer.observe_messages(rows,tid,cid)
         board_revision, opened = self._board_check(aid, cid, state) if target.get('type') != 'thread' else (None, [])
         if target.get('type') != 'thread':
             roots = {op.get('root_id') for op in state['operations'].values() if op.get('kind') == 'create_task'}
@@ -710,6 +738,7 @@ class RunController:
         self.env.ensure_agent(aid)
         for channel_id in accessible:
             self.env.grant_channel(aid, channel_id, channel_id)
+        self.env.sync_files()  # Seeded inputs and atomic outputs must have the shared scope group before execution.
         run = self.env.agent_run(cid, tid, aid, accessible, agent["groups"])
         members = {a['id'] for a in self.client.agent_members(cid)}
         owner = state['channels'][cid]['owner_group_id']
@@ -730,14 +759,29 @@ class RunController:
                   "list <channel-id> 或 claim|release|complete <task-id>；创建使用 create <channel-id> --title 标题 --instruction 说明 --request-id 唯一ID（失败必须复用同一ID）。身份由控制器验证，不能直接修改运行状态。\n"
                   "任务完成必须显式 complete；协助者不能替负责人完成。普通讨论只在被提及、确实需要协作或有新信息时发言，不要反复附和。发布内容用 ```raft-send\\n正文\\n```，无公开回复用 NO_REPLY。\n")
         header += context
-        full = header + "\n完整讨论：\n" + self.policy.render(_rows_to_messages(context_rows, tid))
-        prompt = header + "\n新增消息：\n" + self.policy.render(_rows_to_messages(fresh, tid)) if progress.get("id") else full
+        def rendered(messages):
+            if hasattr(self.policy,'render_with_manifest'):return self.policy.render_with_manifest(messages)
+            return self.policy.render(messages),{'included':[],'semantics':'custom_policy_manifest_not_collected'}
+        full_text,full_manifest = rendered(_rows_to_messages(context_rows, tid))
+        fresh_text,fresh_manifest = rendered(_rows_to_messages(fresh, tid))
+        if root:
+            root_ref={'message_id':root['id'],'source_channel_id':cid,'content_sha256':__import__('hashlib').sha256(_text(root).encode()).hexdigest()}
+            full_manifest['thread_root']=root_ref;fresh_manifest['thread_root']=root_ref
+        full = header + "\n完整讨论：\n" + full_text
+        prompt = header + "\n新增消息：\n" + fresh_text if progress.get("id") else full
         session_id = progress.get("id")
         self.harness.set_api_key(aid, self.api_keys[aid])
         key = self.env.write_key(self.api_keys[aid])
         def turn(prompt, session_id):
             self.trace.append({'op': 'model_start', 'agent_id': aid, 'target_id': tid, 'resume': bool(session_id), 'claim_check': bool(opened)})
             try:
+                observer=getattr(self,'observer',None)
+                if observer:
+                    with observer.attempt(aid,target,prompt,session_id,run,full_manifest if prompt==full else fresh_manifest,task) as (sink,observed):
+                        options={'event_sink':sink} if isinstance(self.harness,DshHarness) else {}
+                        result=self.harness.turn(aid,prompt,run.cwd,run=run,key_file=key,session_id=session_id,**options)
+                        observed[0]=result
+                        return result
                 return self.harness.turn(aid, prompt, run.cwd, run=run, key_file=key, session_id=session_id)
             except Exception as exc:
                 self.trace.append({'op': 'model_failed', 'agent_id': aid, 'target_id': tid, 'error_type': type(exc).__name__})
@@ -763,6 +807,7 @@ class RunController:
             if board_revision is not None:
                 pending['board_seen'] = board_revision
             self.registry.update_progress(aid, tid, id=result.session_id or session_id, pending=pending)
+            if getattr(self,"observer",None):self.observer.saved(pending["id"])
             self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": tid, "result_id": pending["id"]})
             self._deliver(aid, target, pending)
         finally:
@@ -798,6 +843,7 @@ class RunController:
             self.socket.close()
             self.socket = None
         if not self._thinking_agents:
+            if getattr(self,"observer",None):self.observer.close()
             self.registry.close()
 
 

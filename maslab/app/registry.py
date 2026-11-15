@@ -90,6 +90,7 @@ class RunRegistry:
                     Path(temporary).unlink(missing_ok=True)
             finally:
                 os.close(fd)
+        if getattr(self,"on_commit",None):self.on_commit()
 
     def progress(self, agent_id: str, target_id: str) -> dict:
         return self.read()["sessions"].get(f"{agent_id}:{target_id}", {})

@@ -72,5 +72,6 @@ class Trace:
                 handle.write(line)
                 handle.flush()
             self.events.append(event)
+        if getattr(self,"on_append",None):self.on_append(event)
 
 

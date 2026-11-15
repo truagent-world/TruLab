@@ -16,20 +16,27 @@ def scenario_path(name, root=Path('scenarios')):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
         raise RegistryError('场景名只允许字母、数字、下划线和短横线')
     path = root / name
-    if path.is_symlink() or not path.is_dir() or not (path / 'scenario.py').is_file():
+    if path.is_symlink() or not path.is_dir() or not ((path/'scenario.py').is_file() or (path/'scenario.json').is_file()):
         raise RegistryError(f'找不到场景: {name}')
     if not path.resolve().is_relative_to(root.resolve()):
         raise RegistryError('场景必须位于 scenarios 内')
     return path
 
 
-def load_scenario(template):
+def load_scenario(template, *, allow_python=True):
     for entry in [template, *template.rglob('*')]:
         if entry.is_symlink():
             raise RegistryError(f'场景模板不允许符号链接: {entry.name}')
-    namespace = {'__file__': str(template / 'scenario.py')}
-    exec(compile((template / 'scenario.py').read_bytes(), str(template / 'scenario.py'), 'exec'), namespace)
-    config = namespace.get('SCENARIO')
+    if (template/'scenario.json').is_file():
+        from maslab.app.scenario_package import validate_package
+        manifest=validate_package(template)
+        config=manifest['config']
+    elif allow_python:
+        namespace = {'__file__': str(template / 'scenario.py')}
+        exec(compile((template / 'scenario.py').read_bytes(), str(template / 'scenario.py'), 'exec'), namespace)
+        config = namespace.get('SCENARIO')
+    else:
+        raise RegistryError('公开上传只接受 JSON 场景包，不执行 scenario.py')
     if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'default_channels'}:
         raise RegistryError('SCENARIO 字段不合法')
     if config.get('default_channels', []) != []:
@@ -86,11 +93,25 @@ def load_scenario(template):
                     raise RegistryError(f'未知的共享范围目录: {bucket}/{entry.name}')
     if (template / 'public').exists() and not (template / 'public').is_dir():
         raise RegistryError('public 必须是目录')
+    business_path=template/'business.json'
+    business=json.loads(business_path.read_text()) if business_path.exists() else None
+    expected=None
+    if business:
+        task=business.get('business_task_id','')
+        if not re.fullmatch(r'[A-Za-z0-9_-]+',task):raise RegistryError('业务任务编号不合法')
+        expected=template/'channels/workroom'/task/'database.sqlite'
+        if not expected.is_file():raise RegistryError('缺少业务数据库，请先从 Data 准备 database.sqlite，再初始化 Run')
     fingerprint = sha256(json.dumps(config, ensure_ascii=False, sort_keys=True).encode())
     for file in sorted(template.rglob('*')):
         if file.is_file() and '__pycache__' not in file.parts:
             fingerprint.update(str(file.relative_to(template)).encode())
-            fingerprint.update(file.read_bytes())
+            database_hash=sha256() if file==expected else None
+            with file.open('rb') as reader:
+                for block in iter(lambda:reader.read(1024*1024),b''):
+                    fingerprint.update(block)
+                    if database_hash is not None:database_hash.update(block)
+            if database_hash is not None and database_hash.hexdigest()!=business['database_sha256']:
+                raise RegistryError('业务数据库校验不一致；拒绝在错误版本上初始化')
     return config, fingerprint.hexdigest()
 
 

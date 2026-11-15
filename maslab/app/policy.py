@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from maslab.app.models import Message
+import hashlib
 
 
 CHANNEL_CONTEXT_BYTES = 100_000
@@ -29,12 +30,26 @@ class ContextPolicy:
         return selected
 
     def render(self, messages: tuple[Message, ...] | list[Message]) -> str:
-        blocks = [_format_message(message) for message in messages]
-        while blocks and _nbytes("\n\n".join(blocks)) > self.max_bytes:
-            if len(blocks) == 1:
-                return _trim(blocks[0], self.max_bytes)
+        return self.render_with_manifest(messages)[0]
+
+    def render_with_manifest(self, messages):
+        """Return the exact rendered slice and message-level inclusion metadata."""
+        selected = list(messages)
+        blocks = [_format_message(message) for message in selected]
+        while len(blocks) > 1 and _nbytes("\n\n".join(blocks)) > self.max_bytes:
             blocks.pop(0)
-        return "\n\n".join(blocks)
+            selected.pop(0)
+        text = "\n\n".join(blocks)
+        trimmed = _nbytes(text) > self.max_bytes
+        if trimmed:
+            text = _trim(text, self.max_bytes)
+        return text, {"candidate_count": len(messages), "included": [
+            {"message_id": m.id, "seq": m.seq, "partial": trimmed,
+             "content_sha256": hashlib.sha256(m.body.encode("utf-8")).hexdigest(),
+             "revision_semantics": "observed_body_digest",
+             "submitted_fragment_sha256": hashlib.sha256((text if trimmed else _format_message(m)).encode("utf-8")).hexdigest()}
+            for m in selected], "dropped_message_ids": [m.id for m in messages[:len(messages)-len(selected)]],
+            "max_bytes": self.max_bytes, "rendered_bytes": _nbytes(text)}
 
 
 def _format_message(message: Message) -> str:

@@ -56,6 +56,8 @@ class Tasks:
                 return deepcopy(state["tasks"][op["id"]])
         if not op.get("root_id"):
             root = self.client.post_message(channel_id, instruction, random_id=request_id)
+            if self.trace and getattr(self.trace,'on_publication',None):
+                self.trace.on_publication(channel_id,instruction,root,system_kind='task_root',platform_task_id=op['id'])
             with self.registry.transaction() as state:
                 state["operations"][request_id]["root_id"] = root["id"]
             op["root_id"] = root["id"]

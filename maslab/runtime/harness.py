@@ -25,9 +25,12 @@ DSH_BIN = (
 
 
 class HarnessError(RuntimeError):
-    def __init__(self, message: str, session_id: str | None = None) -> None:
+    def __init__(self, message: str, session_id: str | None = None, *, reason="failed", returncode=None, stream_complete=None) -> None:
         super().__init__(message)
         self.session_id = session_id
+        self.reason = reason
+        self.returncode = returncode
+        self.stream_complete = stream_complete
 
 
 class HarnessUnavailable(HarnessError):
@@ -71,6 +74,7 @@ class DshHarness:
         run: AgentRun | None = None,
         key_file: Path | None = None,
         session_id: str | None = None,
+        event_sink=None,
     ) -> HarnessResult:
         _require_executable(self.binary, "DeepSeek harness (dsh)")
         if model:
@@ -130,6 +134,7 @@ class DshHarness:
                 api_key=api_key,
                 harness=self,
                 expose_key=expose_key,
+                event_sink=event_sink,
             )
         finally:
             if key_file is not None:
@@ -404,6 +409,7 @@ def _run(
     api_key: str | None = None,
     harness: DshHarness | None = None,
     expose_key: bool = True,
+    event_sink=None,
 ) -> subprocess.CompletedProcess[str]:
     if harness is not None and harness._stop:
         raise HarnessStopped("harness stopped")
@@ -430,22 +436,74 @@ def _run(
                 proc.wait()
                 raise HarnessStopped("harness stopped")
             harness._procs.append(proc)
+    stdout_parts, stderr_parts = [], []
+    stream = {"json_errors":0, "callback_errors":0, "partial_final_line":False, "read_errors":0}
+    def read_output(pipe, parts, observe=False):
+        try:
+            for line in pipe:
+                parts.append(line)
+                if observe:
+                    if not line.endswith("\n"):
+                        stream["partial_final_line"] = True
+                    if event_sink and line.strip():
+                        try:
+                            raw = json.loads(line)
+                        except json.JSONDecodeError:
+                            stream["json_errors"] += 1
+                            continue
+                        if isinstance(raw, dict):
+                            try:
+                                event_sink(raw)
+                            except Exception:
+                                stream["callback_errors"] += 1
+        except Exception:
+            stream["read_errors"] += 1
+        finally:
+            pipe.close()
+    readers = [threading.Thread(target=read_output, args=(proc.stdout,stdout_parts,True), daemon=True),
+               threading.Thread(target=read_output, args=(proc.stderr,stderr_parts), daemon=True)]
+    for reader in readers: reader.start()
+    def write_input():
+        try:
+            if stdin is not None: proc.stdin.write(stdin)
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+    writer = threading.Thread(target=write_input, daemon=True)
+    writer.start()
+    timed_out = False
     try:
         try:
-            stdout, stderr = proc.communicate(stdin, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
             _kill_process_group(proc)
-            proc.communicate()
-            raise HarnessError(f"harness timed out after {timeout}s: {command[0]}") from exc
+            proc.wait()
+    except BaseException:
+        _kill_process_group(proc)
+        proc.wait()
+        raise
     finally:
+        for reader in readers: reader.join(timeout=2)
+        writer.join(timeout=2)
         if harness is not None:
             with harness._proc_lock:
-                if proc in harness._procs:
-                    harness._procs.remove(proc)
+                if proc in harness._procs: harness._procs.remove(proc)
+    complete = not any(reader.is_alive() for reader in readers) and not any(stream.values())
+    stdout, stderr = ''.join(stdout_parts), ''.join(stderr_parts)
+    if event_sink:
+        try:
+            event_sink({"type":"observer/stream_ended", "data": {**stream,
+                "complete":complete, "exit_code":proc.returncode, "timed_out":timed_out}})
+        except Exception:
+            complete = False
+    error = dict(session_id=extract_dsh_session_id(stdout), returncode=proc.returncode, stream_complete=complete)
+    if timed_out:
+        raise HarnessError(f"harness timed out after {timeout}s: {command[0]}", reason="timeout", **error)
     if harness is not None and harness._stop:
-        raise HarnessStopped("harness stopped")
+        raise HarnessStopped("harness stopped", reason="cancelled", **error)
     if proc.returncode != 0:
-        raise HarnessError(f"{command[0]} exited {proc.returncode}\n{stderr}")
+        raise HarnessError(f"{command[0]} exited {proc.returncode}\n{stderr}", reason="process_exit", **error)
     return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
 
 

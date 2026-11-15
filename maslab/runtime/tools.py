@@ -31,11 +31,28 @@ class TaskServer(socketserver.ThreadingUnixStreamServer):
         self.path.unlink(missing_ok=True)
 
 
+def peer_uid(connection):
+    if sys.platform == 'darwin':
+        import ctypes
+        libc=ctypes.CDLL(None,use_errno=True)
+        uid,gid=ctypes.c_uint(),ctypes.c_uint()
+        getpeer=libc.getpeereid
+        getpeer.argtypes=[ctypes.c_int,ctypes.POINTER(ctypes.c_uint),ctypes.POINTER(ctypes.c_uint)]
+        getpeer.restype=ctypes.c_int
+        if getpeer(connection.fileno(),ctypes.byref(uid),ctypes.byref(gid)) != 0:
+            raise OSError(ctypes.get_errno(),'Unable to authenticate Unix peer')
+        return uid.value
+    if not hasattr(socket,'SO_PEERCRED'):
+        raise RuntimeError('Authenticated Unix peer credentials are unavailable on this OS')
+    _pid,uid,_gid=struct.unpack('3i',connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+    return uid
+
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(10)
         try:
-            _pid, uid, _gid = struct.unpack("3i", self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            uid = peer_uid(self.connection)
             agent_id = self.server.identify(uid)
             raw = self.rfile.readline(LIMIT + 1)
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
