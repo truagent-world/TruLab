@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),I=require('./trace-integrity.js');
+const start={event_id:'a',run_id:'r',type:'invocation.started',invocation_id:'i'};
+assert.equal(I.audit([start])[0].status,'open_or_interrupted_unknown');
+const end={event_id:'b',run_id:'r',type:'run.ended'};
+assert.equal(I.audit([start,end])[0].status,'incomplete');
+assert.equal(I.audit([start,end,{...start,type:'invocation.ended'}])[0].status,'closed');
+let parsed=I.parse(JSON.stringify(start)+'\n{"partial":');assert(parsed.integrity.truncated_final_record);assert.equal(parsed.events.length,1);
+assert.throws(()=>I.parse(JSON.stringify(start)+'\n{broken\n'+JSON.stringify(end)));
+assert.throws(()=>I.parse('['+JSON.stringify(start)+','));
+console.log('PASS: incomplete streams, unknown endings, tail-only salvage; malformed interior rejected');

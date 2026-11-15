@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Local-only multi-agent trace viewer. Python standard library only."""
+import argparse
+import hashlib
+import json
+from datetime import datetime, timezone
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TYPES = {'turn/start':'agent.turn_started','turn/end':'agent.turn_ended',
+         'step/start':'step.started','step/end':'step.ended',
+         'tool/call':'tool.called','tool/result':'tool.returned',
+         'job/registered':'job.started','job/settled':'job.ended',
+         'user/message':'message.input','assistant/message':'message.output'}
+
+
+def normalize(payload, name='import'):
+    """Preserve canonical events; adapt the existing dsh export without inventing times."""
+    if isinstance(payload, list):
+        events = payload
+        meta = {}
+    elif isinstance(payload, dict) and 'sessions' not in payload:
+        events = payload.get('events', [payload] if 'event_id' in payload else [])
+        meta = {k:v for k,v in payload.items() if k != 'events'}
+    elif isinstance(payload, dict):
+        digest = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()[:10]
+        events = []
+        for session in payload['sessions']:
+            sid = session['session_id']
+            for raw in session['events']:
+                stamp = raw.get('time')
+                occurred = datetime.fromtimestamp(stamp/1000, timezone.utc).isoformat(timespec='milliseconds') if isinstance(stamp,(int,float)) else None
+                d = raw.get('data') or {}
+                events.append({'event_id':f'{session["agent"]}:{sid}:{raw.get("seq")}',
+                    'run_id':f'import-{digest}', 'type':TYPES.get(raw.get('type'),raw.get('type')),
+                    'occurred_at':occurred, 'observed_at':None, 'source':'dsh',
+                    'source_seq':raw.get('seq'), 'agent_id':session['agent'],
+                    'channel_id':None, 'session_id':sid,
+                    'turn_id':str(d['turn']) if 'turn' in d else None,
+                    'data':d, 'original_type':raw.get('type')})
+        meta = {'schema_version':'maslab-events-v1', 'label':name,
+            'warnings':['导入编号仅用于分组，不是真实实验 run_id。',
+                        '旧日志未记录 observed_at 和 channel_id，保留为空。',
+                        '事件仅代表可观测行为，不代表完整模型内部思考。'],
+            'limitations':payload.get('limitations',[])}
+    else:
+        raise ValueError('JSON must be an event, event array, events envelope or dsh export')
+    if not events:
+        raise ValueError('No events found')
+    seen = set()
+    for e in events:
+        if not isinstance(e,dict) or not e.get('event_id') or not e.get('type'):
+            raise ValueError('Each event requires event_id and type')
+        identity = (e.get('run_id'), e['event_id'])
+        if identity in seen:
+            raise ValueError(f'Duplicate event_id: {e["event_id"]}')
+        seen.add(identity)
+        for key in ['occurred_at','observed_at']:
+            if e.get(key) is not None:
+                dt = datetime.fromisoformat(e[key].replace('Z','+00:00'))
+                if dt.tzinfo is None:
+                    raise ValueError(f'{key} must include timezone')
+    return {**meta,'events':events}
+
+
+def integrity(events):
+    """Missing terminal records mean unknown completeness, never success or proven crash."""
+    runs = {}
+    for event in events:
+        run = event.get('run_id')
+        if not run:
+            continue
+        state = runs.setdefault(run, {'run_id':run, 'task_id':event.get('task_id'),
+            'experiment_id':event.get('experiment_id'), 'ended':False, 'open_invocations':set(),
+            'incomplete_streams':[]})
+        kind, inv = event.get('type'), event.get('invocation_id')
+        if kind == 'run.ended': state['ended'] = True
+        if kind == 'invocation.started' and inv: state['open_invocations'].add(inv)
+        if kind == 'invocation.ended': state['open_invocations'].discard(inv)
+        if kind == 'harness.stream_ended' and not event.get('data',{}).get('complete'):
+            state['incomplete_streams'].append(event['event_id'])
+    for state in runs.values():
+        state['open_invocations'] = sorted(state['open_invocations'])
+        state['status'] = ('incomplete' if state['incomplete_streams'] or (state['ended'] and state['open_invocations'])
+                           else 'closed' if state['ended'] else 'open_or_interrupted_unknown')
+    return list(runs.values())
+
+
+def load(path):
+    text = path.read_text(encoding='utf-8')
+    truncated = False
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        # A broken JSON document is not a JSONL tail. Never salvage it silently.
+        if text.lstrip().startswith('['):
+            raise
+        lines = text.splitlines()
+        value = []
+        for index, line in enumerate(lines):
+            if not line.strip(): continue
+            try:
+                value.append(json.loads(line))
+            except json.JSONDecodeError:
+                if index == len(lines)-1 and not text.endswith('\n') and value:
+                    truncated = True
+                else:
+                    raise
+    result = normalize(value, path.name)
+    result['integrity'] = {'runs':integrity(result['events']), 'truncated_final_record':truncated}
+    warnings = list(result.get('warnings',[]))
+    if truncated: warnings.append('日志末尾存在不完整记录，已排除残片；完整记录保留，运行结束未知。')
+    if any(r['status'] != 'closed' for r in result['integrity']['runs']):
+        warnings.append('部分运行没有完整结束或流完整性记录；不能据此认定成功、失败或仍在运行。')
+    result['warnings'] = warnings
+    return result
+
+
+class Handler(BaseHTTPRequestHandler):
+    def __init__(self,*args, trace=None, provider=None, **kwargs):
+        self.trace = trace
+        self.provider = provider
+        super().__init__(*args,**kwargs)
+
+    def do_GET(self):
+        route = self.path.split('?')[0]
+        if route == '/':
+            content = Path(__file__).with_name('index.html').read_bytes()
+            mime = 'text/html; charset=utf-8'
+        elif route == '/styles.css':
+            content = Path(__file__).with_name('styles.css').read_bytes()
+            mime = 'text/css; charset=utf-8'
+        elif route in ('/trace-model.js', '/message-links.js', '/app.js'):
+            content = Path(__file__).with_name(route[1:]).read_bytes()
+            mime = 'application/javascript; charset=utf-8'
+        elif route == '/trace.json':
+            content = json.dumps(self.provider() if self.provider else self.trace,ensure_ascii=False).encode()
+            mime = 'application/json; charset=utf-8'
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type',mime)
+        self.send_header('Content-Length',str(len(content)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers()
+        self.wfile.write(content)
+
+    def log_message(self,*args):
+        pass
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input', type=Path, default=Path(__file__).with_name('examples')/'demo.json')
+    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--export', type=Path, help='Write canonical events and exit')
+    parser.add_argument("--reload-input",action="store_true",help="Read the latest atomic merged file on page refresh")
+    args = parser.parse_args(argv)
+    trace = load(args.input)
+    if args.export:
+        args.export.parent.mkdir(parents=True,exist_ok=True)
+        args.export.write_text(json.dumps(trace,ensure_ascii=False,indent=2))
+        print(f'Exported {len(trace["events"])} events to {args.export}')
+        return
+    cached=[trace]
+    def provider():
+        try:cached[0]=load(args.input)
+        except (OSError,ValueError):
+            current={**cached[0],'warnings':[*cached[0].get('warnings',[]),'读取更新失败，保留上次有效快照。']}
+            return current
+        return cached[0]
+    server = ThreadingHTTPServer(('127.0.0.1',args.port),partial(Handler,trace=trace,provider=provider if args.reload_input else None))
+    print(f'Trace viewer: http://127.0.0.1:{args.port}',flush=True)
+    print(f'{len(trace["events"])} events · local only · Ctrl+C to stop',flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+if __name__ == '__main__':
+    main()

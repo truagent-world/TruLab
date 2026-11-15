@@ -36,11 +36,11 @@ class World:
 class ScenarioTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
-        self.base=Path(self.temp.name); self.root=self.base/'runs'/'R'
+        self.base=Path(self.temp.name).resolve(); self.root=self.base/'runs'/'R'
         c=self.c=object.__new__(RunController)
         c.registry=RunRegistry(self.root,create=True); c.client=World(); c.lock=threading.RLock()
         c.env=RunEnvironment(self.root,self.base/'state')
-        def ensure_groups(gid): (self.root/'groups'/gid).mkdir(parents=True,exist_ok=True)
+        def ensure_groups(gid): ((self.root/'groups'/gid).resolve()).mkdir(parents=True,exist_ok=True)
         def ensure_channels(items,force=False):
             (self.root/'public').mkdir(exist_ok=True)
             for cid,_ in items:
@@ -52,14 +52,14 @@ class ScenarioTests(unittest.TestCase):
         self.config={'groups':['teachers'],'agents':[{'name':'alice','role':'teacher','groups':['teachers']}],
                      'channels':[{'name':'office','members':['alice']}],
                      'tasks':[{'channel':'teachers','title':'整理课程','instruction':'读取 roster.csv'}]}
-        self.template=self.base/'scenarios'/'school'; self.template.mkdir(parents=True)
+        self.template=self.base/'scenarios'/'demo_school'; self.template.mkdir(parents=True)
         self.write_config(self.config)
         for name in ['public','groups/teachers','channels/office']:
             p=self.template/name; p.mkdir(parents=True); (p/'roster.csv').write_text('student,course\nS1,math\n')
     def write_config(self,value): (self.template/'scenario.py').write_text('SCENARIO = '+repr(value))
 
     def test_new_scenario_group_is_one_channel_with_its_own_task_and_files(self):
-        initialize(self.c,scenario_path('school',self.template.parent))
+        initialize(self.c,scenario_path('demo_school',self.template.parent))
         s=self.c.registry.read(); gid=next(iter(s['groups'])); cid=s['groups'][gid]['channel_id']
         self.assertEqual(s['groups'][gid]['default_channels'],[])
         self.assertEqual(len(s['channels']),2)
@@ -112,7 +112,7 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError,'模板已改变'): initialize(self.c,self.template)
 
     def test_source_and_target_symlinks_are_rejected(self):
-        with self.assertRaises(RegistryError): scenario_path('../school',self.template.parent)
+        with self.assertRaises(RegistryError): scenario_path('../demo_school',self.template.parent)
         link=self.template/'public'/'link'; link.symlink_to('/etc/passwd')
         with self.assertRaises(RegistryError): initialize(self.c,self.template)
         link.unlink()

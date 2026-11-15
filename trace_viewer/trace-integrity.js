@@ -1,0 +1,7 @@
+/* Missing endings are unknown; transport completeness is not business success. */
+(function(root){
+'use strict';
+function audit(events){const runs=new Map();for(const e of events){if(!e.run_id)continue;if(!runs.has(e.run_id))runs.set(e.run_id,{run_id:e.run_id,task_id:e.task_id??null,experiment_id:e.experiment_id??null,ended:false,open_invocations:new Set(),incomplete_streams:[]});const r=runs.get(e.run_id);if(e.type==='run.ended')r.ended=true;if(e.type==='invocation.started'&&e.invocation_id)r.open_invocations.add(e.invocation_id);if(e.type==='invocation.ended')r.open_invocations.delete(e.invocation_id);if(e.type==='harness.stream_ended'&&!e.data?.complete)r.incomplete_streams.push(e.event_id)}return [...runs.values()].map(r=>({...r,open_invocations:[...r.open_invocations].sort(),status:r.incomplete_streams.length||(r.ended&&r.open_invocations.size)?'incomplete':r.ended?'closed':'open_or_interrupted_unknown'}))}
+function parse(text){try{return JSON.parse(text)}catch(error){if(text.trimStart().startsWith('['))throw error;const lines=text.split(/\r?\n/),events=[];let truncated=false;for(let i=0;i<lines.length;i++){if(!lines[i].trim())continue;try{events.push(JSON.parse(lines[i]))}catch(e){if(i===lines.length-1&&!text.endsWith('\n')&&events.length)truncated=true;else throw e}}return {events,integrity:{truncated_final_record:truncated}}}}
+root.TraceIntegrity={audit,parse};if(typeof module!=='undefined')module.exports=root.TraceIntegrity;
+})(typeof globalThis!=='undefined'?globalThis:this);

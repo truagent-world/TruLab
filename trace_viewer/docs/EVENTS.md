@@ -1,0 +1,27 @@
+# Trace 事件契约 v1
+
+输入支持单个 canonical 事件、事件数组、`{"events": [...]}`、JSONL，以及旧版 dsh sessions 导出。
+
+```json
+{"event_id":"evt-1","run_id":"run-1","type":"agent.state_changed","occurred_at":"2026-01-01T00:00:01.123Z","observed_at":"2026-01-01T00:00:01.130Z","source":"controller","source_seq":42,"agent_id":"stock","channel_id":"demo-channel","session_id":null,"turn_id":null,"invocation_id":"call-1","data":{"from":null,"to":"running"}}
+```
+
+`event_id` 在 run 内唯一。`occurred_at` 是来源记录的发生时间，`observed_at` 是观察时间，都需带时区；缺发生时间时标记使用观察时间，不猜时间。缺时间事件保留导出但不画到时间轴。
+
+Controller 的 run 是一次控制器会话，不自动等于业务任务。`invocation_id` 标识一次执行，`attempt_id` 标识重试。dsh 内部 turn 不能用控制器轮次猜配。`source_seq` 仅保证该来源顺序；`monotonic_ns` 只能在同一 `clock_id` 内计算耗时。
+
+消息关联要求同 run/channel 内唯一已确认发送消息 ID，且 `context.prepared.data.message_slice.included` 明确包含该 ID。保留 partial 标记。排除 dropped、自身 agent、未来消息、歧义 ID。关联表示已提交上下文，不证明模型注意力或因果影响。
+
+工具通过 session/turn/call ID 配对；后台 job 通过对应 job/call ID 合并。未结束保留未知端点。模型条表示可观察响应区间，不标为纯推理时间。原始事件始终保留。
+
+未来的 block 事件需由实际 CRUD 提交边界产生，包含 block_id/revision；当前 Context-server 的旧 blocks 配置已迁移为 groups，不能据此声称有独立 block 生命周期。
+
+## Identity and observation extension
+
+Optional `task_id` and `experiment_id` accompany run/invocation IDs. New controller sessions always generate an experiment UUID when none is supplied; task remains null when unspecified. Viewer filters and detail metadata expose both. Imported old logs remain unknown.
+
+Native live observation separates source `occurred_at` / `clock_id` / `monotonic_ns` / `source_seq` from adapter `observed_at` / `observer_clock_id` / `observed_monotonic_ns` / `record_seq`. Source fields stay null when absent. Offline imports explicitly label export-read observation time. Producer-internal clock metadata cannot be reconstructed by an adapter.
+
+Context records include message body and exact submitted fragment SHA-256, prompt SHA-256 and a bounded available-resource manifest. The manifest is not a read audit, immutable mount, or guarantee of the file version actually consumed later. `harness.stream_ended` concerns stdout transport integrity, not success or completeness of all internal dsh records.
+
+Viewer/import integrity: missing run end = `open_or_interrupted_unknown`; explicitly truncated stream or ended run with open calls = `incomplete`. Only the malformed final unterminated JSONL fragment can be excluded with a warning. Interior corruption is an error. Original files are never repaired or overwritten.
