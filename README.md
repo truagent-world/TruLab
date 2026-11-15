@@ -282,9 +282,10 @@ runs/<id>/          本地实验数据（默认不提交）
 
 ## 可视化预览
 
-下图来自此前仓储任务的实际运行，展示 Agent 调用、展开后的模型与工具步骤、频道发言和用户交互。图中历史 Agent 名为 `planer`；当前仓储模板已更正为 `planner`。截图为历史界面，按钮样式以当前查看器为准，不代表本次重新运行的结果。
+[打开交互式仓储轨迹 Viewer](https://truagent-world.github.io/Context-server/viewer/) · [下载公开轨迹 JSON](docs/viewer/trace.json)
 
-![仓储任务多 Agent 轨迹时间轴](docs/images/warehouse-trace.jpg)
+在线 Viewer 需要先开启 GitHub Pages（main 分支的 `/docs` 目录），部署成功后上方链接才可访问。支持按 Agent、任务和行动筛选，展开或收起调用细节，查看输入输出、缩放、平移和全屏。默认加载已清理本机身份、路径和凭据字段的仓储历史运行，无需启动本地服务或提供 API key。部署步骤见 [说明](docs/README.md)。
+
 
 ## 可视化地址
 
