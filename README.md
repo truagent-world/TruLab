@@ -1,7 +1,7 @@
 # Context-server
 
 基于 Raft 的多 Agent 协作实验环境。**Raft 保存共享讨论，maslab 管理运行与协作，dsh 执行工作。**
-世界由配置和业务文件描述；每次实验是一个独立 Run。当前自带一个可测试的学校场景 `school`。
+世界由配置和业务文件描述；每次实验是一个独立 Run。当前包含学校示范 `demo_school` 和五个业务场景。
 
 ## 实现流程
 
@@ -99,14 +99,15 @@ pnpm install
 
 Raft 会生成 `.dev-env-maslab.json`，本项目读取其中的 `accounts.owner.email`、`accounts.owner.password` 和 `server.id`；使用生成的本地配置，不提交凭证。当前默认配置路径为 `~/code/raft-source/.dev-env-maslab.json`，API 地址为 `http://localhost:13055`。目录或端口不同需同步调整 `maslab/app/controller.py` 中的 `ENV_PATH`、`BASE` 和 `local_server_generation` 的端口。
 
-**当前是开发原型，尚未提供完整的跨平台启动适配。** Linux/WSL 需适配 `controller.py` 中写死的 `lsof` 路径，以及 `runtime/env_admin.py` 的 dsh 安装目录校验；macOS 需适配 `runtime/tools.py` 的 Linux `SO_PEERCRED` 鉴权。个人启动与兼容脚本不随仓库分发。
+**当前是开发原型，尚未提供完整的跨平台启动适配。** Linux/WSL 需适配 `controller.py` 中写死的 `lsof` 路径，以及 `runtime/env_admin.py` 的 dsh 安装目录校验；本兼容版已增加 macOS `getpeereid` 鉴权；其他安装路径仍需按部署环境检查。个人启动与兼容脚本不随仓库分发。
 
 完成对应平台适配、确认 Raft 已就绪且 `dsh --version` 可运行后，在 **本项目根目录**的 Bash/Zsh 中执行：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m maslab run SchoolRun --scenario school --init-only
+# 下文“学校快速启动”使用无需业务数据库的内置场景
+python -m maslab run SchoolRun --scenario demo_school --init-only
 python -m maslab chat --run SchoolRun
 ```
 
@@ -122,43 +123,71 @@ PYTHONPATH=tests python -m unittest test_run test_scenario test_report
 
 覆盖 Run 与任务协作、场景初始化、报告与日志恢复；本机专用测试不纳入公共仓库。
 
-### 一次完整测试
+### 一次完整测试：仓储发货协作
 
-进入聊天后，**逐条输入**下面的命令。每条 `agent` 命令都会提示隐藏输入模型 key，完成后再输入下一条；key 不写进命令。
+使用 `warehouse` 场景中的 `WH_DISPATCH_001`：两名 Agent 查询库存与运输方案，为三笔客户订单制定一份一致的发货计划。
+
+**首次初始化前先补库。** 上传的源码不包含业务数据库。准备配套 Data 目录（含 samples），在项目根目录执行以下命令，将 `/path/to/Data` 替换为实际数据目录：
+
+```bash
+python tools/prepare_data.py --data /path/to/Data --dest . --databases-only
+```
+
+确认 `scenarios/warehouse/channels/workroom/WH_DISPATCH_001/database.sqlite` 已生成，再创建运行：
+
+```bash
+python -m maslab run WarehouseRun --scenario warehouse --init-only
+python -m maslab chat --run WarehouseRun
+```
+
+模板已创建 `planner`、`stock`、`warehouse` 组、`workroom` 频道及仓储任务。`planner` 负责提交，`stock` 独立核对；无需另建 Agent、频道或任务。
+
+进入聊天后逐条输入；`key` 会提示隐藏输入模型 key，key 不写进命令：
 
 ```text
 auto off
-agent writer dsh
-agent checker dsh
-create demo
-allow writer checker
+key planner
+key stock
+use workroom
 who
 env
-task create "文件交接测试" "负责人在当前频道共享目录创建 handoff.txt，内容仅为 SCHOOL_DEMO_OK，然后 @同频道另一位 Agent 实际读取核对；核对者回复 VERIFIED。负责人收到确认后调用任务完成工具。"
 tasks
 ```
 
-从 `tasks` 输出复制实际 Task ID 和 Thread ID，再输入：
+从 `tasks` 输出复制仓储任务的实际 Task ID，替换下面的 `<Task-ID>`：
 
 ```text
-task claim <Task-ID> writer
-auto on
-use <Thread-ID>
-log
-tasks
+task claim <Task-ID> planner
 ```
 
-通过标准：`writer` 写出文件，`checker` 读取后回复 `VERIFIED`，任务从 `claimed` 变为 `done`。用 `env` 查看共享目录并核对 `handoff.txt`；仅回复“完成了”不代表任务状态已更新。
+复制该任务的 Thread ID，替换 `<Thread-ID>`，进入任务讨论后发送协作要求：
 
-测试结束输入 `quit`，回到 **Bash/Zsh** 生成报告：
+```text
+use <Thread-ID>
+send @planner @stock 请协作完成 WH_DISPATCH_001。先阅读共享目录中 WH_DISPATCH_001 的 START_HERE.md、task.md、scenario.json、output_contract.md 和 execution_notes.md，再查询 database.sqlite。planner 制定计划并提交，stock 独立核对库存、预留、路线容量、截止时间与费用，在此讨论反馈。仅将草稿写入 work/，最终结果写入 output/submission.json 和 output/decision.md。输入与数据库保持只读，产物使用英文。planner 收到核对通过的反馈并确认文件存在后，调用任务完成工具。
+auto on
+```
+
+运行中用 `log` 查看当前讨论、用 `tasks` 查看任务状态。用 `env` 找到当前频道共享目录，检查其中 `WH_DISPATCH_001/output/` 的两个文件。
+
+验收时检查：
+
+- `submission.json` 包含库存核对、订单分配、客户回复草稿、订舱交接与可复现证据，字段符合 `output_contract.md`。
+- 计划保护已有预留、不重复分配库存、不把未确认到货计为可用库存；满足订单拆单限制、路线容量和发货截止时间，并在可行方案中比较运费。
+- `decision.md` 说明方案、依据、未确认到货处理以及交接人和期限；仅提出模拟计划，不声称已经真实发货。
+- `stock` 留下实际复核反馈，`planner` 显式完成任务，平台状态变为 `done`。`done` 只说明流程完成，不能代替业务正确性核验。
+
+测试结束输入 `quit`，回到 **Bash/Zsh** 生成报告和轨迹：
 
 ```bash
-python -m maslab report SchoolRun
+python -m maslab report WarehouseRun
+python -m maslab trace WarehouseRun
+python -m maslab view WarehouseRun
 ```
 
-报告位于 `runs/SchoolRun/report.md`，记录任务、Session 关联和活动，不是业务评分。模板已创建 `alice`、`bob`、`teachers` 和数学名单任务；想测试学校业务时，重新进入聊天，先 `auto off`，用 `key alice`、`key bob` 绑定模型，再 `use teachers`、`tasks`、`auto on`。
+报告位于 `runs/WarehouseRun/report.md`，合并轨迹位于 `runs/WarehouseRun/trace/merged.json`；打开终端显示的本机查看地址。若导出提示 `partial`，先查看缺失来源说明，不能当作完整工具轨迹。
 
-同一 Run 只运行一个控制器；`quit` 保留实验数据。
+同一 Run 只运行一个控制器；`quit` 保留实验数据。重新独立测试时换一个运行名，并在以上命令中保持一致。恢复旧运行不会重置数据库副本、文件、任务或会话。
 
 ### 常用命令
 
@@ -215,7 +244,7 @@ python -m maslab report SchoolRun
 
 ## 场景与源码
 
-只自带 `scenarios/school/`。新增世界时沿用 `scenario.py` 的 `SCENARIO` 字典，无需修改核心代码：
+学校示范位于 `scenarios/demo_school/`，另有 administration、ecommerce、finance、medical、warehouse 五个业务场景。新增世界时沿用 `scenario.py` 的 `SCENARIO` 字典，无需修改核心代码：
 
 | 配置项 | 字段 |
 | --- | --- |
@@ -232,14 +261,13 @@ maslab/
   app/               运行、任务、上下文与记录
   runtime/           dsh 调用、任务工具、身份与文件权限
   raft/client.py     Raft 通信
-scenarios/school/    唯一自带测试场景
+scenarios/demo_school/    学校示范场景
 tests/              Run、Scenario、Report 公共测试
 state/              本机配置、凭证、账号映射（不提交）
 runs/<id>/          本地实验数据（默认不提交）
-runs/SchoolTest/    已检查的示例报告与共享文件（可提交）
 ```
 
-示例快照见 [runs/SchoolTest](runs/SchoolTest/README.md)。只开放报告与指定业务文件；私有 Session、运行状态、日志、凭证和其他 Run 继续忽略。快照不包含完整恢复信息，复现实验请使用 `school` 模板和新的 Run ID。
+学校示范使用 `demo_school` 模板与新的 Run ID；运行状态、私有 Session 和凭据保留在本机。
 
 | 阅读目标 | 实现位置（相对 `maslab/`） |
 | --- | --- |
@@ -251,3 +279,28 @@ runs/SchoolTest/    已检查的示例报告与共享文件（可提交）
 | 工作目录、共享权限、系统账号 | `runtime/environment.py`、`runtime/env_admin.py` |
 
 已有 Run 无需原模板即可恢复；旧聊天入口已移除，历史数据保留。当前未实现业务评分、场景专用工具和云端运行时。
+
+## 可视化预览
+
+下图来自此前仓储任务的实际运行，展示 Agent 调用、展开后的模型与工具步骤、频道发言和用户交互。图中历史 Agent 名为 `planer`；当前仓储模板已更正为 `planner`。截图为历史界面，按钮样式以当前查看器为准，不代表本次重新运行的结果。
+
+![仓储任务多 Agent 轨迹时间轴](docs/images/warehouse-trace.jpg)
+
+## 可视化地址
+
+使用 `python3 -m maslab view` 命令并指定已有运行的名称，打开终端显示的本机查看地址。默认端口为 8771。换运行时先用 Ctrl+C 停止旧查看器，再启动另一运行；也可以在页面导入另一份 merged.json。端口被占用时不会自动切换。
+
+## 业务数据库
+
+此源码目录不包含业务数据库、凭据和运行日志。五个场景的说明与数据库哈希清单已保留。准备原 Data 目录（含 samples）后执行：
+
+```bash
+python3 tools/prepare_data.py --data /path/to/Data --dest . --databases-only
+```
+
+补库后可运行完整业务场景测试；没有补库时，两项依赖完整数据库的检查会明确跳过，其余平台测试仍会运行。
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 trace_viewer/check.py
+```
