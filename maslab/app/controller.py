@@ -751,8 +751,10 @@ class RunController:
             context += '领取检查：使用 list 查看最新公告栏，仅在适合自己角色时 claim；竞争失败后重新 list。不必附和或宣布无任务。成功领取后结束本轮，具体工作将在该 Task 的 Thread Session 继续。\n'
             context += '\n'.join(f"- {t['id']}: {t['title']}" for t in opened) + '\n'
         tools_path = Path(__file__).resolve().parents[1] / "runtime/tools.py"
+        briefing = state.get('config', {}).get('briefing') or ''
         header = (f"你是 {agent['name']}，Raft handle @{agent['raft_name']}，角色：{agent['role']}。\n"
-                  f"Task: {json.dumps(task, ensure_ascii=False)}\n"
+                  + (f"整个环境与协作关系：\n{briefing}\n" if briefing else '')
+                  + f"Task: {json.dumps(task, ensure_ascii=False)}\n"
                   f"根消息：{_text(root) if root else '(普通频道)'}\n"
                   f"cwd: {run.cwd}\n全部可读写目录：{[str(run.cwd), *map(str, run.add_dirs)]}\n"
                   f"任务工具：/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "

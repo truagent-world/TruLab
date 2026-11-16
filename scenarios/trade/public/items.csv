@@ -1,0 +1,149 @@
+ItemID,ItemCode,ItemName,UnitOfMeasure
+2,LGT-TBL-0001,Beacon Table Lamp Bronze,Each
+4,ACC-PLN-0002,Harbor Planter Metal Soft White,Each
+6,TXT-THR-0001,Loom Throw Blanket Sand Set of 2,Set
+7,LGT-TBL-0003,Solace Table Lamp White,Each
+8,TXT-CRT-0002,Haven Curtain Panel Ivory Medium,Set
+9,FUR-SDB-0002,Willow Sideboard Walnut Whitewash 48 in,Each
+10,TXT-PIL-0003,Drift Pillow Cover Sage King,Set
+15,FUR-DSK-0004,Summit Desk Acacia Whitewash 72 in,Each
+16,ACC-TRY-0003,Meadow Tray Stone Aged Brass,Each
+17,TXT-THR-0004,Ember Throw Blanket Slate Small,Set
+18,FUR-CTB-0005,Mason Coffee Table Ash Whitewash 60 in,Each
+21,FUR-SDB-0006,Brookside Sideboard Maple Whitewash 48 in,Each
+24,FUR-TBL-0008,Willow Dining Table Maple Natural 48 in,Each
+25,LGT-PND-0005,Northline Pendant Brushed Brass,Each
+27,ACC-VAS-0005,Studio Decor Vase Glass Aged Brass,Each
+29,FUR-DSK-0010,Summit Desk Acacia Driftwood 48 in,Each
+30,TXT-THR-0005,Oakline Throw Blanket Sage Small,Set
+31,LGT-FLR-0006,Crescent Floor Lamp White,Each
+32,TXT-CRT-0006,Meadow Curtain Panel Sand Large,Set
+34,FUR-DSK-0011,Mason Desk Oak Warm Walnut 84 in,Each
+36,ACC-MIR-0006,Foundry Mirror Glass Soft White,Each
+39,TXT-RUG-0007,Loom Area Rug Navy Set of 2,Set
+41,FUR-TBL-0013,Harbor Dining Table Acacia Matte Black 84 in,Each
+42,TXT-THR-0009,Drift Throw Blanket Ivory Small,Set
+44,ACC-TRY-0007,Harbor Tray Metal Soft White,Each
+45,TXT-CRT-0011,Oakline Curtain Panel Slate Medium,Set
+46,LGT-FLR-0008,Atlas Floor Lamp Polished Nickel,Each
+49,FUR-BNH-0015,Alder Bench Acacia Driftwood 60 in,Each
+51,FUR-DSK-0016,Summit Desk Maple Whitewash 72 in,Each
+53,ACC-PLN-0009,Northline Planter Glass Blackened,Each
+54,LGT-CHD-0010,Wren Chandelier Bronze,Each
+57,ACC-ART-0010,Studio Wall Art Glass Aged Brass,Each
+58,LGT-SCN-0011,Northline Wall Sconce Brushed Brass,Each
+59,TXT-CRT-0013,Loom Curtain Panel Slate Small,Set
+60,LGT-PND-0012,Crescent Pendant Bronze,Each
+61,FUR-TBL-0017,Mason Dining Table Ash Natural 84 in,Each
+64,TXT-CRT-0014,Haven Curtain Panel Sand Medium,Set
+65,FUR-BKC-0019,Harbor Bookcase Acacia Whitewash 60 in,Each
+66,LGT-FLR-0014,Atlas Floor Lamp Bronze,Each
+68,FUR-TBL-0020,Willow Dining Table Ash Whitewash 48 in,Each
+69,FUR-CON-0021,Alder Console Table Oak Warm Walnut 84 in,Each
+70,FUR-TBL-0022,Summit Dining Table Maple Driftwood 72 in,Each
+71,FUR-CON-0023,Mason Console Table Acacia Matte Black 60 in,Each
+73,LGT-SCN-0015,Solace Wall Sconce White,Each
+74,ACC-PLN-0012,Harbor Planter Metal Soft White,Each
+75,ACC-PLN-0013,Meadow Planter Ceramic Blackened,Each
+78,FUR-CTB-0025,Harbor Coffee Table Ash Whitewash 60 in,Each
+79,FUR-NGT-0026,Willow Nightstand Oak Warm Walnut 48 in,Each
+81,FUR-NGT-0028,Summit Nightstand Acacia Matte Black 72 in,Each
+83,LGT-SCN-0016,Wren Wall Sconce Brushed Brass,Each
+84,FUR-DSK-0029,Mason Desk Ash Matte Black 60 in,Each
+87,ACC-MIR-0015,Studio Mirror Glass Aged Brass,Each
+88,LGT-SCN-0018,Crescent Wall Sconce Bronze,Each
+89,LGT-CHD-0019,Beacon Chandelier Polished Nickel,Each
+93,FUR-TBL-0033,Alder Dining Table Walnut Driftwood 84 in,Each
+96,LGT-FLR-0020,Atlas Floor Lamp Matte Black,Each
+97,LGT-TBL-0021,Solace Table Lamp Bronze,Each
+98,ACC-VAS-0016,Foundry Decor Vase Stone Natural,Each
+100,FUR-NGT-0035,Mason Nightstand Oak Natural 84 in,Each
+101,FUR-CTB-0036,Brookside Coffee Table Maple Whitewash 72 in,Each
+103,TXT-CRT-0017,Oakline Curtain Panel Navy Medium,Set
+104,LGT-CHD-0022,Wren Chandelier White,Each
+105,FUR-TBL-0037,Harbor Dining Table Maple Driftwood 84 in,Each
+106,ACC-ART-0017,Harbor Wall Art Ceramic Natural,Each
+107,ACC-ART-0018,Meadow Wall Art Wood Soft White,Each
+109,FUR-BKC-0039,Alder Bookcase Ash Matte Black 60 in,Each
+110,TXT-RUG-0018,Meadow Area Rug Sand King,Set
+111,FUR-SDB-0040,Summit Sideboard Walnut Warm Walnut 72 in,Each
+114,ACC-ART-0019,Northline Wall Art Ceramic Aged Brass,Each
+115,ACC-ART-0020,Studio Wall Art Wood Natural,Each
+117,ACC-MIR-0021,Foundry Mirror Ceramic Sandstone,Each
+118,FUR-CON-0042,Brookside Console Table Oak Matte Black 72 in,Each
+119,TXT-RUG-0019,Loom Area Rug Slate Medium,Set
+120,LGT-PND-0024,Crescent Pendant White,Each
+121,ACC-CDL-0022,Harbor Candle Holder Ceramic Natural,Each
+122,ACC-CDL-0023,Meadow Candle Holder Wood Soft White,Each
+126,FUR-SDB-0043,Harbor Sideboard Acacia Matte Black 84 in,Each
+127,FUR-DSK-0044,Willow Desk Walnut Natural 72 in,Each
+128,TXT-RUG-0020,Haven Area Rug Ivory Set of 2,Set
+129,ACC-PLN-0025,Studio Planter Stone Sandstone,Each
+131,FUR-NGT-0046,Summit Nightstand Maple Whitewash 48 in,Each
+132,FUR-CTB-0047,Mason Coffee Table Acacia Warm Walnut 84 in,Each
+133,ACC-ART-0026,Foundry Wall Art Stone Natural,Each
+134,FUR-BNH-0048,Brookside Bench Maple Natural 48 in,Each
+137,FUR-CON-0049,Harbor Console Table Walnut Natural 84 in,Each
+138,LGT-SCN-0026,Atlas Wall Sconce Brushed Brass,Each
+139,ACC-CDL-0028,Meadow Candle Holder Glass Natural,Each
+140,LGT-PND-0027,Solace Pendant Bronze,Each
+141,ACC-VAS-0029,Northline Decor Vase Wood Sandstone,Each
+142,TXT-RUG-0022,Ember Area Rug Ivory King,Set
+143,TXT-RUG-0023,Oakline Area Rug Terracotta Large,Set
+147,LGT-TBL-0028,Wren Table Lamp White,Each
+149,LGT-CHD-0029,Northline Chandelier Polished Nickel,Each
+150,ACC-ART-0031,Foundry Wall Art Metal Aged Brass,Each
+151,FUR-DSK-0052,Summit Desk Ash Natural 72 in,Each
+152,FUR-SDB-0053,Mason Sideboard Oak Whitewash 60 in,Each
+153,TXT-RUG-0025,Loom Area Rug Navy Set of 2,Set
+154,FUR-CON-0054,Brookside Console Table Ash Matte Black 72 in,Each
+155,FUR-TBL-0055,Harbor Dining Table Oak Natural 60 in,Each
+158,TXT-RUG-0026,Haven Area Rug Ivory Small,Set
+159,LGT-CHD-0031,Beacon Chandelier Matte Black,Each
+160,ACC-TRY-0033,Meadow Tray Ceramic Blackened,Each
+161,FUR-CTB-0056,Willow Coffee Table Maple Whitewash 72 in,Each
+162,ACC-PLN-0034,Northline Planter Metal Natural,Each
+163,ACC-PLN-0035,Studio Planter Ceramic Soft White,Each
+164,LGT-CHD-0032,Atlas Chandelier White,Each
+165,ACC-CDL-0036,Foundry Candle Holder Metal Aged Brass,Each
+166,ACC-CDL-0037,Harbor Candle Holder Ceramic Natural,Each
+167,FUR-BKC-0057,Alder Bookcase Acacia Warm Walnut 84 in,Each
+168,FUR-BNH-0058,Summit Bench Walnut Driftwood 72 in,Each
+169,FUR-BKC-0059,Mason Bookcase Ash Matte Black 60 in,Each
+170,LGT-PND-0033,Solace Pendant Matte Black,Each
+171,LGT-FLR-0034,Wren Floor Lamp Bronze,Each
+172,TXT-THR-0027,Drift Throw Blanket Sage King,Set
+176,ACC-MIR-0038,Meadow Mirror Stone Aged Brass,Each
+180,ACC-CDL-0039,Northline Candle Holder Stone Soft White,Each
+184,TXT-CRT-0030,Meadow Curtain Panel Sage Large,Set
+186,ACC-TRY-0041,Foundry Tray Glass Soft White,Each
+188,ACC-PLN-0042,Harbor Planter Wood Aged Brass,Each
+189,ACC-PLN-0043,Meadow Planter Glass Natural,Each
+193,ACC-VAS-0045,Studio Decor Vase Ceramic Soft White,Each
+197,FUR-CTB-0068,Willow Coffee Table Oak Whitewash 72 in,Each
+199,ACC-CDL-0046,Foundry Candle Holder Wood Blackened,Each
+201,ACC-VAS-0047,Harbor Decor Vase Ceramic Natural,Each
+202,FUR-CTB-0069,Alder Coffee Table Walnut Natural 60 in,Each
+203,FUR-NGT-0070,Summit Nightstand Ash Whitewash 48 in,Each
+204,LGT-CHD-0038,Atlas Chandelier Brushed Brass,Each
+206,FUR-DSK-0071,Mason Desk Maple Whitewash 84 in,Each
+208,FUR-TBL-0072,Brookside Dining Table Oak Matte Black 48 in,Each
+209,ACC-VAS-0049,Northline Decor Vase Ceramic Aged Brass,Each
+210,FUR-NGT-0073,Harbor Nightstand Ash Warm Walnut 60 in,Each
+211,FUR-CTB-0074,Willow Coffee Table Oak Driftwood 48 in,Each
+214,ACC-TRY-0051,Foundry Tray Wood Blackened,Each
+216,LGT-FLR-0039,Solace Floor Lamp Bronze,Each
+219,FUR-SDB-0076,Summit Sideboard Oak Warm Walnut 72 in,Each
+220,ACC-ART-0053,Meadow Wall Art Ceramic Blackened,Each
+221,FUR-CON-0077,Mason Console Table Ash Natural 84 in,Each
+222,FUR-TBL-0078,Brookside Dining Table Oak Whitewash 72 in,Each
+223,LGT-SCN-0040,Wren Wall Sconce White,Each
+225,ACC-PLN-0055,Studio Planter Wood Natural,Each
+226,TXT-RUG-0034,Ember Area Rug Ivory Large,Set
+229,FUR-TBL-0081,Alder Dining Table Oak Warm Walnut 84 in,Each
+231,LGT-FLR-0041,Northline Floor Lamp White,Each
+233,LGT-SCN-0042,Crescent Wall Sconce Polished Nickel,Each
+234,FUR-DSK-0083,Mason Desk Maple Natural 84 in,Each
+235,FUR-SDB-0084,Brookside Sideboard Acacia Whitewash 72 in,Each
+236,LGT-FLR-0043,Beacon Floor Lamp Polished Nickel,Each
+240,LGT-PND-0044,Atlas Pendant White,Each

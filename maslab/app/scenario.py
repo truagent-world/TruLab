@@ -37,8 +37,10 @@ def load_scenario(template, *, allow_python=True):
         config = namespace.get('SCENARIO')
     else:
         raise RegistryError('公开上传只接受 JSON 场景包，不执行 scenario.py')
-    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'default_channels'}:
+    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'default_channels', 'briefing'}:
         raise RegistryError('SCENARIO 字段不合法')
+    if 'briefing' in config and not isinstance(config['briefing'], str):
+        raise RegistryError('briefing 必须是字符串')
     if config.get('default_channels', []) != []:
         raise RegistryError('Group 已是一种 Channel，不再自动创建默认子频道；请使用 groups 中的名称')
     for key in ('groups', 'agents', 'channels', 'tasks'):
@@ -176,6 +178,7 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None):
         data['scenario'] = template.name
         data['scenario_fingerprint'] = fingerprint
         data['config']['default_channels'] = []
+        data['config']['briefing'] = config.get('briefing', '')
     agents, groups, channels = {}, {}, {}
     for name in config.get('groups', []):
         groups[name] = controller.create_group(name)
