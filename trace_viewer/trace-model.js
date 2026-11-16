@@ -1,7 +1,7 @@
 /* Local trace projection: lossless raw events, conservative observable actions. */
 (function(root){
 'use strict';
-const categories={model:{label:'模型响应',color:'#8b5cf6',bg:'#f0eafa'},file_read:{label:'读取 / 查询',color:'#0ea5e9',bg:'#e7f4fb'},file_list:{label:'列举 / 检索',color:'#4196b5',bg:'#e8f3f7'},file_write:{label:'写入 / 修改',color:'#c9468e',bg:'#f9e8f1'},file_delete:{label:'删除',color:'#df5353',bg:'#fbeaea'},message_send:{label:'频道发言',color:'#10a57b',bg:'#e5f5ee'},agent_delegate:{label:'委派',color:'#6366f1',bg:'#eeeefa'},wait:{label:'等待',color:'#c38a23',bg:'#fbf2dc'},execute:{label:'执行 / 混合命令',color:'#8b8175',bg:'#f0ede8'},state:{label:'状态变化',color:'#89939d',bg:'#edf0f3'},block:{label:'Block 变化',color:'#a479b8',bg:'#f3ebf6'},channel:{label:'Channel 变化',color:'#b78644',bg:'#f8efdf'},other:{label:'其他事件',color:'#8d969f',bg:'#eff1f3'}};
+const categories={model:{label:'模型调用',color:'#8b5cf6',bg:'#f0eafa'},file_read:{label:'读取 / 查询',color:'#0ea5e9',bg:'#e7f4fb'},file_list:{label:'列举 / 检索',color:'#4196b5',bg:'#e8f3f7'},file_write:{label:'写入 / 修改',color:'#c9468e',bg:'#f9e8f1'},file_delete:{label:'删除',color:'#df5353',bg:'#fbeaea'},message_send:{label:'频道发言',color:'#10a57b',bg:'#e5f5ee'},agent_delegate:{label:'委派',color:'#6366f1',bg:'#eeeefa'},wait:{label:'等待',color:'#c38a23',bg:'#fbf2dc'},execute:{label:'执行 / 混合命令',color:'#8b8175',bg:'#f0ede8'},state:{label:'状态变化',color:'#89939d',bg:'#edf0f3'},block:{label:'Block 变化',color:'#a479b8',bg:'#f3ebf6'},channel:{label:'Channel 变化',color:'#b78644',bg:'#f8efdf'},other:{label:'其他事件',color:'#8d969f',bg:'#eff1f3'}};
 function time(e){const t=Date.parse(e.occurred_at||e.observed_at);return Number.isFinite(t)?t:null}
 function scope(e){return JSON.stringify([e.run_id,e.agent_id,e.channel_id,e.session_id,e.turn_id,e.invocation_id])}
 function content(e){const c=e?.data?.message?.content;if(typeof c==='string')return c;if(!Array.isArray(c))return '';return c.filter(v=>v.type==='text'||v.type==='output').map(v=>v.text||'').join('\n')}
@@ -51,5 +51,109 @@ function project(input){const sorted=input.filter(e=>time(e)!==null).slice().sor
  const all=[...steps,...calls,...executions,...points];for(const i of all){if(i.stop!==null&&i.stop<i.start){i.notes.push('时间倒置，未绘制持续长度');i.stop=null;i.unknown=true}if(['event','configuration','message'].includes(i.track))i.unknown=false}
  return{items:all,turns,events:sorted,stats:{raw:input.length,steps:steps.length,actions:calls.length,mergedJobs:merged,invocations:executions.length,deduplicatedReceipts:[...observedDuplicates.values()].reduce((n,a)=>n+a.length,0),modelMessages:sorted.filter(e=>e.type==='message.output').length,untimed:input.length-sorted.length}};
 }
-root.TraceModel={categories,time,scope,content,args,classify,project};if(typeof module!=='undefined')module.exports=root.TraceModel;
+
+function messageText(message){
+ if(typeof message==='string')return message;
+ const c=message?.content;if(typeof c==='string')return c;
+ return Array.isArray(c)?c.filter(v=>['text','output'].includes(v.type)).map(v=>v.text||'').join('\n'):'';
+}
+function toolResult(item){
+ const data=item.end?.data||{},message=data.message||data;
+ const text=messageText(message);
+ const explicit=data.exit_code??data.exitCode??data.meta?.exit_code??message.exit_code;
+ const match=text.match(/(?:^|\n)\[exit code: (-?\d+)\]\s*$/);
+ const exitCode=Number.isInteger(explicit)?explicit:match?Number(match[1]):null;
+ const clean=match?text.slice(0,match.index):text;
+ const split=clean.indexOf('[stderr]\n');
+ return {text,stdout:split<0?clean:clean.slice(0,split),stderr:split<0?'':clean.slice(split+9),exitCode,
+  error:message.isError===true||exitCode!==null&&exitCode!==0||item.job?.end?.data?.status==='failed',
+  diffs:data.meta?.diffs||[],operation:data.meta?.operation||null};
+}
+function objectPath(item,context){
+ const a=item.input||{},name=item.e.data?.name;
+ if(!['read','read_file','file_read','write','write_file','file_write','edit','patch','delete','delete_file'].includes(name))return null;
+ let path=a.file_path||a.filePath||a.path||item.end?.data?.meta?.path;
+ if(typeof path!=='string'||!path.trim())return null;
+ path=path.replace(/\\/g,'/');
+ if(!path.startsWith('/')&&!/^[a-z]:\//i.test(path)){
+  const cwd=item.end?.data?.meta?.cwd||context?.data?.cwd;
+  if(!cwd)return null;path=cwd.replace(/\\/g,'/')+'/'+path;
+ }
+ const parts=[];for(const part of path.split('/')){if(part==='..')parts.pop();else if(part&&part!=='.')parts.push(part);}
+ return(path.startsWith('/')?'/':'')+parts.join('/');
+}
+function decorate(p,graph){
+ const executions=p.items.filter(i=>i.track==='execution'&&!i.terminal);
+ const byInvocation=new Map(executions.map(i=>[JSON.stringify([i.e.run_id,i.e.invocation_id]),i]));
+ if(graph){
+  p.items=p.items.filter(i=>i.track!=='message');
+  for(const call of executions){call.messages=[];call.publishedMessages=[];}
+  for(const m of graph.messages){
+   const system=m.sender_type==='system';
+   if(system)continue; // Existing configuration points retain system announcements.
+   const e=m.event;
+   const i={id:'message:'+m.key,e,end:null,cat:'message_send',track:'message',start:m.start,stop:m.start,
+    events:m.events,unknown:false,notes:['连线表示消息进入已记录的上下文，不证明模型采用。'],message:m,
+    agentId:m.sender_agent_id,rowGroup:m.sender_agent_id?undefined:(m.sender_type==='user'||m.sender_type==='human'?'human':'external'),
+    label:'消息 · #'+(m.seq??m.id.slice(0,8)),output:m.body};
+   p.items.push(i);
+   const call=byInvocation.get(JSON.stringify([m.source_run_id,m.source_invocation_id]));
+   if(call&&!m.ambiguous){call.messages.push(m);call.publishedMessages.push(m.event);}
+  }
+  p.stats.deduplicatedReceipts=graph.messages.reduce((n,m)=>n+Math.max(0,m.events.length-1),0);
+ }
+ const files=new Map();
+ for(const i of p.items){
+  i.statuses=[];const status=(label,tone='neutral',kind='execution')=>i.statuses.push({label,tone,kind});
+  if(i.track==='action'&&i.e.type==='tool.called'){
+   i.input=args(i.e);i.result=toolResult(i);i.error=i.result.error;
+   const parent=byInvocation.get(JSON.stringify([i.e.run_id,i.e.invocation_id]));
+   const context=parent?.events.find(e=>e.type==='context.prepared');
+   i.filePath=objectPath(i,context);
+   const labels={file_read:'读取',file_write:i.e.data.name==='edit'?'修改':'写入',file_delete:'删除',file_list:'检索',execute:'执行'};
+   const command=String(i.input.command||''),head=command.trim().split(/\s+/)[0]?.split('/').pop();
+   i.description=i.input.description||i.input.title||'';
+   i.label=(labels[i.cat]||'工具')+' · '+(i.filePath?i.filePath.split('/').pop():(/[;&|\n]/.test(command)?i.e.data.name:head)||i.e.data.name||'未知工具');
+   if(i.result.error)status(i.result.exitCode===null?'工具失败':'命令退出 '+i.result.exitCode,'error');
+   else if(!i.end)status('结果未记录','unknown');
+   else if(i.result.exitCode===0)status('命令退出 0','ok');
+   else status('工具已返回','ok');
+   if(i.result.stderr&&!i.result.error)status('含错误输出，见详情','warning');
+   if(i.filePath){
+    const scope=i.e.experiment_id?'experiment:'+i.e.experiment_id:'run:'+i.e.run_id;
+    const key=JSON.stringify([scope,i.filePath]);i.fileKey=key;
+    if(!files.has(key))files.set(key,{key,path:i.filePath,operations:[],agents:new Set(),scope});
+    const file=files.get(key);file.operations.push(i);if(i.e.agent_id)file.agents.add(i.e.agent_id);
+   }
+  }else if(i.track==='execution'&&!i.terminal){
+   const reasons=i.events.filter(e=>e.type==='agent.turn_ended').map(e=>e.data?.reason?.kind);
+   i.label='Agent 执行';
+   if(reasons.includes('max-tokens'))status('模型输出截断','warning','model');
+   else if(reasons.includes('interrupted')||i.outcome==='cancelled')status('执行已中断','warning');
+   else if(i.end?.data?.outcome==='succeeded')status('执行完成','ok');
+   else if(i.running)status('执行中（截至记录末尾）','neutral');
+   else if(i.error)status('执行异常：'+(i.outcome||i.end?.data?.outcome||'未知'),'error');
+   else status('执行结束状态未知','unknown');
+   const recovered=i.messages?.some(m=>m.recovery);
+   if(i.outcome==='publication_failed')status(recovered?'消息后来恢复送达':'消息提交失败／暂缓',recovered?'ok':'warning','publication');
+   else if(i.publishedMessages?.length)status('消息已送达','ok','publication');
+   else if(i.outcome==='no_reply')status('不发言','neutral','publication');
+   i.error=i.statuses.some(s=>s.tone==='error');
+  }else if(i.track==='model'){
+   const reason=i.response?.data?.message?.source?.replayState?.response?.stopReason;
+   i.label='模型调用 · '+(i.e.data?.step??'');
+   i.stopReason=reason||null;i.usage=i.response?.data?.usage||null;
+   status(reason==='length'?'输出截断':reason==='toolUse'?'请求工具':i.response?'模型已返回':'未记录完整响应',reason==='length'?'warning':i.response?'ok':'unknown','model');
+  }else if(i.message){status(i.message.status,i.message.ambiguous?'warning':'ok','publication');}
+  else if(i.e.type==='task.state_changed'){
+   const d=i.e.data;i.label='任务状态 · '+(d.from_status||'未知')+' → '+(d.to_status||'未知');
+   i.agentId=i.e.agent_id;i.rowGroup=i.agentId?undefined:'system';i.track='state';
+   status('状态变更已记录','ok','task');
+  }else if(i.e.type==='message.submit_failed'){i.label='消息提交失败';status('发送未成功，见后续记录','warning','publication');}
+ }
+ p.files=[...files.values()].map(f=>({...f,agents:[...f.agents],operations:f.operations.sort((a,b)=>a.start-b.start)})).sort((a,b)=>b.agents.length-a.agents.length||a.path.localeCompare(b.path));
+ return p;
+}
+
+root.TraceModel={categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath};if(typeof module!=='undefined')module.exports=root.TraceModel;
 })(typeof globalThis!=='undefined'?globalThis:this);

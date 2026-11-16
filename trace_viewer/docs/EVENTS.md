@@ -10,7 +10,7 @@
 
 Controller 的 run 是一次控制器会话，不自动等于业务任务。`invocation_id` 标识一次执行，`attempt_id` 标识重试。dsh 内部 turn 不能用控制器轮次猜配。`source_seq` 仅保证该来源顺序；`monotonic_ns` 只能在同一 `clock_id` 内计算耗时。
 
-消息关联要求同 run/channel 内唯一已确认发送消息 ID，且 `context.prepared.data.message_slice.included` 明确包含该 ID。保留 partial 标记。排除 dropped、自身 agent、未来消息、歧义 ID。关联表示已提交上下文，不证明模型注意力或因果影响。
+消息关联使用同一 experiment/channel 下的消息 ID（缺 experiment 时保持 run 隔离），并要求 context.prepared.data.message_slice.included 明确包含该 ID。校验已记录的正文 SHA-256；正文版本冲突不连线。频道观测记录可关联接收上下文，缺少来源执行时不猜测。保留 partial；排除 dropped、自身 agent、未来消息和歧义来源。关联表示已提交上下文，不证明模型采用或因果影响。
 
 工具通过 session/turn/call ID 配对；后台 job 通过对应 job/call ID 合并。未结束保留未知端点。模型条表示可观察响应区间，不标为纯推理时间。原始事件始终保留。
 
@@ -25,3 +25,9 @@ Native live observation separates source `occurred_at` / `clock_id` / `monotonic
 Context records include message body and exact submitted fragment SHA-256, prompt SHA-256 and a bounded available-resource manifest. The manifest is not a read audit, immutable mount, or guarantee of the file version actually consumed later. `harness.stream_ended` concerns stdout transport integrity, not success or completeness of all internal dsh records.
 
 Viewer/import integrity: missing run end = `open_or_interrupted_unknown`; explicitly truncated stream or ended run with open calls = `incomplete`. Only the malformed final unterminated JSONL fragment can be excluded with a warning. Interior corruption is an error. Original files are never repaired or overwritten.
+
+## Readable projection
+
+展示层由原事件派生类型化记录、分层状态和同路径操作列表，不修改原事件。工具退出码只接受结构化字段或已知输出末尾的 `[exit code: N]`；普通文本出现 error 不算失败。
+
+可选的 `recovery_receipts` 封装保留只读补发回执；按 result_id、sender、channel、message_id、正文哈希连接原执行与后续送达，历史 publication_failed 仍保留。文件版本信息未知时不画版本连线。

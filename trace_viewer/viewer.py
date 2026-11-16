@@ -114,6 +114,35 @@ def load(path):
     if truncated: warnings.append('日志末尾存在不完整记录，已排除残片；完整记录保留，运行结束未知。')
     if any(r['status'] != 'closed' for r in result['integrity']['runs']):
         warnings.append('部分运行没有完整结束或流完整性记录；不能据此认定成功、失败或仍在运行。')
+    # Legacy recovery receipts are read-only supplementary evidence, never rewritten events.
+    recoveries = list(result.get('recovery_receipts', []))
+    for receipt_path in sorted(path.parent.glob('*release*.json')):
+        if receipt_path.is_symlink() or receipt_path.stat().st_size > 65536:
+            continue
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+            if not isinstance(receipt, dict) or not str(receipt.get('action', '')).startswith('release_saved_'):
+                continue
+            saved = [e for e in result['events'] if e['type'] == 'result.saved'
+                     and e.get('data', {}).get('result_id') == receipt.get('result_id')
+                     and e.get('agent_id') == receipt.get('agent_id')
+                     and e.get('channel_id') == receipt.get('thread_id')]
+            observed = [e for e in result['events'] if e['type'] == 'message.received'
+                        and e.get('data', {}).get('message_id') == receipt.get('server_message_id')
+                        and e.get('channel_id') == receipt.get('thread_id')
+                        and e.get('data', {}).get('sender') == receipt.get('agent_id')]
+            if len(saved) != 1 or not observed or not saved[0].get('invocation_id'):
+                continue
+            if any(hashlib.sha256(e['data'].get('content', '').encode()).hexdigest() != receipt.get('content_sha256') for e in observed):
+                warnings.append('恢复回执正文不匹配，未载入关联：' + receipt_path.name)
+                continue
+            entry = {'source_file': receipt_path.name, 'receipt': receipt}
+            if entry not in recoveries:
+                recoveries.append(entry)
+        except (OSError, ValueError, TypeError):
+            warnings.append('恢复回执无法读取：' + receipt_path.name)
+    if recoveries:
+        result['recovery_receipts'] = recoveries
     result['warnings'] = warnings
     return result
 
