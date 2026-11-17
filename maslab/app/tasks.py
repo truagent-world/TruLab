@@ -36,9 +36,13 @@ class Tasks:
         revisions = state.setdefault('board_revisions', {})
         revisions[channel_id] = revisions.get(channel_id, 1) + 1
 
-    def create(self, channel_id, title, instruction, *, request_id=None):
-        if not title.strip() or not instruction.strip():
+    def create(self, channel_id, title, instruction, *, request_id=None, handoff=None):
+        if not isinstance(title, str) or not title.strip() or not isinstance(instruction, str) or not instruction.strip():
             raise RegistryError("标题和任务说明不能为空")
+        if handoff:
+            self.require_member(handoff['requester_agent_id'], channel_id)
+            if handoff.get('assignee_agent_id'):
+                self.require_member(handoff['assignee_agent_id'], channel_id)
         request_id = request_id or str(uuid4())
         # The operation survives every external boundary. randomId makes a
         # lost root-message response safe to retry; Thread creation is native.
@@ -49,8 +53,9 @@ class Tasks:
             op = operations.setdefault(request_id, {
                 "kind": "create_task", "id": "K" + uuid4().hex,
                 "channel_id": channel_id, "title": title, "instruction": instruction,
+                "handoff": handoff,
             })
-            if any(op[k] != v for k, v in (("kind", "create_task"), ("channel_id", channel_id), ("title", title), ("instruction", instruction))):
+            if op.get('handoff') != handoff or any(op[k] != v for k, v in (("kind", "create_task"), ("channel_id", channel_id), ("title", title), ("instruction", instruction))):
                 raise RegistryError("创建请求 ID 已用于不同内容")
             if op["id"] in state["tasks"]:
                 return deepcopy(state["tasks"][op["id"]])
@@ -67,11 +72,16 @@ class Tasks:
             raise RegistryError("Raft Thread 与任务频道/根消息不一致")
         task = dict(id=op["id"], channel_id=channel_id, thread_id=info["id"],
                     title=title, status="open", assignee_agent_id=None)
+        if handoff and handoff.get('assignee_agent_id'):
+            task.update(status='claimed', assignee_agent_id=handoff['assignee_agent_id'])
         validate(task)
         with self.registry.transaction() as state:
             if task["id"] not in state["tasks"]:
                 state["tasks"][task["id"]] = task
-                self._announce(state, channel_id)
+                if task['status'] == 'open':
+                    self._announce(state, channel_id)
+                else:
+                    state['sessions'].setdefault(f"{task['assignee_agent_id']}:{task['thread_id']}", {})['wake'] = True
             # Once linked, instruction lives only in Raft. Keep the operation
             # receipt for repeat calls and recovery, not a second Task record.
             state["operations"][request_id]["complete"] = True
@@ -80,7 +90,7 @@ class Tasks:
     def recover(self):
         for request_id, op in self.registry.read()["operations"].items():
             if op.get("kind") == "create_task" and not op.get("complete"):
-                self.create(op["channel_id"], op["title"], op["instruction"], request_id=request_id)
+                self.create(op["channel_id"], op["title"], op["instruction"], request_id=request_id, handoff=op.get('handoff'))
 
     def list(self, channel_id, agent_id=None):
         if agent_id is not None:

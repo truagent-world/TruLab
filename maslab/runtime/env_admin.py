@@ -194,9 +194,9 @@ def run_dsh(args: argparse.Namespace) -> None:
     marker = env_root / "public"
     if not marker.is_dir() or marker.stat().st_uid != args.lab_uid:
         raise AdminError("公共目录还没有建好")
-    cwd = _under(env_root / "channels", _existing_dir(args.cwd, lab_home))
-    if cwd.parent != (env_root / "channels").resolve():
-        raise AdminError("工作目录必须是频道目录")
+    cwd = _under(env_root, _existing_dir(args.cwd, lab_home))
+    if cwd.parent not in {(env_root / name).resolve() for name in ("channels", "groups")}:
+        raise AdminError("工作目录必须是频道或组目录")
     if env_root == data_root:
         home = _leaf(data_root / "agents", args.home, lab_home)
         tmpdir = _existing_dir(args.tmpdir, lab_home)

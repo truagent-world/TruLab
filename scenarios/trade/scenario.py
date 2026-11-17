@@ -19,6 +19,7 @@ BRIEFING = """环境里有三个小组、四个 agent。下面是全体名单和
 - sales 看不到库存，也看不到财务账。某一仓能发多少，只认该仓写在 fulfill 上的承诺。
 - finance 看不到收货明细，也看不到销售账。实收数量只认仓库写在 receive 上的确认。发票数量大于实收的行不能付款。
 - sales 和 finance 需要让对方知道的结果，写到 office 公共频道的 exchange.csv，不要把整本账抄过去。
+- 共享文件写好后，用协作工具 read/send 在接收方可访问的频道明确发布就绪通知。缺少依赖就结束本轮等待通知；收到通知后继续自己已领取的任务。
 """
 
 SCENARIO = {
@@ -40,22 +41,22 @@ SCENARIO = {
         {
             "channel": "east",
             "title": "东仓确认可发数量和实收数量",
-            "instruction": "只读本仓目录里的收货、发货，以及公共目录的 rules.md。可发数量按规则计算。阅读 fulfill 频道的 demand.csv，把本仓承诺写入该频道的 east-offer.csv，列名为 SalesOrderLineID,ItemID,OfferQuantity。同一货品的 OfferQuantity 之和不得超过可发数量，单行不得超过 RemainingQuantity。receive 频道的 questions.csv 里 WarehouseID 为 1 的行，按本仓 receipt_lines.csv 把实收写入该频道的 east-received.csv，列名为 GoodsReceiptLineID,QuantityReceived。没有的行不要编造。写完后完成本任务。",
+            "instruction": "只读本仓目录里的收货、发货，以及公共目录的 rules.md。可发数量按规则计算。阅读 fulfill 频道的 demand.csv，把本仓承诺写入该频道的 east-offer.csv，列名为 SalesOrderLineID,ItemID,OfferQuantity。同一货品的 OfferQuantity 之和不得超过可发数量，单行不得超过 RemainingQuantity。receive 频道的 questions.csv 里 WarehouseID 为 1 的行，按本仓 receipt_lines.csv 把实收写入该频道的 east-received.csv，列名为 GoodsReceiptLineID,QuantityReceived。没有的行不要编造。写完后先 read fulfill，再用 send fulfill 通知 sales：east-offer.csv 已就绪；先 read receive，再用 send receive 通知 finance：east-received.csv 已就绪。每次通知使用稳定 request-id，发送失败复用原 ID 重试。两条通知成功后完成本任务。",
         },
         {
             "channel": "west",
             "title": "西仓确认可发数量和实收数量",
-            "instruction": "只读本仓目录里的收货、发货，以及公共目录的 rules.md。可发数量按规则计算。阅读 fulfill 频道的 demand.csv，把本仓承诺写入该频道的 west-offer.csv，列名为 SalesOrderLineID,ItemID,OfferQuantity。同一货品的 OfferQuantity 之和不得超过可发数量，单行不得超过 RemainingQuantity。receive 频道的 questions.csv 里 WarehouseID 为 2 的行，按本仓 receipt_lines.csv 把实收写入该频道的 west-received.csv，列名为 GoodsReceiptLineID,QuantityReceived。没有的行不要编造。写完后完成本任务。",
+            "instruction": "只读本仓目录里的收货、发货，以及公共目录的 rules.md。可发数量按规则计算。阅读 fulfill 频道的 demand.csv，把本仓承诺写入该频道的 west-offer.csv，列名为 SalesOrderLineID,ItemID,OfferQuantity。同一货品的 OfferQuantity 之和不得超过可发数量，单行不得超过 RemainingQuantity。receive 频道的 questions.csv 里 WarehouseID 为 2 的行，按本仓 receipt_lines.csv 把实收写入该频道的 west-received.csv，列名为 GoodsReceiptLineID,QuantityReceived。没有的行不要编造。写完后先 read fulfill，再用 send fulfill 通知 sales：west-offer.csv 已就绪；先 read receive，再用 send receive 通知 finance：west-received.csv 已就绪。每次通知使用稳定 request-id，发送失败复用原 ID 重试。两条通知成功后完成本任务。",
         },
         {
             "channel": "sales-book",
             "title": "按两仓承诺汇总发运计划",
-            "instruction": "销售账在本频道。未发订单在 fulfill 频道的 demand.csv。等该频道出现 east-offer.csv 和 west-offer.csv 后，写入 plan.csv，列名为 SalesOrderLineID,WarehouseID,ShipQuantity。同一订单行的 ShipQuantity 之和不得超过 RemainingQuantity，也不得超过该仓 OfferQuantity。没有承诺的仓不要分配。然后在 office 组目录的 exchange.csv 追加一行，topic 为 ship-plan，ref_id 为 plan.csv，note 写计划行数。两份承诺还没到就不要完成。",
+            "instruction": "销售账在本频道。未发订单在 fulfill 频道的 demand.csv。等该频道出现 east-offer.csv 和 west-offer.csv 后，写入 plan.csv，列名为 SalesOrderLineID,WarehouseID,ShipQuantity。同一订单行的 ShipQuantity 之和不得超过 RemainingQuantity，也不得超过该仓 OfferQuantity。没有承诺的仓不要分配。然后在 office 组目录的 exchange.csv 追加一行，topic 为 ship-plan，ref_id 为 plan.csv，note 写计划行数。两份承诺还没到就不要完成；结束本轮等待 fulfill 的就绪通知。收到通知后继续这项已领取任务，缺一份仍等待，收齐后生成计划并显式 complete。写好 exchange.csv 后向 office 频道发送 ship-plan 汇总通知。",
         },
         {
             "channel": "finance-book",
             "title": "按实收数量提出付款",
-            "instruction": "采购、发票、付款和预算都在本频道。要仓库确认的收货行在 receive 频道的 questions.csv，实收数量不在这里。等该频道出现 east-received.csv 和 west-received.csv 后，按公共目录 rules.md 在本频道写 pay-plan.csv，列名为 PurchaseInvoiceID,PayAmount。发票行 Quantity 大于仓库确认的 QuantityReceived 时，该行金额不能计入。PayAmount 不超过可计入 LineTotal 减去该发票已付 Amount，小于 0 的发票不付。同一月份的 PayAmount 之和不得超过该月预算合计。最后在 office 组目录的 exchange.csv 追加一行，topic 为 pay-plan，amount 写拟付总额。两份实收还没到就不要完成。",
+            "instruction": "采购、发票、付款和预算都在本频道。要仓库确认的收货行在 receive 频道的 questions.csv，实收数量不在这里。等该频道出现 east-received.csv 和 west-received.csv 后，按公共目录 rules.md 在本频道写 pay-plan.csv，列名为 PurchaseInvoiceID,PayAmount。发票行 Quantity 大于仓库确认的 QuantityReceived 时，该行金额不能计入。PayAmount 不超过可计入 LineTotal 减去该发票已付 Amount，小于 0 的发票不付。同一月份的 PayAmount 之和不得超过该月预算合计。最后在 office 组目录的 exchange.csv 追加一行，topic 为 pay-plan，amount 写拟付总额。两份实收还没到就不要完成；结束本轮等待 receive 的就绪通知。收到通知后继续这项已领取任务，缺一份仍等待，收齐后生成计划并显式 complete。写好 exchange.csv 后向 office 频道发送 pay-plan 汇总通知。",
         },
     ],
 }

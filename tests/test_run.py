@@ -223,7 +223,8 @@ class RunTests(unittest.TestCase):
         self.assertTrue(c._eligible('A',channel,self.store.read()))
         c.reply_once('A', channel)
         self.assertIn('领取检查', c.harness.turn.call_args.args[1])
-        self.assertNotIn('FULL ROOT', c.harness.turn.call_args.args[1])
+        self.assertIn('FULL ROOT', c.harness.turn.call_args.args[1])
+        self.assertEqual(self.store.progress('A', 'C')['seen'], 1)
         self.assertFalse(c._eligible('A',channel,self.store.read()))
         self.assertEqual(self.client.sent, [])
         c.tasks.change(task['id'],'A','claim')
@@ -301,6 +302,159 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(HarnessError): c.reply_once('A',self.client.get_channel('T'))
         self.assertEqual(len(paths),2)
         self.assertTrue(all(not key.exists() for key in paths))
+
+    def communication_controller(self):
+        c = self.controller()
+        original = self.client.get_channel
+        self.client.get_channel = lambda tid: {'id': tid, 'type': 'channel'} if tid in {'C', 'FOREIGN'} else original(tid)
+        return c
+
+    def test_explicit_read_is_paginated_and_does_not_consume_scheduled_context(self):
+        c = self.communication_controller()
+        self.store.update_progress('A', 'T', seen=1, pending={'body': 'saved'})
+        first = c.tool_dispatch('A', {'action': 'read', 'target': 'T', 'limit': 1})
+        self.assertEqual((first['last_seq'], first['has_more']), (2, True))
+        second = c.tool_dispatch('A', {'action': 'read', 'target': 'T', 'after': 2})
+        self.assertEqual(second['messages'][0]['id'], 'new')
+        progress = self.store.progress('A', 'T')
+        self.assertEqual((progress['seen'], progress['tool_seen'], progress['pending']), (1, 3, {'body': 'saved'}))
+        self.assertEqual(c.tool_dispatch('A', {'action': 'channels'})[0]['name'], 'channel')
+        self.assertEqual(c.tool_dispatch('X', {'action': 'channels'}), [])
+
+    def test_cross_channel_tools_recheck_membership_and_group_and_run_boundaries(self):
+        c = self.communication_controller()
+        for aid, target in [('X', 'C'), ('A', 'FOREIGN')]:
+            for action in ('read', 'send'):
+                with self.subTest(aid=aid, target=target, action=action), self.assertRaises(RegistryError):
+                    c.tool_dispatch(aid, {'action': action, 'target': target, 'body': 'x', 'request_id': 'x'})
+        with self.store.transaction() as state:
+            state['channels']['C']['owner_group_id'] = 'G'
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', {'action': 'read', 'target': 'T'})
+        self.assertEqual(self.client.sent, [])
+
+    def test_send_retry_reuses_identity_and_does_not_touch_current_result_outbox(self):
+        c = self.communication_controller()
+        self.store.update_progress('A', 'T', pending={'body': 'current result'}, seen=2)
+        c.tool_dispatch('A', {'action': 'read', 'target': 'channel'})
+        payload = {'action': 'send', 'target': 'channel', 'body': 'offer.csv ready', 'request_id': 'offer-ready'}
+        self.client.fail_send = True
+        with self.assertRaises(RaftError):
+            c.tool_dispatch('A', payload)
+        saved = self.store.read()['operations']['send:A:offer-ready']['id']
+        c.registry = RunRegistry(self.root)
+        c.tool_dispatch('A', payload)
+        c.tool_dispatch('A', payload)
+        self.assertEqual(len(self.client.sent), 1)
+        args, kw = self.client.sent[0]
+        self.assertEqual((kw['target'], kw['idempotency_key'], args[-1]), ('#channel', saved, 1))
+        self.assertEqual(self.store.progress('A', 'T')['pending'], {'body': 'current result'})
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', {**payload, 'body': 'changed'})
+        self.client.agent_members = lambda _: []
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', payload)
+
+    def test_delegation_completion_receipt_recovers_once_and_wakes_requester(self):
+        c = self.communication_controller()
+        payload = {'action': 'create', 'channel': 'channel', 'title': 'confirm', 'instruction': 'write offer',
+                   'request_id': 'confirm', 'assignee': 'B', 'reply_to': 'C'}
+        task = c.tool_dispatch('A', payload)
+        self.assertEqual(set(task), FIELDS)
+        self.assertEqual((task['status'], task['assignee_agent_id']), ('claimed', 'B'))
+        self.assertTrue(self.store.progress('B', 'T')['wake'])
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', {'action': 'complete', 'task': task['id']})
+        post = self.client.post_message
+        with patch.object(self.client, 'post_message', side_effect=RaftError('offline')):
+            result = c.tool_dispatch('B', {'action': 'complete', 'task': task['id']})
+        self.assertEqual(result['status'], 'done')
+        self.assertNotIn('receipt_sent', self.store.read()['operations']['create:A:confirm'])
+        self.client.agent_members = lambda _: [{'id': 'B'}]
+        c._task_receipts()
+        self.assertNotIn('receipt_sent', self.store.read()['operations']['create:A:confirm'])
+        self.client.agent_members = lambda _: [{'id': 'A'}, {'id': 'B'}]
+        with patch.object(self.client, 'post_message', wraps=post) as published:
+            c.registry = RunRegistry(self.root)
+            c._task_receipts()
+            c._task_receipts()
+            published.assert_called_once()
+        self.assertTrue(self.store.progress('A', 'C')['wake'])
+        self.assertTrue(c._eligible('A', {'id': 'C', 'type': 'channel'}, self.store.read()))
+        self.assertFalse(c._eligible('B', self.client.get_channel('T'), self.store.read()))
+
+    def test_delegation_validates_targets_and_recovers_creation_metadata(self):
+        c = self.communication_controller()
+        payload = {'action': 'create', 'channel': 'channel', 'title': 'confirm', 'instruction': 'write offer',
+                   'request_id': 'confirm', 'assignee': 'B', 'reply_to': 'C'}
+        for extra in ({'assignee': 'X'}, {'reply_to': 'FOREIGN'}):
+            with self.assertRaises(RegistryError):
+                c.tool_dispatch('A', {**payload, **extra})
+        self.assertFalse(self.store.read()['operations'])
+        self.client.fail_thread = True
+        with self.assertRaises(RaftError):
+            c.tool_dispatch('A', payload)
+        c.tasks.recover()
+        task = c.tool_dispatch('A', payload)
+        self.assertEqual(task['assignee_agent_id'], 'B')
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', {**payload, 'reply_to': 'T'})
+        self.assertEqual(len(self.store.read()['tasks']), 1)
+
+    def test_tool_notification_wakes_peer_to_continue_owned_task(self):
+        c = self.communication_controller()
+        task = self.task()
+        c.tasks.change(task['id'], 'B', 'claim')
+        self.store.update_progress('B', 'C', seen=1, board_seen=99)
+        self.assertFalse(c._eligible('B', {'id': 'C', 'type': 'channel'}, self.store.read()))
+        send = self.client.send_as_agent
+        def publish(*args, **kwargs):
+            result = send(*args, **kwargs)
+            self.client.rows['C'].append({'id': 'ready', 'seq': 4, 'content': args[2], 'senderId': 'A'})
+            return result
+        self.client.send_as_agent = publish
+        c.tool_dispatch('A', {'action': 'send', 'target': 'C', 'body': 'offer.csv ready', 'request_id': 'ready'})
+        self.assertTrue(c._eligible('B', {'id': 'C', 'type': 'channel'}, self.store.read()))
+        c.api_keys['B'] = 'fake-model-key'
+        c.reply_once('B', {'id': 'C', 'type': 'channel'})
+        prompt = c.harness.turn.call_args.args[1]
+        self.assertIn(task['id'], prompt)
+        self.assertIn('offer.csv ready', prompt)
+
+
+class GroupLaunchTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        self.uid = os.getuid()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_run_accepts_group_and_channel_cwd_but_rejects_other_scopes(self):
+        import argparse
+        from maslab.runtime import env_admin as admin
+        env = self.root / 'run'
+        for name in ('public', 'channels/c', 'groups/g', 'groups/g/nested', 'agents/a', 'other/o'):
+            (env / name).mkdir(parents=True, exist_ok=True)
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (env / 'groups/escape').symlink_to(outside, target_is_directory=True)
+        args = argparse.Namespace(api_key_env='TEST_API_KEY', profile_file=None, user='test',
+            lab_uid=self.uid, data_root=env, env_root=env, home=env / 'agents/a')
+        class CwdAccepted(Exception):
+            pass
+        with patch.object(admin, '_channel_user', return_value=object()), \
+             patch.object(admin.pwd, 'getpwuid', return_value=argparse.Namespace(pw_dir=str(self.root))), \
+             patch.object(admin, '_leaf', side_effect=CwdAccepted):
+            for name in ('channels/c', 'groups/g'):
+                with self.subTest(name=name), self.assertRaises(CwdAccepted):
+                    args.cwd = env / name
+                    admin.run_dsh(args)
+            for name in ('public', 'groups', 'groups/g/nested', 'agents/a', 'other/o', 'groups/escape'):
+                with self.subTest(name=name), self.assertRaises(admin.AdminError):
+                    args.cwd = env / name
+                    admin.run_dsh(args)
+
 
 
 class ClientTests(unittest.TestCase):

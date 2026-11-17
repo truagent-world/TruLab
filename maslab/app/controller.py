@@ -301,25 +301,150 @@ class RunController:
         if owner and owner not in state["agents"][aid]["groups"]:
             raise RegistryError("不是所属 Group 的成员")
         if aid not in {a["id"] for a in self.client.agent_members(cid)}:
-            raise RegistryError("只有 Channel 成员可以操作任务")
+            raise RegistryError("只有 Channel 成员可以访问或操作")
+
+    def _tool_target(self, aid, value):
+        if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value):
+            raise RegistryError("目标必须是本 Run 的频道名称、频道 ID 或 Thread ID")
+        channels = self.registry.read()['channels']
+        matches = [cid for cid, item in channels.items() if item['name'] == value]
+        tid = value if value in channels or not matches else matches[0]
+        target = self.client.get_channel(tid)
+        cid = target.get('parentChannelId') if target.get('type') == 'thread' else target['id']
+        self.require_member(aid, cid)
+        if target.get('archivedAt'):
+            raise RegistryError("目标已归档")
+        return target
+
+    @staticmethod
+    def _tool_request_id(request):
+        value = request.get('request_id')
+        if not isinstance(value, str) or not value.strip() or len(value) > 128:
+            raise RegistryError("必须提供稳定的 request_id（1–128 字符），失败后复用同一 ID")
+        return value
+
+    def _read_discussion(self, aid, request):
+        target = self._tool_target(aid, request.get('target'))
+        after, limit = request.get('after', 0), request.get('limit', 50)
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100:
+            raise RegistryError("after 必须非负，limit 必须为 1–100")
+        rows = self.client.messages(target['id'], after)
+        selected, size = [], 0
+        for row in rows[:limit]:
+            item = {k: row[k] for k in ('id', 'seq', 'senderId', 'senderType', 'content', 'text', 'body', 'mentions') if k in row}
+            length = len(json.dumps(item, ensure_ascii=False).encode())
+            if size + length > 48000:
+                if not selected:
+                    raise RegistryError("单条消息超过工具读取预算")
+                break
+            selected.append(item)
+            size += length
+        seen = max((int(row.get('seq', 0)) for row in selected), default=after)
+        # Explicit reads do not consume the scheduler's separate context cursor.
+        prior = self.registry.progress(aid, target['id']).get('tool_seen', 0)
+        self.registry.update_progress(aid, target['id'], tool_seen=max(prior, seen))
+        if getattr(self, 'observer', None):
+            self.observer.observe_messages(selected, target['id'], target.get('parentChannelId') or target['id'])
+        self.trace.append({'op': 'discussion_read', 'agent_id': aid, 'target_id': target['id'],
+                           'message_ids': [row['id'] for row in selected]})
+        return {'target_id': target['id'], 'messages': selected, 'last_seq': seen, 'has_more': len(selected) < len(rows)}
+
+    def _send_discussion(self, aid, request):
+        target = self._tool_target(aid, request.get('target'))
+        body = request.get('body')
+        if not isinstance(body, str) or not body.strip() or len(body.encode()) > 32000:
+            raise RegistryError("消息不能为空或超过 32000 字节")
+        rid = 'send:' + aid + ':' + self._tool_request_id(request)
+        with self.registry.transaction() as state:
+            op = state['operations'].setdefault(rid, {'kind': 'send_message', 'id': str(uuid4()),
+                'agent_id': aid, 'target_id': target['id'], 'body': body})
+            if op.get('kind') != 'send_message' or op.get('target_id') != target['id'] or op.get('body') != body:
+                raise RegistryError("发送请求 ID 已用于不同内容")
+            if 'receipt' in op:
+                return op['receipt']
+        cid = target.get('parentChannelId') or target['id']
+        name = self.registry.read()['channels'][cid]['raft_name']
+        ref = '#' + name + (':' + target['parentMessageId'][:8] if target.get('type') == 'thread' else '')
+        seen = self.registry.progress(aid, target['id']).get('tool_seen', 0)
+        pending = {'id': op['id'], 'body': body, 'seen': seen}
+        self.env.sync_files()
+        def send():
+            return self.client.send_as_agent(self._raft_key(aid), name, body, seen,
+                target=ref, idempotency_key=op['id'])
+        observer = getattr(self, 'observer', None)
+        if observer:
+            with observer.submission(aid, target, pending):
+                receipt = send()
+            observer.delivered(aid, target, pending, receipt)
+        else:
+            receipt = send()
+        with self.registry.transaction() as state:
+            state['operations'][rid]['receipt'] = receipt
+        self.trace.append({'op': 'message_tool_sent', 'agent_id': aid, 'target_id': target['id'], 'result_id': op['id']})
+        return receipt
+
+    def _task_receipts(self):
+        # Durable create operations carry delegation metadata; Task stays six-field.
+        state = self.registry.read()
+        for rid, op in state['operations'].items():
+            handoff = op.get('handoff') if op.get('kind') == 'create_task' else None
+            task = state['tasks'].get(op.get('id'))
+            if not handoff or not task or task['status'] != 'done' or op.get('receipt_sent'):
+                continue
+            aid = handoff['requester_agent_id']
+            try:
+                self.require_member(aid, task['channel_id'])
+                target = self._tool_target(aid, handoff['reply_to'])
+                body = (f"@{state['agents'][aid]['raft_name']} 任务完成回执：{task['title']}；"
+                        f"Task {task['id']}；负责人 {state['agents'][task['assignee_agent_id']]['name']}；"
+                        f"结果讨论 Thread {task['thread_id']}。")
+                receipt = self.client.post_message(target['id'], body, random_id='task-done-' + task['id'])
+                if getattr(self, 'observer', None):
+                    self.observer.system_publication(target['id'], body, receipt, system_kind='task_receipt', platform_task_id=task['id'])
+                with self.registry.transaction() as current:
+                    current['operations'][rid]['receipt_sent'] = receipt
+                    current['sessions'].setdefault(f"{aid}:{target['id']}", {})['wake'] = True
+            except (RegistryError, RaftError) as exc:
+                self.trace.append({'op': 'task_receipt_pending', 'task_id': task['id'], 'error_type': type(exc).__name__})
 
     def tool_dispatch(self, aid, request):
         with self.lock:
             action = request.get("action")
+            if action == 'channels':
+                result = []
+                for cid, channel in self.registry.read()['channels'].items():
+                    try:
+                        self.require_member(aid, cid)
+                    except RegistryError:
+                        continue
+                    result.append({'id': cid, 'name': channel['name'], 'raft_name': channel['raft_name']})
+                return result
+            if action == 'read':
+                return self._read_discussion(aid, request)
+            if action == 'send':
+                return self._send_discussion(aid, request)
             if action == "list":
-                return self.tasks.list(request["channel"], aid)
+                return self.tasks.list(self._named('channels', request['channel']), aid)
             if action == "create":
-                self.require_member(aid, request["channel"])
-                if not request.get("request_id"):
-                    raise RegistryError("创建工具必须提供稳定 request_id，失败后使用同一 ID 重试")
-                return self.tasks.create(request["channel"], request["title"], request["instruction"], request_id=request["request_id"])
+                cid = self._named('channels', request['channel'])
+                self.require_member(aid, cid)
+                reply = self._tool_target(aid, request.get('reply_to') or cid)
+                assignee = self._named('agents', request['assignee']) if request.get('assignee') else None
+                if assignee:
+                    self.require_member(assignee, cid)
+                handoff = {'requester_agent_id': aid, 'reply_to': reply['id'], 'assignee_agent_id': assignee}
+                rid = 'create:' + aid + ':' + self._tool_request_id(request)
+                return self.tasks.create(cid, request['title'], request['instruction'], request_id=rid, handoff=handoff)
             return self.change_task(request['task'], aid, action)
 
     def change_task(self, task_id, aid, action):
         try:
             if action == 'complete':
                 self.env.sync_files()
-            return self.tasks.change(task_id, aid, action)
+            result = self.tasks.change(task_id, aid, action)
+            if action == 'complete':
+                self._task_receipts()
+            return result
         except Exception as exc:
             self.trace.append({'op': 'task_failed', 'action': action, 'agent_id': aid,
                                'task_id': task_id, 'error_type': type(exc).__name__})
@@ -539,7 +664,7 @@ class RunController:
                     return "保存的结果已发送；新消息仍会在下一轮处理"
                 if cmd == "task" and args and args[0] == "retry" and len(args) == 2:
                     op = self.registry.read()["operations"][args[1]]
-                    return str(self.tasks.create(op["channel_id"], op["title"], op["instruction"], request_id=args[1]))
+                    return str(self.tasks.create(op["channel_id"], op["title"], op["instruction"], request_id=args[1], handoff=op.get('handoff')))
                 if cmd == "task" and len(args) == 3 and args[0] in {"claim", "release", "complete"}:
                     return str(self.change_task(args[1], self._named("agents", args[2]), args[0]))
                 info, cid = self.target()
@@ -637,6 +762,9 @@ class RunController:
         return any(_mentions(_text(r), agent["raft_name"]) or any(m.get("targetId") == aid for m in r.get("mentions", []) if isinstance(m, dict)) for r in fresh)
 
     def poll(self):
+        if time.monotonic() - getattr(self, '_receipts_polled_at', 0) > 2:
+            self._task_receipts()
+            self._receipts_polled_at = time.monotonic()
         if getattr(self,'observer',None) and time.monotonic()-getattr(self,'_trace_polled_at',0)>2:
             self.observer.scan_messages(self.client,self._targets())
             self._trace_polled_at=time.monotonic()
@@ -717,9 +845,8 @@ class RunController:
         rows = self.client.messages(tid)
         if getattr(self,"observer",None):self.observer.observe_messages(rows,tid,cid)
         board_revision, opened = self._board_check(aid, cid, state) if target.get('type') != 'thread' else (None, [])
-        if target.get('type') != 'thread':
-            roots = {op.get('root_id') for op in state['operations'].values() if op.get('kind') == 'create_task'}
-            rows = [r for r in rows if r['id'] not in roots]
+        # Scheduling filters task announcements; rendering must include them so
+        # the Agent actually reads every message acknowledged to Raft.
         unread = [r for r in rows if int(r.get("seq", 0)) > int(progress.get("seen", 0))]
         batch = self.policy.pending_batch(_rows_to_messages(unread, tid))
         consumed = max((m.seq for m in batch), default=int(progress.get("seen", 0)))
@@ -754,11 +881,18 @@ class RunController:
         briefing = state.get('config', {}).get('briefing') or ''
         header = (f"你是 {agent['name']}，Raft handle @{agent['raft_name']}，角色：{agent['role']}。\n"
                   + (f"整个环境与协作关系：\n{briefing}\n" if briefing else '')
-                  + f"Task: {json.dumps(task, ensure_ascii=False)}\n"
+                  + f"当前讨论 ID: {tid}；Task: {json.dumps(task, ensure_ascii=False)}\n"
+                  f"我已领取的任务: {json.dumps([t for t in state['tasks'].values() if t['status'] == 'claimed' and t['assignee_agent_id'] == aid], ensure_ascii=False)}\n"
                   f"根消息：{_text(root) if root else '(普通频道)'}\n"
                   f"cwd: {run.cwd}\n全部可读写目录：{[str(run.cwd), *map(str, run.add_dirs)]}\n"
-                  f"任务工具：/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
-                  "list <channel-id> 或 claim|release|complete <task-id>；创建使用 create <channel-id> --title 标题 --instruction 说明 --request-id 唯一ID（失败必须复用同一ID）。身份由控制器验证，不能直接修改运行状态。\n"
+                  f"协作工具：/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
+                  "后接：channels；list <频道名或ID>；claim|release|complete <task-id>；"
+                  "read <频道名/ID或Thread-ID> [--after 序号] [--limit 50]；"
+                  "send <频道名/ID或Thread-ID> --message 正文 --request-id 唯一ID。先 read 再 send；若发送被暂缓，读取新增消息后复用同一 ID 和正文重试，正文改变则用新 ID。\n"
+                  "创建任务：create <频道名或ID> --title 标题 --instruction 说明 --request-id 唯一ID [--assignee Agent名或ID] [--reply-to 当前讨论ID]。"
+                  "不指定负责人则公开领取；完成回执发到 reply-to（默认任务频道），唤醒委托人。身份与目标权限由控制器验证。\n"
+                  "收到跨频道结果通知后，继续相关的已领取任务，不要只确认收悉；缺少依赖时结束本轮等待通知，不要循环轮询。"
+                  "文件写完不会自动通知对方，需向对方可访问的协作频道 send 文件名和简要结果；不要发送对方无权访问的原始账本。\n"
                   "任务完成必须显式 complete；协助者不能替负责人完成。普通讨论只在被提及、确实需要协作或有新信息时发言，不要反复附和。发布内容用 ```raft-send\\n正文\\n```，无公开回复用 NO_REPLY。\n")
         header += context
         def rendered(messages):

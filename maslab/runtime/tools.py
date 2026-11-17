@@ -1,4 +1,4 @@
-"""Task tool transport: Unix peer credentials, never a caller supplied Agent ID."""
+"""Collaboration tools authenticated by Unix peer credentials, never a caller ID."""
 from __future__ import annotations
 
 import json
@@ -58,7 +58,7 @@ class Handler(socketserver.StreamRequestHandler):
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
                 raise ValueError("请求过长或不完整")
             request = json.loads(raw)
-            if not isinstance(request, dict) or set(request) - {"action", "task", "channel", "title", "instruction", "request_id"}:
+            if not isinstance(request, dict) or set(request) - {"action", "task", "channel", "title", "instruction", "request_id", "target", "body", "after", "limit", "reply_to", "assignee"}:
                 raise ValueError("不支持的请求字段（身份由进程 UID 决定）")
             result = self.server.dispatch(agent_id, request)
             response = {"ok": True, "result": result}
@@ -78,17 +78,32 @@ def request(path, payload):
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="Run task tools (identity from Linux UID)")
+    parser = argparse.ArgumentParser(description="Run collaboration tools (identity from process UID)")
     parser.add_argument("socket")
-    parser.add_argument("action", choices=["list", "claim", "release", "complete", "create"])
-    parser.add_argument("target", help="Channel ID for list/create, Task ID otherwise")
+    parser.add_argument("action", choices=["channels", "read", "send", "list", "claim", "release", "complete", "create"])
+    parser.add_argument("target", nargs="?", help="Channel name/ID, Thread ID for read/send, Task ID for task changes")
     parser.add_argument("--title")
     parser.add_argument("--instruction")
     parser.add_argument("--request-id")
+    parser.add_argument("--message", dest="body")
+    parser.add_argument("--after", type=int, default=0)
+    parser.add_argument("--limit", type=int, default=50)
+    parser.add_argument("--reply-to")
+    parser.add_argument("--assignee")
     args = parser.parse_args()
-    payload = {"action": args.action, "channel" if args.action in {"list", "create"} else "task": args.target}
+    if args.action != "channels" and not args.target:
+        parser.error("this action requires a target")
+    field = "target" if args.action in {"read", "send"} else "channel" if args.action in {"list", "create"} else "task"
+    payload = {"action": args.action}
+    if args.action != "channels":
+        payload[field] = args.target
     if args.action == "create":
-        payload.update(title=args.title, instruction=args.instruction, request_id=args.request_id)
+        payload.update(title=args.title, instruction=args.instruction, request_id=args.request_id,
+                       reply_to=args.reply_to, assignee=args.assignee)
+    elif args.action == "read":
+        payload.update(after=args.after, limit=args.limit)
+    elif args.action == "send":
+        payload.update(body=args.body, request_id=args.request_id)
     response = request(args.socket, payload)
     print(json.dumps(response, ensure_ascii=False))
     return 0 if response["ok"] else 1
