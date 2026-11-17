@@ -55,3 +55,53 @@ body{overflow-anchor:none}
 .record-card .operation-status{display:block;margin-top:4px;text-align:left}
 .record-fold>.record-content{padding:0 12px 12px}
 .record-content>.close-record{margin-top:12px}
+
+/* Readable cards retain true timestamps in their bottom interval marks. */
+.record-node{outline:none}.record-node>rect:first-child{transition:stroke .12s,fill .12s}
+.record-node:hover>rect:first-child,.record-node:focus>rect:first-child{stroke:#73539a;stroke-width:2.5}
+.record-node[data-linked=true]>rect:first-child{stroke:#7954a1;stroke-width:2.5}
+.maze-svg .card-title{font-size:15px;font-weight:700}.maze-svg .card-body{font-size:14px;font-weight:500}.maze-svg .card-status{font-size:13px;font-weight:650}
+.maze-svg .gap-label{font-size:12px}.outcome-strip{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.outcome.ok{background:var(--green-bg);color:#346344}.outcome.warning{background:var(--orange-bg);color:#8b5e15}.outcome.error{background:var(--red-bg);color:#9d3b37}
+#time-note{margin:8px 0 12px}
+
+/* Overview fits the collaboration itself on a laptop screen; evidence stays below. */
+.selection-preview{margin:8px 0;min-height:42px;max-height:48px;overflow:auto;font-size:14px;line-height:1.5;color:#514b44;user-select:text}
+.overview-node{cursor:pointer}.maze-svg .overview-title{font-size:14px;font-weight:700}.maze-svg .overview-label{font-size:13px;font-weight:600}.maze-svg .overview-count,.maze-svg .overview-axis{font-size:13px}
+.shell{padding:10px 24px}.shell .crumb{display:none}
+.shell h1{font-size:25px}.shell .subtitle{font-size:14px;margin:2px 0 8px}
+.shell .toolbar{padding:5px 0;gap:12px}.shell .btn{min-height:32px;padding:4px 10px;font-size:14px}
+.shell .outcome-strip{margin:7px 0;gap:7px}.shell #time-note{font-size:13px;margin:4px 0 7px}
+.shell .foot{padding:5px 10px;gap:8px}.shell #extraction{font-size:13px;margin:4px 0}
+.shell:not([data-options=open]) .toolbar label:not(.all-links-choice):not(.file-links-choice),.shell:not([data-options=open]) #legend,.shell:not([data-options=open]) #merge-note,.shell:not([data-options=open]) #integrity-note{display:none}
+#error:empty{display:none}
+.shell .dependency-list{max-height:72px;overflow:auto}
+
+/* Compact nodes share one draggable timeline. */
+#board-scroll{max-height:62vh;overflow-x:hidden;overflow-y:auto;scrollbar-width:auto;touch-action:none;cursor:grab}
+#board-scroll.panning{cursor:grabbing}
+.time-navigation{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line);background:#f7f5f0}
+.time-navigation[hidden]{display:none}.time-navigation label{white-space:nowrap;font-size:14px;font-weight:650}
+.time-navigation input{flex:1;min-width:130px;height:28px;accent-color:#80639c;cursor:ew-resize}.time-navigation output{font-size:13px;min-width:190px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fixed-agent-labels{pointer-events:all}.shell .time-navigation .btn{min-height:32px;padding:3px 10px}
+
+
+@media(max-width:1000px){.time-navigation{flex-wrap:wrap}.time-navigation input{min-width:180px}.time-navigation output{min-width:180px}}
+
+/* Evidence types stay distinct in both the diagram and its always-visible key. */
+.edge-key{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#5a5751}.edge-key i{width:25px;border-top:2px solid #75609f}.edge-key .file-swatch{border-top:2px dashed #287cb9;margin-left:8px}
+.file-link{pointer-events:none}.file-link-hit{cursor:pointer;pointer-events:stroke}.file-link-hit:focus{outline:none;stroke:#287cb940}
+.file-object-node,.file-link-label{cursor:pointer}.file-link-label text{font-size:12px;font-weight:650}.file-object-node:focus{outline:none}.file-object-node:hover>rect,.file-object-node:focus>rect{stroke-width:2.5}
+.record-node[data-file-linked=true]:not([data-linked=true]):not([data-selected=true])>rect:first-child{stroke:#287cb9;stroke-width:2}
+
+.message-link-handle{pointer-events:all;cursor:pointer}.message-link-handle:focus-visible{outline:none;fill:#75609f22;stroke:#75609f}
+
+#board-scroll{max-height:min(62vh,calc(100vh - 305px))}
+
+.board:fullscreen #board-scroll{max-height:none}
+
+/* Selection is an explicit check mark, distinct from purple message-edge participation. */
+.selection-marker{display:none;pointer-events:none}.record-node[data-selected=true] .selection-marker{display:block}
+.maze-svg .selection-marker text{font-size:12px;font-weight:800}
+.maze-svg .record-node[data-selected=true]>rect:first-child,.maze-svg .file-object-node[data-selected=true]>rect:first-child{stroke:#17685d;stroke-width:3}
+.outcome[aria-pressed=true]{outline:2px solid #17685d;outline-offset:2px}.outcome[aria-pressed=true]::before{content:'✓ ';color:#17685d}

@@ -74,7 +74,7 @@ async function extractMessageLinks(events,recoveries=[]){
   }
  }
  return{schema_version:'maslab-message-links-v2',messages,links,stats:{confirmed:links.length,ambiguous_matches:ambiguous,body_mismatches:mismatched},
-  limitations:['跨控制器会话仅在同一 experiment 内关联；旧日志缺 experiment 时维持 run 隔离。','仅按明确消息 ID 和上下文清单连线；消息正文版本不匹配时不连线。','文件列表仅表示已记录路径的操作，不提供版本或因果连线。']};
+  limitations:['跨控制器会话仅在同一 experiment 内关联；旧日志缺 experiment 时维持 run 隔离。','仅按明确消息 ID 和上下文清单连线；消息正文版本不匹配时不连线。','共同文件仅按已记录路径关联，不提供已验证的版本传递或因果依赖。']};
 }
 root.MessageLinks={messageId,extractMessageLinks,digest};if(typeof module!=='undefined')module.exports=root.MessageLinks;
 })(typeof globalThis!=='undefined'?globalThis:this);

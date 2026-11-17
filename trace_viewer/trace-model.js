@@ -82,6 +82,10 @@ function objectPath(item,context){
  const parts=[];for(const part of path.split('/')){if(part==='..')parts.pop();else if(part&&part!=='.')parts.push(part);}
  return(path.startsWith('/')?'/':'')+parts.join('/');
 }
+function fileOperationLabel(i){const action=i.cat==='file_write'?(i.e.data?.name==='edit'||i.e.data?.name==='patch'?'修改':'写入'):i.cat==='file_read'?'读取':i.cat==='file_delete'?'删除':'操作';return action+(i.error?'失败':i.end?'':'（未确认）');}
+function preview(text){
+ return String(text??'').replace(/^\s*@[\w-]+[\s,:;：—-]*/, '').replace(/[`*]/g,'').replace(/^\s*#+\s+/gm,'').replace(/\s+/g,' ').trim();
+}
 function decorate(p,graph){
  const executions=p.items.filter(i=>i.track==='execution'&&!i.terminal);
  const byInvocation=new Map(executions.map(i=>[JSON.stringify([i.e.run_id,i.e.invocation_id]),i]));
@@ -90,12 +94,12 @@ function decorate(p,graph){
   for(const call of executions){call.messages=[];call.publishedMessages=[];}
   for(const m of graph.messages){
    const system=m.sender_type==='system';
-   if(system)continue; // Existing configuration points retain system announcements.
+   if(system&&!m.consumers.length)continue; // Keep system messages that are actual context inputs as graph endpoints.
    const e=m.event;
    const i={id:'message:'+m.key,e,end:null,cat:'message_send',track:'message',start:m.start,stop:m.start,
     events:m.events,unknown:false,notes:['连线表示消息进入已记录的上下文，不证明模型采用。'],message:m,
-    agentId:m.sender_agent_id,rowGroup:m.sender_agent_id?undefined:(m.sender_type==='user'||m.sender_type==='human'?'human':'external'),
-    label:'消息 · #'+(m.seq??m.id.slice(0,8)),output:m.body};
+    agentId:m.sender_agent_id,rowGroup:system?'system-message':m.sender_agent_id?undefined:(m.sender_type==='user'||m.sender_type==='human'?'human':'external'),
+    label:(system?'系统消息':'消息')+' · #'+(m.seq??m.id.slice(0,8)),preview:(system?String(m.body||'').replace(/\s+/g,' ').trim():preview(m.body))||'正文未记录',output:m.body};
    p.items.push(i);
    const call=byInvocation.get(JSON.stringify([m.source_run_id,m.source_invocation_id]));
    if(call&&!m.ambiguous){call.messages.push(m);call.publishedMessages.push(m.event);}
@@ -146,7 +150,7 @@ function decorate(p,graph){
    status(reason==='length'?'输出截断':reason==='toolUse'?'请求工具':i.response?'模型已返回':'未记录完整响应',reason==='length'?'warning':i.response?'ok':'unknown','model');
   }else if(i.message){status(i.message.status,i.message.ambiguous?'warning':'ok','publication');}
   else if(i.e.type==='task.state_changed'){
-   const d=i.e.data;i.label='任务状态 · '+(d.from_status||'未知')+' → '+(d.to_status||'未知');
+   const d=i.e.data;i.label='任务状态 · '+(d.to_status==='done'?'done（已完成）':(d.from_status||'未知')+' → '+(d.to_status||'未知'));
    i.agentId=i.e.agent_id;i.rowGroup=i.agentId?undefined:'system';i.track='state';
    status('状态变更已记录','ok','task');
   }else if(i.e.type==='message.submit_failed'){i.label='消息提交失败';status('发送未成功，见后续记录','warning','publication');}
@@ -155,5 +159,5 @@ function decorate(p,graph){
  return p;
 }
 
-root.TraceModel={categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath};if(typeof module!=='undefined')module.exports=root.TraceModel;
+root.TraceModel={categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath,preview,fileOperationLabel};if(typeof module!=='undefined')module.exports=root.TraceModel;
 })(typeof globalThis!=='undefined'?globalThis:this);
