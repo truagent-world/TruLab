@@ -159,6 +159,12 @@ class RunEnvironment:
                 raise
             self._blocked = False
 
+    def destroy(self) -> None:
+        self._sudo("delete-run",
+                   "--env-root", str(self.env_root),
+                   "--state", str(self.state_path),
+                   "--lab-user", _user_name())
+
     def ensure_agent(self, name: str) -> None:
         self._sudo(
             "ensure-agent",

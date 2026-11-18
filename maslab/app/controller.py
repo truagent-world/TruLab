@@ -1,6 +1,7 @@
 """Run commands, task scheduling and durable Agent conversations."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import getpass
 import json
 import queue
@@ -121,7 +122,8 @@ def local_server_generation(port: int = 13055) -> str:
 def connect(env_path: Path = ENV_PATH, base: str = BASE) -> RaftClient:
     env = json.loads(env_path.read_text(encoding="utf-8"))
     owner = env["accounts"]["owner"]
-    server_id = env["server"]["id"]
+    # Authentication is deployment-wide; each Run chooses its own server.
+    server_id = None
 
     def transport(method, path, token, body, server_id_header):
         return urllib_transport(method, path, token, body, server_id_header, base=base)
@@ -227,6 +229,12 @@ class RunController:
         self.client, self.harness = client, harness
         self.registry = RunRegistry(directory, create=create)
         self.registry.acquire_controller()
+        try:
+            from maslab.app.lifecycle import ensure_server
+            self.client = ensure_server(self.registry, client, create=create)
+        except BaseException:
+            self.registry.close()
+            raise
         self.lock = threading.RLock()
         self._notes = queue.Queue()
         self._thinking_agents = set()
@@ -249,7 +257,6 @@ class RunController:
         self.agents = []
         self.reload()
         self.observer = Observer(self.registry,secrets=self.api_keys.values())
-        for value in self.api_keys.values(): self.observer.trace.register_secret(value)
         self.trace.on_append = self.observer.legacy
         self.trace.on_publication = self.observer.system_publication
         self.registry.on_commit = self.observer.system_changed
@@ -362,22 +369,9 @@ class RunController:
                 raise RegistryError("发送请求 ID 已用于不同内容")
             if 'receipt' in op:
                 return op['receipt']
-        cid = target.get('parentChannelId') or target['id']
-        name = self.registry.read()['channels'][cid]['raft_name']
-        ref = '#' + name + (':' + target['parentMessageId'][:8] if target.get('type') == 'thread' else '')
-        seen = self.registry.progress(aid, target['id']).get('tool_seen', 0)
-        pending = {'id': op['id'], 'body': body, 'seen': seen}
-        self.env.sync_files()
-        def send():
-            return self.client.send_as_agent(self._raft_key(aid), name, body, seen,
-                target=ref, idempotency_key=op['id'])
-        observer = getattr(self, 'observer', None)
-        if observer:
-            with observer.submission(aid, target, pending):
-                receipt = send()
-            observer.delivered(aid, target, pending, receipt)
-        else:
-            receipt = send()
+        pending = {'id': op['id'], 'body': body,
+                   'seen': self.registry.progress(aid, target['id']).get('tool_seen', 0)}
+        receipt = self._publish(aid, target, pending)
         with self.registry.transaction() as state:
             state['operations'][rid]['receipt'] = receipt
         self.trace.append({'op': 'message_tool_sent', 'agent_id': aid, 'target_id': target['id'], 'result_id': op['id']})
@@ -460,9 +454,9 @@ class RunController:
         return matches[0]
 
     def _server_name(self, kind, name):
-        # Display names need not be globally unique; Raft handles must be.
-        safe = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:24] or kind
-        return f"{self.registry.directory.name.lower()}-{safe}-{uuid4().hex[:8]}"
+        # Keep handles within Raft's 32-character limit; the server identifies the Run.
+        safe = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:23] or kind
+        return f"{safe}-{uuid4().hex[:8]}"
 
     def create_agent(self, name, role="", api_key=None):
         if any(a["name"] == name for a in self.registry.read()["agents"].values()):
@@ -806,22 +800,26 @@ class RunController:
             self.raft_keys[aid] = self.client.mint_agent_key(aid)
         return self.raft_keys[aid]
 
+    def _publish(self, aid, target, pending, continue_anyway=False):
+        cid = target.get("parentChannelId") if target.get("type") == "thread" else target["id"]
+        name = self.registry.read()["channels"][cid]["raft_name"]
+        ref = f"#{name}" + (":" + target["parentMessageId"][:8] if target.get("type") == "thread" else "")
+        self.env.sync_files()
+        observer = getattr(self, "observer", None)
+        receipt = None
+        if pending["body"]:
+            with observer.submission(aid, target, pending) if observer else nullcontext():
+                receipt = self.client.send_as_agent(self._raft_key(aid), name, pending['body'], pending['seen'],
+                    target=ref, idempotency_key=pending['id'], continue_anyway=continue_anyway)
+        if observer:
+            observer.delivered(aid, target, pending, receipt)
+        return receipt
+
     def _deliver(self, aid, target, pending, continue_anyway=False):
         tid = target["id"]
         cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
         self.require_member(aid, cid)
-        name = self.registry.read()["channels"][cid]["raft_name"]
-        ref = f"#{name}" + (":" + target["parentMessageId"][:8] if target.get("type") == "thread" else "")
-        self.env.sync_files()
-        receipt=None
-        if pending["body"]:
-            def send():
-                return self.client.send_as_agent(self._raft_key(aid),name,pending['body'],pending['seen'],
-                    target=ref,idempotency_key=pending['id'],continue_anyway=continue_anyway)
-            if getattr(self,'observer',None):
-                with self.observer.submission(aid,target,pending):receipt=send()
-            else:receipt=send()
-        if getattr(self,"observer",None):self.observer.delivered(aid,target,pending,receipt)
+        self._publish(aid, target, pending, continue_anyway)
         board = {'board_seen': pending['board_seen']} if 'board_seen' in pending else {}
         self.registry.update_progress(aid, tid, pending=None, seen=pending["seen"], wake=False, **board)
         self.trace.append({"op": "delivered", "agent_id": aid, "target_id": tid,

@@ -19,19 +19,9 @@ workspaces/
 /local_compat.py
 /README.local.md
 
-# Keep live Run state private; publish only reviewed SchoolTest example files.
-/runs/**
-!/runs/SchoolTest/
-!/runs/SchoolTest/README.md
-!/runs/SchoolTest/report.md
-!/runs/SchoolTest/public/
-!/runs/SchoolTest/public/README.md
-!/runs/SchoolTest/groups/
-!/runs/SchoolTest/groups/*/
-!/runs/SchoolTest/groups/*/students.csv
-!/runs/SchoolTest/channels/
-!/runs/SchoolTest/channels/*/
-!/runs/SchoolTest/channels/*/handoff.txt
+# Keep experiment state and trace snapshots local.
+/runs/
+/docs/viewer/trace.json
 
 # Publish core tests; keep machine-specific tests local.
 !/tests/
@@ -39,3 +29,30 @@ workspaces/
 !/tests/test_run.py
 !/tests/test_scenario.py
 !/tests/test_report.py
+!/tests/test_lifecycle.py
+!/tests/test_migration.py
+!/tests/test_observability.py
+!/tests/test_scenario_package.py
+
+# Local business databases and SQLite sidecar files.
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+
+# Local datasets and generated experiment outputs.
+/data/
+/Data/
+/sql_exports/
+/tmp/
+/results/
+/reports/
+/artifacts/
+/backups/
+/scenarios/**/work/
+/scenarios/**/output/
+
+# Local execution logs.
+*.log

@@ -114,7 +114,7 @@ def catalog_key(manifest):return manifest['id']+'-v'+manifest['version'].replace
 
 
 def import_zip(archive,destination):
-    from maslab.app.scenario import load_scenario
+    from maslab.app.scenario import load_template
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.scenario-upload-',dir=destination) as temp:
         stage=Path(temp)/'package';stage.mkdir(mode=0o700)
@@ -140,9 +140,7 @@ def import_zip(archive,destination):
                         if count>info.file_size:raise RegistryError('ZIP 实际文件大小超限')
                         dst.write(block)
                 if count!=info.file_size:raise RegistryError('ZIP 实际文件大小不一致')
-        manifest=validate_package(stage)
-        # Reuse all ordinary Group/Channel/Task checks; uploaded Python is forbidden.
-        load_scenario(stage,allow_python=False)
+        _, _, manifest = load_template(stage, allow_python=False)
         for item in manifest['outputs']:(stage/item['path']).mkdir(parents=True,exist_ok=True)
         target=destination/catalog_key(manifest)
         if target.exists():raise RegistryError('该场景版本已经存在；请提交新版本，不覆盖已有模板')

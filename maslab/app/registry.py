@@ -28,10 +28,11 @@ class RunRegistry:
                 raise RegistryError(f"Run 不存在: {self.directory.name}")
             self.directory.mkdir(parents=True, exist_ok=True)
             with self.transaction(create=True) as state:
-                state.update(version=STATE_VERSION, id=self.directory.name,
-                             agents={}, groups={}, channels={}, tasks={},
-                             sessions={}, operations={},
-                             config={"default_channels": []})
+                if not state:
+                    state.update(version=STATE_VERSION, id=self.directory.name,
+                                 agents={}, groups={}, channels={}, tasks={},
+                                 sessions={}, operations={},
+                                 config={"default_channels": []})
         self.read()
 
     def acquire_controller(self) -> None:

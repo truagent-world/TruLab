@@ -56,7 +56,7 @@ def urllib_transport(
 
 
 class RaftClient:
-    def __init__(self, server_id: str, transport: Transport) -> None:
+    def __init__(self, server_id: str | None, transport: Transport) -> None:
         self.server_id = server_id
         self.transport = transport
         self.token: Optional[str] = None
@@ -85,6 +85,47 @@ class RaftClient:
         if not isinstance(token, str):
             raise RaftError("登录响应里没有 access token")
         self.token = token
+
+    def for_server(self, server_id: str):
+        from uuid import UUID
+        scoped = RaftClient(str(UUID(server_id)), self.transport)
+        scoped.token, scoped._email, scoped._password = self.token, self._email, self._password
+        return scoped
+
+    def list_servers(self) -> list[dict]:
+        status, data = self._call("GET", "/api/servers")
+        if status >= 400 or not isinstance(data, list):
+            raise RaftError(self._message(data, "读取 server 列表失败"), status)
+        return data
+
+    def get_server(self) -> dict:
+        status, data = self._call("GET", f"/api/servers/{self.server_id}")
+        return self._data(status, data, "读取 server")
+
+    def create_server(self, name: str, slug: str) -> dict:
+        status, data = self._call("POST", "/api/servers", {"name": name, "slug": slug})
+        return self._data(status, data, "创建 server")
+
+    def list_channels(self) -> list[dict]:
+        status, data = self._call("GET", "/api/channels")
+        if status >= 400 or not isinstance(data, list):
+            raise RaftError(self._message(data, "读取频道列表失败"), status)
+        return data
+
+    def delete_server(self) -> None:
+        try:
+            self.get_server()
+        except RaftError as exc:
+            if exc.status == 404:
+                return
+            raise
+        for agent in self.list_agents():
+            status, data = self._call("DELETE", f"/api/agents/{agent['id']}")
+            if status not in (200,204,404):
+                raise RaftError(self._message(data, "删除 Agent 失败"), status)
+        status, data = self._call("DELETE", f"/api/servers/{self.server_id}")
+        if status not in (200,204,404):
+            raise RaftError(self._message(data, "删除 server 失败"), status)
 
     def list_agents(self) -> list[dict]:
         status, payload = self._call("GET", "/api/agents")

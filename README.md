@@ -1,7 +1,7 @@
 # Context-server
 
 基于 Raft 的多 Agent 协作实验环境。**Raft 保存共享讨论，maslab 管理运行与协作，dsh 执行工作。**
-世界由配置和业务文件描述；每次实验是一个独立 Run。当前包含学校示范 `demo_school` 和五个业务场景。
+世界由配置和业务文件描述；每个 Run 独占一个 Raft server。当前包含学校示范 `demo_school` 和五个业务场景。
 
 ## 实现流程
 
@@ -24,7 +24,8 @@ flowchart LR
 | --- | --- |
 | World / 世界 | 模拟的业务环境，如学校；是设计概念 |
 | Scenario / 场景 | 世界的可执行模板，包含配置和初始文件 |
-| Run | 从场景启动的一次独立实验，拥有自己的状态、文件和会话 |
+| Run | 一次独立实验，绑定一个 server，并保存本地文件、状态和私有会话 |
+| server | Raft 中该 Run 独占的逻辑空间，容纳 Agent、Channel、Thread 和消息；多个 server 共用服务和数据库 |
 | Agent | 有身份、角色和私有会话的执行者；角色描述职责，成员关系决定共享权限 |
 | Channel | 共享讨论、文件和任务公告栏的协作空间 |
 | Group | 与 Agent 组身份绑定的特殊 Channel，能力与普通 Channel 相同 |
@@ -38,8 +39,9 @@ flowchart LR
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
 flowchart TB
     R["Run"] --> P["public/<br/>全体 Agent 共享"]
-    R --> G["Group Channel<br/>成员随 Agent 身份绑定"]
-    R --> C["普通 Channel<br/>独立加入或退出"]
+    R --> S["server"]
+    S --> G["Group Channel<br/>成员随 Agent 身份绑定"]
+    S --> C["普通 Channel<br/>独立加入或退出"]
     G --> GF["共享文件<br/>groups/G1/"]
     G --> GK["Task"]
     GK --> GT["Thread"]
@@ -97,7 +99,7 @@ pnpm install
 ./raftdev ports maslab
 ```
 
-Raft 会生成 `.dev-env-maslab.json`，本项目读取其中的 `accounts.owner.email`、`accounts.owner.password` 和 `server.id`；使用生成的本地配置，不提交凭证。当前默认配置路径为 `~/code/raft-source/.dev-env-maslab.json`，API 地址为 `http://localhost:13055`。目录或端口不同需同步调整 `maslab/app/controller.py` 中的 `ENV_PATH`、`BASE` 和 `local_server_generation` 的端口。
+Raft 会生成 `.dev-env-maslab.json`，本项目读取其中的 `accounts.owner.email`、`accounts.owner.password` 作为登录信息；不再使用全局 `server.id`，每个 Run 使用其 `state.json` 中的 `server_id`。使用生成的本地配置，不提交凭证。当前默认配置路径为 `~/code/raft-source/.dev-env-maslab.json`，API 地址为 `http://localhost:13055`。目录或端口不同需同步调整 `maslab/app/controller.py` 中的 `ENV_PATH`、`BASE` 和 `local_server_generation` 的端口。
 
 **当前是开发原型，尚未提供完整的跨平台启动适配。** Linux/WSL 需适配 `controller.py` 中写死的 `lsof` 路径，以及 `runtime/env_admin.py` 的 dsh 安装目录校验；本兼容版已增加 macOS `getpeereid` 鉴权；其他安装路径仍需按部署环境检查。个人启动与兼容脚本不随仓库分发。
 
@@ -106,22 +108,48 @@ Raft 会生成 `.dev-env-maslab.json`，本项目读取其中的 `accounts.owner
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-# 下文“学校快速启动”使用无需业务数据库的内置场景
+# 使用无需业务数据库的学校示范场景
 python -m maslab run SchoolRun --scenario demo_school --init-only
 python -m maslab chat --run SchoolRun
 ```
 
-以后激活虚拟环境后执行最后一条即可恢复；独立重测请换一个 Run ID。恢复不会重置文件或会话，首次运行按提示完成权限配置。
+首次运行按提示完成权限配置；进入聊天后用 `agents` 查看名单，再用 `key <agent>` 为各 Agent 隐藏输入模型 key，自动调度默认开启。以后执行最后一条即可恢复；独立重测请换 Run ID，恢复不会重置文件或会话。
+
+### 实验生命周期
+
+- **创建**：新 Run 创建独立 server，只初始化场景对象；Raft 必需的 `all` 频道除外。不为实验运行开发环境的 seed 脚本，部署时应关闭自动引导 Agent/频道。
+- **恢复**：复用记录的 `server_id`，不覆盖业务文件或 Session。server 丢失、绑定冲突或正在删除时拒绝启动；创建响应丢失时按已保存的唯一 slug 找回 server。
+- **删除**：先退出该 Run 的聊天，再执行以下命令。活动控制器或其他 Run 引用了同一 server 时拒绝删除；中断后重试同一命令。不会自动备份。
+
+```bash
+# 新建：只初始化场景对象
+python -m maslab run NewRun --scenario demo_school --init-only
+# 打开或恢复：复用该 Run 的 server
+python -m maslab chat --run NewRun
+# 在聊天中 quit 后，再回到 Bash 删除
+python -m maslab delete NewRun --yes
+```
+
+删除会撤销 Agent、删除 server，并清理本地数据、凭据绑定和隔离账户。标准 Raft API 的 server 删除为逻辑删除；本机 Docker 适配另外清理该 server 的数据库记录，相关代码只保存在本地。
+
+旧 Run 仅在原 server 独占、Agent 和频道对应一致时可显式绑定，保留原对象和历史：
+
+```bash
+python -m maslab bind ExistingRun --server <server-id>
+```
+
+复用本机模型凭据使用 `--key-from Run/Agent`，例如 `--key-from SchoolRun/alice`；Raft 服务进程重启后可能需要重新绑定 key。新建 server 不需要新建 Docker 或另起 Raft 服务。
+
 
 ### 离线测试
 
 在项目根目录激活虚拟环境后执行，不需要启动 Raft、提供模型 key 或使用 sudo：
 
 ```bash
-PYTHONPATH=tests python -m unittest test_run test_scenario test_report
+PYTHONPATH=tests python -m unittest test_run test_scenario test_report test_lifecycle test_migration test_observability test_scenario_package
 ```
 
-覆盖 Run 与任务协作、场景初始化、报告与日志恢复；本机专用测试不纳入公共仓库。
+覆盖 server 生命周期、任务协作、场景包、报告与轨迹恢复；本机专用测试不纳入公共仓库。
 
 ### 一次完整测试：仓储发货协作
 
@@ -160,11 +188,11 @@ tasks
 task claim <Task-ID> planner
 ```
 
-复制该任务的 Thread ID，替换 `<Thread-ID>`，进入任务讨论后发送协作要求：
+复制该任务的 Thread ID，替换 `<Thread-ID>`；将下文的 `<planner-handle>`、`<stock-handle>` 替换为 `who` 显示的实际 Raft handle，再进入任务讨论发送协作要求：
 
 ```text
 use <Thread-ID>
-send @planner @stock 请协作完成 WH_DISPATCH_001。先阅读共享目录中 WH_DISPATCH_001 的 START_HERE.md、task.md、scenario.json、output_contract.md 和 execution_notes.md，再查询 database.sqlite。planner 制定计划并提交，stock 独立核对库存、预留、路线容量、截止时间与费用，在此讨论反馈。仅将草稿写入 work/，最终结果写入 output/submission.json 和 output/decision.md。输入与数据库保持只读，产物使用英文。planner 收到核对通过的反馈并确认文件存在后，调用任务完成工具。
+send @<planner-handle> @<stock-handle> 请协作完成 WH_DISPATCH_001。先阅读共享目录中 WH_DISPATCH_001 的 START_HERE.md、task.md、scenario.json、output_contract.md 和 execution_notes.md，再查询 database.sqlite。planner 制定计划并提交，stock 独立核对库存、预留、路线容量、截止时间与费用，在此讨论反馈。仅将草稿写入 work/，最终结果写入 output/submission.json 和 output/decision.md。输入与数据库保持只读，产物使用英文。planner 收到核对通过的反馈并确认文件存在后，调用任务完成工具。
 auto on
 ```
 
@@ -270,12 +298,12 @@ create <频道名或ID> --title 标题 --instruction 说明 --request-id 稳定I
 
 ```text
 maslab/
-  __main__.py        run / chat / report 入口
+  __main__.py        run / chat / delete / bind / report / trace / view / scenario 入口
   app/               运行、任务、上下文与记录
   runtime/           dsh 调用、任务工具、身份与文件权限
   raft/client.py     Raft 通信
-scenarios/demo_school/    学校示范场景
-tests/              Run、Scenario、Report 公共测试
+scenarios/          场景模板与初始文件
+tests/              生命周期、协作、场景与轨迹公共测试
 state/              本机配置、凭证、账号映射（不提交）
 runs/<id>/          本地实验数据（默认不提交）
 ```
@@ -288,21 +316,25 @@ runs/<id>/          本地实验数据（默认不提交）
 | 任务状态、原子保存与进度 | `app/tasks.py`、`app/registry.py` |
 | 场景、上下文策略、事件、报告 | `app/scenario.py`、`app/policy.py`、`app/trace.py`、`app/report.py` |
 | 启动、续接、停止 dsh | `runtime/harness.py` |
+| Run-server 创建、绑定、恢复与删除 | `app/lifecycle.py` |
 | Agent 任务接口与身份校验 | `runtime/tools.py` |
 | 工作目录、共享权限、系统账号 | `runtime/environment.py`、`runtime/env_admin.py` |
 
-已有 Run 无需原模板即可恢复；旧聊天入口已移除，历史数据保留。当前未实现业务评分、场景专用工具和云端运行时。
-
-## 可视化预览
-
-下图来自仓储任务的实际运行，展示 Agent 调用、展开后的模型与工具步骤、频道发言和用户交互。图中历史 Agent 名为 `planer`，当前仓储模板已更正为 `planner`。
-
-![仓储任务多 Agent 轨迹时间轴](docs/images/warehouse-trace.png)
-
+已有 Run 无需原模板即可恢复；旧聊天入口已移除。当前未实现业务评分、场景专用工具和云端运行时。
 
 ## 可视化地址
 
-使用 `python3 -m maslab view` 命令并指定已有运行的名称，打开终端显示的本机查看地址。默认端口为 8771。换运行时先用 Ctrl+C 停止旧查看器，再启动另一运行；也可以在页面导入另一份 merged.json。端口被占用时不会自动切换。
+新开一个 Bash 终端并激活虚拟环境，指定已有 Run：
+
+```bash
+python -m maslab view SchoolRun
+# 同时看另一个实验时，指定空闲端口
+python -m maslab view AnotherRun --port 8772
+```
+
+默认网址为 `http://localhost:8771`；指定 `--port 8772` 则为 `http://localhost:8772`，终端会打印实际地址。**端口由启动命令指定，不随实验名自动分配**；占用时会报错，不自动切换。
+
+页面按 Agent、Channel、任务筛选，点击节点看详情；刷新读取最新轨迹。`Ctrl+C` 只停止查看器，不停止实验。若只看一个实验，可关闭旧查看器后始终复用 8771。静态 `docs/viewer/` 通过“导入 Trace”读取本地 `merged.json`，不附带实验历史。
 
 ## 业务数据库
 

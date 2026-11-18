@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def _main() -> None:
-    parser = argparse.ArgumentParser(description="Shared-context session on the local Raft server")
+    parser = argparse.ArgumentParser(description="Shared-context experiments on isolated Raft servers")
     sub = parser.add_subparsers(dest="command", required=True)
     chat = sub.add_parser("chat", help="Create channels and agents on the local Raft server")
     chat.add_argument("--timeout", type=float, default=None, help="Per-harness seconds; omit for no limit")
@@ -16,7 +16,13 @@ def _main() -> None:
     experiment.add_argument("--scenario", help="scenarios/<name>/scenario.py")
     experiment.add_argument("--timeout", type=float, default=None)
     experiment.add_argument("--init-only", action="store_true")
-    experiment.add_argument("--key-from", help="Reuse a locally bound model key by existing Agent display name")
+    experiment.add_argument("--key-from", help="Reuse a local key from Run/Agent, for example TradeTry2/east")
+    deletion = sub.add_parser("delete", help="Delete a Run, its server and local data")
+    deletion.add_argument("id")
+    deletion.add_argument("--yes", action="store_true", help="Confirm permanent local data deletion")
+    binding = sub.add_parser("bind", help="Bind a legacy Run to its existing exclusive server")
+    binding.add_argument("id")
+    binding.add_argument("--server", required=True)
     report = sub.add_parser("report", help="Generate an offline report.md snapshot")
     report.add_argument("id")
     detailed=sub.add_parser('trace',help='Export/merge the detailed analysis snapshot offline')
@@ -32,14 +38,13 @@ def _main() -> None:
     upload.add_argument('--destination',type=Path,default=Path('scenarios'))
     args = parser.parse_args()
     if args.command=='scenario':
-        from maslab.app.scenario import load_scenario
-        from maslab.app.scenario_package import import_zip,validate_package,catalog_key
+        from maslab.app.scenario import load_template
+        from maslab.app.scenario_package import import_zip,catalog_key
         from maslab.app.registry import RegistryError
         import zipfile
         try:
             if args.scenario_action=='validate':
-                config,fingerprint=load_scenario(args.path,allow_python=False)
-                manifest=validate_package(args.path)
+                _, fingerprint, manifest = load_template(args.path, allow_python=False)
                 print('VALID '+catalog_key(manifest)+'; fingerprint='+fingerprint)
             else:
                 print('IMPORTED '+str(import_zip(args.path,args.destination)))
@@ -61,6 +66,19 @@ def _main() -> None:
     if args.command == 'view':
         from trace_viewer.viewer import main as view_main
         view_main(['--input',str(Path('runs')/args.id/'trace/merged.json'),'--reload-input','--port',str(args.port)])
+        return
+    if args.command in {"delete", "bind"}:
+        from maslab.app.controller import connect
+        from maslab.app.lifecycle import delete_run, bind_existing
+        directory = Path("runs") / args.id
+        if args.command == "delete":
+            if not args.yes:
+                parser.error("删除会移除该 Run 的 server、文件和会话；确认后使用 --yes")
+            delete_run(directory, connect())
+            print(f"Run {args.id} 已删除")
+        else:
+            bind_existing(directory, connect(), args.server)
+            print(f"Run {args.id} 已绑定现有 server {args.server}")
         return
     prepared = None
     if args.command == "run" and args.scenario:
@@ -86,12 +104,17 @@ def _main() -> None:
                 raise RuntimeError(note)
             key = None
             if args.key_from:
-                match = [a for a in session.client.list_agents() if a.get("name") == args.key_from]
+                from maslab.app.registry import RunRegistry, RegistryError
                 from maslab.runtime.key_store import load_keys
-                original_keys = load_keys(Path("state/agent-keys.json"), session.generation)
-                if len(match) != 1 or match[0]["id"] not in original_keys:
-                    raise RuntimeError("指定 Agent 没有本机绑定的模型 key")
-                key = original_keys[match[0]["id"]]
+                source_run, separator, source_name = args.key_from.partition("/")
+                if not separator or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", source_run):
+                    raise RegistryError("--key-from 使用 Run/Agent，例如 TradeTry2/east")
+                source = RunRegistry(Path("runs") / source_run).read()
+                matches = [aid for aid, agent in source["agents"].items() if agent["name"] == source_name]
+                original_keys = load_keys(Path("state") / f"agent-keys-{source_run}.json", session.generation)
+                if len(matches) != 1 or matches[0] not in original_keys:
+                    raise RegistryError("指定 Agent 没有本机绑定的模型 key")
+                key = original_keys[matches[0]]
             if args.scenario:
                 initialize(session, template, key, prepared=prepared)
             if key:

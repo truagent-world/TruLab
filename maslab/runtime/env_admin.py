@@ -59,6 +59,8 @@ def main(argv: list[str]) -> int:
             ensure_group(_group_args(argv[2:]))
         elif command == "ensure-agent":
             ensure_agent(_agent_args(argv[2:]))
+        elif command == "delete-run":
+            delete_run_data(_public_args(argv[2:]))
         elif command == "grant":
             grant_member(_member_args(argv[2:]))
         elif command == "revoke":
@@ -359,6 +361,61 @@ def _run_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--env-root", type=Path, required=True)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     return parser.parse_args(argv)
+
+
+def delete_run_data(args: argparse.Namespace) -> None:
+    """Delete only the named Run's isolated accounts and data directories."""
+    import shutil
+    lab = _lab(args.lab_user)
+    raw = args.env_root.absolute()
+    root = _contained(raw, Path(lab.pw_dir))
+    if root != raw or root.parent.name != "runs" or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", root.name):
+        raise AdminError("删除目标必须是 runs 下的真实 Run 目录")
+    expected = root.parent.parent / "state" / f"env-accounts-{root.name}.json"
+    if args.state.absolute() != expected or args.state.is_symlink():
+        raise AdminError("账号记录与 Run 不匹配")
+    run_state = root / "state.json"
+    if run_state.is_symlink() or run_state.stat().st_uid != lab.pw_uid:
+        raise AdminError("Run 状态所有者不正确")
+    state = json.loads(run_state.read_text())
+    if state.get("id") != root.name or state.get("deleting") is not True:
+        raise AdminError("Run 尚未进入删除流程")
+    if expected.exists():
+        with _State(expected, lab) as accounts:
+            namespace = str(expected) + ":"
+            groups = {}
+            # Validate the whole map before making any account changes.
+            for bucket, prefix in (("run_public","maslabr"),("groups","maslabg"),
+                                   ("channel_groups","maslabh"),("agents","maslabp")):
+                for key, record in accounts.data.get(bucket, {}).items():
+                    suffix = hashlib.sha256((namespace + key).encode()).hexdigest()[:8]
+                    group = prefix + suffix
+                    if record.get("group") != group or _group_id(group) not in (None,record.get("gid")):
+                        raise AdminError("用户组记录不属于这个 Run")
+                    groups[group] = record["gid"]
+                    if bucket == "agents":
+                        user = "maslaba" + suffix
+                        if record.get("user") != user or _user_id(user) not in (None,record.get("uid")):
+                            raise AdminError("用户记录不属于这个 Run")
+                        if _user_id(user) is not None and pwd.getpwnam(user).pw_gid != record["gid"]:
+                            raise AdminError("Agent 主用户组不匹配")
+            for record in accounts.data.get("agents", {}).values():
+                if _user_id(record["user"]) is not None:
+                    stop_user(record["user"])
+                    delete_account(argparse.Namespace(user=record["user"], group=record["group"]))
+            for group, gid in groups.items():
+                if _group_id(group) is None:
+                    continue
+                if any(user.pw_gid == gid for user in pwd.getpwall()):
+                    raise AdminError("用户组仍被其他账号使用")
+                command = ["groupdel",group] if _linux() else ["dseditgroup","-o","delete",group]
+                _run_text(command, "删除 Run 用户组失败")
+    for name in ("agents","public","groups","channels"):
+        path = root / name
+        if path.is_symlink():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
 
 
 def delete_account(args: argparse.Namespace) -> None:

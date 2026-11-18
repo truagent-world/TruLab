@@ -1,10 +1,12 @@
 import copy
+import io
 from hashlib import sha256
 import json
 from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from maslab.app.scenario import load_scenario
 from maslab.app.scenario_package import import_zip,validate_package
@@ -41,6 +43,24 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError,'已经存在'):import_zip(self.zip('again.zip'),self.root/'catalog')
         self.manifest['version']='1.0.1';self.write()
         self.assertNotEqual(import_zip(self.zip('next.zip'),self.root/'catalog'),folder)
+    def test_cli_and_import_validate_file_hashes_once(self):
+        from maslab.__main__ import _main
+        from maslab.app.scenario_package import stream_hash
+        _, fingerprint = load_scenario(self.package, allow_python=False)
+        archive = self.zip()
+        for action in ('validate', 'import'):
+            args = ['maslab', 'scenario', action, str(self.package if action == 'validate' else archive)]
+            if action == 'import':
+                args += ['--destination', str(self.root / 'catalog')]
+            with self.subTest(action=action), patch('sys.argv', args), patch(
+                'sys.stdout', new_callable=io.StringIO
+            ) as output, patch('maslab.app.scenario_package.stream_hash', wraps=stream_hash) as hashed:
+                _main()
+                self.assertEqual(hashed.call_count, len(self.manifest['files']))
+                self.assertIn('sample-v1_0_0', output.getvalue())
+                if action == 'validate':
+                    self.assertIn('fingerprint=' + fingerprint, output.getvalue())
+
     def test_upload_does_not_execute_python(self):
         marker=self.root/'executed'
         (self.package/'scenario.py').write_text(f"open({str(marker)!r},'w').write('BAD')\nSCENARIO={{}}")

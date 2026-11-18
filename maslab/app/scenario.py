@@ -24,6 +24,13 @@ def scenario_path(name, root=Path('scenarios')):
 
 
 def load_scenario(template, *, allow_python=True):
+    config, fingerprint, _ = load_template(template, allow_python=allow_python)
+    return config, fingerprint
+
+
+def load_template(template, *, allow_python=True):
+    """Load and validate once; also return the manifest for JSON packages."""
+    manifest = None
     for entry in [template, *template.rglob('*')]:
         if entry.is_symlink():
             raise RegistryError(f'场景模板不允许符号链接: {entry.name}')
@@ -114,7 +121,7 @@ def load_scenario(template, *, allow_python=True):
                     if database_hash is not None:database_hash.update(block)
             if database_hash is not None and database_hash.hexdigest()!=business['database_sha256']:
                 raise RegistryError('业务数据库校验不一致；拒绝在错误版本上初始化')
-    return config, fingerprint.hexdigest()
+    return config, fingerprint.hexdigest(), manifest
 
 
 def check_binding(state, name):
