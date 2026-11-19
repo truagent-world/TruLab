@@ -66,6 +66,23 @@ class PackageTests(unittest.TestCase):
         (self.package/'scenario.py').write_text(f"open({str(marker)!r},'w').write('BAD')\nSCENARIO={{}}")
         with self.assertRaises(RegistryError):import_zip(self.zip(),self.root/'catalog')
         self.assertFalse(marker.exists())
+
+    def test_imports_sources_for_declared_agent_only(self):
+        inbox = self.package / 'sources/owner'
+        inbox.mkdir(parents=True)
+        letter = inbox / 'letter.txt'
+        letter.write_bytes(b'letter')
+        entry = {'path': 'sources/owner/letter.txt', 'size_bytes': 6,
+                 'sha256': sha256(b'letter').hexdigest(), 'role': 'input'}
+        self.manifest['files'].append(entry)
+        self.write()
+        imported = import_zip(self.zip(), self.root / 'catalog')
+        self.assertEqual((imported / entry['path']).read_bytes(), b'letter')
+        inbox.rename(inbox.with_name('stranger'))
+        entry['path'] = 'sources/stranger/letter.txt'
+        self.write()
+        with self.assertRaisesRegex(RegistryError, 'sources/stranger'):
+            load_scenario(self.package, allow_python=False)
     def test_zip_traversal_and_symlink_rejected(self):
         for i,extra in enumerate([lambda z:z.writestr('../escape','bad'),self.symlink]):
             with self.subTest(case=i),self.assertRaises(RegistryError):import_zip(self.zip(f'bad{i}.zip',extra),self.root/'catalog')

@@ -1,21 +1,27 @@
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
+from test_run import FakeTaskBoard
 
 from maslab.app.controller import RunController
 from maslab.app.registry import RunRegistry, RegistryError
 from maslab.app.scenario import initialize, load_scenario, scenario_path
 from maslab.app.tasks import Tasks
-from maslab.runtime.environment import RunEnvironment
+from maslab.runtime.environment import EnvError, RunEnvironment
 
 
 class World:
     def __init__(self):
         self.channels={}; self.members={}; self.agents={}; self.roots={}
+        self.board = FakeTaskBoard()
+        self.sync_native_task = self.board.client.sync_native_task
     def create_channel(self,name,**kwargs):
         cid=f'C{len(self.channels)}'; self.channels[cid]={'id':cid,'name':name,'type':'channel'}; self.members[cid]=set()
         return self.channels[cid]
@@ -25,7 +31,9 @@ class World:
     def remove_agent(self,cid,aid): self.members[cid].discard(aid)
     def agent_members(self,cid): return [{'id':aid} for aid in self.members[cid]]
     def post_message(self,cid,body,random_id):
-        return self.roots.setdefault(random_id,{'id':f'M{len(self.roots)}'})
+        message = self.roots.setdefault(random_id,{'id':f'M{len(self.roots)}'})
+        self.board.message_channels[message['id']] = cid
+        return message
     def create_thread(self,cid,rid):
         tid='T'+rid
         self.channels[tid]={'id':tid,'type':'thread','parentChannelId':cid,'parentMessageId':rid}
@@ -95,6 +103,53 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(self.c.registry.path.read_bytes(),before)
         initialize(self.c,self.template)
         self.assertEqual(file.read_text(),'Agent edit')
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('setfacl'), 'Linux ACL test')
+    def test_personal_sources_are_private_readonly_and_follow_the_agent(self):
+        self.config['agents'].append({'name': 'bob'})
+        self.config['tasks'] = []
+        self.write_config(self.config)
+        for name in ('alice', 'bob'):
+            inbox = self.template / 'sources' / name / 'inbox'
+            inbox.mkdir(parents=True)
+            (inbox / 'order.txt').write_text(name)
+        env = self.c.env
+        env._agent_account = lambda aid: {'user': aid, 'gid': 65000 + int(aid[1:])}
+        env._sudo_output = Mock(return_value='0 0 -1 -1 original')
+        initialize(self.c, self.template)
+        agents = self.c.registry.read()['agents']
+        for aid, agent in agents.items():
+            sources = env.source_path(aid)
+            seeded = sources / 'inbox/order.txt'
+            self.assertEqual(seeded.read_text(), agent['name'])
+            self.assertEqual(seeded.stat().st_mode & 0o022, 0)
+            acl = subprocess.check_output(['getfacl', '-ncp', str(sources)], text=True)
+            self.assertIn(f"group:{env._agent_account(aid)['gid']}:r-x", acl)
+            self.assertIn("other::---", acl)
+            for target in ('T1', 'T2'):
+                run = env.agent_run('C', target, aid, [])
+                self.assertEqual(set(run.add_dirs), {env.data_root / 'public', sources})
+                self.assertFalse(sources.is_relative_to(run.dsh_home))
+        self.assertEqual(env._sudo_output.call_count, 2)
+        alice_copy = env.source_path('A0') / 'inbox/order.txt'
+        alice_copy.write_text('kept across restart')  # controller owns the copy
+        initialize(self.c, self.template)
+        self.assertEqual(alice_copy.read_text(), 'kept across restart')
+
+    def test_unknown_or_exposed_personal_sources_rejected(self):
+        inbox = self.template / 'sources' / 'typo'
+        inbox.mkdir(parents=True)
+        with self.assertRaisesRegex(RegistryError, 'sources/typo'):
+            load_scenario(self.template)
+        inbox.rename(inbox.with_name('alice'))
+        letter = self.template / 'sources/alice/order.txt'
+        letter.write_text('original')
+        env = self.c.env
+        env._agent_account = Mock(return_value={'user': 'bob'})
+        env._sudo_output = Mock(return_value=f'1 0 1 1 {letter}')
+        with self.assertRaisesRegex(EnvError, 'bob 可直接读取'):
+            env.check_source_originals(self.template / 'sources', {'alice': 'A0', 'bob': 'A1'})
+        env._agent_account.assert_called_once_with('A1')
 
     def test_failed_copy_has_no_partial_target_and_retries_without_duplicate_tasks(self):
         with patch('maslab.app.scenario.shutil.copyfileobj',side_effect=OSError('disk full')):

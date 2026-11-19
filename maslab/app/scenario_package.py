@@ -85,7 +85,7 @@ def validate_package(template):
         file=template/name
         if file.stat().st_size!=entry['size_bytes'] or stream_hash(file)!=entry['sha256']:raise RegistryError('文件大小或 SHA-256 不匹配: '+name)
         parts=PurePosixPath(name).parts
-        if parts[0] not in {'public','groups','channels'} and name!='README.md':raise RegistryError('资料应放 public/、groups/ 或 channels/；根目录仅可另放 README.md')
+        if parts[0] not in {'public','groups','channels','sources'} and name!='README.md':raise RegistryError('资料应放 public/、groups/、channels/ 或 sources/<Agent>/；根目录仅可另放 README.md')
     outputs_seen=set()
     for item in manifest['outputs']:
         if not isinstance(item,dict) or set(item)!={'path','description'} or not isinstance(item['description'],str):raise RegistryError('outputs 项必须包含 path/description')

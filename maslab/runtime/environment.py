@@ -10,6 +10,7 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -178,6 +179,48 @@ class RunEnvironment:
     def grant(self, agent_name: str, group: str) -> None:
         account = self._agent_account(agent_name)
         self._sudo("grant", "--user", str(account["user"]), "--group", group)
+
+    def source_path(self, agent_id: str) -> Path:
+        return self.data_root / "sources" / segment_name(agent_id)
+
+    def check_source_originals(self, source_root: Path, agents: dict[str, str]) -> None:
+        """An isolated copy cannot hide an original readable via an absolute path."""
+        if not source_root.is_dir():
+            return
+        source_root = source_root.resolve()
+        originals = [(path.relative_to(source_root).parts[0], path)
+                     for path in source_root.rglob("*") if path.is_file()]
+        for name, agent_id in agents.items():
+            other_files = [str(path) for owner, path in originals if owner != name]
+            if not other_files:
+                continue
+            account = self._agent_account(agent_id)
+            for start in range(0, len(other_files), 64):
+                result = self._sudo_output("probe", "--user", str(account["user"]),
+                                           "--data-root", str(source_root), "--lab-uid", str(os.getuid()),
+                                           "--", *other_files[start:start + 64])
+                if any(line.startswith("1 ") for line in result.splitlines()):
+                    raise EnvError(f"{name} 可直接读取其他成员的模板原件；请将 sources 原件置于实验用户的私有目录后重试")
+
+    def prepare_sources(self, agent_id: str) -> Path:
+        """The controller owns the scope; only this seat can traverse it."""
+        scope = self.source_path(agent_id)
+        if scope.parent.is_symlink() or scope.is_symlink():
+            raise EnvError("个人资料目录不能是符号链接")
+        scope.parent.mkdir(mode=0o711, exist_ok=True)
+        scope.parent.chmod(0o711)
+        scope.mkdir(mode=0o700, exist_ok=True)
+        account = self._agent_account(agent_id)
+        if sys.platform == "darwin":
+            # This controller-owned directory has no user-managed ACLs.
+            subprocess.run(["chmod", "-N", str(scope)], check=True)
+            scope.chmod(0o700)
+            rule = f"group:{account['group']} allow list,search,readattr"
+            subprocess.run(["chmod", "+a", rule, str(scope)], check=True)
+        else:
+            acl = f"u::rwx,g::---,g:{account['gid']}:r-x,m::r-x,o::---"
+            subprocess.run(["setfacl", "--set", acl, str(scope)], check=True)
+        return scope
 
     def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
         if channel_id in self.group_channels:
@@ -377,6 +420,9 @@ class RunEnvironment:
         account = self._agent_account(agent_id)
         home = self.data_root / "agents" / segment_name(agent_id)
         directories = [self.data_root / "public"]
+        sources = self.source_path(agent_id)
+        if sources.is_dir():
+            directories.append(sources)
         directories.extend(self.group_path(gid) for gid in groups)
         directories.extend(self.paths(cid).channel_dir for cid in channels if cid != channel_id)
         return AgentRun(user=str(account["user"]), cwd=self.paths(channel_id).channel_dir,

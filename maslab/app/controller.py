@@ -73,8 +73,21 @@ def _session_rejected(message: str) -> bool:
     return "does not exist" in text or "was recorded in" in text or "cannot be adopted" in text
 
 
-def _mentions(text: str, name: str) -> bool:
-    return f"@{name}" in text
+def _mentions_agent(row: dict, agent_id: str, handle: str) -> bool:
+    mentions = row.get("mentions")
+    if isinstance(mentions, list):
+        # The messages API returns {type, id}; older payloads used targetId.
+        for mention in mentions:
+            if not isinstance(mention, dict):
+                continue
+            if "targetId" in mention:
+                kind = mention.get("targetType", mention.get("type", "agent"))
+                if kind == "agent" and mention["targetId"] == agent_id:
+                    return True
+            elif mention.get("type") == "agent" and mention.get("id") == agent_id:
+                return True
+        return False
+    return re.search(r"(?<![A-Za-z0-9_@-])@" + re.escape(handle) + r"(?![A-Za-z0-9_-])", _text(row)) is not None
 
 
 def _text(row: dict) -> str:
@@ -753,9 +766,12 @@ class RunController:
         if aid in {a["id"] for a in self.client.thread_followers(tid)}:
             return True
         agent = state["agents"][aid]
-        return any(_mentions(_text(r), agent["raft_name"]) or any(m.get("targetId") == aid for m in r.get("mentions", []) if isinstance(m, dict)) for r in fresh)
+        return any(_mentions_agent(row, aid, agent["raft_name"]) for row in fresh)
 
     def poll(self):
+        if time.monotonic() - getattr(self, '_native_tasks_polled_at', 0) > 15:
+            self.tasks.sync_native()
+            self._native_tasks_polled_at = time.monotonic()
         if time.monotonic() - getattr(self, '_receipts_polled_at', 0) > 2:
             self._task_receipts()
             self._receipts_polled_at = time.monotonic()
@@ -869,6 +885,9 @@ class RunController:
         owner = state['channels'][cid]['owner_group_id']
         collaborators = [a for other, a in state['agents'].items() if other in members and (not owner or owner in a['groups'])]
         labels = [('当前频道资料', run.cwd), ('公共资料', self.env.data_root / 'public')]
+        personal_sources = self.env.data_root / 'sources' / aid
+        if personal_sources in run.add_dirs:
+            labels.append(('本人信息源（只读）', personal_sources))
         labels.extend((f"{state['groups'][gid]['name']} 组资料", self.env.group_path(gid)) for gid in agent['groups'])
         labels.extend((f"{state['channels'][other]['name']} 频道资料", self.env.paths(other).channel_dir) for other in accessible if other != cid and state['channels'][other].get('kind') != 'group')
         context = collaboration_context(state['channels'][cid], cid, state['groups'][owner]['name'] if owner else None, collaborators, list(dict.fromkeys(labels)))
@@ -882,13 +901,15 @@ class RunController:
                   + f"当前讨论 ID: {tid}；Task: {json.dumps(task, ensure_ascii=False)}\n"
                   f"我已领取的任务: {json.dumps([t for t in state['tasks'].values() if t['status'] == 'claimed' and t['assignee_agent_id'] == aid], ensure_ascii=False)}\n"
                   f"根消息：{_text(root) if root else '(普通频道)'}\n"
-                  f"cwd: {run.cwd}\n全部可读写目录：{[str(run.cwd), *map(str, run.add_dirs)]}\n"
+                  f"cwd: {run.cwd}\n授权目录：{[str(run.cwd), *map(str, run.add_dirs)]}\n"
                   f"协作工具：/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
                   "后接：channels；list <频道名或ID>；claim|release|complete <task-id>；"
                   "read <频道名/ID或Thread-ID> [--after 序号] [--limit 50]；"
                   "send <频道名/ID或Thread-ID> --message 正文 --request-id 唯一ID。先 read 再 send；若发送被暂缓，读取新增消息后复用同一 ID 和正文重试，正文改变则用新 ID。\n"
                   "创建任务：create <频道名或ID> --title 标题 --instruction 说明 --request-id 唯一ID [--assignee Agent名或ID] [--reply-to 当前讨论ID]。"
                   "不指定负责人则公开领取；完成回执发到 reply-to（默认任务频道），唤醒委托人。身份与目标权限由控制器验证。\n"
+                  "需要某位同事答复时，从成员名册复制对方的完整 @handle，发到对方可见的相关讨论；群公告可直接发布。"
+                  "已有任务的进展发回它的 Thread；有独立交付物需要跟踪时才创建新任务。\n"
                   "收到跨频道结果通知后，继续相关的已领取任务，不要只确认收悉；缺少依赖时结束本轮等待通知，不要循环轮询。"
                   "文件写完不会自动通知对方，需向对方可访问的协作频道 send 文件名和简要结果；不要发送对方无权访问的原始账本。\n"
                   "任务完成必须显式 complete；协助者不能替负责人完成。普通讨论只在被提及、确实需要协作或有新信息时发言，不要反复附和。发布内容用 ```raft-send\\n正文\\n```，无公开回复用 NO_REPLY。\n")

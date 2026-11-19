@@ -203,6 +203,49 @@ class RaftClient:
             channel["parentChannelId"] = context["channelId"]
         return channel
 
+    def _native_task_for_root(self, channel_id: str, root_id: str) -> dict | None:
+        status, payload = self._call("GET", f"/api/tasks/channel/{channel_id}")
+        rows = self._data(status, payload, "读取原生任务看板").get("tasks")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise RaftError("原生任务看板响应无效")
+        return next((row for row in rows if row.get("messageId") == root_id), None)
+
+    def sync_native_task(self, channel_id: str, root_id: str, status: str, assignee_id: str | None) -> str:
+        """Project the controller's task onto its existing Raft root message."""
+        desired = {"open": "todo", "claimed": "in_progress", "done": "done"}[status]
+        task = self._native_task_for_root(channel_id, root_id)
+        if task is None:
+            http_status, payload = self._call("POST", "/api/tasks/convert-message", {"messageId": root_id})
+            if http_status == 409 and self._message(payload, "") == "already converted":
+                task = self._native_task_for_root(channel_id, root_id)
+            else:
+                task = self._data(http_status, payload, "关联原生任务").get("task")
+        if (not isinstance(task, dict) or task.get("channelId") != channel_id
+                or task.get("messageId") != root_id or not isinstance(task.get("id"), str) or not task["id"]):
+            raise RaftError("原生任务与根消息或频道不一致")
+
+        task_id = task["id"]
+
+        def update(field: str, body: dict) -> dict:
+            code, payload = self._call("PATCH", f"/api/tasks/{task_id}/{field}", body)
+            updated = self._data(code, payload, "更新原生任务").get("task")
+            if not isinstance(updated, dict) or updated.get("id") != task_id:
+                raise RaftError("原生任务更新响应无效")
+            return updated
+
+        owner_type = "agent" if assignee_id else None
+        if (task.get("claimedByType"), task.get("claimedById")) != (owner_type, assignee_id):
+            # Raft only allows assignment on unfinished tasks.
+            if task["status"] == "done":
+                task = update("status", {"status": "todo"})
+            assignee = {"type": "agent", "id": assignee_id} if assignee_id else None
+            task = update("assignee", {"assignee": assignee})
+        if task["status"] != desired:
+            task = update("status", {"status": desired})
+        if (task.get("status"), task.get("claimedByType"), task.get("claimedById")) != (desired, owner_type, assignee_id):
+            raise RaftError("原生任务的状态或负责人未同步")
+        return task_id
+
     def create_thread(self, channel_id: str, root_id: str) -> dict:
         status, payload = self._call("POST", f"/api/channels/{channel_id}/threads", {"parentMessageId": root_id})
         return self._data(status, payload, "创建 Thread")

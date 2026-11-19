@@ -137,7 +137,7 @@ class Observer:
                     'seq':row.get('seq'),'sender':row.get('senderId'),'content':row.get('content') or row.get('text') or row.get('body'),
                     'server_created_at':row.get('createdAt'),'parent_channel_id':parent_id,
                     'sender_type':'system' if row.get('messageType')=='system' or row.get('senderType')=='system' else row.get('senderType'),
-                    'message_type':row.get('messageType'),
+                    'message_type':row.get('messageType'),'mentions':row.get('mentions'),
                     'time_semantics':'controller_first_observation_not_publication'})
 
         if changed:self.request_export()

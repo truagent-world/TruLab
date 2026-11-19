@@ -16,9 +16,46 @@ from maslab.runtime.harness import HarnessError
 from maslab.app.models import HarnessResult
 
 
+class FakeTaskBoard:
+    """In-memory native board behind the real Raft client's HTTP contract."""
+    def __init__(self):
+        self.message_channels = {}
+        self.tasks = {}
+        self.client = RaftClient('server', self.request)
+
+    def request(self, method, path, token, body, server_id):
+        if method == 'GET' and path.startswith('/api/tasks/channel/'):
+            cid = path.rsplit('/', 1)[1]
+            return 200, {'tasks': [deepcopy(t) for t in self.tasks.values() if t['channelId'] == cid]}
+        if method == 'POST' and path == '/api/tasks/convert-message':
+            rid = body['messageId']
+            if rid in self.tasks:
+                return 409, {'error': 'already converted'}
+            task = {'id': 'native-' + rid, 'messageId': rid, 'channelId': self.message_channels[rid],
+                    'status': 'todo', 'claimedByType': None, 'claimedById': None}
+            self.tasks[rid] = task
+            return 201, {'task': deepcopy(task)}
+        if method == 'PATCH':
+            _, native_id, field = path.rsplit('/', 2)
+            task = next(t for t in self.tasks.values() if t['id'] == native_id)
+            if field == 'assignee':
+                if task['status'] == 'done':
+                    return 409, {'error': 'task is done'}
+                assignee = body['assignee'] or {}
+                task.update(claimedByType=assignee.get('type'), claimedById=assignee.get('id'))
+            elif field == 'status':
+                task['status'] = body['status']
+            else:
+                raise AssertionError(path)
+            return 200, {'task': deepcopy(task)}
+        raise AssertionError((method, path))
+
+
 class FakeRaft:
     def __init__(self):
         self.roots = {}
+        self.board = FakeTaskBoard()
+        self.sync_native_task = self.board.client.sync_native_task
         self.thread_attempts = 0
         self.fail_thread = False
         self.fail_send = False
@@ -28,7 +65,9 @@ class FakeRaft:
                            {'id': 'new', 'seq': 3, 'content': 'NEW CONTEXT', 'senderId': 'human'}]}
 
     def post_message(self, cid, content, random_id=None):
-        return self.roots.setdefault(random_id, {'id': 'root', 'content': content})
+        message = self.roots.setdefault(random_id, {'id': 'root', 'content': content})
+        self.board.message_channels[message['id']] = cid
+        return message
 
     def create_thread(self, cid, rid):
         self.thread_attempts += 1
@@ -79,6 +118,12 @@ class RunTests(unittest.TestCase):
     def task(self):
         return self.tasks.create('C', 'title', 'instruction', request_id='op')
 
+    def assert_native_task(self, status, owner):
+        row = self.client.board.tasks['root']
+        self.assertEqual((row['status'], row['claimedByType'], row['claimedById']),
+                         (status, 'agent' if owner else None, owner))
+        return row
+
     def test_task_creation_recovers_root_response_and_thread_failure(self):
         self.client.fail_thread = True
         with self.assertRaises(RaftError): self.task()
@@ -88,6 +133,41 @@ class RunTests(unittest.TestCase):
         self.assertEqual(set(task), FIELDS)
         self.assertEqual(len(self.client.roots), 1)
         self.assertEqual(len(self.store.read()['tasks']), 1)
+        native = self.assert_native_task('todo', None)
+        thread = self.client.get_channel(task['thread_id'])
+        self.assertEqual((native['channelId'], native['messageId']),
+                         (thread['parentChannelId'], thread['parentMessageId']))
+        self.assertEqual(self.store.read()['operations']['op']['native_task_id'], native['id'])
+
+    def test_recover_links_a_completed_legacy_task_without_creating_new_discussion(self):
+        root_id = self.client.post_message('C', 'legacy instruction', random_id='old')['id']
+        task = dict(id='K-old', channel_id='C', thread_id='T', title='legacy',
+                    status='done', assignee_agent_id='B')
+        with self.store.transaction() as state:
+            state['tasks'][task['id']] = task
+            state['operations']['old'] = dict(kind='create_task', id=task['id'], channel_id='C',
+                                               title='legacy', instruction='legacy instruction',
+                                               root_id=root_id, complete=True)
+        self.tasks.recover()
+        self.tasks.recover()
+        self.assert_native_task('done', 'B')
+        self.assertEqual(self.store.read()['tasks'], {'K-old': task})
+        self.assertEqual((len(self.client.roots), self.client.thread_attempts), (1, 0))
+
+    def test_recovery_after_partial_native_claim_keeps_the_local_owner(self):
+        task = self.task()
+        board = self.client.board
+        def unavailable_status(method, path, *args):
+            if method == 'PATCH' and path.endswith('/status'):
+                return 503, {'error': 'temporary outage'}
+            return board.request(method, path, *args)
+        with patch.object(board.client, 'transport', side_effect=unavailable_status):
+            local = self.tasks.change(task['id'], 'B', 'claim')
+        self.assertEqual((local['status'], local['assignee_agent_id']), ('claimed', 'B'))
+        self.assert_native_task('todo', 'B')
+        self.tasks.recover()
+        self.assert_native_task('in_progress', 'B')
+        self.assertEqual(len(board.tasks), 1)
 
     def test_only_one_concurrent_claimant_and_same_owner_idempotence(self):
         task = self.task()
@@ -101,6 +181,7 @@ class RunTests(unittest.TestCase):
         winner = next(w for w in winners if w)
         self.assertEqual(sum(w is not None for w in winners), 1)
         self.assertEqual(self.tasks.change(task['id'], winner, 'claim')['assignee_agent_id'], winner)
+        self.assert_native_task('in_progress', winner)
 
     def test_membership_and_owner_enforced_and_done_keeps_owner(self):
         t = self.task()
@@ -111,10 +192,12 @@ class RunTests(unittest.TestCase):
             with self.assertRaises(RegistryError): self.tasks.change(t['id'],'B',action)
         released = self.tasks.change(t['id'],'A','release')
         self.assertIsNone(released['assignee_agent_id'])
+        self.assert_native_task('todo', None)
         self.assertFalse(self.store.progress('A','T')['wake'])
         self.tasks.change(t['id'],'B','claim')
         done = self.tasks.change(t['id'],'B','complete')
         self.assertEqual((done['status'],done['assignee_agent_id']),('done','B'))
+        self.assert_native_task('done', 'B')
         self.assertEqual(done['thread_id'],t['thread_id'])
 
     def test_corrupt_state_is_not_overwritten(self):
@@ -202,8 +285,19 @@ class RunTests(unittest.TestCase):
         c=self.controller(); target=self.client.get_channel('T')
         self.assertTrue(c._eligible('A',target,self.store.read()))
         self.assertFalse(c._eligible('B',target,self.store.read()))
-        self.client.rows['T'][-1]['content']='@b help'
-        self.assertTrue(c._eligible('B',target,self.store.read()))
+        message = self.client.rows['T'][-1]
+        message['content'] = 'please confirm'
+        for mentions in ([{'type': 'agent', 'id': 'B', 'name': 'b'}], [{'id': 'mention-row', 'targetId': 'B'}]):
+            message['mentions'] = mentions
+            self.assertTrue(c._eligible('B', target, self.store.read()))
+        message['content'] = '@b help'
+        for mentions in ([], [{'type': 'human', 'id': 'B'}], [{'id': 'B'}], [{'type': 'agent', 'id': 'A'}]):
+            message['mentions'] = mentions
+            self.assertFalse(c._eligible('B', target, self.store.read()))
+        del message['mentions']
+        self.assertTrue(c._eligible('B', target, self.store.read()))
+        message['content'] = '@b-extra and user@b.example'
+        self.assertFalse(c._eligible('B', target, self.store.read()))
         self.tasks.change(t['id'],'A','complete')
         self.assertFalse(c._eligible('A',target,self.store.read()))
 
@@ -362,6 +456,7 @@ class RunTests(unittest.TestCase):
         task = c.tool_dispatch('A', payload)
         self.assertEqual(set(task), FIELDS)
         self.assertEqual((task['status'], task['assignee_agent_id']), ('claimed', 'B'))
+        self.assert_native_task('in_progress', 'B')
         self.assertTrue(self.store.progress('B', 'T')['wake'])
         with self.assertRaises(RegistryError):
             c.tool_dispatch('A', {'action': 'complete', 'task': task['id']})
@@ -458,6 +553,19 @@ class GroupLaunchTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
+    def test_concurrent_native_conversion_reuses_the_task_for_the_same_message(self):
+        board = FakeTaskBoard()
+        board.message_channels['root'] = 'C'
+        def concurrent_convert(method, path, *args):
+            if method == 'POST':
+                board.request(method, path, *args)  # another writer converts just before us
+            return board.request(method, path, *args)
+        board.client.transport = concurrent_convert
+        native_id = board.client.sync_native_task('C', 'root', 'claimed', 'B')
+        self.assertEqual(native_id, board.tasks['root']['id'])
+        self.assertEqual((board.tasks['root']['status'], board.tasks['root']['claimedById']),
+                         ('in_progress', 'B'))
+
     def test_paginates_beyond_200(self):
         calls=[]
         def transport(method,path,*args):

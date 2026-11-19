@@ -177,6 +177,8 @@ class MigrationTests(unittest.TestCase):
 
     def test_message_collection_does_not_require_model_replies(self):
         fixture,c=self.controller();target=c.client.get_channel('T')
+        mentions = [{'type': 'agent', 'id': 'B', 'name': 'stock-handle'}]
+        c.client.rows['T'][-1]['mentions'] = mentions
         c.observer.scan_messages(c.client,[target])
         c.observer.scan_messages(c.client,[target])
         c.client.rows['T'].append({'id':'sys','seq':4,'content':'system change','senderType':'system'})
@@ -184,6 +186,8 @@ class MigrationTests(unittest.TestCase):
         rows=load(c.registry.directory/'trace/controller.events.jsonl')['events']
         received=[e for e in rows if e['type']=='message.received']
         self.assertEqual(len(received),3)
+        self.assertEqual(received[1]['data']['mentions'], mentions)
+        self.assertIsNone(received[-1]['data']['mentions'])
         self.assertEqual(received[-1]['data']['sender_type'],'system')
         self.assertEqual(c.harness.turn.call_count,0)
         self.assertEqual(c.observer._message_cursor['T'],4)

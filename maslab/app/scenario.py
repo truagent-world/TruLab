@@ -92,14 +92,14 @@ def load_template(template, *, allow_python=True):
             raise RegistryError('Task 引用了不存在的 Channel/Group')
         if any(not isinstance(task.get(k), str) or not task[k].strip() for k in ('title', 'instruction')):
             raise RegistryError('Task 标题与说明不能为空')
-    for bucket, allowed in [('groups', groups), ('channels', channel_names)]:
+    for bucket, allowed in [('groups', groups), ('channels', channel_names), ('sources', agent_names)]:
         folder = template / bucket
         if folder.exists():
             if not folder.is_dir():
                 raise RegistryError(f'{bucket} 必须是目录')
             for entry in folder.iterdir():
                 if not entry.is_dir() or entry.name not in allowed:
-                    raise RegistryError(f'未知的共享范围目录: {bucket}/{entry.name}')
+                    raise RegistryError(f'未知的资料范围目录: {bucket}/{entry.name}')
     if (template / 'public').exists() and not (template / 'public').is_dir():
         raise RegistryError('public 必须是目录')
     business_path=template/'business.json'
@@ -129,7 +129,7 @@ def check_binding(state, name):
         raise RegistryError('Run 已绑定其他场景，拒绝恢复或覆盖')
 
 
-def _copy_tree(source, destination, run_root):
+def _copy_tree(source, destination, run_root, *, personal=False):
     if not source.exists():
         return
     run_root = run_root.resolve()
@@ -149,7 +149,7 @@ def _copy_tree(source, destination, run_root):
         if file.is_dir():
             if not target.exists():
                 target.mkdir(parents=True)
-                target.chmod(0o2770)
+                target.chmod(0o755 if personal else 0o2770)
         elif file.is_file() and not target.exists():
             check(target.parent)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -159,7 +159,7 @@ def _copy_tree(source, destination, run_root):
                     shutil.copyfileobj(input_file, output)
                     output.flush()
                     os.fsync(output.fileno())
-                    os.fchmod(output.fileno(), 0o660)
+                    os.fchmod(output.fileno(), 0o644 if personal else 0o660)
                 # Publish a complete file without replacing an Agent's work.
                 try:
                     os.link(temporary, target)
@@ -205,6 +205,13 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None):
     directories.update({f"channels/{item['name']}": controller.env.paths(channels[item['name']]).channel_dir for item in config.get('channels', [])})
     for source, destination in directories.items():
         _copy_tree(template / source, destination, controller.registry.directory)
+    if (template / 'sources').is_dir():
+        controller.env.check_source_originals(template / 'sources', agents)
+    for name, aid in agents.items():
+        source = template / 'sources' / name
+        if source.is_dir():
+            destination = controller.env.prepare_sources(aid)
+            _copy_tree(source, destination, controller.registry.directory, personal=True)
     for index, task in enumerate(config.get('tasks', [])):
         controller.tasks.create(channels[task['channel']], task['title'], task['instruction'],
                                 request_id=f'scenario-{controller.registry.directory.name}-{index}')
