@@ -1,8 +1,0 @@
-{
-  "business_task_id": "EC_SUPPORT_001",
-  "case_id": "EC_SUPPORT_FULL_001",
-  "database_sha256": "90818fe32e7a81a63dc4e679c4d79bc33caaff07d18bc866d19b81290d5cf1b0",
-  "input_semantics": "read_only_by_instruction_not_os_enforced",
-  "owner": "support",
-  "reviewer": "reviewer"
-}
