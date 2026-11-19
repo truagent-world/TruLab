@@ -57,24 +57,24 @@ class ScenarioTests(unittest.TestCase):
         for name in ['ensure_agent','grant_channel','grant_group','revoke_group','revoke_channel','stop_agent']:
             setattr(c.env,name,Mock())
         c.tasks=Tasks(c.registry,c.client,c.require_member); c.reload(); c._note=Mock()
-        self.config={'groups':['teachers'],'agents':[{'name':'alice','role':'teacher','groups':['teachers']}],
+        self.config={'groups':['operations'],'agents':[{'name':'alice','role':'coordinator','groups':['operations']}],
                      'channels':[{'name':'office','members':['alice']}],
-                     'tasks':[{'channel':'teachers','title':'整理课程','instruction':'读取 roster.csv'}]}
-        self.template=self.base/'scenarios'/'demo_school'; self.template.mkdir(parents=True)
+                     'tasks':[{'channel':'operations','title':'核对订单','instruction':'读取 orders.csv'}]}
+        self.template=self.base/'scenarios'/'sample_team'; self.template.mkdir(parents=True)
         self.write_config(self.config)
-        for name in ['public','groups/teachers','channels/office']:
-            p=self.template/name; p.mkdir(parents=True); (p/'roster.csv').write_text('student,course\nS1,math\n')
+        for name in ['public','groups/operations','channels/office']:
+            p=self.template/name; p.mkdir(parents=True); (p/'orders.csv').write_text('order,units\nA1,10\n')
     def write_config(self,value): (self.template/'scenario.py').write_text('SCENARIO = '+repr(value))
 
     def test_new_scenario_group_is_one_channel_with_its_own_task_and_files(self):
-        initialize(self.c,scenario_path('demo_school',self.template.parent))
+        initialize(self.c,scenario_path('sample_team',self.template.parent))
         s=self.c.registry.read(); gid=next(iter(s['groups'])); cid=s['groups'][gid]['channel_id']
         self.assertEqual(s['groups'][gid]['default_channels'],[])
         self.assertEqual(len(s['channels']),2)
         self.assertEqual(s['channels'][cid]['kind'],'group')
         self.assertEqual(next(iter(s['tasks'].values()))['channel_id'],cid)
         self.assertEqual(self.c.env.paths(cid).channel_dir,self.root/'groups'/gid)
-        self.assertTrue((self.c.env.paths(cid).channel_dir/'roster.csv').exists())
+        self.assertTrue((self.c.env.paths(cid).channel_dir/'orders.csv').exists())
         aid=next(iter(s['agents'])); self.assertIn(aid,self.c.client.members[cid])
         self.c.leave_group(aid,gid)
         self.assertNotIn(aid,self.c.client.members[cid])
@@ -85,7 +85,7 @@ class ScenarioTests(unittest.TestCase):
         cases=[]
         for field,key,value in [('agents','groups',['typo']),('channels','group','typo'),('channels','members',['typo']),('tasks','channel','typo')]:
             cfg=deepcopy(self.config); cfg[field][0][key]=value; cases.append(cfg)
-        cfg=deepcopy(self.config); cfg['channels'].append({'name':'teachers'}); cases.append(cfg)
+        cfg=deepcopy(self.config); cfg['channels'].append({'name':'operations'}); cases.append(cfg)
         for cfg in cases:
             self.write_config(cfg)
             with self.assertRaises(RegistryError): initialize(self.c,self.template)
@@ -97,7 +97,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_wrong_scenario_is_rejected_and_resume_preserves_agent_files(self):
         initialize(self.c,self.template)
-        gid=next(iter(self.c.registry.read()['groups'])); file=self.root/'groups'/gid/'roster.csv'; file.write_text('Agent edit')
+        gid=next(iter(self.c.registry.read()['groups'])); file=self.root/'groups'/gid/'orders.csv'; file.write_text('Agent edit')
         before=self.c.registry.path.read_bytes()
         with self.assertRaises(RegistryError): initialize(self.c,self.template.parent/'hospital')
         self.assertEqual(self.c.registry.path.read_bytes(),before)
@@ -154,7 +154,7 @@ class ScenarioTests(unittest.TestCase):
     def test_failed_copy_has_no_partial_target_and_retries_without_duplicate_tasks(self):
         with patch('maslab.app.scenario.shutil.copyfileobj',side_effect=OSError('disk full')):
             with self.assertRaises(OSError): initialize(self.c,self.template)
-        self.assertFalse((self.root/'public'/'roster.csv').exists())
+        self.assertFalse((self.root/'public'/'orders.csv').exists())
         self.assertEqual(list(self.root.rglob('.seed-*')),[])
         initialize(self.c,self.template)
         initialize(self.c,self.template)
@@ -167,7 +167,7 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError,'模板已改变'): initialize(self.c,self.template)
 
     def test_source_and_target_symlinks_are_rejected(self):
-        with self.assertRaises(RegistryError): scenario_path('../demo_school',self.template.parent)
+        with self.assertRaises(RegistryError): scenario_path('../sample_team',self.template.parent)
         link=self.template/'public'/'link'; link.symlink_to('/etc/passwd')
         with self.assertRaises(RegistryError): initialize(self.c,self.template)
         link.unlink()
@@ -176,10 +176,10 @@ class ScenarioTests(unittest.TestCase):
 
     def test_legacy_group_channels_remain_and_group_mapping_is_idempotent(self):
         with self.c.registry.transaction() as state:
-            state['groups']['old']={'name':'teachers','default_channels':[]}
-        old=self.c.create_channel('teachers-general','old')
+            state['groups']['old']={'name':'operations','default_channels':[]}
+        old=self.c.create_channel('operations-general','old')
         with self.c.registry.transaction() as state: state['groups']['old']['default_channels']=[old]
-        gid=self.c.create_group('teachers'); again=self.c.create_group('teachers')
+        gid=self.c.create_group('operations'); again=self.c.create_group('operations')
         self.assertEqual(gid,again)
         state=self.c.registry.read(); self.assertIn(old,state['channels'])
         self.assertEqual(len(state['channels']),2)

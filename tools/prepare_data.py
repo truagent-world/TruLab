@@ -34,6 +34,8 @@ def prepare(data,dest,databases_only=False):
             if target.exists():
                 if digest(target)!=business['database_sha256']:raise ValueError('Refusing to overwrite changed database: '+str(target))
             else:shutil.copyfile(data/db,target)
+            for name_in_task in ('work', 'output'):
+                (target.parent / name_in_task).mkdir(exist_ok=True)
             inventory.append({'scenario':name,**business})
             continue
         if folder.exists():raise ValueError(f'Refusing to overwrite existing scenario: {folder}')
@@ -62,6 +64,20 @@ def prepare(data,dest,databases_only=False):
                   'owner':owner,'reviewer':peer}
         (folder/'business.json').write_text(json.dumps(business,ensure_ascii=False,indent=2)+'\n')
         inventory.append({'scenario':name,**business})
+    # The five-seat case shares the warehouse ledger; its JSON package checks each input.
+    five = dest / 'scenarios' / 'warehouse_five'
+    if (five / 'scenario.json').is_file():
+        ledger = five / 'sources/D/database.sqlite'
+        manifest = json.loads((five / 'scenario.json').read_text())
+        entry = next(item for item in manifest['files'] if item['path'] == 'sources/D/database.sqlite')
+        if digest(data / 'warehouse.sqlite') != entry['sha256']:
+            raise ValueError('Five-seat warehouse manifest and source ledger differ')
+        if ledger.exists() and digest(ledger) != entry['sha256']:
+            raise ValueError(f'Refusing to overwrite changed ledger: {ledger}')
+        (five / 'sources').chmod(0o700)
+        if not ledger.exists():
+            shutil.copyfile(data / 'warehouse.sqlite', ledger)
+        inventory.append({'scenario': 'warehouse_five', 'database_sha256': entry['sha256']})
     return inventory
 
 if __name__=='__main__':
