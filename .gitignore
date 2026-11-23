@@ -33,7 +33,7 @@ workspaces/
 !/tests/test_migration.py
 !/tests/test_observability.py
 !/tests/test_scenario_package.py
-
+!/tests/test_warehouse_v2.py
 # Local business databases and SQLite sidecar files.
 *.sqlite
 *.sqlite-*

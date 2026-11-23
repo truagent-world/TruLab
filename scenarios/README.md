@@ -128,3 +128,11 @@ python -m maslab view WarehouseRun
 报告位于 `runs/WarehouseRun/report.md`，合并轨迹位于 `runs/WarehouseRun/trace/merged.json`；打开终端显示的本机查看地址。若导出提示 `partial`，先查看缺失来源说明，不能当作完整工具轨迹。
 
 同一 Run 只运行一个控制器；`quit` 保留实验数据。重新独立测试时换一个运行名，并在以上命令中保持一致。恢复旧运行不会重置数据库副本、文件、任务或会话。
+
+## 五岗诊断版（warehouse_v2）
+
+如果需要测试多 Agent 运行时中的**并发竞态、动态一致性、策略死锁（DL1）与单点排队气泡**，可使用零平台改动的诊断版场景 [warehouse_v2](warehouse_v2/README.md)：
+
+- **角色与规模**：5 位 Agent（`A`/`B`/`C`/`D`/`E`）处理 6 笔订单；前端自助在共享 Markdown 账本 `dispatch/capacity_board.md` 与 `stock_ledger.md` 占位，D 与 E 分别负责库存与运力保管。
+- **动态注入**：通过单人频道 `client_c_desk`（仅 C）与 `carrier_feed`（仅 E）在运行中注入改单与缩容事件。
+- **离线判定**：运行后使用 `python3 scenarios/warehouse_v2_eval/eval.py --trace runs/<Run>/trace/merged.json --run-dir runs/<Run>` 生成带 `event_id` 证据的 `verdicts.json` 与 `diagnosis.md`，并可在查看器中结合文件连线与消息连线复盘。

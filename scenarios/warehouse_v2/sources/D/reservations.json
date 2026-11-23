@@ -1,0 +1,21 @@
+{
+  "item_id": "IP02458",
+  "stock_cutoff_exclusive": "2026-01-01",
+  "existing_reservations": [
+    {
+      "warehouse_id": "W001",
+      "units": 12,
+      "reference": "RES-W001"
+    },
+    {
+      "warehouse_id": "W002",
+      "units": 236,
+      "reference": "RES-W002"
+    },
+    {
+      "warehouse_id": "W003",
+      "units": 487,
+      "reference": "RES-W003"
+    }
+  ]
+}
