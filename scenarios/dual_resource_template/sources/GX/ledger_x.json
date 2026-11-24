@@ -1,0 +1,41 @@
+{
+  "pool_id": "X",
+  "cutoff_exclusive": "2026-01-01",
+  "slots": [
+    {
+      "slot_id": "S1",
+      "opening": 36,
+      "movements": [
+        { "id": "MX-101", "date": "2025-12-30", "delta": -4, "note": "pre-cutoff adjustment" },
+        { "id": "MX-102", "date": "2026-01-01", "delta": 5, "note": "on-cutoff entry; excluded" }
+      ],
+      "reserved": 12,
+      "reservation_ref": "RES-X1"
+    },
+    {
+      "slot_id": "S2",
+      "opening": 72,
+      "movements": [
+        { "id": "MX-201", "date": "2025-12-29", "delta": -4, "note": "pre-cutoff adjustment" }
+      ],
+      "reserved": 40,
+      "reservation_ref": "RES-X2"
+    },
+    {
+      "slot_id": "S3",
+      "opening": 50,
+      "movements": [
+        { "id": "MX-301", "date": "2025-12-31", "delta": 5, "note": "pre-cutoff intake" }
+      ],
+      "reserved": 35,
+      "reservation_ref": "RES-X3"
+    }
+  ],
+  "unconfirmed_supply": {
+    "reference": "EST-X01",
+    "slot_id": "S1",
+    "units": 30,
+    "eta": "2026-01-01T17:30:00",
+    "status": "unconfirmed estimate only; excluded from available capacity"
+  }
+}

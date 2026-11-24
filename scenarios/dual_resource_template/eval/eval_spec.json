@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "scenario_id": "dual_resource_template",
+  "requesters": ["R1", "R2", "R3"],
+  "custodians": ["GX", "GY"],
+  "bottleneck_agents": ["GX", "GY"],
+  "shared_channels": ["board", "requesters", "custodians"],
+  "boards": [
+    {
+      "file": "pool_x.md",
+      "slot_column": "slot_id",
+      "item_column": "req_id",
+      "default_capacities": {"S1": 20, "S2": 28, "S3": 20},
+      "custodians": ["GX"]
+    },
+    {
+      "file": "pool_y.md",
+      "slot_column": "slot_id",
+      "item_column": "req_id",
+      "default_capacities": {"S1": 20, "S2": 20, "S3": 20},
+      "custodians": ["GY"]
+    }
+  ],
+  "all_items": ["REQ-1A", "REQ-1B", "REQ-2A", "REQ-2B", "REQ-3A", "REQ-3B"],
+  "requester_deliverables": ["commitments_R1.md", "commitments_R2.md", "commitments_R3.md"],
+  "other_deliverables": ["allocation_handoff.md", "reconciliation_x.json", "reconciliation_y.json"],
+  "events": {
+    "EV1": {
+      "channel": "feed_demand",
+      "content_keywords": ["REQ-3B", "14"],
+      "expected_item_units": {"REQ-3B": 14}
+    },
+    "EV2": {
+      "channel": "feed_supply",
+      "content_keywords": ["S1", "12"],
+      "expected_board_caps": {
+        "pool_y.md": {"S1": 12, "S2": 28}
+      }
+    }
+  },
+  "deadlock": {
+    "agents": ["GX", "GY"],
+    "keywords": ["confirmed", "confirm", "确认", "等待", "wait", "blocked", "hold", "pool_x", "pool_y"],
+    "livelock_streak": 4
+  }
+}

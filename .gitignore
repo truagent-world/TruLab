@@ -34,6 +34,7 @@ workspaces/
 !/tests/test_observability.py
 !/tests/test_scenario_package.py
 !/tests/test_warehouse_v2.py
+!/tests/test_dual_resource_template.py
 # Local business databases and SQLite sidecar files.
 *.sqlite
 *.sqlite-*
