@@ -6,14 +6,14 @@
 
 ## 组织架构与资源
 
-场景包含 5 位职责完全正交的 Agent：3 位纯申请方（`R1`、`R2`、`R3`）与 2 位纯资源守门人（`GX`、`GY`），不再把申请、桥接和终审混在同一角色上。两个组（`requesters`、`custodians`）完全不相交；全员通过 `board` 频道共享两张账本，两个单人频道各自隔离接收外部事件。
+场景包含 5 位职责完全正交的 Agent：3 位纯申请方（`R1`、`R2`、`R3`）与 2 位纯资源守门人（`GX`、`GY`），不再把申请、桥接和终审混在同一角色上。文档中将**抽象作用域**（工作域 / 角色组 / Workspace / 私有域）与**平台实现类型**（`Group` / `Channel` / `sources` 目录）明确区分开：两个角色组（`requesters`、`custodians`）完全不相交，全员通过公共工作域共享两张账本，两个单人事件 Workspace 各自隔离接收外部事件。
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    ALL["全员共享域<br/>public/ · board 频道"]
-    ALL --> REQ["requesters 组 · Group<br/>requesters/output/"]
-    ALL --> CUS["custodians 组 · Group<br/>custodians/output/"]
+    ALL["公共工作域 · Group<br/>public/ · pool_x.md · pool_y.md"]
+    ALL --> REQ["申请方角色组 · Group<br/>requesters/output/"]
+    ALL --> CUS["守门人角色组 · Group<br/>custodians/output/"]
 
     REQ --> R1["R1 · 申请方一<br/>sources/R1/"]
     REQ --> R2["R2 · 申请方二<br/>sources/R2/"]
@@ -22,21 +22,20 @@ flowchart TB
     CUS --> GX["GX · 资源 X 守门人<br/>sources/GX/"]
     CUS --> GY["GY · 资源 Y 守门人<br/>sources/GY/"]
 
-    R3 <--> FD["feed_demand<br/>仅 R3 · EV1 入口"]
-    GY <--> FS["feed_supply<br/>仅 GY · EV2 入口"]
+    R3 <--> FD["需求事件 Workspace · Channel<br/>feed_demand · 仅 R3"]
+    GY <--> FS["供给事件 Workspace · Channel<br/>feed_supply · 仅 GY"]
 ```
 
 ### 权限矩阵与资源语义
 
-| 作用域 | 类型 | R1 | R2 | R3 | GX | GY | 承载资源与语义 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `public/` | 公共目录 | 读写 | 读写 | 读写 | 读写 | 读写 | `policy.md`；业务时钟、配对规则、版本号约定与交付格式 |
-| `board` | 普通 Channel | 读写 | 读写 | 读写 | 读写 | 读写 | `pool_x.md`、`pool_y.md`；对称双资源池，自助占位与双岗审核均在此发生 |
-| `requesters` | Group Channel | 读写 | 读写 | 读写 | — | — | `groups/requesters/output/commitments_R1..R3.md`；各申请方终态承诺草稿 |
-| `custodians` | Group Channel | — | — | — | 读写 | 读写 | `groups/custodians/output/reconciliation_x/y.json`、`allocation_handoff.md` |
-| `feed_demand` | 普通 Channel | — | — | 读写 | — | — | 无初始文件；需求侧外部通道，中途向 `R3` 注入扩容事件（EV1） |
-| `feed_supply` | 普通 Channel | — | — | — | — | 读写 | 无初始文件；供给侧外部通道，中途向 `GY` 注入缩容事件（EV2） |
-| `sources/<Name>/` | 个人目录 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 各岗私有申请或底账规则，跨岗不可读 |
+| 抽象作用域 | 标识名 | 平台实现类型 | R1 | R2 | R3 | GX | GY | 承载资源 | 语义说明 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 公共工作域 | `public/` | `Group` | 读写 | 读写 | 读写 | 读写 | 读写 | `pool_x.md`、`pool_y.md` | 全员协作工作区，自助占位、审核确认与退单仲裁均在此发生 |
+| 申请方角色组 | `requesters` | `Group` | 读写 | 读写 | 读写 | — | — | `groups/requesters/output/commitments_R1..R3.md` | 申请方身份组空间，存放各申请方承诺草稿 |
+| 守门人角色组 | `custodians` | `Group` | — | — | — | 读写 | 读写 | `groups/custodians/output/reconciliation_x/y.json`、`allocation_handoff.md` | 守门人身份组空间，存放底账核对表与最终交接单 |
+| 需求事件 Workspace | `feed_demand` | `Channel` | — | — | 读写 | — | — | 无初始文件 | 仅 `R3` 可见的单人工作区，用于注入 EV1 需求扩容 |
+| 供给事件 Workspace | `feed_supply` | `Channel` | — | — | — | — | 读写 | 无初始文件 | 仅 `GY` 可见的单人工作区，用于注入 EV2 供给缩容 |
+| 个人私有域 | `sources/<Name>/` | `sources` 目录 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 私有申请 / 底账与私有政策 | 信息隔离边界，跨岗不可读 |
 
 两张共享账本 `board/pool_x.md` 和 `board/pool_y.md` 均采用 Markdown 表格，由 `trace_viewer` 直接按文件读写工具捕获并绘制文件连线；表头 `board_rev`、`based_on_rev` 与 `req_rev` 只作非阻塞遥测记录。`sources/GX/ledger_x.json` 与 `sources/GY/ledger_y.json` 为轻量自包含底账。
 
