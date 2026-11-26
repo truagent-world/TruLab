@@ -151,7 +151,12 @@ EV1 与 EV2 **按运行状态人工注入**（在 `maslab chat` 中切到单人�
 
 输出 `verdicts.json` 与 `diagnosis.md` 均附带 `event_id` 与时间戳，可直接在 `trace_viewer` 中按“同文件操作”（同时看 `pool_x.md` 和 `pool_y.md` 蓝色连线）、“全部消息连线”、顶部任务状态与“折叠长空白”复盘。
 
-> 说明：为保持场景目录结构清晰自包含，`eval/` 直接放在本场景目录下；若需调用 `maslab scenario validate scenarios/dual_resource_template`，可先将 `eval/` 临时移出再校验（声明式包规范不允许包内包含 `.py` 文件）。
+场景校验与专属单测（仓库根目录执行）：
+
+```bash
+python3 -m maslab scenario validate scenarios/dual_resource_template
+python3 -m unittest discover -s scenarios/dual_resource_template/tests -v
+```
 
 ## 可扩展性
 

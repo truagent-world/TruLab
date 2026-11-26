@@ -151,6 +151,25 @@ class ScenarioTests(unittest.TestCase):
             env.check_source_originals(self.template / 'sources', {'alice': 'A0', 'bob': 'A1'})
         env._agent_account.assert_called_once_with('A1')
 
+    def test_hidden_roots_probed_and_tools_cli_path_prefers_installed_helper(self):
+        from maslab.runtime import environment as env_mod
+        events_dir = self.template / 'events'
+        events_dir.mkdir(parents=True)
+        ev_file = events_dir / 'wave.md'
+        ev_file.write_text('secret')
+        env = self.c.env
+        env._agent_account = Mock(return_value={'user': 'alice'})
+        env._sudo_output = Mock(return_value=f'1 0 1 1 {ev_file}')
+        with self.assertRaisesRegex(EnvError, 'alice 可直接读取敏感目录'):
+            env.check_source_originals(self.template / 'sources', {'alice': 'A0'}, extra_hidden_roots=[events_dir])
+
+        with patch.object(env_mod, 'TOOLS_HELPER', self.base / 'missing_tools.py'):
+            self.assertEqual(env.tools_cli_path(), env_mod.TOOLS_SOURCE)
+        installed_tools = self.base / 'installed_tools.py'
+        installed_tools.write_text('#!/usr/bin/python3\n')
+        with patch.object(env_mod, 'TOOLS_HELPER', installed_tools):
+            self.assertEqual(env.tools_cli_path(), installed_tools)
+
     def test_failed_copy_has_no_partial_target_and_retries_without_duplicate_tasks(self):
         with patch('maslab.app.scenario.shutil.copyfileobj',side_effect=OSError('disk full')):
             with self.assertRaises(OSError): initialize(self.c,self.template)

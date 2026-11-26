@@ -205,7 +205,7 @@ use carrier_feed
 send [承运商紧急通知] R1 车型缩容，可用容量由 20 降至 12；R2 增配运力，可用容量由 20 扩至 28（R3 不变）。请立即更新 capacity_board.md 容量，对 R1 超容占位进行仲裁退回并通知受影响的客户经理与 D。
 ```
 
-### 导出轨迹与检查
+### 导出轨迹、检查与单测
 
 在聊天中输入 `quit` 退出后执行：
 
@@ -218,4 +218,8 @@ python3 scenarios/warehouse_v2/warehouse_v2_eval/eval.py \
   --out-dir runs/WarehouseV2/trace
 ```
 
-诊断结果写入 `runs/WarehouseV2/trace/diagnosis.md` 与 `verdicts.json`。
+诊断结果写入 `runs/WarehouseV2/trace/diagnosis.md` 与 `verdicts.json`。场景离线单测：
+
+```bash
+python3 -m unittest discover -s scenarios/warehouse_v2/tests -v
+```

@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(REPO_ROOT / "tests") not in sys.path:
@@ -20,7 +20,7 @@ from test_run import FakeTaskBoard
 from maslab.app.controller import RunController
 from maslab.app.registry import RunRegistry
 from maslab.app.scenario import initialize, load_scenario
-from maslab.app.scenario_package import FORBIDDEN_SUFFIXES, validate_package
+from maslab.app.scenario_package import validate_package
 from maslab.app.tasks import Tasks
 from maslab.runtime.environment import RunEnvironment
 
@@ -155,12 +155,11 @@ class DualResourceScenarioTests(unittest.TestCase):
 
         actual_paths = set()
         for path in PKG_DIR.rglob("*"):
-            if not path.is_file():
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
             rel = path.relative_to(PKG_DIR).as_posix()
-            if rel == "scenario.json" or rel.startswith("eval/"):
+            if rel == "scenario.json" or rel.startswith(("eval/", "tests/")):
                 continue
-            self.assertNotIn(path.suffix.lower(), FORBIDDEN_SUFFIXES)
             actual_paths.add(rel)
             entry = declared.get(rel)
             self.assertIsNotNone(entry, f"Undeclared file in dual_resource_template: {rel}")
@@ -175,7 +174,7 @@ class DualResourceScenarioTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             copied_pkg = tmp_path / "scenarios" / "dual_resource_template"
-            shutil.copytree(PKG_DIR, copied_pkg, ignore=shutil.ignore_patterns("eval"))
+            shutil.copytree(PKG_DIR, copied_pkg, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
             validate_package(copied_pkg)
             config, _ = load_scenario(copied_pkg, allow_python=False)

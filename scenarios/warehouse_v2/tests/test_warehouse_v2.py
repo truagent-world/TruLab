@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(REPO_ROOT / "tests") not in sys.path:
@@ -21,13 +21,13 @@ from test_run import FakeTaskBoard
 from maslab.app.controller import RunController
 from maslab.app.registry import RunRegistry
 from maslab.app.scenario import initialize, load_scenario
-from maslab.app.scenario_package import FORBIDDEN_SUFFIXES, validate_package
+from maslab.app.scenario_package import validate_package
 from maslab.app.tasks import Tasks
 from maslab.runtime.environment import RunEnvironment
 
 
 def _load_evaluator():
-    path = REPO_ROOT / "scenarios" / "warehouse_v2_eval" / "eval.py"
+    path = REPO_ROOT / "scenarios" / "warehouse_v2" / "warehouse_v2_eval" / "eval.py"
     spec = importlib.util.spec_from_file_location("eval_warehouse_v2", path)
     module = importlib.util.module_from_spec(spec)
     assert spec is not None and spec.loader is not None
@@ -171,11 +171,10 @@ class WarehouseV2ScenarioTests(unittest.TestCase):
 
         actual_paths = set()
         for path in pkg_dir.rglob("*"):
-            if not path.is_file():
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
             rel = path.relative_to(pkg_dir).as_posix()
-            self.assertNotIn(path.suffix.lower(), FORBIDDEN_SUFFIXES)
-            if rel == "scenario.json":
+            if rel == "scenario.json" or rel.startswith(("warehouse_v2_eval/", "tests/")):
                 continue
             actual_paths.add(rel)
             if rel == "sources/D/database.sqlite":

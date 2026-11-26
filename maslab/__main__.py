@@ -11,12 +11,16 @@ def _main() -> None:
     chat = sub.add_parser("chat", help="Create channels and agents on the local Raft server")
     chat.add_argument("--timeout", type=float, default=None, help="Per-harness seconds; omit for no limit")
     chat.add_argument("--run", required=True, help="Open an existing Run")
+    chat.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
+    chat.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
     experiment = sub.add_parser("run", help="Create/resume an isolated experiment")
     experiment.add_argument("id")
     experiment.add_argument("--scenario", help="scenarios/<name>/scenario.py")
     experiment.add_argument("--timeout", type=float, default=None)
     experiment.add_argument("--init-only", action="store_true")
     experiment.add_argument("--key-from", help="Reuse a local key from Run/Agent, for example TradeTry2/east")
+    experiment.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
+    experiment.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
     deletion = sub.add_parser("delete", help="Delete a Run, its server and local data")
     deletion.add_argument("id")
     deletion.add_argument("--yes", action="store_true", help="Confirm permanent local data deletion")
@@ -90,9 +94,11 @@ def _main() -> None:
         check_binding(state, args.scenario)
         if not state.get("scenario_initialized"):
             prepared = load_scenario(template)
+    if args.command in {"chat", "run"} and args.duration is not None and args.duration <= 0:
+        parser.error("--duration 必须大于 0")
     from maslab.app.controller import run_experiment, RunController, connect
     if args.command == "chat":
-        run_experiment(Path("runs") / args.run, args.timeout)
+        run_experiment(Path("runs") / args.run, args.timeout, duration=args.duration, non_interactive=args.non_interactive)
     elif args.command == "run":
         from maslab.app.scenario import initialize
         from maslab.app import controller
@@ -123,7 +129,7 @@ def _main() -> None:
             if args.init_only:
                 print(f"Run {args.id} 已初始化；文件和会话不会在恢复时重置。")
             else:
-                controller._loop(session)
+                controller._loop(session, duration=args.duration, non_interactive=args.non_interactive)
         finally:
             session._halt_agents()
 

@@ -516,6 +516,255 @@ class RunTests(unittest.TestCase):
         self.assertIn(task['id'], prompt)
         self.assertIn('offer.csv ready', prompt)
 
+    def test_send_held_does_not_starve_other_targets_and_rereviews_bounded(self):
+        c = self.communication_controller()
+        c.stop_runs = threading.Event()
+        c.auto_run = True
+        c._thinking_agents = set()
+        c._retry_after = {}
+        c._agent_tool_send_count = {}
+        with self.store.transaction() as state:
+            state['channels']['C2'] = {'name': 'channel2', 'raft_name': 'channel2', 'owner_group_id': None, 'members': ['A', 'B']}
+        self.client.rows['C2'] = [{'id': 'm2', 'seq': 1, 'content': 'peer ping', 'senderId': 'B'}]
+        original_get = self.client.get_channel
+        self.client.get_channel = lambda tid: {'id': 'C2', 'type': 'channel'} if tid == 'C2' else original_get(tid)
+
+        def send_with_hold(*args, **kwargs):
+            if not kwargs.get('continue_anyway'):
+                raise RaftError('消息被 Raft 暂缓', status=200, code='send_held')
+            self.client.sent.append((args, kwargs))
+            return {'state': 'sent'}
+
+        self.client.send_as_agent = send_with_hold
+        def emit_and_reply(*args, **kwargs):
+            if len(self.client.rows['C']) == 1:
+                self.client.rows['C'].append({'id': 'm-new', 'seq': 2, 'content': 'new message during turn', 'senderId': 'B'})
+            return HarnessResult('```raft-send\nRESULT\n```', 'raw', session_id='SC')
+        c.harness.turn.side_effect = emit_and_reply
+
+        with self.assertRaises(RaftError):
+            c.reply_once('A', self.client.get_channel('C'))
+        held_pending = self.store.progress('A', 'C')['pending']
+        self.assertTrue(held_pending['held'])
+        self.assertTrue(held_pending['held_needs_review'])
+        self.assertEqual(held_pending['held_count'], 1)
+        self.assertEqual(held_pending['held_at_seq'], 2)
+        self.assertTrue(any(call.args[0].get('op') == 'result_held' for call in c.trace.append.call_args_list))
+
+        # Other eligible targets take precedence over held re-review.
+        c._targets = lambda: [self.client.get_channel('C'), self.client.get_channel('C2')]
+        with patch('maslab.app.controller.threading.Thread') as thread:
+            c._spawn_thinkers()
+            thread.assert_called_once()
+            self.assertEqual(thread.call_args.kwargs['args'], ('A', {'id': 'C2', 'type': 'channel'}))
+
+        # Re-review turn receives the held draft + new messages and clears pending on NO_REPLY.
+        c.harness.turn.side_effect = None
+        c.harness.turn.return_value = HarnessResult('NO_REPLY', 'raw', session_id='SC')
+        c.reply_once('A', self.client.get_channel('C'))
+        review_prompt = c.harness.turn.call_args.args[1]
+        self.assertIn('暂缓结果复核', review_prompt)
+        self.assertIn('RESULT', review_prompt)
+        self.assertIn('new message during turn', review_prompt)
+        self.assertIsNone(self.store.progress('A', 'C')['pending'])
+        self.assertEqual(self.store.progress('A', 'C')['seen'], 2)
+
+        # Repeated send_held stops automatic re-review after MAX_HELD_REREVIEWS, while flush still works.
+        c.harness.turn.return_value = HarnessResult('```raft-send\nRETRY\n```', 'raw', session_id='SC')
+        for expected_count in (1, 2, 3):
+            self.client.rows['C'].append({'id': f'extra-{expected_count}', 'seq': 2 + expected_count, 'content': f'msg {expected_count}', 'senderId': 'B'})
+            with self.assertRaises(RaftError):
+                c.reply_once('A', self.client.get_channel('C'))
+            p = self.store.progress('A', 'C')['pending']
+            self.assertEqual(p['held_count'], expected_count)
+            self.assertEqual(p['held_needs_review'], expected_count <= 2)
+        self.assertFalse(c._eligible('A', self.client.get_channel('C'), self.store.read()))
+        flushed = c.execute('flush A C')
+        self.assertIn('已发送', flushed)
+        self.assertTrue(self.client.sent[-1][1]['continue_anyway'])
+        self.assertIsNone(self.store.progress('A', 'C')['pending'])
+
+    def test_tool_send_or_claim_check_suppresses_accidental_plain_text_publish(self):
+        c = self.communication_controller()
+        c._agent_tool_send_count = {}
+        def turn_using_tool_send(*args, **kwargs):
+            c.tool_dispatch('A', {'action': 'send', 'target': 'C', 'body': 'thread update', 'request_id': 'req-1'})
+            return HarnessResult('本轮已完成并通过 tools.py send 发送通知。', 'raw', session_id='ST')
+        c.harness.turn.side_effect = turn_using_tool_send
+        c.reply_once('A', self.client.get_channel('T'))
+        self.assertEqual(len(self.client.sent), 1)
+        self.assertEqual(self.client.sent[0][0][2], 'thread update')
+
+        # Explicit raft-send block still publishes even after tools.py send.
+        self.client.rows['T'].append({'id': 'm4', 'seq': 4, 'content': 'follow up', 'senderId': 'B'})
+        def turn_with_explicit_block(*args, **kwargs):
+            c.tool_dispatch('A', {'action': 'send', 'target': 'C', 'body': 'second update', 'request_id': 'req-2'})
+            return HarnessResult('```raft-send\nEXPLICIT\n```', 'raw', session_id='ST')
+        c.harness.turn.side_effect = turn_with_explicit_block
+        c.reply_once('A', self.client.get_channel('T'))
+        self.assertEqual(self.client.sent[-1][0][2], 'EXPLICIT')
+
+        # Claim-check only turn suppresses accidental plain-text publish on parent channel.
+        self.client.sent.clear()
+        self.task()
+        c2 = self.controller()
+        c2._agent_tool_send_count = {}
+        c2.harness.turn.return_value = HarnessResult('我已检查公告栏，暂不认领或已认领。', 'raw', session_id='SC')
+        c2.reply_once('A', {'id': 'C', 'type': 'channel'})
+        self.assertIn('【仅领取检查轮】', c2.harness.turn.call_args.args[1])
+        self.assertEqual(self.client.sent, [])
+
+    def test_tool_send_inherits_seen_advances_cursor_and_reports_agent_guidance(self):
+        from maslab.app.trace import Trace
+        c = self.communication_controller()
+        c.trace = Trace(self.root / 'events.jsonl')
+        # Inside reply_once on Thread T (max seq=3), tool_dispatch('send', T) inherits active consumed=3 (not 0).
+        def send_with_seq(*args, **kwargs):
+            self.client.sent.append((args, kwargs))
+            return {'id': 'm-sent', 'messageSeq': 10}
+        self.client.send_as_agent = send_with_seq
+        def turn_in_thread(*args, **kwargs):
+            c.tool_dispatch('A', {'action': 'send', 'target': 'T', 'body': 'progress', 'request_id': 'req-a1'})
+            return HarnessResult('NO_REPLY', 'raw', session_id='ST')
+        c.harness.turn.side_effect = turn_in_thread
+        c.reply_once('A', self.client.get_channel('T'))
+        self.assertEqual(self.client.sent[0][0][3], 3)
+        self.assertEqual(self.store.progress('A', 'T')['tool_seen'], 10)
+        self.assertEqual(c._active_prompt_seen, {})
+
+        # True send_held in tools.py send records tool_send_held and returns agent-oriented message (no flush).
+        def hold_send(*args, **kwargs):
+            raise RaftError('消息被 Raft 暂缓，结果已保留。检查 log 后可用 flush <agent> <target-id> 发送，不会重跑模型', status=200, code='send_held')
+        self.client.send_as_agent = hold_send
+        with self.assertRaises(RaftError) as ctx:
+            c.tool_dispatch('A', {'action': 'send', 'target': 'T', 'body': 'stale', 'request_id': 'req-a2'})
+        self.assertEqual(ctx.exception.code, 'send_held')
+        self.assertIn('tools.py read', str(ctx.exception))
+        self.assertNotIn('flush', str(ctx.exception))
+        events = [json.loads(line) for line in (self.root / 'events.jsonl').read_text().splitlines() if line.strip()]
+        self.assertTrue(any(e.get('op') == 'tool_send_held' and e.get('target_id') == 'T' for e in events))
+
+    def test_named_resolves_raft_name_and_at_handle_and_claim_advances_system_only_seq(self):
+        c = self.communication_controller()
+        with self.store.transaction() as state:
+            state['agents']['B']['name'] = 'SuperLib'
+            state['agents']['B']['raft_name'] = 'superlib-3d958f29'
+        self.assertEqual(c._named('agents', 'SuperLib'), 'B')
+        self.assertEqual(c._named('agents', 'superlib-3d958f29'), 'B')
+        self.assertEqual(c._named('agents', '@superlib-3d958f29'), 'B')
+        self.assertEqual(c._named('agents', 'B'), 'B')
+
+        orig_post = self.client.post_message
+        def post_with_seq(cid, body, random_id=None):
+            res = orig_post(cid, body, random_id=random_id)
+            res['seq'] = 25
+            return res
+        self.client.post_message = post_with_seq
+        created = c.tool_dispatch('A', {
+            'action': 'create', 'channel': 'C', 'title': 'Review', 'instruction': 'Check',
+            'request_id': 'cr-1', 'assignee': '@superlib-3d958f29',
+        })
+        self.assertEqual(created['assignee_agent_id'], 'B')
+        self.assertEqual(self.store.progress('A', 'C')['tool_seen'], 25)
+
+        # Claiming a task whose thread only has system messages advances claimant tool_seen.
+        created_open = c.tool_dispatch('A', {
+            'action': 'create', 'channel': 'C', 'title': 'OpenTask', 'instruction': 'Do it',
+            'request_id': 'cr-2',
+        })
+        th = created_open['thread_id']
+        self.client.rows[th] = [{'id': 'sys1', 'seq': 30, 'senderId': 'system', 'senderType': 'system', 'content': 'claimed'}]
+        c.tool_dispatch('B', {'action': 'claim', 'task': created_open['id']})
+        self.assertEqual(self.store.progress('B', th)['tool_seen'], 30)
+
+        # If a non-system peer message already exists in the thread, claim must NOT skip over it.
+        created_peer = c.tool_dispatch('A', {
+            'action': 'create', 'channel': 'C', 'title': 'PeerTask', 'instruction': 'Peer msg',
+            'request_id': 'cr-3',
+        })
+        th2 = created_peer['thread_id']
+        self.store.update_progress('B', th2, tool_seen=0)
+        self.client.rows[th2] = [{'id': 'peer1', 'seq': 35, 'senderId': 'A', 'senderType': 'agent', 'content': 'heads up'}]
+        c.tool_dispatch('B', {'action': 'claim', 'task': created_peer['id']})
+        self.assertEqual(self.store.progress('B', th2).get('tool_seen', 0), 0)
+
+    def test_poll_does_not_block_tool_dispatch_and_headless_duration_exits(self):
+        import io
+        import queue
+        import threading
+        import time
+        from maslab.app.controller import _loop
+
+        c = self.communication_controller()
+        c.stop_runs = threading.Event()
+        c.auto_run = True
+        c._thinking_agents = set()
+        c._retry_after = {}
+        c._notes = queue.Queue()
+        self.client.threads = lambda cid: []
+        entered = threading.Event()
+        release = threading.Event()
+        orig_messages = self.client.messages
+        def slow_messages(tid, after=0):
+            if tid == 'C' and not entered.is_set():
+                entered.set()
+                release.wait(timeout=3)
+            return orig_messages(tid, after)
+        self.client.messages = slow_messages
+        poll_thread = threading.Thread(target=c.poll, daemon=True)
+        poll_thread.start()
+        self.assertTrue(entered.wait(timeout=2))
+        t0 = time.monotonic()
+        channels = c.tool_dispatch('A', {'action': 'channels'})
+        dt = time.monotonic() - t0
+        release.set()
+        poll_thread.join(timeout=2)
+        self.assertLess(dt, 1.0)
+        self.assertTrue(any(ch['id'] == 'C' for ch in channels))
+
+        # Headless timed _loop runs poll even without a TTY and exits cleanly after duration.
+        self.client.messages = orig_messages
+        c.prepare_admin = Mock(return_value='')
+        c.agents = [{'id': 'A', 'name': 'Alice'}]
+        c.poll = Mock(return_value='')
+        c._halt_agents = Mock()
+        out = io.StringIO()
+        t_start = time.monotonic()
+        _loop(c, stdout=out, duration=0.15, non_interactive=True)
+        elapsed = time.monotonic() - t_start
+        self.assertLess(elapsed, 2.0)
+        self.assertGreaterEqual(c.poll.call_count, 1)
+        c._halt_agents.assert_called_once()
+        self.assertIn('非交互自动调度模式', out.getvalue())
+
+    def test_tools_cli_file_and_stdin_and_broken_pipe(self):
+        import io
+        from maslab.runtime import tools as rt_tools
+
+        msg_file = self.root / 'msg.txt'
+        msg_file.write_text('line1 $HOME `cmd`\nline2', encoding='utf-8')
+        sent_payloads = []
+        def fake_req(sock, payload):
+            sent_payloads.append(payload)
+            return {'ok': True, 'result': {}}
+        with patch.object(rt_tools, 'request', side_effect=fake_req):
+            rc1 = rt_tools.main(['/tmp/s.sock', 'send', 'C', '--message-file', str(msg_file), '--request-id', 'r1'])
+            with patch('sys.stdin', io.StringIO('from stdin\nline2')):
+                rc2 = rt_tools.main(['/tmp/s.sock', 'create', 'C', '--title', 'T', '--instruction-file', '-', '--request-id', 'r2'])
+        self.assertEqual((rc1, rc2), (0, 0))
+        self.assertEqual(sent_payloads[0]['body'], 'line1 $HOME `cmd`\nline2')
+        self.assertEqual(sent_payloads[1]['instruction'], 'from stdin\nline2')
+
+        # Handler.handle swallows BrokenPipeError cleanly.
+        handler = object.__new__(rt_tools.Handler)
+        handler.connection = Mock()
+        handler.server = SimpleNamespace(identify=lambda uid: 'A', dispatch=lambda aid, req: {'ok': True})
+        handler.rfile = io.BytesIO(b'{"action":"channels"}\n')
+        handler.wfile = Mock()
+        handler.wfile.write.side_effect = BrokenPipeError()
+        with patch.object(rt_tools, 'peer_uid', return_value=1500):
+            handler.handle()  # Must not raise.
+
 
 class GroupLaunchTests(unittest.TestCase):
     def setUp(self):
@@ -549,6 +798,91 @@ class GroupLaunchTests(unittest.TestCase):
                 with self.subTest(name=name), self.assertRaises(admin.AdminError):
                     args.cwd = env / name
                     admin.run_dsh(args)
+
+    def test_harness_adds_tmpdir_and_disables_web_and_subagent_plugins(self):
+        import argparse
+        import os
+        import pwd
+        import stat
+        from maslab.runtime import env_admin as admin
+        from maslab.runtime.environment import AgentRun
+        from maslab.runtime.harness import DEFAULT_DISABLED_PLUGINS, DshHarness
+
+        run_root = self.root / 'repo' / 'runs' / 'R1'
+        for rel in ('maslab', 'docs', 'scenarios', 'runs/R1/public', 'runs/R1/channels/c',
+                    'runs/R1/agents/a/tmp', 'runs/R1/agents/a/sessions/t'):
+            (self.root / 'repo' / rel).mkdir(parents=True, exist_ok=True)
+        for p in (self.root / 'repo', self.root / 'repo/runs', self.root / 'repo/maslab',
+                  self.root / 'repo/docs', self.root / 'repo/scenarios'):
+            os.chmod(p, 0o755)
+        self.addCleanup(lambda: [os.chmod(p, 0o755) for p in (self.root / 'repo/maslab', self.root / 'repo/docs',
+                                                             self.root / 'repo/scenarios', self.root / 'repo/runs',
+                                                             self.root / 'repo') if p.exists()])
+
+        key_file = self.root / 'key'
+        key_file.write_text('sk-test')
+        run = AgentRun(
+            user='maslaba00000001',
+            cwd=run_root / 'channels/c',
+            home=run_root / 'agents/a',
+            tmpdir=run_root / 'agents/a/tmp',
+            dsh_home=run_root / 'agents/a/sessions/t',
+            add_dirs=(run_root / 'public',),
+            lab_uid=self.uid,
+            data_root=run_root,
+            env_root=run_root,
+        )
+        fake_dsh = self.root / 'fake_dsh'
+        fake_dsh.write_text('#!/bin/sh\n')
+        os.chmod(fake_dsh, 0o755)
+        harness = DshHarness(binary=str(fake_dsh))
+        harness.set_api_key('A', 'sk-test')
+        completed = SimpleNamespace(stdout='{"type":"final","sessionId":"S1","text":"ok"}\n', stderr='', returncode=0)
+        with patch('maslab.runtime.harness._run', return_value=completed) as run_mock:
+            res = harness.turn('A', 'hello', run.cwd, run=run, key_file=key_file)
+        self.assertEqual(res.text, 'ok')
+        self.assertEqual(run.add_dirs, (run_root / 'public',))
+        launched_cmd = run_mock.call_args.args[0]
+        self.assertIn(str(run.tmpdir), launched_cmd)
+        self.assertIn(str(run_root / 'public'), launched_cmd)
+        self.assertGreaterEqual(
+            set(DEFAULT_DISABLED_PLUGINS),
+            {'tool-web', 'tool-subagent', 'tool-subagent-fork', 'tool-subagent-control', 'tool-agent-team', 'tool-workflow'},
+        )
+        for plugin_id in DEFAULT_DISABLED_PLUGINS:
+            idx = launched_cmd.index(plugin_id)
+            self.assertEqual(launched_cmd[idx - 1], '--disable-plugin')
+
+        # Non-privileged turn writes cordis.patch.yml directly in dsh_home.
+        nonpriv_home = self.root / 'nonpriv-dsh'
+        with patch('maslab.runtime.harness._run', return_value=completed):
+            harness.turn('A', 'hello', run.cwd, dsh_home=nonpriv_home)
+        patch_text = (nonpriv_home / 'profiles/headless/cordis.patch.yml').read_text(encoding='utf-8')
+        for plugin_id in DEFAULT_DISABLED_PLUGINS:
+            self.assertIn(f'- id: {plugin_id}\n  disabled: true', patch_text)
+
+        # env_admin parses --disable-plugin, writes 0600 patch, and hardens repo layout.
+        parsed = admin._run_args([
+            '--user', 'test', '--cwd', str(run.cwd), '--home', str(run.home),
+            '--tmpdir', str(run.tmpdir), '--dsh-home', str(run.dsh_home),
+            '--key-file', str(key_file), '--lab-uid', str(self.uid),
+            '--path', '/usr/bin', '--data-root', str(run_root), '--env-root', str(run_root),
+            '--disable-plugin', 'tool-web', '--disable-plugin', 'tool-subagent',
+            '--', str(fake_dsh),
+        ])
+        self.assertEqual(parsed.disable_plugins, ['tool-web', 'tool-subagent'])
+        pw = pwd.getpwuid(self.uid)
+        patch_path = admin._write_headless_patch(run.dsh_home, pw, parsed.disable_plugins)
+        self.assertEqual(stat.S_IMODE(patch_path.stat().st_mode), 0o600)
+        self.assertIn('- id: tool-web\n  disabled: true', patch_path.read_text(encoding='utf-8'))
+        with self.assertRaises(admin.AdminError):
+            admin._write_headless_patch(run.dsh_home, pw, ['bad plugin!'])
+
+        admin._harden_workspace_layout(run_root, pw)
+        self.assertEqual(stat.S_IMODE((self.root / 'repo').stat().st_mode), 0o711)
+        self.assertEqual(stat.S_IMODE((self.root / 'repo/runs').stat().st_mode), 0o711)
+        for sensitive in ('maslab', 'docs', 'scenarios'):
+            self.assertEqual(stat.S_IMODE((self.root / 'repo' / sensitive).stat().st_mode), 0o700)
 
 
 

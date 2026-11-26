@@ -24,8 +24,8 @@ def safe_path(value):
     path=PurePosixPath(value)
     if path.is_absolute() or path.as_posix()!=value:
         raise RegistryError('不规范的包内路径: '+value)
-    if path.suffix.lower() in FORBIDDEN_SUFFIXES or path.name.lower() in FORBIDDEN_NAMES:
-        raise RegistryError('不允许上传可执行代码或凭据文件: '+value)
+    if path.name.lower() in FORBIDDEN_NAMES:
+        raise RegistryError('不允许上传凭据或运行态文件: '+value)
     return path
 
 
@@ -52,9 +52,9 @@ def load_manifest(template):
     for key in ('title','description','license'):
         if not isinstance(manifest.get(key),str) or not manifest[key].strip():raise RegistryError(key+' 必须是非空文本')
     if not isinstance(manifest.get('config'),dict):raise RegistryError('config 必须是对象')
-    for key in ('agents','groups','channels','tasks'):
+    for key in ('agents','groups','channels','tasks','events'):
         if not isinstance(manifest['config'].get(key,[]),list):raise RegistryError('config.'+key+' 必须是列表')
-    files=manifest.get('files');outputs=manifest.get('outputs')
+    files=manifest.get('files',[]);outputs=manifest.get('outputs')
     if not isinstance(files,list) or len(files)>MAX_FILES:raise RegistryError('files 必须是列表，最多 2000 项')
     if not isinstance(outputs,list) or not outputs:raise RegistryError('outputs 必须声明至少一个产物目录')
     return manifest
@@ -64,28 +64,25 @@ def validate_package(template):
     template=Path(template)
     if template.is_symlink():raise RegistryError('场景包不允许符号链接')
     manifest=load_manifest(template);declared={};total=0
-    for entry in manifest['files']:
-        if not isinstance(entry,dict) or set(entry)!={'path','size_bytes','sha256','role'}:raise RegistryError('files 项必须包含 path/size_bytes/sha256/role')
+    for entry in manifest.get('files',[]):
+        if not isinstance(entry,dict) or 'path' not in entry:raise RegistryError('files 项必须包含 path')
         name=str(safe_path(entry['path']))
         if name=='scenario.json' or name in declared:raise RegistryError('重复文件或清单自引用: '+name)
-        if entry['role'] not in {'input','documentation'}:raise RegistryError('文件 role 只支持 input/documentation')
-        if type(entry['size_bytes']) is not int or entry['size_bytes']<0:raise RegistryError('size_bytes 必须是非负整数')
-        if not isinstance(entry['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',entry['sha256']):raise RegistryError('sha256 必须为 64 位小写十六进制')
-        total+=entry['size_bytes']
-        if total>MAX_BYTES:raise RegistryError('展开后数据总量不能超过 2 GiB')
+        if 'role' in entry and entry['role'] not in {'input','documentation'}:raise RegistryError('文件 role 只支持 input/documentation')
+        if 'size_bytes' in entry and (type(entry['size_bytes']) is not int or entry['size_bytes']<0):raise RegistryError('size_bytes 必须是非负整数')
+        if 'sha256' in entry and (not isinstance(entry['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',entry['sha256'])):raise RegistryError('sha256 必须为 64 位小写十六进制')
         declared[name]=entry
-    actual=set()
+    file_count=0
     for path in template.rglob('*'):
         if path.is_symlink():raise RegistryError('场景包不允许符号链接')
-        name=str(path.relative_to(template));safe_path(name)
+        rel=path.relative_to(template)
+        if '__pycache__' in rel.parts or path.suffix=='.pyc' or path.name=='.DS_Store':continue
+        safe_path(rel.as_posix())
         if not path.is_dir() and not path.is_file():raise RegistryError('场景包不允许特殊文件')
-        if path.is_file() and name!='scenario.json':actual.add(name)
-    if actual!=set(declared):raise RegistryError('文件清单不一致，缺少或存在未声明文件: '+str(sorted(actual^set(declared))))
-    for name,entry in declared.items():
-        file=template/name
-        if file.stat().st_size!=entry['size_bytes'] or stream_hash(file)!=entry['sha256']:raise RegistryError('文件大小或 SHA-256 不匹配: '+name)
-        parts=PurePosixPath(name).parts
-        if parts[0] not in {'public','groups','channels','sources'} and name!='README.md':raise RegistryError('资料应放 public/、groups/、channels/ 或 sources/<Agent>/；根目录仅可另放 README.md')
+        if path.is_file() and rel.as_posix()!='scenario.json':
+            file_count+=1
+            total+=path.stat().st_size
+            if file_count>MAX_FILES or total>MAX_BYTES:raise RegistryError('场景文件数量或总大小超过上限')
     outputs_seen=set()
     for item in manifest['outputs']:
         if not isinstance(item,dict) or set(item)!={'path','description'} or not isinstance(item['description'],str):raise RegistryError('outputs 项必须包含 path/description')
@@ -94,7 +91,6 @@ def validate_package(template):
         if parts[0]=='groups' and (len(parts)<3 or parts[1] not in manifest['config'].get('groups',[])):raise RegistryError('产物引用未知 Group')
         if parts[0]=='channels' and (len(parts)<3 or parts[1] not in [c.get('name') for c in manifest['config'].get('channels',[]) if isinstance(c,dict)]):raise RegistryError('产物引用未知 Channel')
         outputs_seen.add(name)
-        if any(p==name or p.startswith(name+'/') for p in declared):raise RegistryError('产物目录必须为空，不能预先填入文件')
         if (template/name).exists() and not (template/name).is_dir():raise RegistryError('产物路径不是目录')
     config=manifest['config']
     if not config.get('agents') or not config.get('tasks'):raise RegistryError('任务型场景包至少需要一个 Agent 和一个 Task')

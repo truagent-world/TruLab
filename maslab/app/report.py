@@ -36,18 +36,33 @@ def generate_report(directory: Path) -> Path:
     lines.extend(["任务数量：" + ' · '.join(f"{s} {counts[s]}" for s in ('open', 'claimed', 'done')), ""])
     table("Task", ["ID", "标题", "频道", "状态", "负责人", "Thread"],
           [(t['id'], t['title'], named('channels', t['channel_id']), t['status'], named('agents', t['assignee_agent_id']), t['thread_id']) for t in state['tasks'].values()])
+    def pending_label(pending):
+        if isinstance(pending, dict) and pending.get('held'):
+            return '暂缓 (held)'
+        return '有' if pending else '无'
     table("Session 关联", ["Agent", "Target", "Session ID", "已处理 seq", "待发送结果"],
-          [(named('agents', key.split(':', 1)[0]), key.split(':', 1)[-1], p.get('id'), p.get('seen', 0), '有' if p.get('pending') else '无') for key, p in state['sessions'].items()])
+          [(named('agents', key.split(':', 1)[0]), key.split(':', 1)[-1], p.get('id'), p.get('seen', 0), pending_label(p.get('pending'))) for key, p in state['sessions'].items()])
     new = [e for e in events if e.get('event_version') == 2]
     ops = Counter(e.get('op') for e in new)
     delivered = {e['result_id']: e for e in new if e.get('op') == 'delivered' and e.get('result_id')}
+    tool_sent = {e['result_id']: e for e in new if e.get('op') == 'message_tool_sent' and e.get('result_id')}
+    held_ids = {e['result_id'] for e in new if e.get('op') in {'result_held', 'tool_send_held'} and e.get('result_id')}
+    processed_ids = set(delivered) | set(tool_sent)
+    public_sent_ids = {rid for rid, e in delivered.items() if e.get('published') is True} | set(tool_sent)
+    work_cancelled = sum(1 for e in new if e.get('op') == 'work_failed' and e.get('error_type') == 'HarnessStopped')
+    model_cancelled = sum(1 for e in new if e.get('op') == 'model_failed' and e.get('error_type') == 'HarnessStopped')
+    cancelled_turns = work_cancelled or model_cancelled
+    real_failures = sum(1 for e in new if str(e.get('op', '')).endswith('_failed') and e.get('error_type') != 'HarnessStopped')
     table("已记录活动", ["计数含义", "数量"], [
         ("模型调用尝试（含 Session 重建重试）", ops['model_start'] if new else '未采集'),
         ("实际任务状态变化", ops['task_changed'] if new else '未采集'),
-        ("已处理结果（按 result_id 去重）", len(delivered) if new else '未采集'),
-        ("已确认公开发送（按 result_id 去重）", sum(e.get('published') is True for e in delivered.values()) if new else '未采集'),
+        ("已处理结果（按 result_id 去重）", len(processed_ids) if new else '未采集'),
+        ("已确认公开发送（按 result_id 去重）", len(public_sent_ids) if new else '未采集'),
+        ("其中协作工具发送（按 result_id 去重）", len(tool_sent) if new else '未采集'),
         ("无公开回复结果", sum(e.get('published') is False for e in delivered.values()) if new else '未采集'),
-        ("失败事件", sum(n for op, n in ops.items() if str(op).endswith('_failed')) if new else '未采集'),
+        ("已暂缓结果（send_held，按 result_id 去重）", len(held_ids) if new else '未采集'),
+        ("失败事件", real_failures if new else '未采集'),
+        ("主动停机中断轮次", cancelled_turns if new else '未采集'),
     ])
     if len(new) != len(events):
         notes.append("旧事件语义不完整，不纳入新版活动计数；历史总量未采集")

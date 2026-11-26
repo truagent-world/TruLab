@@ -65,15 +65,15 @@ Group 成员随组身份变动，普通 Channel 单独管理成员。每个 Task
 
 | 工具 | 用途 |
 | --- | --- |
-| 通用执行工具 | dsh 在操作系统权限范围内读写文件、执行命令。 |
-| 协作工具 | Agent 通过 `runtime/tools.py` 读写消息和操作任务。控制器按进程 UID 验证身份，更新运行状态并向 Raft 发布消息。 |
+| 通用执行工具 | dsh 在操作系统权限范围内读写文件、执行命令；默认通过私有 `cordis.patch.yml` 禁用外网与内置多 Agent 插件，并注入私有 `TMPDIR`。 |
+| 协作工具 | Agent 通过已安装的 `/usr/local/libexec/maslab/tools.py`（源码 `maslab/runtime/tools.py`）读写消息与操作任务，支持 `--message-file` / `--instruction-file`（含 `-` 读 stdin）及 `--assignee @handle`。控制器按进程 UID 验证身份。 |
 | 世界专用工具 | 为场景保留的业务接口，例如查询承运班次。当前版本尚未提供。 |
 
 ## 使用方法
 
-需要 Python 3.12、支持 headless 模式的 dsh，以及配置隔离账号所需的 sudo 权限。项目应放在当前用户的 home 目录内，Windows 用户使用 WSL 的 Linux 文件系统。
+需要 Python 3.12、支持 headless 模式的 dsh、`zstd`，以及配置隔离账号所需的 sudo 权限。项目应放在当前用户的 home 目录内，Windows 用户使用 WSL 的 Linux 文件系统。
 
-按独立仓库 `raft-source` 的版本要求准备 Node.js、pnpm 和 Docker，然后在 **Raft 仓库根目录**启动服务。
+按独立仓库 `raft-source` 的版本要求准备 Node.js、pnpm 和 Docker（或在无 Docker 容器中独立启动 Postgres/Redis/RustFS），然后在 **Raft 仓库根目录**启动服务。
 
 ```bash
 pnpm install
@@ -83,20 +83,26 @@ pnpm install
 
 控制器默认从 `~/code/raft-source/.dev-env-maslab.json` 读取 `accounts.owner.email` 和 `accounts.owner.password`，连接 `http://localhost:13055`。该文件含凭据，请保存在本机。部署目录或端口不同时，调整 `maslab/app/controller.py` 的 `ENV_PATH`、`BASE` 和 `local_server_generation` 的端口。
 
-Linux/WSL 运行前需适配 `controller.py` 中的 `lsof` 路径和 `runtime/env_admin.py` 的 dsh 安装目录校验。macOS 使用 `getpeereid` 鉴权。个人平台兼容脚本仅保存在本机。
-
-确认 Raft 就绪且 `dsh --version` 可用后，在**本项目根目录**运行以下命令。`trade` 模板自带输入文件。
+Linux/WSL 与 macOS 的 `lsof`、`/opt/deepseek-harness`、`zstd` 路径及 GECOS 格式已内置适配。确认 Raft 就绪且 `dsh --version` 可用后，在**本项目根目录**运行以下命令（以真实采样场景 `openlibrary_sampled` 为例，更多场景见[场景目录说明](scenarios/README.md)）：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m maslab run TradeRun --scenario trade --init-only
-python -m maslab chat --run TradeRun
+python -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
+python -m maslab chat --run OLSampledRun
 ```
 
-首次启动按提示配置权限。进入聊天后用 `agents` 查看成员，用 `key <agent>` 为每位 Agent 隐藏输入模型 key。自动调度默认开启。创建其他 Run 时，可用 `--key-from TradeRun/east` 复用已绑定的本机凭据。Raft 服务重启后可能需要重新绑定。
+如需无交互定时跑满指定时长（例如 9 分钟）并自动收尾，可在绑定或复用凭据后使用：
 
-五人版仓储的流程图、运行步骤和补库说明见[仓储试运行](scenarios/README.md)。
+```bash
+python -m maslab run OLSampledRun2 --scenario openlibrary_sampled --key-from OLSampledRun/LIT --non-interactive --duration 540
+# 或对已初始化的 Run：
+python -m maslab chat --run OLSampledRun2 --non-interactive --duration 540
+```
+
+首次启动按提示配置权限。进入聊天后用 `agents` 查看成员，用 `key <agent>` 为每位 Agent 隐藏输入模型 key。自动调度默认开启。创建其他 Run 时，可用 `--key-from <Run>/<Agent>` 复用已绑定的本机凭据。Raft 服务重启后可能需要重新绑定。
+
+全部可用场景（含 Open Library 采样场景、双资源通用模板与仓储系列）的说明、补库与评测方式见[场景目录](scenarios/README.md)；平台抽象演进观察见[抽象观察记录](docs/abstraction-observations.md)。
 
 ### 实验生命周期
 
@@ -123,6 +129,7 @@ python -m maslab chat --run TradeRun
 | 领取 / 释放 / 完成 | `task claim <Task-ID> <agent>` · `task release <Task-ID> <agent>` · `task complete <Task-ID> <agent>` |
 | 恢复中断的任务创建 | `task retry <创建请求 ID>` |
 | 自动 / 手动调度 | `auto on` · `auto off` · `run` |
+| 定时外部事件 | `events`（查看活跃时钟与已触发/待触发事件） |
 | 发送已保存结果 | `flush <agent> <target-id>` |
 | 文件与资源 | `env` · `doc <名字>` · `resource <名字> <数量>` |
 | 帮助 / 退出 | `help` · `quit` |
@@ -149,7 +156,7 @@ Agent 可以在有权限的频道或任务讨论中读取消息、联系同事�
 
 ## 场景与源码
 
-`scenarios/<name>/` 可使用声明式的 `scenario.json`（`config` 字段），或可信的本地 Python 模板 `scenario.py`（`SCENARIO` 字典）。
+仓库外部保持平台代码纯净，所有场景数据、采样/补库脚本、评测器、报告文档与场景专属单测统一收拢在 `scenarios/` 下。`scenarios/<name>/` 可使用声明式的 `scenario.json`（`config` 字段），或可信的本地 Python 模板 `scenario.py`（`SCENARIO` 字典）；`scenario.json` 校验保持灵活，允许在场景目录内直接存放 `scripts/`、`eval/`、`reports/`、`tests/` 等附属目录（初始化时仅拷贝 `public/`、`groups/`、`channels/`、`sources/` 并暂存 `events/` 载荷）。
 
 | 配置项 | 字段与用途 |
 | --- | --- |
@@ -158,26 +165,29 @@ Agent 可以在有权限的频道或任务讨论中读取消息、联系同事�
 | `agents` | `name`、`role`、`groups`。`role` 描述持续职责，同频道成员可在名册中查看 |
 | `channels` | `name`、`members`，可选 `group` 限定成员来源 |
 | `tasks` | `channel`、`title`、`instruction`。初始任务的 `channel` 可直接引用组名 |
+| `events` | 可选，声明式定时外部事件（`at_seconds`、`action`、`channel`、`files`），按活跃实验时钟自动投放并触发 |
 
-组、频道和个人材料在模板中按名称归档，初始化时映射到 Run 内的稳定 ID。例如，`sources/B/inbox/order.txt` 会复制到 `runs/<Run>/sources/<B 的 ID>/inbox/order.txt`，B 可在不同讨论中读取。初始化会校验名称与引用，原子复制文件时保留已有内容。中途恢复初始化时会核对场景指纹，防止混用不同版本。私有信息源在 Linux 上使用文件 ACL（`setfacl`），控制器也会用实际 Agent 身份检查模板原件是否可被其他岗位读取。
+组、频道和个人材料在模板中按名称归档，初始化时映射到 Run 内的稳定 ID。例如，`sources/B/inbox/order.txt` 会复制到 `runs/<Run>/sources/<B 的 ID>/inbox/order.txt`，B 可在不同讨论中读取。初始化会校验名称与引用，原子复制文件时保留已有内容。中途恢复初始化时会核对场景指纹，防止混用不同版本。私有信息源在 Linux 上使用文件 ACL（`setfacl`），同时 Run/仓库父目录设为 `0711`、敏感目录设为 `0700`，并在初始化时用实际 Agent 身份检查模板原件及敏感目录是否可被越权读取。
 
 | 阅读目标 | 实现位置 |
 | --- | --- |
 | 命令入口、调度与回写 | `maslab/__main__.py`、`maslab/app/controller.py` |
 | 任务状态、原子保存、Run 与 server 的绑定 | `maslab/app/` 下的 `tasks.py`、`registry.py`、`lifecycle.py` |
-| 场景、上下文策略、事件与报告 | `maslab/app/` 下的 `scenario.py`、`policy.py`、`trace.py`、`report.py` |
-| dsh 调用、Agent 任务接口、目录与系统账号 | `maslab/runtime/` 下的 `harness.py`、`tools.py`、`environment.py`、`env_admin.py` |
+| 场景、定时事件、上下文策略、事件与报告 | `maslab/app/` 下的 `scenario.py`、`scenario_package.py`、`scheduled_events.py`、`policy.py`、`trace.py`、`report.py` |
+| 轨迹导出与可观测性 | `maslab/app/observability.py`、`maslab/analysis/export.py`、`trace_viewer/`、`tools/build_public_viewer.py` |
+| dsh 调用、Agent 协作接口、目录与系统账号 | `maslab/runtime/` 下的 `harness.py`、`tools.py`、`environment.py`、`env_admin.py` |
 | Raft 客户端 | `maslab/raft/client.py` |
+| 场景集合与专属脚本/单测 | `scenarios/`（索引见 [scenarios/README.md](scenarios/README.md)） |
 | 本地数据 | `state/` 保存配置、凭据与账号映射，`runs/<id>/` 保存实验数据。两者默认不提交，当前运行时在本机执行 |
 
 ## 报告与轨迹
 
-在已激活虚拟环境的终端中指定 Run ID。`report` 生成运行快照，`trace` 导出轨迹，`view` 启动本机查看器。
+在已激活虚拟环境的终端中指定 Run ID。`report` 生成运行快照，`trace` 导出轨迹，`view` 启动本机查看器（Linux 隔离账户下导出原生 dsh 记录可加 `--sudo-read`）。
 
 ```bash
-python -m maslab report TradeRun
-python -m maslab trace TradeRun
-python -m maslab view TradeRun
+python -m maslab report OLSampledRun
+python -m maslab trace OLSampledRun
+python -m maslab view OLSampledRun
 ```
 
 默认地址为 `http://localhost:8771`。同时查看其他 Run 时用 `--port 8772` 指定空闲端口，终端会打印实际地址。端口占用时报错。页面可按 Agent、频道和任务筛选，刷新可读取最新轨迹。`Ctrl+C` 只关闭查看器。静态版 `docs/viewer/` 可导入本地 `merged.json`。
@@ -185,21 +195,17 @@ python -m maslab view TradeRun
 <details>
 <summary>报告与日志的恢复边界</summary>
 
-报告基于采集到的状态和事件，两者可能来自不同时间点。旧日志、损坏或缺失的记录会标注统计限制。`done` 表示负责人已完成任务，业务结果需另行核验。报告只读取日志。控制器在独占锁下保存并修复未完成的尾段，遇到中段或 Run 状态损坏时停止恢复。
+报告基于采集到的状态和事件，两者可能来自不同时间点。旧日志、损坏或缺失的记录会标注统计限制。`done` 表示负责人已完成任务，业务结果需另行核验。`report.md` 单独统计 `已暂缓结果（send_held）` 与 `主动停机中断轮次`（`HarnessStopped` 去重），不与常规故障混计。控制器在独占锁下保存并修复未完成的尾段，遇到中段或 Run 状态损坏时停止恢复。
 
 </details>
 
 ## 测试
 
-在项目根目录激活虚拟环境后可运行公共离线测试，无需 Raft、模型 key 或 sudo。
-
-```bash
-PYTHONPATH=tests python -m unittest test_run test_scenario test_report test_lifecycle test_migration test_observability test_scenario_package
-```
-
-完整测试还覆盖业务数据库和轨迹查看器。业务库由 `scenario-data` 提供，缺库时依赖完整数据库的检查会跳过。
+`tests/` 目录仅保留平台核心离线测试（共 8 个模块），无需 Raft、模型 key 或 sudo：
 
 ```bash
 python3 -m unittest discover -s tests -v
 python3 trace_viewer/check.py
 ```
+
+各场景的专属测试随场景存放在 `scenarios/<场景>/tests/` 下，可按需单独运行（例如 `python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v`）。

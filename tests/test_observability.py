@@ -84,3 +84,24 @@ class ObservabilityTests(unittest.TestCase):
             self.assertIsInstance(errors[0],HarnessStopped)
             self.assertEqual(errors[0].reason,'cancelled')
             self.assertEqual(harness._procs,[])
+
+    def test_submission_records_raft_error_code_and_status(self):
+        from maslab.app.observability import Observer
+        from maslab.app.registry import RunRegistry
+        from maslab.raft.client import RaftError
+
+        with tempfile.TemporaryDirectory() as d:
+            run_dir = Path(d) / 'runs' / 'R'
+            store = RunRegistry(run_dir, create=True)
+            with store.transaction() as s:
+                s['agents']['A'] = {'name': 'A', 'raft_name': 'a', 'role': 'r', 'groups': []}
+                s['channels']['C'] = {'name': 'c', 'raft_name': 'c', 'owner_group_id': None, 'members': ['A']}
+            obs = Observer(store, start_worker=False)
+            with self.assertRaises(RaftError):
+                with obs.submission('A', {'id': 'C'}, {'id': 'res-1'}):
+                    raise RaftError('held', status=200, code='send_held')
+            events = [json.loads(line) for line in (run_dir / 'trace/controller.events.jsonl').read_text().splitlines() if line.strip()]
+            failed = next(e for e in events if e['type'] == 'message.submit_failed')
+            self.assertEqual(failed['data']['error_type'], 'RaftError')
+            self.assertEqual(failed['data']['error_code'], 'send_held')
+            self.assertEqual(failed['data']['http_status'], 200)

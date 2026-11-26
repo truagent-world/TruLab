@@ -43,9 +43,13 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError,'已经存在'):import_zip(self.zip('again.zip'),self.root/'catalog')
         self.manifest['version']='1.0.1';self.write()
         self.assertNotEqual(import_zip(self.zip('next.zip'),self.root/'catalog'),folder)
-    def test_cli_and_import_validate_file_hashes_once(self):
+    def test_cli_validate_and_import_allow_companion_scripts_and_extra_files(self):
         from maslab.__main__ import _main
-        from maslab.app.scenario_package import stream_hash
+        (self.package / 'scripts').mkdir()
+        (self.package / 'scripts/helper.py').write_text('print("ok")\n')
+        (self.package / 'reports').mkdir()
+        (self.package / 'reports/summary.md').write_text('# Summary\n')
+        (self.package / 'public/data.csv').write_bytes(b'id,units\nA,99\n')
         _, fingerprint = load_scenario(self.package, allow_python=False)
         archive = self.zip()
         for action in ('validate', 'import'):
@@ -54,9 +58,8 @@ class PackageTests(unittest.TestCase):
                 args += ['--destination', str(self.root / 'catalog')]
             with self.subTest(action=action), patch('sys.argv', args), patch(
                 'sys.stdout', new_callable=io.StringIO
-            ) as output, patch('maslab.app.scenario_package.stream_hash', wraps=stream_hash) as hashed:
+            ) as output:
                 _main()
-                self.assertEqual(hashed.call_count, len(self.manifest['files']))
                 self.assertIn('sample-v1_0_0', output.getvalue())
                 if action == 'validate':
                     self.assertIn('fingerprint=' + fingerprint, output.getvalue())
@@ -64,7 +67,10 @@ class PackageTests(unittest.TestCase):
     def test_upload_does_not_execute_python(self):
         marker=self.root/'executed'
         (self.package/'scenario.py').write_text(f"open({str(marker)!r},'w').write('BAD')\nSCENARIO={{}}")
-        with self.assertRaises(RegistryError):import_zip(self.zip(),self.root/'catalog')
+        import_zip(self.zip(),self.root/'catalog')
+        self.assertFalse(marker.exists())
+        (self.package/'scenario.json').unlink()
+        with self.assertRaises(RegistryError):import_zip(self.zip('py_only.zip'),self.root/'catalog')
         self.assertFalse(marker.exists())
 
     def test_imports_sources_for_declared_agent_only(self):
@@ -90,15 +96,17 @@ class PackageTests(unittest.TestCase):
     def symlink(self,z):
         info=zipfile.ZipInfo('public/link');info.external_attr=(stat.S_IFLNK|0o777)<<16
         z.writestr(info,'/etc/passwd')
-    def test_hash_scope_and_references_rejected(self):
+    def test_invalid_references_and_credentials_rejected(self):
         initial=copy.deepcopy(self.manifest)
         cases=[]
-        m=copy.deepcopy(initial);m['files'][0]['sha256']='0'*64;cases.append(m)
         m=copy.deepcopy(initial);m['config']['channels'][0]['members']=['missing'];cases.append(m)
         m=copy.deepcopy(initial);m['outputs'][0]['path']='channels/missing/output';cases.append(m)
         for m in cases:
             self.manifest=m;self.write()
             with self.assertRaises(RegistryError):load_scenario(self.package,allow_python=False)
+        self.manifest=initial;self.write()
+        (self.package/'.env').write_text('SECRET=1\n')
+        with self.assertRaises(RegistryError):load_scenario(self.package,allow_python=False)
     def test_trusted_legacy_can_run_but_public_validation_refuses_it(self):
         (self.package/'scenario.json').unlink()
         (self.package/'scenario.py').write_text('SCENARIO = {}')

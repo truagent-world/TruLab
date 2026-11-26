@@ -19,8 +19,10 @@ from typing import Callable
 
 
 HELPER = Path("/usr/local/libexec/maslab/env_admin.py")
+TOOLS_HELPER = Path("/usr/local/libexec/maslab/tools.py")
 SUDOERS = Path("/etc/sudoers.d/maslab")
 HELPER_SOURCE = Path(__file__).with_name("env_admin.py")
+TOOLS_SOURCE = Path(__file__).with_name("tools.py")
 
 
 class EnvError(RuntimeError):
@@ -45,7 +47,18 @@ class AgentRun:
     data_root: Path
     env_root: Path
 
-    def launch(self, command: list[str], key_file: Path, path: str, lang: str) -> list[str]:
+    def launch(
+        self,
+        command: list[str],
+        key_file: Path,
+        path: str,
+        lang: str,
+        *,
+        disabled_plugins: tuple[str, ...] = (),
+    ) -> list[str]:
+        plugin_flags: list[str] = []
+        for plugin_id in disabled_plugins:
+            plugin_flags.extend(["--disable-plugin", plugin_id])
         return [
             "/usr/bin/sudo",
             "-A",
@@ -77,6 +90,7 @@ class AgentRun:
             str(self.data_root),
             "--env-root",
             str(self.env_root),
+            *plugin_flags,
             "--",
             *command,
         ]
@@ -183,24 +197,64 @@ class RunEnvironment:
     def source_path(self, agent_id: str) -> Path:
         return self.data_root / "sources" / segment_name(agent_id)
 
-    def check_source_originals(self, source_root: Path, agents: dict[str, str]) -> None:
+    def tools_cli_path(self) -> Path:
+        """Prefer the root-installed read-only tools helper outside the repo tree."""
+        return TOOLS_HELPER if TOOLS_HELPER.is_file() else TOOLS_SOURCE
+
+    def _probe_batch(self, user: str, root: Path, paths: list[str], error_message: str) -> None:
+        for start in range(0, len(paths), 64):
+            result = self._sudo_output(
+                "probe",
+                "--user",
+                user,
+                "--data-root",
+                str(root),
+                "--lab-uid",
+                str(os.getuid()),
+                "--",
+                *paths[start:start + 64],
+            )
+            if any(line.startswith("1 ") for line in result.splitlines()):
+                raise EnvError(error_message)
+
+    def check_source_originals(
+        self,
+        source_root: Path,
+        agents: dict[str, str],
+        *,
+        extra_hidden_roots: tuple[Path, ...] | list[Path] = (),
+    ) -> None:
         """An isolated copy cannot hide an original readable via an absolute path."""
-        if not source_root.is_dir():
-            return
-        source_root = source_root.resolve()
-        originals = [(path.relative_to(source_root).parts[0], path)
-                     for path in source_root.rglob("*") if path.is_file()]
-        for name, agent_id in agents.items():
-            other_files = [str(path) for owner, path in originals if owner != name]
-            if not other_files:
+        if source_root.is_dir():
+            resolved_root = source_root.resolve()
+            originals = [(path.relative_to(resolved_root).parts[0], path)
+                         for path in resolved_root.rglob("*") if path.is_file()]
+            for name, agent_id in agents.items():
+                other_files = [str(path) for owner, path in originals if owner != name]
+                if not other_files:
+                    continue
+                account = self._agent_account(agent_id)
+                self._probe_batch(
+                    str(account["user"]),
+                    resolved_root,
+                    other_files,
+                    f"{name} 可直接读取其他成员的模板原件；请将 sources 原件置于实验用户的私有目录后重试",
+                )
+        for hidden_root in extra_hidden_roots:
+            if not hidden_root.is_dir():
                 continue
-            account = self._agent_account(agent_id)
-            for start in range(0, len(other_files), 64):
-                result = self._sudo_output("probe", "--user", str(account["user"]),
-                                           "--data-root", str(source_root), "--lab-uid", str(os.getuid()),
-                                           "--", *other_files[start:start + 64])
-                if any(line.startswith("1 ") for line in result.splitlines()):
-                    raise EnvError(f"{name} 可直接读取其他成员的模板原件；请将 sources 原件置于实验用户的私有目录后重试")
+            resolved_hidden = hidden_root.resolve()
+            hidden_files = [str(path) for path in resolved_hidden.rglob("*") if path.is_file()]
+            if not hidden_files:
+                continue
+            for name, agent_id in agents.items():
+                account = self._agent_account(agent_id)
+                self._probe_batch(
+                    str(account["user"]),
+                    resolved_hidden,
+                    hidden_files,
+                    f"{name} 可直接读取敏感目录 {hidden_root} 中的文件；请收紧目录权限（如 chmod 700）后重试",
+                )
 
     def prepare_sources(self, agent_id: str) -> Path:
         """The controller owns the scope; only this seat can traverse it."""
@@ -472,9 +526,12 @@ def kill_privileged(pid: int) -> None:
 
 
 def _helper_current() -> bool:
-    if not HELPER.is_file():
+    if not HELPER.is_file() or not TOOLS_HELPER.is_file():
         return False
-    return hashlib.sha256(HELPER.read_bytes()).digest() == hashlib.sha256(HELPER_SOURCE.read_bytes()).digest()
+    return (
+        hashlib.sha256(HELPER.read_bytes()).digest() == hashlib.sha256(HELPER_SOURCE.read_bytes()).digest()
+        and hashlib.sha256(TOOLS_HELPER.read_bytes()).digest() == hashlib.sha256(TOOLS_SOURCE.read_bytes()).digest()
+    )
 
 
 def _load_password(path: Path) -> str:
@@ -534,18 +591,25 @@ def _safe_detail(text: str) -> str:
 def _install_helper(password: str) -> None:
     source = HELPER_SOURCE.read_bytes()
     digest = hashlib.sha256(source).hexdigest()
+    tools_source = TOOLS_SOURCE.read_bytes()
+    tools_digest = hashlib.sha256(tools_source).hexdigest()
     script_dir = Path(tempfile.mkdtemp(prefix="maslab-install-"))
     payload = script_dir / "env_admin.py"
     payload.write_bytes(source)
     os.chmod(payload, 0o755)
+    tools_payload = script_dir / "tools.py"
+    tools_payload.write_bytes(tools_source)
+    os.chmod(tools_payload, 0o755)
     quoted_payload = shlex.quote(str(payload))
+    quoted_tools = shlex.quote(str(tools_payload))
     quoted_sudoers = shlex.quote(str(SUDOERS))
     script = f"""#!/bin/bash
 set -euo pipefail
 owner_group=$(id -gn root 2>/dev/null || echo root)
-mkdir -p /usr/local/libexec/maslab
+install -d -m 755 -o root -g "$owner_group" /usr/local/libexec/maslab
 install -m 755 -o root -g "$owner_group" {quoted_payload} /usr/local/libexec/maslab/env_admin.py
-if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py; then
+install -m 755 -o root -g "$owner_group" {quoted_tools} /usr/local/libexec/maslab/tools.py
+if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py || ! cmp -s {quoted_tools} /usr/local/libexec/maslab/tools.py; then
   echo "管理程序没有安装成功" >&2
   exit 1
 fi
@@ -569,7 +633,8 @@ rm -f {quoted_sudoers}
         detail = _safe_detail(completed.stderr or completed.stdout)
         raise EnvError(detail or "管理程序没有安装成功")
     installed = HELPER.read_bytes() if HELPER.is_file() else b""
-    if hashlib.sha256(installed).hexdigest() != digest:
+    installed_tools = TOOLS_HELPER.read_bytes() if TOOLS_HELPER.is_file() else b""
+    if hashlib.sha256(installed).hexdigest() != digest or hashlib.sha256(installed_tools).hexdigest() != tools_digest:
         raise EnvError("管理程序安装后和源码不一致")
 
 

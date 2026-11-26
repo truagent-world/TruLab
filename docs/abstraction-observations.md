@@ -1,0 +1,113 @@
+# 平台抽象表达力与真实场景观察记录
+
+本文档持续记录在真实业务与社区协作场景（当前以 `scenarios/openlibrary_sampled` 为核心样本）中，使用 `Context-server`（`maslab`）现有抽象运行实验时观察到的**语义缺口、近似失真与待讨论的演进方向**。
+
+> 原则：在未充分验证前，优先用现有 `Group` / `Channel` / `Task` / `Agent` / 声明式文件与定时事件近似跑通真实场景，把“哪里别扭、哪里失真、哪里绕路”用实跑证据沉淀下来，再决定是否引入新抽象。
+
+---
+
+## 一、待讨论的核心抽象议题
+
+### 1. 领域专用工具 / 世界 API（Domain-Specific Tools）缺失
+
+- **真实世界语义**：
+  在 Open Library 等真实业务系统中，领域状态并非裸文件，而是一个带 Schema 校验、权限拦截与确定性副作用的受控服务（例如 `edit_work` 自动递增 `revision` 并写入 `recentchanges`、`merge_authors` 原子迁移作品并生成 `redirect`、普通用户调 `delete` 直接返回 `403`）。
+- **当前近似方式与失真**：
+  [README.md](../README.md) 中已预留“世界专用工具”位置但尚未实现；当前所有业务动作均降维为 `dsh` 对共享目录内裸文件（JSONL / SQLite / Markdown）的通用 Shell 读写，业务不变式主要依赖 Prompt 软约束。
+- **实跑证据（`OLRun1`）**：
+  - 5 位 Agent 虽遵守了不篡改 `public/catalog/` 原始快照的软约定，但为了查询 JSONL 与 SQLite，在共享频道目录下自行生成了临时脚本（如 `Contributor` 在 `openlibrary-general` 目录留下 `inspect.py`、`inspect2.py`）。
+  - 正式合并与删除结果只能以“事后补写 `redirects.jsonl` / `deletes.jsonl` 清单文件”的方式表达，而非真正作用于书目图谱并触发下游视图更新。
+- **后续讨论方向**：
+  - 是否复用 `maslab/runtime/tools.py` 的 Unix Socket + `SO_PEERCRED` 身份校验模式，为场景提供受控的领域工具网关（按进程 UID 映射业务身份、校验动作权限并把结构化领域调用记入 `events.jsonl`）。
+
+---
+
+### 2. `Task` 状态机过窄与缺少前置依赖 / 审批语义
+
+- **真实世界语义**：
+  真实社区与企业协作工单往往具有多阶段流转与角色分离：`调研中 → 待审批（in_review）→ 已生效关闭` 或 `受阻（blocked）→ 升级下游修复`；常见“执行人起草提案 + 审核人签发关闭”的双角色模型，且工单直接关联具体业务实体（如 `OLID`）。
+- **当前近似方式与失真**：
+  `maslab/app/tasks.py` 当前为极简六字段模型，状态仅有 `open / claimed / done` 且强绑定单一 `assignee_agent_id`；跨阶段审批只能靠 Thread 内 `@mention` 协商，或手动 `create` 新的下游委托任务，原任务与下游任务之间无显式依赖/阻塞关系。
+- **实跑证据（`OLRun1`）**：
+  - Task #1（Orwell / Herbert 重复作者核查）由 `LIT` 认领并负责起草 `curation_notes.md`，但首轮 `LIT` 尚未落盘时，同频道并行唤醒的 `SuperLib` 没有等待前置提案进入“待审”状态，而是直接独立核对快照并抢先签发了 `groups/super_librarians/output/redirects.jsonl` 与 `catalog_changelog.md`（事后备注“待 LIT 补底稿归档”）。
+  - 这直观说明：**缺少 `in_review` / 前置依赖门禁时，高权角色在并行调度下容易越过上游提案环节直接终审**。
+- **后续讨论方向**：
+  - 评估是否有必要在 `Task` 中引入轻量审签态（如 `in_review` / `reviewer_agent_id`）或显式任务依赖（`depends_on` / `blocked_by`），以及是否需要保留极简核心而把审批流留给上层约定。
+
+---
+
+### 3. 非对称共享读写权（R vs RW）与动作级 RBAC
+
+- **真实世界语义**：
+  同一份共享对象在不同角色面前权限往往不对称：例如《编目规范》和正式书目库对普通贡献者应为**只读**，对超级馆员为**可写**；对同一个 `Work` 对象，普通人允许 `edit_metadata`，仅超级馆员允许 `merge / redirect / delete`。
+- **当前近似方式与失真**：
+  `maslab/runtime/environment.py` 目前仅支持“个人 `sources/<Agent>/` 只读”和“共享作用域（`public/`、`groups/`、`channels/`）全员同权读写（`0o660`）”，无法表达“A 组可写、B 组只读”。当前通过**拆目录**近似实现（`public/catalog/` 软约定只读，正式生效结果单独写入 `groups/super_librarians/output/`）。
+- **后续讨论方向**：
+  - 评估目录权限模型是否需要引入“共享只读作用域（`readonly` / 按组声明 R 或 RW）”，或结合议题 1 的领域工具层统一承接动作级 RBAC。
+
+---
+
+### 4. 只读事件流（Feed）与普通频道的全员广播唤醒
+
+- **真实世界语义**：
+  `/recentchanges` 等系统审计流是只读追加源，并非多人聊天室；社区综合大频道中，大多数角色只在被 `@` 或命中关注主题时介入，而非每条普通发言都全员思考。
+- **当前近似方式与失真**：
+  普通 Channel 新消息会唤醒全体成员；当前通过 `config.events` 定时向 `public/recentchanges.jsonl` 追加数据并配合 `task_create`（让认领者进入独立 Thread）来降低噪声。
+- **实跑证据（`OLRun1`）**：
+  - 在并发推进期间，`LIT` 在 `librarians` 频道触发了 2 次 Raft 暂缓发送（`held`），原因是同频道 `SuperLib` 并发先发出了消息导致 `seq` 推进。这证明真实协作下无需刻意埋坑即可自然观测到并发写序冲突，但也可以进一步观察全员大频道的无效唤醒占比。
+
+---
+
+### 5. 非 LLM 的确定性系统角色 / 后台 Bot
+
+- **真实世界语义**：
+  Open Library 中的 `ImportBot`、`WorkBot`、`solr-updater` 属于确定性脚本或后台异步索引作业，会对人类编辑产生持续、规则化的响应，而非对话式 LLM Agent。
+- **当前近似方式与失真**：
+  平台目前仅支持 `dsh` LLM Agent，暂不支持声明确定性脚本 Actor。现阶段通过 `config.events` 定时投放固定数据近似表达**单向外部输入**，但尚未覆盖“Agent 修改数据后触发后台校验/索引同步”的闭环反馈。
+
+---
+
+## 二、工程基线调整记录
+
+| 日期 | 问题 / 调整项 | 根因与处理 | 状态 |
+| :--- | :--- | :--- | :---: |
+| 2026-11-26 | Linux 容器 `maslab trace` 报 `FileNotFoundError: '/opt/homebrew/bin/zstd'` | `maslab/analysis/export.py` 回退硬编码了 macOS Homebrew 路径且容器未安装 `zstd`。已改为跨平台查找 `/usr/bin/zstd` → `/usr/local/bin/zstd` → `/opt/homebrew/bin/zstd` 并给出明确提示；同步在远端容器安装 `zstd`。 | 已修复 |
+| 2026-11-26 | `OLRun1` 首轮 5 名 Agent 集体触发 180s 超时 | 真实多文件编目/SQLite 排查单轮耗时较长，180s 为实验启动脚本的人为短超时限制。平台 `maslab run/chat` 默认无超时（`timeout=None`），后续实验运行脚本统一取消人工短超时限制（或仅作为可选参数）。 | 已调整 |
+| 2026-11-26 | 全部定时事件触发后活跃时钟停止刷新 | `maslab/app/scheduled_events.py` 在所有事件均已触发后提前返回，导致 `events` 命令显示停留在最后一个事件时刻。已调整为继续累加并定期持久化活跃秒数。 | 已修复 |
+| 2026-11-26 | 安全隔离、防逃逸与调度首轮修复（`Run1 → Run2`） | 通过 `cordis.patch.yml` 禁用 `dsh` 6 个外网/内置多 Agent 插件；注入 Agent 私有 `TMPDIR` 修复 heredoc；将 `tools.py` 装至 `/usr/local/libexec/maslab/tools.py` 并固化 `0711`/`0700` 目录隔离；引入严格 `CLAIM_CHECK` 轮次与多粒度协作提示。禁用调用 43→0，仓库泄漏 51→0，协作消息 4→28。 | 已修复 |
+| 2026-11-26 | 并发锁、游标对齐与工程体验二轮修复（`Run2 → Run3`） | 拆分 `RunController.lock` 解除 `poll()` 对 `tool_dispatch()` 的阻塞（`tools.py` 均值 2.87s→0.84s，≥5s 慢调用 28→0）；对齐 `tools.py send` 游标并补充 Agent 视角 `send_held` 报错与 `tool_send_held` 日志；`_named()` 支持 `raft_name`/`@handle`；后台 1s 文件同步消除跨 Agent `output/` 权限拒绝；新增 `--duration` / `--non-interactive`、`--message-file` / `--instruction-file`、`zstd -dcq` 与停机去重统计。 | 已修复 |
+| 2026-11-26 | 仓库边界整理与场景包灵活校验 | 外部仅保留平台代码，`tests/` 精简为 8 个平台单测；场景脚本、报告与单测统一收拢至 `scenarios/`；放宽 `scenario_package.py` 对 `.py` 与附属目录/文件清单的强制阻断。 | 已完成 |
+
+---
+
+## 三、真实场景实跑观察日志
+
+### Run `OLRun1`（2026-11-26 · 远端 Linux 容器 · `scenarios/openlibrary`）
+- **配置**：5 Agent（`Contributor`、`LIT`、`SuperLib`、`ImportOp`、`Maintainer`），DeepSeek 模型，定时事件 `T+60s / T+120s / T+180s`，总计运行 6 分钟（注：本轮启动脚本误带 180s 单轮超时，且当时容器缺 `zstd`）。
+- **核心结果**：
+  - 3 波定时事件均按活跃时钟准时触发（`T+61.8s`、`T+122.6s`、`T+182.8s`），零泄露、零重复。
+  - 5 条任务中 3 条 `done`、2 条 `claimed`：产出 `redirects.jsonl`、`catalog_changelog.md`、`curation_notes.md`、`schema_fix_proposal.md`、`contributor_feedback_report.md`，所有核心书目判断（Orwell 合并、Herbert 同名不同人 `DO_NOT_MERGE`、MARC `\u0098`/`\u009c` 控制符、`OL893415W` 悬空重定向、`/type/dict` `SchemaTypeError`）均准确。
+- **关键抽象信号**：
+  1. `SuperLib` 在无 `in_review` 门禁下跳过 `LIT` 提案直接独立复核落盘；
+  2. `LIT` 并发期间自然触发 2 次 Raft `held`；
+  3. 无领域工具下，`Contributor` 在共享频道目录遗留临时分析脚本 `inspect.py` / `inspect2.py`。
+
+### Run `OLSampledRun1`（2026-11-26 · 远端 Linux 容器 · `scenarios/openlibrary_sampled`）
+- **配置**：5 Agent，DeepSeek 模型，纯真实配套采样场景（3 条真实 `open` GitHub Issue `#14381/#14666/#14670` + 1 条历史回滚 `v=1` 的 `merge-authors` + 正常背景书目与变更流），**取消 Harness 单轮超时（`timeout=None`）**，总计运行 9 分钟（`542.7s`），容器已装 `zstd`。
+- **核心结果**：
+  - 全程 **0 次 Harness 超时**；3 波定时事件按压缩节拍准时触发（`T+60.4s`、`T+117.0s`、`T+180.9s`），活跃时钟在全部事件触发后持续正常推进至 `T+542.7s`。
+  - `maslab trace OLSampledRun1` 一次达到 **`ready`**（`4` 个原生 `dsh` session、`1,528` 条原生工具/执行事件、`1,730` 条总事件、`unassigned=0`）。
+  - 任务推进：`Maintainer` 完成 `#14666`（`done`，单轮耗时约 `7m43s`），产出 `schema_fix_proposal.md`；`ImportOp` 认领 `#14381` 与 `#14670` 产出详尽的 `import_incident_report.md`（并准确排除了正常背景记录，**零误伤**）；`LIT` 认领重复作者合并核查；`SuperLib`、`ImportOp`、`LIT` 均在 9 分钟总时限时仍处于首轮深度执行中被优雅中止。
+- **关键实验与抽象信号**：
+  1. **无超时下的“单轮超级独白（Mega-Turn）”现象**：放开单轮超时后，Agent 倾向于在一轮内把全库排查、脚本验证和千字报告一口气做完（单个 session 日志达 `1.8–2.36 MB`，总工具调用 `297` 次），导致前 7–9 分钟频道内几乎没有公开中间回复，多轮异步协作反而被拉长、延后；说明“协作粒度/阶段性汇报”与“单轮无超时”之间存在明显张力。
+  2. **真实样本对采样器保真度的反向检验**：Agent 实跑中直接抓出了采样器 `v1` 的三个可改进细节——(a) `EDITION_KEEP` 漏保留 `location` 与 `source_records` 字段；(b) `route_issue_channel` 正文关键词过宽，把 3 条 Issue 全部吸进 `openlibrary-imports`，导致 `openlibrary-general` 空置、`Contributor` 全程未被唤醒；(c) 即使是 `open` Issue，线上实体也可能在 Issue 创建后几天内已被人工部分修改（如 `#14670` 里的 `OL39279258M` / `OL29371931M`），需要在采样报告中显式标注或按 `created_at` 回溯历史版本。
+  3. **并发 Raft `held` 再次自然复现**：`Maintainer` 在 `T+464s`、`T+481s` 触发 2 次消息暂缓，进一步印证长思考轮次极易跨越频道 `seq` 更新窗口。
+
+### Run `OLSampledRun2` & `OLSampledRun3`（2026-11-26 · 远端 Linux 容器 · `scenarios/openlibrary_sampled`）
+- **配置**：同场景 9 分钟实跑（`OLSampledRun3` 使用原生 `--non-interactive --duration 540`），分别验证第一轮与第二轮平台级修复。
+- **核心结果演进（`Run1 → Run2 → Run3`）**：
+  - 有效模型轮次 `4 → 19 → 35`（5 位 Agent 全员参与，`CLAIM_CHECK` 轮次 `0 → 7 → 8` 且零误发）；
+  - 公开协作消息 `4 → 28 → 34`（Thread 15 / Group 9 / Channel 10，多粒度均衡协作），任务完成率 `1/5 → 7/9 → 8/9`；
+  - 禁用工具/heredoc 失败/仓库泄漏/root agent 提醒均清零；`create --assignee @handle` 4/4 一次成功；跨 Agent `output/` 权限拒绝清零；`tools.py` 均值延迟由 `2.87s` 降至 `0.84s`（≥5s 慢调用 `28 → 0`）；控制台日志由 `954 KB` 降至 `4.1 KB`（零 `zstd` 噪音、零 `BrokenPipeError`）。
+- **结论**：平台层面的安全隔离、多 Agent 调度、锁并发、游标语义与可观测性已趋于稳定，后续观察重点可转向业务场景保真度与上层领域抽象。
+

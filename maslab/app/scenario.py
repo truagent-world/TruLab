@@ -10,6 +10,7 @@ import shutil
 import tempfile
 
 from maslab.app.registry import RegistryError
+from maslab.app.scheduled_events import stage_events, validate_events
 
 
 def scenario_path(name, root=Path('scenarios')):
@@ -44,13 +45,13 @@ def load_template(template, *, allow_python=True):
         config = namespace.get('SCENARIO')
     else:
         raise RegistryError('公开上传只接受 JSON 场景包，不执行 scenario.py')
-    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'default_channels', 'briefing'}:
+    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'events', 'default_channels', 'briefing'}:
         raise RegistryError('SCENARIO 字段不合法')
     if 'briefing' in config and not isinstance(config['briefing'], str):
         raise RegistryError('briefing 必须是字符串')
     if config.get('default_channels', []) != []:
         raise RegistryError('Group 已是一种 Channel，不再自动创建默认子频道；请使用 groups 中的名称')
-    for key in ('groups', 'agents', 'channels', 'tasks'):
+    for key in ('groups', 'agents', 'channels', 'tasks', 'events'):
         if not isinstance(config.get(key, []), list):
             raise RegistryError(f'{key} 必须是列表')
     def names(values, label):
@@ -102,6 +103,16 @@ def load_template(template, *, allow_python=True):
                     raise RegistryError(f'未知的资料范围目录: {bucket}/{entry.name}')
     if (template / 'public').exists() and not (template / 'public').is_dir():
         raise RegistryError('public 必须是目录')
+    if (template / 'events').exists() and not (template / 'events').is_dir():
+        raise RegistryError('events 必须是目录')
+    validate_events(
+        config.get('events', []),
+        template,
+        groups=groups,
+        channel_names=channel_names,
+        agent_names=agent_names,
+        package_limits=manifest is not None,
+    )
     business_path=template/'business.json'
     business=json.loads(business_path.read_text()) if business_path.exists() else None
     expected=None
@@ -112,7 +123,7 @@ def load_template(template, *, allow_python=True):
         if not expected.is_file():raise RegistryError('缺少业务数据库，请先从 Data 准备 database.sqlite，再初始化 Run')
     fingerprint = sha256(json.dumps(config, ensure_ascii=False, sort_keys=True).encode())
     for file in sorted(template.rglob('*')):
-        if file.is_file() and '__pycache__' not in file.parts:
+        if file.is_file() and '__pycache__' not in file.parts and file.suffix != '.pyc' and file.name != '.DS_Store':
             fingerprint.update(str(file.relative_to(template)).encode())
             database_hash=sha256() if file==expected else None
             with file.open('rb') as reader:
@@ -205,16 +216,39 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None):
     directories.update({f"channels/{item['name']}": controller.env.paths(channels[item['name']]).channel_dir for item in config.get('channels', [])})
     for source, destination in directories.items():
         _copy_tree(template / source, destination, controller.registry.directory)
-    if (template / 'sources').is_dir():
-        controller.env.check_source_originals(template / 'sources', agents)
+    resolved_template = template.resolve()
+    hidden_roots = [
+        path for path in (
+            resolved_template / 'events',
+            resolved_template / 'reports',
+            resolved_template / 'eval',
+            resolved_template / 'warehouse_v2_eval',
+            resolved_template / 'scripts',
+            resolved_template / 'tests',
+        )
+        if path is not None and path.is_dir()
+    ]
+    if (template / 'sources').is_dir() or hidden_roots:
+        controller.env.check_source_originals(template / 'sources', agents, extra_hidden_roots=hidden_roots)
     for name, aid in agents.items():
         source = template / 'sources' / name
         if source.is_dir():
             destination = controller.env.prepare_sources(aid)
             _copy_tree(source, destination, controller.registry.directory, personal=True)
+    staged_events = stage_events(
+        template,
+        controller.registry.directory,
+        config.get('events', []),
+        groups=groups,
+        channels=channels,
+        agents=agents,
+    )
     for index, task in enumerate(config.get('tasks', [])):
         controller.tasks.create(channels[task['channel']], task['title'], task['instruction'],
                                 request_id=f'scenario-{controller.registry.directory.name}-{index}')
     with controller.registry.transaction() as data:
+        if staged_events:
+            data['config']['scheduled_events'] = staged_events
+            data.setdefault('schedule', {'elapsed_seconds': 0.0, 'fired': {}})
         data['scenario_initialized'] = True
     controller.current = next(iter(channels.values()), None)

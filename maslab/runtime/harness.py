@@ -22,6 +22,42 @@ from maslab.app.models import HarnessResult
 DSH_BIN = (
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
 )
+DEFAULT_DISABLED_PLUGINS: tuple[str, ...] = (
+    "tool-web",
+    "tool-subagent",
+    "tool-subagent-fork",
+    "tool-subagent-control",
+    "tool-agent-team",
+    "tool-workflow",
+)
+PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def render_cordis_patch(disabled_plugins: tuple[str, ...] | list[str]) -> str:
+    """Render a Cordis profile patch disabling specified dsh plugins."""
+    lines = ["# Managed by maslab: disable external web access and built-in dsh subagent tools."]
+    for plugin_id in disabled_plugins:
+        if not isinstance(plugin_id, str) or not PLUGIN_ID.fullmatch(plugin_id):
+            raise ValueError(f"invalid dsh plugin id: {plugin_id!r}")
+        lines.append(f"- id: {plugin_id}")
+        lines.append("  disabled: true")
+    return "\n".join(lines) + "\n"
+
+
+def write_cordis_patch(dsh_home: Path, disabled_plugins: tuple[str, ...] | list[str]) -> Path | None:
+    """Write profiles/headless/cordis.patch.yml inside a non-privileged dsh_home."""
+    if not disabled_plugins:
+        return None
+    content = render_cordis_patch(disabled_plugins)
+    profiles = dsh_home / "profiles"
+    headless = profiles / "headless"
+    patch = headless / "cordis.patch.yml"
+    for candidate in (dsh_home, profiles, headless, patch):
+        if candidate.is_symlink():
+            raise HarnessError(f"dsh profile path cannot be a symlink: {candidate}")
+    headless.mkdir(parents=True, exist_ok=True)
+    patch.write_text(content, encoding="utf-8")
+    return patch
 
 
 class HarnessError(RuntimeError):
@@ -42,9 +78,19 @@ class HarnessStopped(HarnessError):
 
 
 class DshHarness:
-    def __init__(self, binary: str | None = None, timeout: float | None = None) -> None:
+    def __init__(
+        self,
+        binary: str | None = None,
+        timeout: float | None = None,
+        *,
+        disabled_plugins: tuple[str, ...] = DEFAULT_DISABLED_PLUGINS,
+    ) -> None:
         self.binary = binary or (DSH_BIN if os.path.isfile(DSH_BIN) else "dsh")
         self.timeout = timeout
+        self.disabled_plugins = tuple(disabled_plugins)
+        for plugin_id in self.disabled_plugins:
+            if not isinstance(plugin_id, str) or not PLUGIN_ID.fullmatch(plugin_id):
+                raise ValueError(f"invalid dsh plugin id: {plugin_id!r}")
         self.api_keys: dict[str, str] = {}
         self._procs: list[subprocess.Popen[str]] = []
         self._proc_lock = threading.Lock()
@@ -94,6 +140,7 @@ class DshHarness:
             home = (dsh_home if dsh_home is not None else workspace / ".dsh").resolve()
             workspace = workspace.resolve()
             home.mkdir(parents=True, exist_ok=True)
+            write_cordis_patch(home, self.disabled_plugins)
             extra_env = {"DSH_HOME": str(home)}
             full = command
             expose_key = True
@@ -108,7 +155,11 @@ class DshHarness:
                 "--permission-mode",
                 "workspace-write",
             ]
-            for extra in run.add_dirs:
+            extra_dirs = list(run.add_dirs)
+            tmpdir = getattr(run, "tmpdir", None)
+            if tmpdir is not None and tmpdir != run.cwd and tmpdir not in extra_dirs:
+                extra_dirs.append(tmpdir)
+            for extra in extra_dirs:
                 command.extend(["--add-dir", str(extra)])
             if session_id:
                 command.extend(["--session-id", session_id])
@@ -117,11 +168,13 @@ class DshHarness:
             workspace = run.cwd
             askpass = os.environ.get("SUDO_ASKPASS")
             extra_env = {"SUDO_ASKPASS": askpass} if askpass else None
+            launch_kwargs = {"disabled_plugins": self.disabled_plugins} if self.disabled_plugins else {}
             full = run.launch(
                 command,
                 key_file,
                 os.environ.get("PATH", "/usr/bin:/bin"),
                 os.environ.get("LANG", ""),
+                **launch_kwargs,
             )
             expose_key = False
         try:
@@ -190,7 +243,11 @@ def _steps_from_session(home: Path, workspace: Path) -> list[str]:
         return []
     try:
         latest = max(fresh, key=lambda path: path.stat().st_mtime)
-        completed = subprocess.run(["zstd", "-dc", str(latest)], capture_output=True, check=False)
+        zstd = shutil.which("zstd") or next(
+            (p for p in ("/usr/bin/zstd", "/usr/local/bin/zstd", "/opt/homebrew/bin/zstd") if os.path.isfile(p)),
+            "zstd",
+        )
+        completed = subprocess.run([zstd, "-dcq", str(latest)], capture_output=True, check=False)
     except OSError:
         return []
     if completed.returncode != 0:

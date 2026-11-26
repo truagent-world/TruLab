@@ -75,6 +75,11 @@ class Tasks:
                 self.trace.on_publication(channel_id,body,root,system_kind='task_root',platform_task_id=op['id'])
             with self.registry.transaction() as state:
                 state["operations"][request_id]["root_id"] = root["id"]
+                if isinstance(root, dict) and root.get("seq") is not None:
+                    try:
+                        state["operations"][request_id]["root_seq"] = int(root["seq"])
+                    except (TypeError, ValueError):
+                        pass
             op["root_id"] = root["id"]
         thread = self.client.create_thread(channel_id, op["root_id"])
         info = self.client.get_channel(thread["threadChannelId"])

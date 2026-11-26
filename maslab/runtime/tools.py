@@ -64,7 +64,10 @@ class Handler(socketserver.StreamRequestHandler):
             response = {"ok": True, "result": result}
         except Exception as exc:
             response = {"ok": False, "error": str(exc)}
-        self.wfile.write((json.dumps(response, ensure_ascii=False) + "\n").encode())
+        try:
+            self.wfile.write((json.dumps(response, ensure_ascii=False) + "\n").encode())
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
 
 def request(path, payload):
@@ -76,7 +79,17 @@ def request(path, payload):
             return json.loads(reader.readline(LIMIT + 1))
 
 
-def main():
+def _read_text_arg(inline: str | None, file_path: str | None, label: str, parser) -> str | None:
+    if inline is not None and file_path is not None:
+        parser.error(f"cannot combine --{label} and --{label}-file")
+    if file_path is None:
+        return inline
+    if file_path == "-":
+        return sys.stdin.read()
+    return Path(file_path).read_text(encoding="utf-8")
+
+
+def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description="Run collaboration tools (identity from process UID)")
     parser.add_argument("socket")
@@ -84,13 +97,15 @@ def main():
     parser.add_argument("target", nargs="?", help="Channel name/ID, Thread ID for read/send, Task ID for task changes")
     parser.add_argument("--title")
     parser.add_argument("--instruction")
+    parser.add_argument("--instruction-file", dest="instruction_file")
     parser.add_argument("--request-id")
     parser.add_argument("--message", dest="body")
+    parser.add_argument("--message-file", dest="body_file")
     parser.add_argument("--after", type=int, default=0)
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--reply-to")
     parser.add_argument("--assignee")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.action != "channels" and not args.target:
         parser.error("this action requires a target")
     field = "target" if args.action in {"read", "send"} else "channel" if args.action in {"list", "create"} else "task"
@@ -98,12 +113,14 @@ def main():
     if args.action != "channels":
         payload[field] = args.target
     if args.action == "create":
-        payload.update(title=args.title, instruction=args.instruction, request_id=args.request_id,
+        instruction = _read_text_arg(args.instruction, args.instruction_file, "instruction", parser)
+        payload.update(title=args.title, instruction=instruction, request_id=args.request_id,
                        reply_to=args.reply_to, assignee=args.assignee)
     elif args.action == "read":
         payload.update(after=args.after, limit=args.limit)
     elif args.action == "send":
-        payload.update(body=args.body, request_id=args.request_id)
+        body = _read_text_arg(args.body, args.body_file, "message", parser)
+        payload.update(body=body, request_id=args.request_id)
     response = request(args.socket, payload)
     print(json.dumps(response, ensure_ascii=False))
     return 0 if response["ok"] else 1
