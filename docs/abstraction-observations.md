@@ -8,17 +8,14 @@
 
 ## 一、待讨论的核心抽象议题
 
-### 1. 领域专用工具 / 世界 API（Domain-Specific Tools）缺失
+### 1. 领域专用工具 / 世界 API（Domain-Specific Tools）— 已落地
 
 - **真实世界语义**：
-  在 Open Library 等真实业务系统中，领域状态并非裸文件，而是一个带 Schema 校验、权限拦截与确定性副作用的受控服务（例如 `edit_work` 自动递增 `revision` 并写入 `recentchanges`、`merge_authors` 原子迁移作品并生成 `redirect`、普通用户调 `delete` 直接返回 `403`）。
-- **当前近似方式与失真**：
-  [README.md](../README.md) 中已预留“世界专用工具”位置但尚未实现；当前所有业务动作均降维为 `dsh` 对共享目录内裸文件（JSONL / SQLite / Markdown）的通用 Shell 读写，业务不变式主要依赖 Prompt 软约束。
-- **实跑证据（`OLRun1`）**：
-  - 5 位 Agent 虽遵守了不篡改 `public/catalog/` 原始快照的软约定，但为了查询 JSONL 与 SQLite，在共享频道目录下自行生成了临时脚本（如 `Contributor` 在 `openlibrary-general` 目录留下 `inspect.py`、`inspect2.py`）。
-  - 正式合并与删除结果只能以“事后补写 `redirects.jsonl` / `deletes.jsonl` 清单文件”的方式表达，而非真正作用于书目图谱并触发下游视图更新。
-- **后续讨论方向**：
-  - 是否复用 `maslab/runtime/tools.py` 的 Unix Socket + `SO_PEERCRED` 身份校验模式，为场景提供受控的领域工具网关（按进程 UID 映射业务身份、校验动作权限并把结构化领域调用记入 `events.jsonl`）。
+  在 Open Library、零售客服等真实业务系统中，领域状态并非裸文件，而是一个带 Schema 校验、权限拦截与确定性副作用的受控服务（例如 `edit_work` 自动递增 `revision` 并写入 `recentchanges`、`merge_authors` 原子迁移作品并生成 `redirect`、普通用户调 `delete` 直接返回权限拒绝）。
+- **演进前失真与实跑证据（`OLRun1`）**：
+  早期所有业务动作降维为 `dsh` 对裸文件的 Shell 读写，业务不变式依赖 Prompt 软约束；实跑中 Agent 会在共享目录遗留临时分析脚本（如 `inspect.py`），合并/删除只能事后补写清单文件。
+- **平台落地（2026-11-27）**：
+  已复用 `maslab/runtime/tools.py` 的 Unix Socket（`tools.sock`）+ `SO_PEERCRED` 进程 UID 鉴权机制，引入领域无关的可写世界网关 [maslab/app/world_tools.py](../maslab/app/world_tools.py)。场景通过 `config.world` 声明 `world/handler.py` 与 SQLite 数据库（暂存至 `0700` 控制器独占目录 `runs/<Run>/world/`），Agent 通过 `tools.py world <op>` 访问，定时事件通过 `world_calls` 写入，全链路结构化记入 `events.jsonl`、`world.tool_called`、`report.md` 与 `trace_viewer`。已在 `openlibrary_sampled` 与 `tau_retail_fulfillment` 两个真实采样场景完成实跑验证。
 
 ---
 
@@ -43,7 +40,7 @@
 - **当前近似方式与失真**：
   `maslab/runtime/environment.py` 目前仅支持“个人 `sources/<Agent>/` 只读”和“共享作用域（`public/`、`groups/`、`channels/`）全员同权读写（`0o660`）”，无法表达“A 组可写、B 组只读”。当前通过**拆目录**近似实现（`public/catalog/` 软约定只读，正式生效结果单独写入 `groups/super_librarians/output/`）。
 - **后续讨论方向**：
-  - 评估目录权限模型是否需要引入“共享只读作用域（`readonly` / 按组声明 R 或 RW）”，或结合议题 1 的领域工具层统一承接动作级 RBAC。
+  - 结构化业务对象的动作级 RBAC 现已由受控 `world` 网关（`world/handler.py`）统一承接；针对纯文件型场景，仍可按需评估目录权限模型是否需要引入“共享只读作用域（`readonly` / 按组声明 R 或 RW）”。
 
 ---
 
@@ -78,6 +75,8 @@
 | 2026-11-26 | 并发锁、游标对齐与工程体验二轮修复（`Run2 → Run3`） | 拆分 `RunController.lock` 解除 `poll()` 对 `tool_dispatch()` 的阻塞（`tools.py` 均值 2.87s→0.84s，≥5s 慢调用 28→0）；对齐 `tools.py send` 游标并补充 Agent 视角 `send_held` 报错与 `tool_send_held` 日志；`_named()` 支持 `raft_name`/`@handle`；后台 1s 文件同步消除跨 Agent `output/` 权限拒绝；新增 `--duration` / `--non-interactive`、`--message-file` / `--instruction-file`、`zstd -dcq` 与停机去重统计。 | 已修复 |
 | 2026-11-26 | 仓库边界整理与场景包灵活校验 | 外部仅保留平台代码，`tests/` 精简为平台单测；场景脚本、报告与单测统一收拢至 `scenarios/`；放宽 `scenario_package.py` 对 `.py` 与附属目录/文件清单的强制阻断。 | 已完成 |
 | 2026-11-27 | 补齐受控可写 SQLite 世界网关（议题 1 落地） | 平台新增领域无关的 `maslab/app/world_tools.py` 并复用 `tools.sock` / `tools.py world <op>`（`runs/<Run>/world/` 0700 控制器独占，UID 鉴权、`world_calls` 定时写入、`events.jsonl`/`world.tool_called`/`report.md`/`trace_viewer` 全链路埋点）；`openlibrary_sampled` 升级为单一真相源可写 SQLite 场景（`world/handler.py` 强制动作级 RBAC、乐观锁 `expected_rev`、Schema 校验、引用完整性前置条件与实时 `recentchanges` 流）。 | 已完成 |
+| 2026-11-27 | 无头自然收敛退出（`--idle-timeout`） | `maslab run/chat` 新增 `--idle-timeout` 与 `RunController.is_quiescent()`，当全部定时事件触发完毕、无在途轮次/重试/待发回执且全部 Agent 无待办时，持续静默达阈值即安全退出并记录 `run_converged`。 | 已完成 |
+| 2026-11-27 | 任务队列积压重检、状态竞态与单次限领规则（`TauRetailRun1 → Run2`） | `Tasks._change` 在 `release/complete` 同步清零 Thread `wake`，并在 `complete` 后若同频道仍有 `open` 任务时仅递增完成者私有 `board_recheck_rev`（不广播扰动其他成员，队列清空即静默）；`_spawn_thinkers` 改为先拉取目标再读最新状态并优先调度活跃 Thread，消除陈旧快照误唤醒；平台规则层强制单次 `CLAIM_CHECK` 最多领取 1 个任务（两阶段原子占位拦截并发双领，竞争失败回滚、同任务幂等、`release` 释放）。 | 已修复 |
 
 ---
 
@@ -111,4 +110,11 @@
   - 公开协作消息 `4 → 28 → 34`（Thread 15 / Group 9 / Channel 10，多粒度均衡协作），任务完成率 `1/5 → 7/9 → 8/9`；
   - 禁用工具/heredoc 失败/仓库泄漏/root agent 提醒均清零；`create --assignee @handle` 4/4 一次成功；跨 Agent `output/` 权限拒绝清零；`tools.py` 均值延迟由 `2.87s` 降至 `0.84s`（≥5s 慢调用 `28 → 0`）；控制台日志由 `954 KB` 降至 `4.1 KB`（零 `zstd` 噪音、零 `BrokenPipeError`）。
 - **结论**：平台层面的安全隔离、多 Agent 调度、锁并发、游标语义与可观测性已趋于稳定，后续观察重点可转向业务场景保真度与上层领域抽象。
+
+### Run `TauRetailRun1` & `TauRetailRun2`（2026-11-27 · 远端 Linux 容器 · `scenarios/tau_retail_fulfillment`）
+- **配置**：基于官方 `sierra-research/tau-bench` 零售域原味数据库（500 Users · 50 Products / 591 Variants · 1,000 Orders）与 15 工具 SQLite 网关，单客服 `Support_1`，`seed=158` 采样 6 条唯一客户工单（`T+0s ~ T+220s`），无头自然收敛模式（`--non-interactive --idle-timeout 60 --duration 3600`）。
+- **核心结果演进（`TauRetailRun1 → TauRetailRun2`）**：
+  - `TauRetailRun1` 暴露出两项平台队列调度缺陷：(1) 多条工单积压在同一频道时，`board_seen` 追平全局 `board_revisions` 后完成当前任务不会再重检剩余 `open` 任务，导致 `#05/#06` 饿死（`done: 4, open: 2`）；(2) `_spawn_thinkers` 在 `_targets()` 前读取状态导致 2 次陈旧快照误唤醒。
+  - 修复队列重检（同频道 `board_recheck_rev`）、`complete` 清零 `wake` 与 `_spawn_thinkers` 状态竞态后，`TauRetailRun2` 于 `T+394.9s` 自然收敛安全退出，**6/6 工单全部 `done` 且与上游 `τ-retail` Ground Truth 100% 一致**（精确修改 6/1000 目标订单 + 1 条 `escalations` 记录，0 背景误改、0 失败/冲突、0 父频道误唤醒、`trace/status.json` 一次 `ready`）。
+  - 同时从 `TauRetailRun2` 轨迹观察到 Agent 在同一 `CLAIM_CHECK` 轮内可能一次领取多条积压工单，随后在平台规则层补充了“单次 `CLAIM_CHECK` 最多领取 1 个任务”的原子约束，为后续多客服并发场景提供公平的队列分流保障。
 

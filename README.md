@@ -1,79 +1,103 @@
 # Context-server
 
-Context-server 是基于 Raft 的多 Agent 协作实验环境。每个 Run 从场景模板启动，由 maslab 调度 Agent，dsh 执行任务，Raft 保存共享讨论。
+**Context-server**（CLI 包名 `maslab`）是一个基于 **Raft** 与 **dsh** 的多 Agent 共享上下文协作与受控世界实验平台（Playground）。每个实验（Run）从声明式场景模板启动，在独立隔离环境中管理多 Agent 身份、上下文游标、共享协作空间与可写业务数据库，并输出可追溯的完整运行轨迹。
 
-## 实现流程
+## 平台架构
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "linear"}}}%%
 flowchart LR
-    UI["终端"] -->|创建 · 领取 · 查看| C["maslab 控制器"]
-    C <-->|频道 · Thread · 消息| R["Raft 服务"]
-    C <-->|任务 · 进度 · 待发送结果| S["Run 状态"]
-    C <-->|上下文 · 结果 · 任务工具| A["dsh Agent"]
-    A <-->|按成员权限读写| F["共享业务文件"]
-    A <-->|创建或续接| H["私有 Session"]
+    OP["终端 / 无头运行<br/>--idle-timeout · --duration"] -->|创建 · 调度 · 观察| CTL["maslab 控制器"]
+    CTL <-->|频道 · Thread · 消息 · 看板| RAFT["Raft 服务<br/>(Run 独占 Server)"]
+    CTL <-->|状态 · 游标 · 事件| STATE["Run 本地状态<br/>state.json · events.jsonl"]
+    CTL <-->|定时事件 · 原子写入| WORLD["受控世界网关<br/>world_tools.py → world/*.sqlite"]
+    SOCK["tools.sock<br/>SO_PEERCRED UID 鉴权"] <-->|协作协议 + world op| CTL
+    AGENT["隔离 dsh Agent<br/>独立系统账号 · 禁用外网"] <-->|tools.py| SOCK
+    AGENT <-->|按成员/组 ACL 读写| FS["分层目录<br/>public · groups · channels · sources"]
+    AGENT <-->|续接 / 重建| SESS["私有 Session<br/>agents/<id>/sessions/"]
 ```
 
-控制器选择执行者、组装上下文并保存结果。Harness 负责调用 dsh，模型循环和通用工具都在 dsh 中执行。
+控制器负责生命周期管理、定时外部事件驱动、Agent 调度与上下文装配；`dsh` 负责具体模型循环与本地执行；所有跨 Agent 通信、任务状态流转与领域数据库读写均经控制器鉴权落盘并写入可观测轨迹。
 
-## 核心术语与关系
+---
 
-| 术语 | 含义 |
+## 核心设计
+
+### 1. 可交互的语义对象
+
+| 对象 | 语义与权限边界 |
 | --- | --- |
-| World / 世界 | 场景所模拟的业务环境 |
-| Scenario / 场景 | 世界的可执行模板，包含配置和初始文件 |
-| Run | 一次独立实验，绑定一个 server，并保存本地文件、状态和私有会话 |
-| server | Raft 中该 Run 独占的逻辑空间，容纳 Agent、Channel、Thread 和消息；多个 server 共用服务和数据库 |
-| Agent | 有身份、角色和私有会话的执行者；角色描述职责，成员关系决定共享权限 |
-| Channel | 共享讨论、文件和任务公告栏的协作空间 |
-| Group | 与 Agent 组身份绑定的特殊 Channel，能力与普通 Channel 相同 |
-| Task | 属于一个 Channel、有状态和负责人的工作项 |
-| Thread | Raft 的讨论子频道，沿用父 Channel 的权限和文件 |
-| Session | 一个 Agent 在一个讨论目标（Channel 或 Thread）下的私有执行会话 |
-| Context / 上下文 | 本轮提供给 Agent 的角色、任务、消息、协作者及目录信息 |
-| Report | 从本地状态和事件生成的运行快照，不是业务评分 |
+| **Run** | 一次独立实验，绑定 Raft 中独占的 `server`，保存本地状态（`state.json`）、审计流（`events.jsonl`）、共享目录、可写世界与私有会话。 |
+| **Group** | 与 Agent 组身份绑定的身份频道（`groups/<gid>/`），成员随 `join/leave` 自动同步，具备与普通 Channel 相同的讨论与看板能力。 |
+| **Channel** | 共享讨论区、任务公告栏与共享文件区（`channels/<cid>/`），支持独立成员准入或限定归属某个 Group。 |
+| **Task** | 归属于 Channel 的极简六字段工作项（`id / channel_id / thread_id / title / status / assignee_agent_id`），状态机为 `open → claimed → done`，与 Raft 原生看板双向同步；委托任务完成后向 `reply_to` 发送一次完成回执并唤醒委托人。 |
+| **Thread** | 挂载在 Task 根消息（或普通消息）下的子讨论频道，沿用父 Channel 的成员权限与共享文件目录，隔离单任务执行上下文。 |
+| **Session** | 单个 Agent 在单个讨论目标（Channel 或 Thread）下的私有 `dsh` 会话，跨目标隔离、同目标续接。 |
+| **Scheduled Event** | 场景 `config.events` 声明的外部定时事件，按活跃实验时钟触发，可原子投放文件（`copy/append`）、调用系统级 `world_calls` 写库，并向频道发布 `task_create` 或 `send`。 |
+| **Writable World** | 场景 `config.world` 声明的受控可写领域状态（如 SQLite 单一真相源），运行期暂存于 `runs/<Run>/world/`（`0700` 控制器独占），禁止 Agent 直接碰触底层库文件。 |
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    R["Run"] --> P["public/<br/>全体 Agent 共享"]
-    R["Run"] --> G["Group Channel<br/>成员随 Agent 身份绑定"]
-    R["Run"] --> C["普通 Channel<br/>独立加入或退出"]
-    G --> GF["共享文件<br/>groups/G1/"]
-    G --> GK["Task"]
-    GK --> GT["Thread"]
-    GT --> GS["各 Agent 的私有 Session"]
-    C --> CF["共享文件<br/>channels/C1/"]
-    C --> CK["Task"]
-    CK --> CT["Thread"]
-    CT --> CS["各 Agent 的私有 Session"]
+    R["Run（独占 Raft Server）"] --> P["public/<br/>全体读写"]
+    R --> W["world/ (0700)<br/>受控可写世界 · 经 world 工具访问"]
+    R --> E[".scheduled_events/ (0700)<br/>定时事件载荷 · 按时钟投放"]
+    R --> G["Group Channel<br/>groups/<gid>/"]
+    R --> C["普通 Channel<br/>channels/<cid>/"]
+    R --> SRC["sources/<aid>/<br/>个人只读信息源"]
+    G --> GK["Task"] --> GT["Thread"] --> GS["Agent 私有 Session"]
+    C --> CK["Task"] --> CT["Thread"] --> CS["Agent 私有 Session"]
 ```
 
-Group 成员随组身份变动，普通 Channel 单独管理成员。每个 Task 的根消息保存任务说明，并关联一个 Thread。普通 Thread 也可以单独创建。同一频道的多个 Thread 共用父频道文件，每位 Agent 在各个讨论中分别保存 Session。
+---
 
-## 世界的数据与工具
+### 2. 上下文管理
 
-实验者配置岗位的持续职责和信息来源，再注入世界文件与业务工具。Emulator 提供身份、访问权限、协作和运行记录。
+- **权限即上下文边界**：Agent 仅能访问自身有权的 `public/`、所属 `groups/`、加入的 `channels/` 与本人只读 `sources/<Agent>/`；`world/`、`.scheduled_events/` 及场景模板中的 `scripts/`、`reports/`、`eval/`、`tests/` 均受目录权限（`0711` / `0700` / Linux ACL）与初始化探针隔离，杜绝越权读取或剧透。
+- **精细化双游标与增量装配**：控制器按 `(Agent, Target)` 维护独立进度：
+  - 消息游标 `seen`（调度已消费位置）与 `tool_seen`（`tools.py read` 显式读取位置互不覆盖）；
+  - 看板游标 `board_seen`（全局公告版本）与完成者私有重检游标 `board_recheck_rev / board_recheck_seen`；
+  - 唤醒标记 `wake` 与发送暂存箱 `pending`（含 `send_held` 草稿状态）。
+- **首轮全量、续轮增量、失效重建**：新建 Session 注入角色定义、背景简报、协作名册、授权目录、工具说明、完整历史与 Thread 根消息；续接 Session 仅增量注入未读消息；若底层 `dsh` Session 失效，自动清空并全量重建。
+- **预算与可归因性**：`ContextPolicy` 默认按 `100 KB` 预算切片消费未读批次，超长单条消息报错且保留游标不跳读；每次上下文装配记录正文与提交片段 SHA-256 及可见资源清单，供轨迹查看器精确绘制消息关联边。
 
-| 数据 | 内容与位置 |
-| --- | --- |
-| 场景配置 | 模板定义岗位、组织和初始任务，字段见[场景与源码](#场景与源码)。 |
-| 世界文件 | `public/` 对全员开放读写，`groups/` 和 `channels/` 分别对组成员和频道成员开放读写。`sources/<Agent 名>/` 向本人投放只读材料。 |
-| 系统记录 | 本地 `state.json` 保存运行状态，`events.jsonl` 保存事件，Raft 保存共享消息与 Thread。 |
-| 私有会话 | dsh 将对话与执行历史存入 Run 内的 `agents/<Agent ID>/sessions/<讨论 ID>/`，供该 Agent 续接。 |
+---
 
-| 工具 | 用途 |
-| --- | --- |
-| 通用执行工具 | dsh 在操作系统权限范围内读写文件、执行命令；默认通过私有 `cordis.patch.yml` 禁用外网与内置多 Agent 插件，并注入私有 `TMPDIR`。 |
-| 协作工具 | Agent 通过已安装的 `/usr/local/libexec/maslab/tools.py`（源码 `maslab/runtime/tools.py`）读写消息与操作任务，支持 `--message-file` / `--instruction-file`（含 `-` 读 stdin）及 `--assignee @handle`。控制器按进程 UID 验证身份。 |
-| 世界专用工具 | 平台内置通用的受控可写世界网关（`maslab/app/world_tools.py`），复用 `tools.sock` + `tools.py world <op>` 与进程 UID 鉴权；可写 SQLite 独占于 `runs/<Run>/world/`（`0700`），由场景 `world/handler.py` 强制执行动作级 RBAC、乐观锁、Schema/引用不变量与实时审计流，全部调用自动写入 `events.jsonl` 与轨迹。 |
+### 3. Agent 管理与调度
 
-## 使用方法
+- **操作系统级隔离**：Linux 下为每个 Agent 分配独立系统账号并隔离运行目录；通过私有 `cordis.patch.yml` 自动禁用 `dsh` 外网及内置子代理/团队插件（`tool-web`、`tool-subagent*`、`tool-agent-team`、`tool-workflow`），注入私有 `TMPDIR` 并独立管理模型 API Key 绑定（`0600`）。
+- **并发执行与优先级调度**：不同 Agent 并行执行，同一 Agent 严格串行。`_spawn_thinkers` 在拉取 Raft 目标后再检查活跃集并读取最新持久化状态（避免竞态误唤醒），目标优先级固定为：
+  1. **已领取的活跃 Thread**（`wake=True` 或存在新消息）
+  2. **普通 Channel**（含看板 `CLAIM_CHECK` 与同事讨论）
+  3. **暂缓复核目标（Held）**（不饿死其他待处理工作）
+- **严格的看板领取与队列防饥饿规则**：
+  - **单次 `CLAIM_CHECK` 最多领取 1 个任务（平台规则层强制约束）**：进入 `CLAIM_CHECK` 轮次时控制器为该 Agent 开启单槽位原子占位，同一轮内二次领取或并发并行领取不同任务均直接拒绝并记录 `task_failed`；竞争失败不消耗名额、同任务重复领取保持幂等、主动 `release` 后释放名额。
+  - **同频道积压自动续领**：负责人调用 `complete` 时同步清零该 Thread 的 `wake`；若同频道仍存在 `open` 任务，仅递增该完成者在该频道的私有 `board_recheck_rev` 触发下一轮续领，既不造成多角色唤醒风暴，也在队列清空后自动静默不空转。
+- **写序冲突与自然收敛**：Raft 检测到并发新消息时返回 `send_held`，控制器保留草稿并在有界次数内（`MAX_HELD_REREVIEWS = 2`）引导复核；无头运行支持 `--idle-timeout <秒>`，当全部定时事件触发完毕、无在途轮次/回执且所有 Agent 均无待办时（`is_quiescent()`）持续静默达阈值即安全收敛退出，配合 `--duration` 作为兜底上限。
 
-需要 Python 3.12、支持 headless 模式的 dsh、`zstd`，以及配置隔离账号所需的 sudo 权限。项目应放在当前用户的 home 目录内，Windows 用户使用 WSL 的 Linux 文件系统。
+---
 
-按独立仓库 `raft-source` 的版本要求准备 Node.js、pnpm 和 Docker（或在无 Docker 容器中独立启动 Postgres/Redis/RustFS），然后在 **Raft 仓库根目录**启动服务。
+### 4. 工具类交互协议（`tools.sock` + `tools.py`）
+
+Agent 不直接接触 Raft 凭证或世界数据库文件，所有平台级交互统一经由 Run 根目录的 Unix Domain Socket（`tools.sock`）与受控客户端 `/usr/local/libexec/maslab/tools.py`（源码 [maslab/runtime/tools.py](maslab/runtime/tools.py)）完成。服务端通过内核凭证（Linux `SO_PEERCRED` / macOS `getpeereid`）识别调用进程 UID 并映射为 Agent ID，**拒绝任何调用方自报身份**。
+
+| 协议类别 | 命令接口 | 核心能力与约束 |
+| --- | --- | --- |
+| **协作与看板协议** | `channels` · `read` · `send` · `list` · `claim` · `release` · `complete` · `create` | 支持分页 `read`、长文本 `--message-file / --instruction-file`（含 `-` 读 stdin）、`--assignee @handle`、`--request-id` 幂等发送；`send` 自动对齐游标并在 `send_held` 时返回可重试指引；`claim` 在 `CLAIM_CHECK` 轮内强制单次上限 1 个任务。 |
+| **受控世界工具协议** | `world <op> [--params '{...}' \| --params-file -]` | 由领域无关网关 [maslab/app/world_tools.py](maslab/app/world_tools.py) 托管场景 `world/handler.py`（`create_handler` / `WorldHandler`）。支持 `world help` 自发现全部操作、表结构与权限矩阵；强制动作级 **RBAC**、乐观锁（`expected_rev`）、Schema/引用完整性不变量校验与结构化错误码（`WorldError`）。 |
+| **系统事件写库通道** | 定时事件 `config.events[].world_calls` | 控制器以系统身份调用同一世界网关（支持 `payload_src` 暂存载荷），在指定实验时刻原子注入增量实体或外部变更流。 |
+
+所有 `world` 调用（含成功读取、原子写入、权限拒绝与版本冲突）均自动写入 `events.jsonl`（`world_tool_call`）、规范轨迹（`world.tool_called`）、`report.md` 统计项与 `trace_viewer` 时间轴。
+
+---
+
+## 快速开始
+
+### 环境准备
+
+需要 **Python 3.12**、支持 headless 模式的 **`dsh`**、**`zstd`**，以及配置隔离账号所需的 `sudo` 权限（项目目录应位于当前用户 home 下，Windows 使用 WSL Linux 文件系统）。
+
+先在独立仓库 `raft-source` 根目录启动 Raft（或在无 Docker 容器中独立启动 Postgres / Redis / RustFS）：
 
 ```bash
 pnpm install
@@ -81,132 +105,99 @@ pnpm install
 ./raftdev ports maslab
 ```
 
-控制器默认从 `~/code/raft-source/.dev-env-maslab.json` 读取 `accounts.owner.email` 和 `accounts.owner.password`，连接 `http://localhost:13055`。该文件含凭据，请保存在本机。部署目录或端口不同时，调整 `maslab/app/controller.py` 的 `ENV_PATH`、`BASE` 和 `local_server_generation` 的端口。
+控制器默认读取 `~/code/raft-source/.dev-env-maslab.json` 凭据并连接 `http://localhost:13055`（部署路径或端口不同时调整 `maslab/app/controller.py` 中的 `ENV_PATH`、`BASE` 与 `local_server_generation`）。
 
-Linux/WSL 与 macOS 的 `lsof`、`/opt/deepseek-harness`、`zstd` 路径及 GECOS 格式已内置适配。确认 Raft 就绪且 `dsh --version` 可用后，在**本项目根目录**运行以下命令（以真实采样场景 `openlibrary_sampled` 为例，更多场景见[场景目录说明](scenarios/README.md)）：
+### 初始化与运行实验
+
+以内置真实采样场景 `openlibrary_sampled` 或 `tau_retail_fulfillment` 为例（全部场景见 [scenarios/README.md](scenarios/README.md)）：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
-python -m maslab chat --run OLSampledRun
+
+# 1. 校验场景包并初始化 Run（创建独占 server、目录隔离与 world 暂存）
+python -m maslab scenario validate scenarios/tau_retail_fulfillment
+python -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
+
+# 2. 交互式进入控制台（用 `agents` 查看成员，`key <agent>` 隐藏绑定模型 key）
+python -m maslab chat --run TauRetailRun
 ```
 
-如需无交互定时跑满指定时长（例如 9 分钟）并自动收尾，可在绑定或复用凭据后使用：
+**无头自动运行与自然收敛**（适合批量/远程容器实验，支持复用已有 Run 的本机凭据 `--key-from <Run>/<Agent>`）：
 
 ```bash
-python -m maslab run OLSampledRun2 --scenario openlibrary_sampled --key-from OLSampledRun/LIT --non-interactive --duration 540
-# 或对已初始化的 Run：
-python -m maslab chat --run OLSampledRun2 --non-interactive --duration 540
+# 无交互跑至自然收敛（静默 60s 退出，兜底上限 3600s）
+python -m maslab chat --run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
+
+# 或一步初始化、复用凭据并运行
+python -m maslab run OLSampledRun --scenario openlibrary_sampled \
+  --key-from PrevRun/LIT --non-interactive --idle-timeout 60 --duration 3600
 ```
 
-首次启动按提示配置权限。进入聊天后用 `agents` 查看成员，用 `key <agent>` 为每位 Agent 隐藏输入模型 key。自动调度默认开启。创建其他 Run 时，可用 `--key-from <Run>/<Agent>` 复用已绑定的本机凭据。Raft 服务重启后可能需要重新绑定。
+### 实验生命周期与交互命令
 
-全部可用场景（含 Open Library 采样场景、双资源通用模板与仓储系列）的说明、补库与评测方式见[场景目录](scenarios/README.md)；平台抽象演进观察见[抽象观察记录](docs/abstraction-observations.md)。
+- **恢复**：重复执行 `python -m maslab chat --run <RunID>`，按 `state.json` 找回原 server，保留全部文件、世界库与私有 Session；已完成初始化的 Run 可脱离原模板恢复。
+- **绑定旧 Run**：`python -m maslab bind <RunID> --server <server-id>`。
+- **删除**：先在聊天中 `quit`，再运行 `python -m maslab delete <RunID> --yes`（会撤销 Agent、删除 server、清理本地数据与隔离账号，不自动备份）。
 
-### 实验生命周期
-
-- **创建**时用新的 Run ID。每个 Run 在现有 Raft 服务上创建一个 server，只初始化场景对象及 Raft 必需的 `all` 频道。部署时应关闭自动引导 Agent 和频道，并跳过开发环境的 seed 脚本。
-- **恢复**时重复执行 `chat --run`。控制器按 `state.json` 的 `server_id` 找回原 server，沿用已有文件和 Session。完成初始化的 Run 可脱离原模板恢复。创建响应丢失时按已保存的唯一 slug 找回 server，绑定冲突、server 丢失或正在删除时停止启动。
-- **绑定旧 Run** 可用 `python -m maslab bind ExistingRun --server <server-id>`。原 server 必须由该 Run 独占，Agent 和频道对应一致。
-- **删除**前在聊天中输入 `quit`，再运行 `python -m maslab delete TradeRun --yes`。此操作会撤销 Agent，删除 server，清理本地数据、凭据绑定和隔离账户，不会自动备份。活动控制器或其他 Run 仍引用该 server 时会拒绝删除。中断后可重试同一命令。Raft API 执行逻辑删除，本机 Docker 适配还会清理数据库记录。
-
-### 常用命令
-
-下表命令输入在聊天提示符中；`<...>` 替换为实际名称或 ID，含空格的标题与说明使用引号。
+<details>
+<summary>展开查看交互式控制台常用命令</summary>
 
 | 用途 | 命令 |
 | --- | --- |
 | 查看组织与成员 | `channels` · `groups` · `agents` · `who` |
-| 创建身份频道 / Agent | `group <组名>` · `agent <名字> dsh` |
-| 绑定或更新模型 key | `key <agent>` |
-| 加入 / 退出组身份 | `join <agent> <group>` · `leave <agent> <group>` |
-| 创建普通频道 / 限定组成员的频道 | `create <频道>` · `create <频道> <group>` |
-| 加入 / 移出频道 | `allow <agent> [agent...]` · `deny <agent> [agent...]` |
-| 切换讨论目标 | `use <频道名、频道 ID 或 Thread ID>` |
-| 消息与讨论 | `send <文本>` · `log` · `threads` · `thread <说明>` |
-| 公告栏 / 创建任务 | `tasks` · `task create "标题" "详细说明"` |
-| 领取 / 释放 / 完成 | `task claim <Task-ID> <agent>` · `task release <Task-ID> <agent>` · `task complete <Task-ID> <agent>` |
-| 恢复中断的任务创建 | `task retry <创建请求 ID>` |
-| 自动 / 手动调度 | `auto on` · `auto off` · `run` |
-| 定时外部事件 | `events`（查看活跃时钟与已触发/待触发事件） |
-| 发送已保存结果 | `flush <agent> <target-id>` |
-| 文件与资源 | `env` · `doc <名字>` · `resource <名字> <数量>` |
-| 帮助 / 退出 | `help` · `quit` |
-
-`send/log` 使用当前讨论目标。`who/tasks/threads/allow/deny/doc/resource` 使用父频道。在 Group Channel 中，`allow/deny` 同时调整组成员身份。`resource` 写入该共享目录的 `resources.sqlite`。
-
-## 一次协作如何运行
-
-1. **发布与领取。** 新建或释放的 Task 进入 `open`，频道成员根据职责用 `list/claim` 查看并领取。同一公告变化处理后不会重复触发。领取是原子的，也可在委托时直接指定有权限的成员。任务进入 `claimed` 后唤醒负责人的 Thread。
-2. **执行与讨论。** 首轮上下文包含职责、任务根消息、历史、协作者 handle、授权目录和工具说明。dsh 按需读取材料，续接时补充新消息，Session 失效时重建。频道消息可触发成员，任务 Thread 的新消息可唤醒负责人、关注者或被提及者。系统消息和自己的消息不会单独触发。不同 Agent 可并行，同一 Agent 串行。
-3. **保存与发布。** 控制器先保存 Session ID、处理位置和待发送结果（`pending`），成功写入 Raft 后更新消息位置（`seen`）。发布失败时优先重发已保存的结果。公开回复可使用 `raft-send` 代码块，普通文本也兼容发布，`NO_REPLY` 表示静默。
-4. **交付与完成。** 只有负责人能 `release` 回 `open` 或 `complete` 到 `done`。完成后保留负责人并停止常规调度，待发送结果仍可重试。委托任务向 `reply-to`（默认任务频道）发送一次回执并唤醒委托人。业务文件保留在原授权目录。
-
-本地 Task 保存 `id`、`channel_id`、`thread_id`、`title`、`status`、`assignee_agent_id`。控制器把同一条根消息关联到 Raft 原生看板任务，按本地状态和负责人同步 `todo / in_progress / done`。创建操作记录 `native_task_id`。委托人及回执位置也保存在操作日志中。同步或回执失败时重试，回执重发前再次核对权限，恢复 Run 时核对已有任务。
-
-Agent 可以在有权限的频道或任务讨论中读取消息、联系同事，也可以创建后续任务并指定负责人。交付文件后，需要发消息通知接手人。
-
-### 使用边界
-
-- `use` 只切换终端目标。`auto off` 停止后续自动执行，`run` 手动检查待处理工作，`quit` 停止控制器和正在执行的 Agent。每个 Run 只允许一个控制器。
-- 领取、关注和 @ 均沿用原有访问权限。撤权前应停止对应的 Agent 和工具进程。
-- Raft 暂缓发送（`held`）时用 `log` 查看原因，`flush` 可发送已保存的结果。工具已执行但结果尚未保存时若发生崩溃，仍可能需要人工核对。
-- 默认消息上下文预算为 10 万字节。超长未读消息会报错并保留游标，需缩短后继续。
-
-## 场景与源码
-
-仓库外部保持平台代码纯净，所有场景数据、采样/补库脚本、评测器、报告文档与场景专属单测统一收拢在 `scenarios/` 下。`scenarios/<name>/` 可使用声明式的 `scenario.json`（`config` 字段），或可信的本地 Python 模板 `scenario.py`（`SCENARIO` 字典）；`scenario.json` 校验保持灵活，允许在场景目录内直接存放 `scripts/`、`eval/`、`reports/`、`tests/` 等附属目录（初始化时仅拷贝 `public/`、`groups/`、`channels/`、`sources/` 并暂存 `events/` 载荷）。
-
-| 配置项 | 字段与用途 |
-| --- | --- |
-| `briefing` | 可选，全员共用的背景说明 |
-| `groups` | 组名列表，每组对应一个身份频道 |
-| `agents` | `name`、`role`、`groups`。`role` 描述持续职责，同频道成员可在名册中查看 |
-| `channels` | `name`、`members`，可选 `group` 限定成员来源 |
-| `tasks` | `channel`、`title`、`instruction`。初始任务的 `channel` 可直接引用组名 |
-| `events` | 可选，声明式定时外部事件（`at_seconds`、`action`、`channel`、`files`、`world_calls`），按活跃实验时钟自动投放文件、写入世界数据库并触发通知/工单 |
-| `world` | 可选，声明式受控可写世界配置（`handler`、`db`、`description`）；初始化时暂存至 `runs/<Run>/world/`（`0700`），由控制器统一通过 `tools.py world` 暴露 |
-
-组、频道和个人材料在模板中按名称归档，初始化时映射到 Run 内的稳定 ID。例如，`sources/B/inbox/order.txt` 会复制到 `runs/<Run>/sources/<B 的 ID>/inbox/order.txt`，B 可在不同讨论中读取。初始化会校验名称与引用，原子复制文件时保留已有内容。中途恢复初始化时会核对场景指纹，防止混用不同版本。私有信息源在 Linux 上使用文件 ACL（`setfacl`），同时 Run/仓库父目录设为 `0711`、敏感目录设为 `0700`，并在初始化时用实际 Agent 身份检查模板原件及敏感目录是否可被越权读取。
-
-| 阅读目标 | 实现位置 |
-| --- | --- |
-| 命令入口、调度与回写 | `maslab/__main__.py`、`maslab/app/controller.py` |
-| 任务状态、原子保存、Run 与 server 的绑定 | `maslab/app/` 下的 `tasks.py`、`registry.py`、`lifecycle.py` |
-| 场景、定时事件、世界网关、上下文策略与报告 | `maslab/app/` 下的 `scenario.py`、`scenario_package.py`、`scheduled_events.py`、`world_tools.py`、`policy.py`、`trace.py`、`report.py` |
-| 轨迹导出与可观测性 | `maslab/app/observability.py`、`maslab/analysis/export.py`、`trace_viewer/`、`tools/build_public_viewer.py` |
-| dsh 调用、Agent 协作接口、目录与系统账号 | `maslab/runtime/` 下的 `harness.py`、`tools.py`、`environment.py`、`env_admin.py` |
-| Raft 客户端 | `maslab/raft/client.py` |
-| 场景集合与专属脚本/单测 | `scenarios/`（索引见 [scenarios/README.md](scenarios/README.md)） |
-| 本地数据 | `state/` 保存配置、凭据与账号映射，`runs/<id>/` 保存实验数据。两者默认不提交，当前运行时在本机执行 |
-
-## 报告与轨迹
-
-在已激活虚拟环境的终端中指定 Run ID。`report` 生成运行快照，`trace` 导出轨迹，`view` 启动本机查看器（Linux 隔离账户下导出原生 dsh 记录可加 `--sudo-read`）。
-
-```bash
-python -m maslab report OLSampledRun
-python -m maslab trace OLSampledRun
-python -m maslab view OLSampledRun
-```
-
-默认地址为 `http://localhost:8771`。同时查看其他 Run 时用 `--port 8772` 指定空闲端口，终端会打印实际地址。端口占用时报错。页面可按 Agent、频道和任务筛选，刷新可读取最新轨迹。`Ctrl+C` 只关闭查看器。静态版 `docs/viewer/` 可导入本地 `merged.json`。
-
-<details>
-<summary>报告与日志的恢复边界</summary>
-
-报告基于采集到的状态和事件，两者可能来自不同时间点。旧日志、损坏或缺失的记录会标注统计限制。`done` 表示负责人已完成任务，业务结果需另行核验。`report.md` 单独统计 `已暂缓结果（send_held）` 与 `主动停机中断轮次`（`HarnessStopped` 去重），不与常规故障混计。控制器在独占锁下保存并修复未完成的尾段，遇到中段或 Run 状态损坏时停止恢复。
+| 创建身份组 / Agent / 绑定 Key | `group <组名>` · `agent <名字> dsh` · `key <agent>` |
+| 成员与权限调整 | `join/leave <agent> <group>` · `create <频道> [group]` · `allow/deny <agent...>` |
+| 切换目标与消息讨论 | `use <频道名/ID 或 Thread-ID>` · `send <文本>` · `log` · `threads` · `thread <说明>` |
+| 任务看板与人工操作 | `tasks` · `task create "标题" "说明"` · `task claim/release/complete <id> <agent>` · `task retry <req-id>` |
+| 调度、定时事件与重发 | `auto on` · `auto off` · `run` · `events` · `flush <agent> <target-id>` |
+| 目录、文档与退出 | `env` · `doc <名字>` · `resource <名字> <数量>` · `help` · `quit` |
 
 </details>
 
-## 测试
+---
 
-`tests/` 目录仅保留平台核心离线测试（共 9 个模块），无需 Raft、模型 key 或 sudo：
+## 场景包与源码导览
+
+仓库外层仅保留平台代码；所有场景模板、采样脚本、分布报告、评测器与场景单测统一收拢在 [scenarios/](scenarios/README.md)。声明式场景通过 `scenario.json` 的 `config` 定义：
+
+| 配置字段 | 作用 |
+| --- | --- |
+| `briefing` | 全员共享的背景与协作约定 |
+| `groups` / `agents` / `channels` | 角色岗位、身份组与讨论频道拓扑 |
+| `tasks` | `T=0` 初始工单（`channel` 可直接引用普通频道或组名） |
+| `events` | 定时外部事件（`id / at_seconds / action / channel / files / world_calls`） |
+| `world` | 受控可写世界配置（`handler / db / description / settings`） |
+
+| 源码模块 | 职责 |
+| --- | --- |
+| `maslab/__main__.py` · `maslab/app/controller.py` | CLI 入口、主循环、自然收敛、`CLAIM_CHECK` 规则、调度与回写 |
+| `maslab/app/tasks.py` · `registry.py` · `lifecycle.py` | 任务状态机与同频道重检、原子状态存储、Run 与 server 生命周期 |
+| `maslab/app/world_tools.py` · `scheduled_events.py` | 通用可写世界网关、活跃实验时钟与声明式定时事件 |
+| `maslab/app/scenario.py` · `scenario_package.py` · `policy.py` | 场景校验/初始化/隔离探针与上下文切片策略 |
+| `maslab/app/observability.py` · `report.py` · `maslab/analysis/export.py` | 规范事件流、离线快照报告与原生 `dsh` 轨迹合并 |
+| `maslab/runtime/harness.py` · `tools.py` · `environment.py` · `env_admin.py` | `dsh` 调用与插件禁用、`tools.sock` 协议、OS 账号与 ACL 隔离 |
+| `maslab/raft/client.py` · `trace_viewer/` | Raft HTTP 客户端与本地/静态轨迹查看器 |
+| `docs/abstraction-observations.md` | 真实场景实跑下的平台抽象观察与工程基线演进记录 |
+
+---
+
+## 报告、轨迹与测试
+
+```bash
+# 生成离线快照报告、合并原生 dsh 轨迹并启动本机查看器（默认 http://localhost:8771）
+python -m maslab report <RunID>
+python -m maslab trace <RunID> --sudo-read   # Linux 隔离账号读取原生 session 时加 --sudo-read
+python -m maslab view <RunID> [--port 8772]
+```
+
+浏览器静态查看器位于 `docs/viewer/`，可直接离线导入 `runs/<RunID>/trace/merged.json`；事件契约见 [trace_viewer/docs/EVENTS.md](trace_viewer/docs/EVENTS.md)。
+
+**离线平台测试**（`tests/` 共 9 个平台核心模块，无需 Raft、API Key 或 sudo）：
 
 ```bash
 python3 -m unittest discover -s tests -v
 python3 trace_viewer/check.py
 ```
 
-各场景的专属测试随场景存放在 `scenarios/<场景>/tests/` 下，可按需单独运行（例如 `python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v`）。
+各场景专属单测存放在 `scenarios/<场景>/tests/` 下，按需单独运行。

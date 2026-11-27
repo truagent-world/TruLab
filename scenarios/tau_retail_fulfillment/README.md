@@ -46,5 +46,7 @@ python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --mode sli
 ```bash
 python3 -m maslab scenario validate scenarios/tau_retail_fulfillment
 python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
+# 交互式绑定 key 后运行，或无头运行至自然收敛：
 python3 -m maslab chat --run TauRetailRun
+python3 -m maslab chat --run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
 ```

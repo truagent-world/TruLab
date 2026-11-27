@@ -16,6 +16,8 @@ Controller 的 run 是一次控制器会话，不自动等于业务任务。`inv
 
 未来的 block 事件需由实际 CRUD 提交边界产生，包含 block_id/revision；当前 Context-server 的旧 blocks 配置已迁移为 groups，不能据此声称有独立 block 生命周期。
 
+受控可写世界网关调用记录为 `world.tool_called`（`source: "controller"`，由 Agent 调用 `tools.py world <op>` 或定时事件 `world_calls` 触发），`data` 包含 `op`、`ok`、`mutated`、`target_keys`，失败时附带结构化 `error_code`、`error` 与可选 `details`。展示层据此区分只读世界查询、世界状态写入与权限拒绝/冲突。
+
 ## Identity and observation extension
 
 Optional `task_id` and `experiment_id` accompany run/invocation IDs. New controller sessions always generate an experiment UUID when none is supplied; task remains null when unspecified. Viewer filters and detail metadata expose both. Imported old logs remain unknown.
