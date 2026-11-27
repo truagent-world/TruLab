@@ -13,8 +13,9 @@ from maslab.app.registry import RegistryError
 
 
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-ALLOWED_EVENT_KEYS = {"id", "at_seconds", "action", "channel", "title", "instruction", "body", "files"}
+ALLOWED_EVENT_KEYS = {"id", "at_seconds", "action", "channel", "title", "instruction", "body", "files", "world_calls"}
 ALLOWED_FILE_KEYS = {"src", "dst", "mode"}
+ALLOWED_WORLD_CALL_KEYS = {"op", "params", "payload_src"}
 MAX_EVENTS = 256
 STAGING_DIR = ".scheduled_events"
 
@@ -57,7 +58,7 @@ def _parse_dst_scope(dst: PurePosixPath, *, groups, channel_names, agent_names):
     raise RegistryError(f"事件目标必须在 public/、groups/、channels/ 或 sources/ 内: {dst}")
 
 
-def validate_events(events, template: Path, *, groups, channel_names, agent_names, package_limits=False):
+def validate_events(events, template: Path, *, groups, channel_names, agent_names, package_limits=False, has_world=False):
     if not isinstance(events, list):
         raise RegistryError("events 必须是列表")
     if package_limits and len(events) > MAX_EVENTS:
@@ -117,6 +118,27 @@ def validate_events(events, template: Path, *, groups, channel_names, agent_name
                 raise RegistryError(f"Event {eid} 引用的载荷文件不存在: {src}")
             dst = _safe_rel_path(item.get("dst"), f"Event {eid} dst", package_limits=package_limits)
             _parse_dst_scope(dst, groups=groups, channel_names=channel_names, agent_names=agent_names)
+        world_calls = event.get("world_calls", [])
+        if not isinstance(world_calls, list):
+            raise RegistryError(f"Event {eid} 的 world_calls 必须是列表")
+        if world_calls and not has_world:
+            raise RegistryError(f"Event {eid} 配置了 world_calls，但场景未声明 config.world")
+        for wc in world_calls:
+            if not isinstance(wc, dict) or set(wc) - ALLOWED_WORLD_CALL_KEYS:
+                raise RegistryError(f"Event {eid} 的 world_calls 项字段不合法")
+            op_name = wc.get("op")
+            if not isinstance(op_name, str) or not op_name.strip():
+                raise RegistryError(f"Event {eid} 的 world_calls 缺少有效的 op")
+            params = wc.get("params", {})
+            if not isinstance(params, dict):
+                raise RegistryError(f"Event {eid} 的 world_calls params 必须是对象")
+            if wc.get("payload_src") is not None:
+                psrc = _safe_rel_path(wc["payload_src"], f"Event {eid} payload_src", package_limits=package_limits)
+                if psrc.parts[0] != "events" or len(psrc.parts) < 2:
+                    raise RegistryError(f"Event {eid} payload_src 必须位于 events/ 目录内: {psrc}")
+                pfile = template / psrc
+                if pfile.is_symlink() or not pfile.is_file():
+                    raise RegistryError(f"Event {eid} 引用的 world 载荷文件不存在: {psrc}")
 
 
 def _check_under(path: Path, root: Path) -> None:
@@ -185,6 +207,39 @@ def stage_events(template: Path, run_root: Path, events: list[dict], *, groups: 
                 "dst": dst_rel.as_posix(),
                 "mode": item.get("mode", "copy"),
             })
+        staged_world_calls = []
+        for wc in event.get("world_calls", []):
+            staged_payload = None
+            if wc.get("payload_src"):
+                src_rel = PurePosixPath(wc["payload_src"])
+                src_file = template / src_rel
+                if src_file.is_symlink() or not src_file.is_file():
+                    raise RegistryError(f"事件 world 载荷文件不存在或非法: {src_rel}")
+                inner = PurePosixPath(*src_rel.parts[1:])
+                staged_target = staging / inner
+                _check_under(staged_target, staging)
+                if not staged_target.exists():
+                    staged_target.parent.mkdir(parents=True, exist_ok=True)
+                    os.chmod(staged_target.parent, 0o700)
+                    fd, temporary = tempfile.mkstemp(prefix=".ev-", dir=staged_target.parent)
+                    try:
+                        with os.fdopen(fd, "wb") as output, src_file.open("rb") as reader:
+                            shutil.copyfileobj(reader, output)
+                            output.flush()
+                            os.fsync(output.fileno())
+                            os.fchmod(output.fileno(), 0o600)
+                        try:
+                            os.link(temporary, staged_target)
+                        except FileExistsError:
+                            pass
+                    finally:
+                        Path(temporary).unlink(missing_ok=True)
+                staged_payload = inner.as_posix()
+            staged_world_calls.append({
+                "op": wc["op"].strip(),
+                "params": dict(wc.get("params") or {}),
+                "staged_payload": staged_payload,
+            })
         record = {
             "id": event["id"],
             "order": index,
@@ -194,6 +249,8 @@ def stage_events(template: Path, run_root: Path, events: list[dict], *, groups: 
             "channel_id": channels[event["channel"]],
             "files": staged_files,
         }
+        if staged_world_calls:
+            record["world_calls"] = staged_world_calls
         if event["action"] == "task_create":
             record["title"] = event["title"]
             record["instruction"] = event["instruction"]
@@ -355,10 +412,24 @@ def tick_scheduled_events(controller, *, now: float | None = None) -> list[dict]
                 controller.env.sync_files()
             with controller.registry.transaction() as data:
                 data["operations"].setdefault(op_key, {"kind": "scheduled_event", "event_id": event["id"]})["files_applied"] = True
+        if event.get("world_calls") and not op.get("world_applied"):
+            staging = controller.registry.directory / STAGING_DIR
+            for wc in event.get("world_calls", []):
+                call_params = dict(wc.get("params") or {})
+                if wc.get("staged_payload"):
+                    payload_file = staging / PurePosixPath(wc["staged_payload"])
+                    _check_under(payload_file, staging)
+                    if not payload_file.is_file():
+                        raise RegistryError(f"缺少已暂存的事件 world 载荷: {wc['staged_payload']}")
+                    call_params["payload_path"] = str(payload_file)
+                controller.dispatch_world(None, wc["op"], call_params, is_system=True)
+            with controller.registry.transaction() as data:
+                data["operations"].setdefault(op_key, {"kind": "scheduled_event", "event_id": event["id"]})["world_applied"] = True
         request_id = f"event-{run_id}-{event['id']}"
         detail = {"event_id": event["id"], "at_seconds": event["at_seconds"], "fired_at_elapsed": round(elapsed, 3),
                   "action": event["action"], "channel": event["channel"], "channel_id": event["channel_id"],
-                  "files": [f["dst"] for f in event.get("files", [])]}
+                  "files": [f["dst"] for f in event.get("files", [])],
+                  "world_calls": [wc["op"] for wc in event.get("world_calls", [])]}
         if event["action"] == "task_create":
             task = controller.tasks.create(event["channel_id"], event["title"], event["instruction"], request_id=request_id)
             detail["task_id"] = task["id"]

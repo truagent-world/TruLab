@@ -174,10 +174,16 @@ class Tasks:
                 if task["status"] != "claimed":
                     raise RegistryError("Task 不是 claimed 状态")
                 task.update(status="open" if action == "release" else "done")
+                state["sessions"].setdefault(f"{agent_id}:{task['thread_id']}", {})["wake"] = False
                 if action == "release":
                     task["assignee_agent_id"] = None
-                    state["sessions"].setdefault(f"{agent_id}:{task['thread_id']}", {})["wake"] = False
                     self._announce(state, task['channel_id'])
+                elif any(
+                    other["channel_id"] == task["channel_id"] and other["status"] == "open"
+                    for other in state["tasks"].values()
+                ):
+                    session = state["sessions"].setdefault(f"{agent_id}:{task['channel_id']}", {})
+                    session["board_recheck_rev"] = int(session.get("board_recheck_rev", 0)) + 1
             else:
                 raise RegistryError("未知 Task 操作")
             validate(task)

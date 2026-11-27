@@ -34,6 +34,41 @@ class OpenLibrarySamplerTests(unittest.TestCase):
             "dropped_image_dependent": 1, "dropped_duplicate_number": 1, "retained": 1,
         })
 
+    def test_truncate_at_line_boundary_and_route_issue_channel(self):
+        long_text = "Header\nOL1000W\nOL2000W\nOL3000W\n"
+        cut, flag = sampler.truncate_text_at_line_boundary(long_text + "X" * 200, max_chars=75)
+        self.assertTrue(flag)
+        self.assertNotIn("OL3000W\nX", cut)
+        self.assertIn("truncated at line boundary", cut)
+
+        # Dev bugs route to openlibrary-dev even if body mentions import
+        self.assertEqual(
+            sampler.route_issue_channel({
+                "labels": [{"name": "Theme: Editing"}, {"name": "Affects: Data"}],
+                "title": "Prevent edits that leave a record's page unable to open",
+                "body": "Sometimes bad imports trigger it too.",
+            }),
+            "openlibrary-dev",
+        )
+        # Staff picks / Subjects route to openlibrary-general even if body mentions archive.org / bot
+        self.assertEqual(
+            sampler.route_issue_channel({
+                "labels": [{"name": "Module: Carousels"}, {"name": "Theme: Subjects"}],
+                "title": "Move all staff picks into Books we love",
+                "body": "Use a bot account to add Open Library Staff Picks.",
+            }),
+            "openlibrary-general",
+        )
+        # Import issues route to openlibrary-imports
+        self.assertEqual(
+            sampler.route_issue_channel({
+                "labels": [{"name": "Module: Import"}, {"name": "Bot Request"}],
+                "title": "133 editions dated 2098 from bwb imports",
+                "body": "ImportBot batch fix.",
+            }),
+            "openlibrary-imports",
+        )
+
     def test_compress_timeline_preserves_order_and_computes_metrics(self):
         events = [
             {"id": "e3", "source_kind": "rc", "raw_timestamp": "2026-11-26T08:00:00Z", "channel": "librarians"},
@@ -97,15 +132,22 @@ class OpenLibrarySamplerTests(unittest.TestCase):
                 initial_tasks=[{"channel": "openlibrary-imports", "title": "Check OL1M", "instruction": "Inspect OL1M"}],
                 scheduled_events_raw=[{
                     "id": "ev_rc", "at_seconds": 60.0, "action": "task_create", "channel": "librarians",
-                    "files": [{"src": "events/recentchanges_wave2.jsonl", "dst": "public/recentchanges.jsonl", "mode": "append"}],
-                    "title": "Inspect RC", "instruction": "Check new changes.",
+                    "world_calls": [{"op": "ingest_recentchanges", "payload_src": "events/recentchanges_wave2.jsonl"}],
+                    "title": "Inspect RC", "instruction": "Check new changes via world list_changes.",
                 }],
                 event_payload_files={},
                 diff=diff,
                 ground_truth={"issues": [], "merges": [], "problem_entity_keys": ["/books/OL1M"], "normal_background_keys": ["/books/OL2M"]},
+                wave_entities={"/books/OL3M": {"key": "/books/OL3M", "type": {"key": "/type/edition"}, "title": "Wave Ed", "revision": 1}},
             )
             config, fingerprint = load_scenario(dest, allow_python=False)
             self.assertTrue(fingerprint)
+            self.assertIn("world", config)
+            self.assertTrue((dest / "world/openlibrary.sqlite").is_file())
+            self.assertTrue((dest / "world/handler.py").is_file())
+            self.assertTrue((dest / "events/wave2_entities.jsonl").is_file())
+            self.assertTrue((dest / "channels/openlibrary-general/output/README.md").is_file())
+            self.assertFalse((dest / "public/catalog").exists())
             self.assertEqual(len(config["events"]), 1)
             self.assertTrue(report_md.is_file())
             self.assertTrue((dest / "reports/ol_unit_sample_sampling_report.json").is_file())

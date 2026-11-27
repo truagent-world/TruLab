@@ -154,6 +154,14 @@ function decorate(p,graph){
    i.agentId=i.e.agent_id;i.rowGroup=i.agentId?undefined:'system';i.track='state';
    status('状态变更已记录','ok','task');
   }else if(i.e.type==='message.submit_failed'){i.label='消息提交失败';status('发送未成功，见后续记录','warning','publication');}
+  else if(i.e.type==='world.tool_called'){
+   const d=i.e.data||{};const op=d.op||'world';
+   i.agentId=i.e.agent_id;i.rowGroup=i.agentId?undefined:'system';
+   i.cat=d.mutated?'file_write':'file_read';
+   i.label=(d.mutated?'世界写入 · ':'世界操作 · ')+op;
+   if(d.ok===false){const code=d.error_code||'ERROR';status('拒绝/冲突：'+code,code==='CONFLICT'||code==='PRECONDITION_FAILED'?'warning':'error','execution');i.error=true;}
+   else status(d.mutated?'写入已提交':'查询成功','ok','execution');
+  }
  }
  p.files=[...files.values()].map(f=>({...f,agents:[...f.agents],operations:f.operations.sort((a,b)=>a.start-b.start)})).sort((a,b)=>b.agents.length-a.agents.length||a.path.localeCompare(b.path));
  return p;

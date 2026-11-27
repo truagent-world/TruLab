@@ -1,31 +1,31 @@
 {
   "scenario_id": "openlibrary_sampled",
-  "fetched_at": "2026-11-26T08:26:49Z",
+  "fetched_at": "2026-11-27T07:50:45Z",
   "distribution_diff": {
     "signal_to_noise_enrichment": {
       "authors": {
-        "total": 11,
-        "problem_coupled": 9,
-        "normal_background": 2,
-        "problem_ratio": 0.8182
+        "total": 30,
+        "problem_coupled": 16,
+        "normal_background": 14,
+        "problem_ratio": 0.5333
       },
       "works": {
-        "total": 11,
-        "problem_coupled": 8,
-        "normal_background": 3,
-        "problem_ratio": 0.7273
+        "total": 19,
+        "problem_coupled": 11,
+        "normal_background": 8,
+        "problem_ratio": 0.5789
       },
       "editions": {
-        "total": 22,
+        "total": 27,
         "problem_coupled": 19,
-        "normal_background": 3,
-        "problem_ratio": 0.8636
+        "normal_background": 8,
+        "problem_ratio": 0.7037
       },
       "all_entities": {
-        "total": 44,
-        "problem_coupled": 36,
-        "normal_background": 8,
-        "problem_ratio": 0.8182
+        "total": 76,
+        "problem_coupled": 46,
+        "normal_background": 30,
+        "problem_ratio": 0.6053
       },
       "recentchanges": {
         "total": 21,
@@ -36,34 +36,43 @@
       }
     },
     "temporal_compression": {
-      "mode": "log_blend",
-      "event_count": 3,
+      "mode": "linear",
+      "event_count": 4,
       "raw_t_min": "2026-11-23T15:21:08Z",
       "raw_t_max": "2026-11-26T08:21:16.106393",
       "raw_span_seconds": 234008.11,
-      "compressed_span_seconds": 120.0,
-      "compression_ratio": 1950.07,
+      "compressed_span_seconds": 135.0,
+      "compression_ratio": 1733.39,
       "raw_gaps_seconds": [
-        52377.0,
+        34732.0,
+        17645.0,
         181631.11
       ],
       "compressed_gaps_seconds": [
-        56.9,
-        63.1
+        20.0,
+        10.2,
+        104.8
       ],
       "schedule_mapping": [
         {
           "id": "ev_issue_14666",
           "source_kind": "github_issue",
           "raw_timestamp": "2026-11-23T15:21:08Z",
-          "at_seconds": 60.0,
-          "channel": "openlibrary-imports"
+          "at_seconds": 45.0,
+          "channel": "openlibrary-dev"
+        },
+        {
+          "id": "ev_community_feedback_conspiracy",
+          "source_kind": "community_feedback",
+          "raw_timestamp": "2026-11-24T01:00:00Z",
+          "at_seconds": 90.0,
+          "channel": "openlibrary-general"
         },
         {
           "id": "ev_issue_14670",
           "source_kind": "github_issue",
           "raw_timestamp": "2026-11-24T05:54:05Z",
-          "at_seconds": 116.9,
+          "at_seconds": 135.0,
           "channel": "openlibrary-imports"
         },
         {
@@ -82,24 +91,16 @@
         "normal_seed_entities": 6
       },
       "dangling_references_outside_subgraph": {
-        "authors": 7,
+        "authors": 0,
         "works": 0,
         "redirects": 0,
-        "sample_dangling_authors": [
-          "/authors/OL15705810A",
-          "/authors/OL2989797A",
-          "/authors/OL3071829A",
-          "/authors/OL3394620A",
-          "/authors/OL5683351A",
-          "/authors/OL874614A",
-          "/authors/OL9135495A"
-        ],
+        "sample_dangling_authors": [],
         "sample_dangling_works": []
       },
       "clustering_note": "Entities are sampled via 1-hop expansion around real Issues/Changesets plus a normal background pool, which raises local entity density compared to uniform random sampling from the ~40M-record full catalog."
     },
     "historical_revision_fidelity": {
-      "pre_event_rewinds_count": 2,
+      "pre_event_rewinds_count": 6,
       "pre_event_rewinds": [
         {
           "key": "/authors/OL11447138A",
@@ -110,6 +111,30 @@
           "key": "/authors/OL12775563A",
           "changeset_id": "175911114",
           "rewound_to_rev": 1
+        },
+        {
+          "key": "/books/OL40459144M",
+          "issue_number": 14670,
+          "cutoff_at": "2026-11-24T05:54:05Z",
+          "rewound_to_rev": 2
+        },
+        {
+          "key": "/books/OL39279258M",
+          "issue_number": 14670,
+          "cutoff_at": "2026-11-24T05:54:05Z",
+          "rewound_to_rev": 1
+        },
+        {
+          "key": "/books/OL29371931M",
+          "issue_number": 14670,
+          "cutoff_at": "2026-11-24T05:54:05Z",
+          "rewound_to_rev": 5
+        },
+        {
+          "key": "/books/OL62720972M",
+          "issue_number": 14666,
+          "cutoff_at": "2026-11-23T15:21:08Z",
+          "rewound_to_rev": 4
         }
       ],
       "note": "Historical merge-authors entities are rewound to revision v-1 so T=0 reproduces the unmerged pre-event state; open GitHub issues use live current state where the issue remains active."
@@ -125,8 +150,8 @@
     "channel_projection_and_sanitization": {
       "stripped_ip_fields": 0,
       "truncations": {
-        "subjects_truncated": 3,
-        "description_truncated": 3
+        "subjects_truncated": 4,
+        "description_truncated": 4
       },
       "missing_private_channels": [
         "Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; public GitHub Issues and RecentChanges are projected onto Context-server channels by label/kind."
@@ -750,11 +775,18 @@
     "problem_entity_keys": [
       "/authors/OL11447138A",
       "/authors/OL12775563A",
+      "/authors/OL1515334A",
+      "/authors/OL15705810A",
+      "/authors/OL16649055A",
+      "/authors/OL22258A",
       "/authors/OL24769A",
       "/authors/OL29497A",
       "/authors/OL31901A",
       "/authors/OL32271A",
       "/authors/OL3331214A",
+      "/authors/OL3394620A",
+      "/authors/OL5683351A",
+      "/authors/OL874614A",
       "/authors/OL9558341A",
       "/authors/OL96984A",
       "/books/OL29371931M",
@@ -780,17 +812,42 @@
       "/works/OL1019598W",
       "/works/OL10263W",
       "/works/OL102732W",
+      "/works/OL19087190W",
       "/works/OL20652399W",
       "/works/OL25285310W",
       "/works/OL29405311W",
-      "/works/OL4419257W"
+      "/works/OL4419257W",
+      "/works/OL46178776W",
+      "/works/OL46178868W"
     ],
     "normal_background_keys": [
+      "/authors/OL11612118A",
+      "/authors/OL155440A",
       "/authors/OL16793878A",
       "/authors/OL1758543A",
+      "/authors/OL1864283A",
+      "/authors/OL2772268A",
+      "/authors/OL2989797A",
+      "/authors/OL3071829A",
+      "/authors/OL4521136A",
+      "/authors/OL4753149A",
+      "/authors/OL49253A",
+      "/authors/OL5719244A",
+      "/authors/OL9135495A",
+      "/authors/OL915851A",
+      "/books/OL13479428M",
+      "/books/OL14429722M",
+      "/books/OL19283484M",
+      "/books/OL19318412M",
+      "/books/OL19347035M",
       "/books/OL63207318M",
       "/books/OL63207343M",
       "/books/OL63207373M",
+      "/works/OL1470265W",
+      "/works/OL16424382W",
+      "/works/OL17911642W",
+      "/works/OL23169111W",
+      "/works/OL33094754W",
       "/works/OL46563794W",
       "/works/OL46563831W",
       "/works/OL46563872W"

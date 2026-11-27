@@ -54,6 +54,7 @@ def load_manifest(template):
     if not isinstance(manifest.get('config'),dict):raise RegistryError('config 必须是对象')
     for key in ('agents','groups','channels','tasks','events'):
         if not isinstance(manifest['config'].get(key,[]),list):raise RegistryError('config.'+key+' 必须是列表')
+    if 'world' in manifest['config'] and not isinstance(manifest['config']['world'],dict):raise RegistryError('config.world 必须是对象')
     files=manifest.get('files',[]);outputs=manifest.get('outputs')
     if not isinstance(files,list) or len(files)>MAX_FILES:raise RegistryError('files 必须是列表，最多 2000 项')
     if not isinstance(outputs,list) or not outputs:raise RegistryError('outputs 必须声明至少一个产物目录')

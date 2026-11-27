@@ -11,6 +11,7 @@ import tempfile
 
 from maslab.app.registry import RegistryError
 from maslab.app.scheduled_events import stage_events, validate_events
+from maslab.app.world_tools import WorldGateway, stage_world, validate_world_config
 
 
 def scenario_path(name, root=Path('scenarios')):
@@ -45,10 +46,11 @@ def load_template(template, *, allow_python=True):
         config = namespace.get('SCENARIO')
     else:
         raise RegistryError('公开上传只接受 JSON 场景包，不执行 scenario.py')
-    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'events', 'default_channels', 'briefing'}:
+    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'events', 'default_channels', 'briefing', 'world'}:
         raise RegistryError('SCENARIO 字段不合法')
     if 'briefing' in config and not isinstance(config['briefing'], str):
         raise RegistryError('briefing 必须是字符串')
+    validate_world_config(config.get('world'), template)
     if config.get('default_channels', []) != []:
         raise RegistryError('Group 已是一种 Channel，不再自动创建默认子频道；请使用 groups 中的名称')
     for key in ('groups', 'agents', 'channels', 'tasks', 'events'):
@@ -112,6 +114,7 @@ def load_template(template, *, allow_python=True):
         channel_names=channel_names,
         agent_names=agent_names,
         package_limits=manifest is not None,
+        has_world=bool(config.get('world')),
     )
     business_path=template/'business.json'
     business=json.loads(business_path.read_text()) if business_path.exists() else None
@@ -220,6 +223,7 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None):
     hidden_roots = [
         path for path in (
             resolved_template / 'events',
+            resolved_template / 'world',
             resolved_template / 'reports',
             resolved_template / 'eval',
             resolved_template / 'warehouse_v2_eval',
@@ -235,6 +239,12 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None):
         if source.is_dir():
             destination = controller.env.prepare_sources(aid)
             _copy_tree(source, destination, controller.registry.directory, personal=True)
+    staged_world = None
+    if config.get('world'):
+        staged_world = stage_world(template, controller.registry.directory, config['world'])
+        gateway = WorldGateway.from_run(controller.registry.directory, staged_world)
+        gateway.initialize()
+        controller.world = gateway
     staged_events = stage_events(
         template,
         controller.registry.directory,
@@ -247,6 +257,8 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None):
         controller.tasks.create(channels[task['channel']], task['title'], task['instruction'],
                                 request_id=f'scenario-{controller.registry.directory.name}-{index}')
     with controller.registry.transaction() as data:
+        if staged_world is not None:
+            data['config']['world'] = staged_world
         if staged_events:
             data['config']['scheduled_events'] = staged_events
             data.setdefault('schedule', {'elapsed_seconds': 0.0, 'fired': {}})

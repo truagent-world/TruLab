@@ -67,7 +67,7 @@ Group 成员随组身份变动，普通 Channel 单独管理成员。每个 Task
 | --- | --- |
 | 通用执行工具 | dsh 在操作系统权限范围内读写文件、执行命令；默认通过私有 `cordis.patch.yml` 禁用外网与内置多 Agent 插件，并注入私有 `TMPDIR`。 |
 | 协作工具 | Agent 通过已安装的 `/usr/local/libexec/maslab/tools.py`（源码 `maslab/runtime/tools.py`）读写消息与操作任务，支持 `--message-file` / `--instruction-file`（含 `-` 读 stdin）及 `--assignee @handle`。控制器按进程 UID 验证身份。 |
-| 世界专用工具 | 为场景保留的业务接口，例如查询承运班次。当前版本尚未提供。 |
+| 世界专用工具 | 平台内置通用的受控可写世界网关（`maslab/app/world_tools.py`），复用 `tools.sock` + `tools.py world <op>` 与进程 UID 鉴权；可写 SQLite 独占于 `runs/<Run>/world/`（`0700`），由场景 `world/handler.py` 强制执行动作级 RBAC、乐观锁、Schema/引用不变量与实时审计流，全部调用自动写入 `events.jsonl` 与轨迹。 |
 
 ## 使用方法
 
@@ -165,7 +165,8 @@ Agent 可以在有权限的频道或任务讨论中读取消息、联系同事�
 | `agents` | `name`、`role`、`groups`。`role` 描述持续职责，同频道成员可在名册中查看 |
 | `channels` | `name`、`members`，可选 `group` 限定成员来源 |
 | `tasks` | `channel`、`title`、`instruction`。初始任务的 `channel` 可直接引用组名 |
-| `events` | 可选，声明式定时外部事件（`at_seconds`、`action`、`channel`、`files`），按活跃实验时钟自动投放并触发 |
+| `events` | 可选，声明式定时外部事件（`at_seconds`、`action`、`channel`、`files`、`world_calls`），按活跃实验时钟自动投放文件、写入世界数据库并触发通知/工单 |
+| `world` | 可选，声明式受控可写世界配置（`handler`、`db`、`description`）；初始化时暂存至 `runs/<Run>/world/`（`0700`），由控制器统一通过 `tools.py world` 暴露 |
 
 组、频道和个人材料在模板中按名称归档，初始化时映射到 Run 内的稳定 ID。例如，`sources/B/inbox/order.txt` 会复制到 `runs/<Run>/sources/<B 的 ID>/inbox/order.txt`，B 可在不同讨论中读取。初始化会校验名称与引用，原子复制文件时保留已有内容。中途恢复初始化时会核对场景指纹，防止混用不同版本。私有信息源在 Linux 上使用文件 ACL（`setfacl`），同时 Run/仓库父目录设为 `0711`、敏感目录设为 `0700`，并在初始化时用实际 Agent 身份检查模板原件及敏感目录是否可被越权读取。
 
@@ -173,7 +174,7 @@ Agent 可以在有权限的频道或任务讨论中读取消息、联系同事�
 | --- | --- |
 | 命令入口、调度与回写 | `maslab/__main__.py`、`maslab/app/controller.py` |
 | 任务状态、原子保存、Run 与 server 的绑定 | `maslab/app/` 下的 `tasks.py`、`registry.py`、`lifecycle.py` |
-| 场景、定时事件、上下文策略、事件与报告 | `maslab/app/` 下的 `scenario.py`、`scenario_package.py`、`scheduled_events.py`、`policy.py`、`trace.py`、`report.py` |
+| 场景、定时事件、世界网关、上下文策略与报告 | `maslab/app/` 下的 `scenario.py`、`scenario_package.py`、`scheduled_events.py`、`world_tools.py`、`policy.py`、`trace.py`、`report.py` |
 | 轨迹导出与可观测性 | `maslab/app/observability.py`、`maslab/analysis/export.py`、`trace_viewer/`、`tools/build_public_viewer.py` |
 | dsh 调用、Agent 协作接口、目录与系统账号 | `maslab/runtime/` 下的 `harness.py`、`tools.py`、`environment.py`、`env_admin.py` |
 | Raft 客户端 | `maslab/raft/client.py` |
@@ -201,7 +202,7 @@ python -m maslab view OLSampledRun
 
 ## 测试
 
-`tests/` 目录仅保留平台核心离线测试（共 8 个模块），无需 Raft、模型 key 或 sudo：
+`tests/` 目录仅保留平台核心离线测试（共 9 个模块），无需 Raft、模型 key 或 sudo：
 
 ```bash
 python3 -m unittest discover -s tests -v

@@ -21,6 +21,7 @@ from maslab.app.scheduled_events import format_schedule, persist_clock, tick_sch
 from maslab.app.tasks import Tasks
 from maslab.app.trace import Trace
 from maslab.app.observability import Observer, observed_reply
+from maslab.app.world_tools import WorldGateway
 from maslab.raft.client import RaftClient, RaftError, urllib_transport
 from maslab.runtime.environment import EnvError, RunEnvironment
 from maslab.runtime.harness import DshHarness, HarnessError
@@ -157,12 +158,22 @@ def connect(env_path: Path = ENV_PATH, base: str = BASE) -> RaftClient:
     return client
 
 
-def _loop(session: RunController, stdin=None, stdout=None, *, duration: float | None = None, non_interactive: bool = False) -> None:
+def _loop(
+    session: RunController,
+    stdin=None,
+    stdout=None,
+    *,
+    duration: float | None = None,
+    idle_timeout: float | None = None,
+    non_interactive: bool = False,
+) -> None:
     if duration is not None and duration <= 0:
         raise ValueError("duration 必须大于 0")
+    if idle_timeout is not None and idle_timeout <= 0:
+        raise ValueError("idle_timeout 必须大于 0")
     reader = sys.stdin if stdin is None else stdin
     writer = sys.stdout if stdout is None else stdout
-    headless = duration is not None or non_interactive
+    headless = duration is not None or idle_timeout is not None or non_interactive
     interactive = not headless and stdin is None and sys.stdin.isatty()
     stop = threading.Event()
     if interactive or headless:
@@ -176,7 +187,12 @@ def _loop(session: RunController, stdin=None, stdout=None, *, duration: float | 
         if interactive:
             writer.write("自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考，由它自己决定发不发。\n")
         else:
-            suffix = f"（计划运行 {duration:.1f}s）" if duration is not None else "（按 Ctrl+C 停止）"
+            if idle_timeout is not None:
+                suffix = f"（自然收敛退出阈值 {idle_timeout:.1f}s" + (f"，上限 {duration:.1f}s" if duration is not None else "") + "）"
+            elif duration is not None:
+                suffix = f"（计划运行 {duration:.1f}s）"
+            else:
+                suffix = "（按 Ctrl+C 停止）"
             writer.write(f"已进入非交互自动调度模式{suffix}。\n")
         admin_note = session.prepare_admin()
         if admin_note:
@@ -188,7 +204,59 @@ def _loop(session: RunController, stdin=None, stdout=None, *, duration: float | 
     try:
         if headless:
             try:
-                stop.wait(timeout=duration)
+                if idle_timeout is None:
+                    stop.wait(timeout=duration)
+                else:
+                    start_ts = time.monotonic()
+                    deadline = (start_ts + duration) if duration is not None else None
+                    step_s = min(1.0, max(0.05, idle_timeout / 3.0))
+                    idle_since = None
+                    converged = False
+                    while not stop.is_set():
+                        now = time.monotonic()
+                        if deadline is not None and now >= deadline:
+                            break
+                        wait_s = step_s if deadline is None else min(step_s, max(0.0, deadline - now))
+                        if stop.wait(timeout=wait_s):
+                            break
+                        now = time.monotonic()
+                        try:
+                            quiescent = bool(session.is_quiescent(now=now))
+                        except Exception:
+                            quiescent = False
+                        last_act = float(getattr(session, "_last_activity_at", 0.0) or 0.0)
+                        if quiescent and (now - last_act >= 1.0):
+                            if idle_since is None:
+                                idle_since = now
+                            elif now - idle_since >= idle_timeout:
+                                converged = True
+                                break
+                        else:
+                            idle_since = None
+                    if converged:
+                        try:
+                            persist_clock(session)
+                        except Exception:
+                            pass
+                        try:
+                            session._sync_files_safe()
+                        except Exception:
+                            pass
+                        status_counts = {}
+                        try:
+                            for task in (session.registry.read().get("tasks") or {}).values():
+                                st = str(task.get("status") or "unknown")
+                                status_counts[st] = status_counts.get(st, 0) + 1
+                        except Exception:
+                            pass
+                        if getattr(session, "trace", None):
+                            session.trace.append({
+                                "op": "run_converged",
+                                "idle_timeout": idle_timeout,
+                                "elapsed_seconds": getattr(session, "_schedule_elapsed", None),
+                                "tasks": status_counts,
+                            })
+                        writer.write(f"实验已自然收敛并安全退出（空闲静默 {idle_timeout:.1f}s，任务统计：{status_counts}）。\n")
             except KeyboardInterrupt:
                 writer.write("\n")
             schedule_text = format_schedule(session)
@@ -297,6 +365,8 @@ class RunController:
         self._poll_lock = threading.Lock()
         self._sync_lock = threading.Lock()
         self._key_lock = threading.Lock()
+        self._world_lock = threading.RLock()
+        self.world = None
         self._notes = queue.Queue()
         self._thinking_agents = set()
         self._retry_after = {}
@@ -305,6 +375,8 @@ class RunController:
         self._schedule_elapsed = None
         self._schedule_last_tick = None
         self._schedule_last_saved = 0.0
+        self._poll_count = 0
+        self._last_activity_at = time.monotonic()
         self.stop_runs = threading.Event()
         self.auto_run = True
         self.current = None
@@ -333,6 +405,83 @@ class RunController:
         self.agents = [dict(id=aid, **a) for aid, a in state["agents"].items()]
         self.channels = [dict(id=cid, **c) for cid, c in state["channels"].items()]
         self.env.group_channels = {cid: c['owner_group_id'] for cid, c in state['channels'].items() if c.get('kind') == 'group'}
+        self._ensure_world_loaded(state)
+
+    def _ensure_world_loaded(self, state=None):
+        if getattr(self, "world", None) is not None:
+            return self.world
+        data = state if state is not None else self.registry.read()
+        world_cfg = (data.get("config") or {}).get("world")
+        if not world_cfg:
+            return None
+        self.world = WorldGateway.from_run(self.registry.directory, world_cfg)
+        return self.world
+
+    def _actor_for(self, aid, state=None, *, is_system=False):
+        if is_system or aid is None:
+            return {"agent_id": None, "name": "system", "role": "system", "groups": [], "group_names": [], "is_system": True}
+        data = state if state is not None else self.registry.read()
+        agent = data["agents"].get(aid)
+        if not agent:
+            raise RegistryError("Agent 不属于本 Run")
+        groups = list(agent.get("groups") or [])
+        group_names = [data["groups"][gid]["name"] for gid in groups if gid in data.get("groups", {})]
+        return {
+            "agent_id": aid,
+            "name": agent["name"],
+            "role": agent.get("role", ""),
+            "groups": groups,
+            "group_names": group_names,
+            "is_system": False,
+        }
+
+    def dispatch_world(self, aid, op, params=None, *, is_system=False):
+        gateway = self._ensure_world_loaded()
+        if gateway is None:
+            raise RegistryError("当前场景未启用世界工具")
+        self._last_activity_at = time.monotonic()
+        actor = self._actor_for(aid, is_system=is_system)
+        lock = getattr(self, "_world_lock", None) or nullcontext()
+        with lock:
+            try:
+                result, audit = gateway.call(actor, op, params or {})
+            except Exception as exc:
+                err_code = getattr(exc, "code", None) or type(exc).__name__
+                err_details = getattr(exc, "details", None) or None
+                if getattr(self, "trace", None):
+                    self.trace.append({
+                        "op": "world_tool_call",
+                        "agent_id": aid,
+                        "actor": actor["name"],
+                        "world_op": op,
+                        "ok": False,
+                        "mutated": False,
+                        "error_code": err_code,
+                        "error": str(exc)[:400],
+                    })
+                observer = getattr(self, "observer", None)
+                if observer and hasattr(observer, "world_tool_call"):
+                    observer.world_tool_call(
+                        aid, op, ok=False, mutated=False, error_code=err_code,
+                        error=str(exc), details=err_details,
+                    )
+                raise
+        mutated = bool(audit.get("mutated"))
+        target_keys = list(audit.get("target_keys") or [])
+        if getattr(self, "trace", None):
+            self.trace.append({
+                "op": "world_tool_call",
+                "agent_id": aid,
+                "actor": actor["name"],
+                "world_op": op,
+                "ok": True,
+                "mutated": mutated,
+                "target_keys": target_keys,
+            })
+        observer = getattr(self, "observer", None)
+        if observer and hasattr(observer, "world_tool_call"):
+            observer.world_tool_call(aid, op, ok=True, mutated=mutated, target_keys=target_keys)
+        return result
 
     def _prompt_secret(self, prompt):
         return self.read_secret(prompt) if self.read_secret else getpass.getpass(prompt)
@@ -491,6 +640,7 @@ class RunController:
         with self.lock:
             counts = self.__dict__.setdefault('_agent_tool_send_count', {})
             counts[aid] = counts.get(aid, 0) + 1
+        self._last_activity_at = time.monotonic()
         self.trace.append({'op': 'message_tool_sent', 'agent_id': aid, 'target_id': target['id'], 'result_id': op['id']})
         return receipt
 
@@ -510,6 +660,7 @@ class RunController:
                         f"Task {task['id']}；负责人 {state['agents'][task['assignee_agent_id']]['name']}；"
                         f"结果讨论 Thread {task['thread_id']}。")
                 receipt = self.client.post_message(target['id'], body, random_id='task-done-' + task['id'])
+                self._last_activity_at = time.monotonic()
                 if getattr(self, 'observer', None):
                     self.observer.system_publication(target['id'], body, receipt, system_kind='task_receipt', platform_task_id=task['id'])
                 with self.registry.transaction() as current:
@@ -520,6 +671,8 @@ class RunController:
 
     def tool_dispatch(self, aid, request):
         action = request.get("action")
+        if action == 'world':
+            return self.dispatch_world(aid, request.get('op') or '', request.get('params') or {})
         if action == 'channels':
             result = []
             for cid, channel in self.registry.read()['channels'].items():
@@ -550,13 +703,45 @@ class RunController:
             if isinstance(op, dict) and op.get('root_seq') is not None:
                 self._advance_tool_seen(aid, cid, op.get('root_seq'))
             return created
-        return self.change_task(request['task'], aid, action)
+        return self.change_task(request['task'], aid, action, from_tool=True)
 
-    def change_task(self, task_id, aid, action):
+    def change_task(self, task_id, aid, action, *, from_tool=False):
+        slot = None
+        reserved = False
         try:
+            if from_tool and action == 'claim':
+                with self.lock:
+                    slot = self.__dict__.setdefault('_active_claim_checks', {}).get(aid)
+                    if slot is not None:
+                        claimed = slot.get('claimed_task_id')
+                        in_flight = slot.get('in_flight_task_id')
+                        if claimed is not None and claimed != task_id:
+                            raise RegistryError(
+                                f"本轮领取检查已领取任务 {claimed}，一次领取检查最多只能领取 1 个任务；"
+                                "请先结束本轮（输出 NO_REPLY），在已领取任务的 Thread Session 中处理完成后再领取下一个。"
+                            )
+                        if in_flight is not None and in_flight != task_id:
+                            raise RegistryError(
+                                f"本轮领取检查正在处理任务 {in_flight} 的领取请求，一次领取检查最多只能领取 1 个任务，请勿并发领取多个任务。"
+                            )
+                        if claimed is None and in_flight is None:
+                            slot['in_flight_task_id'] = task_id
+                            reserved = True
             if action == 'complete':
                 self._sync_files_safe()
             result = self.tasks.change(task_id, aid, action)
+            if from_tool and action == 'claim' and isinstance(result, dict):
+                with self.lock:
+                    if slot is not None:
+                        slot['claimed_task_id'] = result.get('id') or task_id
+                        if slot.get('in_flight_task_id') == task_id:
+                            slot['in_flight_task_id'] = None
+                            reserved = False
+            elif from_tool and action == 'release':
+                with self.lock:
+                    active_slot = self.__dict__.setdefault('_active_claim_checks', {}).get(aid)
+                    if active_slot is not None and active_slot.get('claimed_task_id') == task_id:
+                        active_slot['claimed_task_id'] = None
             if action == 'claim' and isinstance(result, dict) and result.get('thread_id'):
                 thread_id = result['thread_id']
                 try:
@@ -571,6 +756,10 @@ class RunController:
                 self._task_receipts()
             return result
         except Exception as exc:
+            if reserved and slot is not None:
+                with self.lock:
+                    if slot.get('in_flight_task_id') == task_id:
+                        slot['in_flight_task_id'] = None
             self.trace.append({'op': 'task_failed', 'action': action, 'agent_id': aid,
                                'task_id': task_id, 'error_type': type(exc).__name__})
             raise
@@ -866,8 +1055,13 @@ class RunController:
     def _board_check(self, aid, cid, state):
         opened = [t for t in state['tasks'].values() if t['channel_id'] == cid and t['status'] == 'open']
         revision = state.get('board_revisions', {}).get(cid, 1 if opened else 0)
-        checked = state['sessions'].get(f'{aid}:{cid}', {}).get('board_seen', 0)
-        return revision, opened if revision > checked else []
+        session = state['sessions'].get(f'{aid}:{cid}', {})
+        checked = int(session.get('board_seen', 0))
+        recheck_rev = int(session.get('board_recheck_rev', 0))
+        recheck_seen = int(session.get('board_recheck_seen', 0))
+        if opened and (revision > checked or recheck_rev > recheck_seen):
+            return revision, recheck_rev, opened
+        return revision, recheck_rev, []
 
     def _has_triggering_messages(self, aid, tid, target, state, task, seen_floor):
         rows = self.client.messages(tid, seen_floor)
@@ -910,7 +1104,7 @@ class RunController:
             return False
         if progress.get("wake"):
             return True
-        if target.get('type') != 'thread' and self._board_check(aid, cid, state)[1]:
+        if target.get('type') != 'thread' and self._board_check(aid, cid, state)[2]:
             return True
         return self._has_triggering_messages(aid, tid, target, state, task, int(progress.get("seen", 0)))
 
@@ -928,35 +1122,78 @@ class RunController:
                 self._trace_polled_at = time.monotonic()
             if not getattr(self, '_sync_thread_active', False) and self._has_active_agents() and time.monotonic() - getattr(self, '_last_file_sync', 0.0) > 2:
                 self._sync_files_safe()
-            tick_scheduled_events(self)
+            if tick_scheduled_events(self):
+                self._last_activity_at = time.monotonic()
             self._spawn_thinkers()
+            self._poll_count = getattr(self, "_poll_count", 0) + 1
         return ""
+
+    def is_quiescent(self, now: float | None = None) -> bool:
+        """Return True only when all scheduled events fired, no turns/retries are active,
+        no task completion receipts are pending, and no agent has eligible unread/board work."""
+        now = time.monotonic() if now is None else float(now)
+        if getattr(self, "_poll_count", 0) < 1:
+            return False
+        if self._has_active_agents():
+            return False
+        with self.lock:
+            retry_after = dict(getattr(self, "_retry_after", {}))
+        if any(ts > now for ts in retry_after.values()):
+            return False
+        state = self.registry.read()
+        config = state.get("config") or {}
+        events = config.get("scheduled_events") or []
+        fired = (state.get("schedule") or {}).get("fired") or {}
+        if len(fired) < len(events):
+            return False
+        tasks = state.get("tasks") or {}
+        for op in (state.get("operations") or {}).values():
+            if isinstance(op, dict) and op.get("kind") == "create_task" and op.get("handoff"):
+                task = tasks.get(op.get("id"))
+                if task and task.get("status") == "done" and not op.get("receipt_sent"):
+                    return False
+        targets = self._targets()
+        keys = getattr(self, "api_keys", {})
+        for aid in (state.get("agents") or {}):
+            if aid not in keys:
+                continue
+            for target in targets:
+                if self._eligible(aid, target, state):
+                    return False
+        return True
 
     def _spawn_thinkers(self, force=False):
         if self.stop_runs.is_set() or (not force and not self.auto_run):
             return
-        state = self.registry.read()
         targets = self._targets()
-        for aid in state["agents"]:
+        agent_ids = list(self.registry.read()["agents"])
+        for aid in agent_ids:
             with self.lock:
                 if aid in self._thinking_agents or self._retry_after.get(aid, 0) > time.monotonic():
                     continue
                 if aid not in self.api_keys:
                     continue
+            state = self.registry.read()
+            if aid not in state["agents"]:
+                continue
+            thread_targets = []
+            channel_targets = []
             held_targets = []
-            normal_targets = []
             for target in targets:
                 pending = state["sessions"].get(f"{aid}:{target['id']}", {}).get("pending")
                 if isinstance(pending, dict) and pending.get("held"):
                     held_targets.append(target)
+                elif target.get("type") == "thread":
+                    thread_targets.append(target)
                 else:
-                    normal_targets.append(target)
-            for target in (*normal_targets, *held_targets):
+                    channel_targets.append(target)
+            for target in (*thread_targets, *channel_targets, *held_targets):
                 if self._eligible(aid, target, state):
                     with self.lock:
                         if self.stop_runs.is_set() or aid in self._thinking_agents:
                             break
                         self._thinking_agents.add(aid)
+                        self._last_activity_at = time.monotonic()
                     threading.Thread(target=self._work, args=(aid, target), daemon=True).start()
                     break
 
@@ -977,6 +1214,7 @@ class RunController:
         finally:
             with self.lock:
                 self._thinking_agents.discard(aid)
+                self._last_activity_at = time.monotonic()
 
     def _raft_key(self, aid):
         key_lock = self.__dict__.setdefault('_key_lock', threading.Lock())
@@ -1034,7 +1272,11 @@ class RunController:
                     "error_code": exc.code,
                 })
             raise
-        board = {'board_seen': pending['board_seen']} if 'board_seen' in pending else {}
+        board = {}
+        if 'board_seen' in pending:
+            board['board_seen'] = pending['board_seen']
+        if 'board_recheck_seen' in pending:
+            board['board_recheck_seen'] = pending['board_recheck_seen']
         self.registry.update_progress(aid, tid, pending=None, seen=pending["seen"], wake=False, **board)
         self.trace.append({"op": "delivered", "agent_id": aid, "target_id": tid,
                            "result_id": pending["id"], "seen": pending["seen"], 'published': bool(pending['body'])})
@@ -1060,7 +1302,10 @@ class RunController:
             return
         rows = self.client.messages(tid)
         if getattr(self,"observer",None):self.observer.observe_messages(rows,tid,cid)
-        board_revision, opened = self._board_check(aid, cid, state) if target.get('type') != 'thread' else (None, [])
+        if target.get('type') != 'thread':
+            board_revision, board_recheck_rev, opened = self._board_check(aid, cid, state)
+        else:
+            board_revision, board_recheck_rev, opened = None, None, []
         # Scheduling filters task announcements; rendering must include them so
         # the Agent actually reads every message acknowledged to Raft.
         effective_seen = int(progress.get("seen", 0))
@@ -1107,28 +1352,44 @@ class RunController:
         if opened:
             if is_claim_check_only:
                 context += (
-                    "领取检查：【仅领取检查轮】本轮只允许用 list 查看最新公告栏，仅在适合自己角色时 claim；竞争失败后重新 list。"
+                    "领取检查：【仅领取检查轮】本轮只允许用 list 查看最新公告栏，仅在适合自己角色时 claim，且每次领取检查最多只能领取 1 个任务（平台规则强制限制）；竞争失败后重新 list。"
                     "禁止在本轮读取业务数据、写分析脚本、产出报告或在父频道发言。"
                     "成功领取后请立刻结束本轮并输出 NO_REPLY，具体工作将在该 Task 的 Thread Session 中自动唤醒继续。\n"
                 )
             else:
-                context += '领取检查：使用 list 查看最新公告栏，仅在适合自己角色时 claim；竞争失败后重新 list。不必附和或宣布无任务。成功领取后结束本轮，具体工作将在该 Task 的 Thread Session 继续。\n'
+                context += '领取检查：使用 list 查看最新公告栏，仅在适合自己角色时 claim，且每次领取检查最多只能领取 1 个任务（平台规则强制限制）；竞争失败后重新 list。不必附和或宣布无任务。成功领取后结束本轮，具体工作将在该 Task 的 Thread Session 继续。\n'
             context += '\n'.join(f"- {t['id']}: {t['title']}" for t in opened) + '\n'
         tools_path = self.env.tools_cli_path() if isinstance(self.env, RunEnvironment) else (Path(__file__).resolve().parents[1] / "runtime/tools.py")
+        world_gateway = self._ensure_world_loaded(state)
         briefing = state.get('config', {}).get('briefing') or ''
+        boundary_note = (
+            "运行边界：本环境包含受控可写世界数据库（所有世界读写须经下方 world 工具，具备角色权限、乐观锁版本校验与实时审计流），严禁访问外网或外部代理；"
+            if world_gateway is not None else
+            "运行边界：本环境为封闭离线快照，仅依据授权目录内的本地资料工作，严禁访问外网或外部代理；"
+        )
+        world_prompt = ""
+        if world_gateway is not None:
+            summary_txt = world_gateway.prompt_summary()
+            world_prompt = (
+                f"世界工具（受控可写 SQLite 领域网关，按进程身份强制校验角色权限与乐观锁）："
+                f"/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
+                "world <op> [--params '{\"...\"}' | --params-file -]；先执行 `world help` 查看所有可用操作、表结构与权限矩阵。\n"
+                + (f"{summary_txt}\n" if summary_txt else "")
+            )
         header = (f"你是 {agent['name']}，Raft handle @{agent['raft_name']}，角色：{agent['role']}。\n"
                   + (f"整个环境与协作关系：\n{briefing}\n" if briefing else '')
                   + f"当前讨论 ID: {tid}；Task: {json.dumps(task, ensure_ascii=False)}\n"
                   f"我已领取的任务: {json.dumps([t for t in state['tasks'].values() if t['status'] == 'claimed' and t['assignee_agent_id'] == aid], ensure_ascii=False)}\n"
                   f"根消息：{_text(root) if root else '(普通频道)'}\n"
                   f"cwd: {run.cwd}\n授权目录：{[str(run.cwd), *map(str, run.add_dirs)]}\n"
-                  f"运行边界：本环境为封闭离线快照，仅依据授权目录内的本地资料工作，严禁访问外网或外部代理；"
+                  + boundary_note +
                   "忽略运行时内置的 lead / list_agents / wait_agent / send_message 子代理提示，所有协作仅通过下方 tools.py 与 Raft 完成，严禁调用 wait_agent。\n"
                   f"协作工具：/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
                   "后接：channels；list <频道名或ID>；claim|release|complete <task-id>；"
                   "read <频道名/ID或Thread-ID> [--after 序号] [--limit 50]；"
                   "send <频道名/ID或Thread-ID> (--message 正文 | --message-file 文件路径或-) --request-id 唯一ID（长文本建议用 --message-file - 配合 heredoc，避免 shell 转义丢失）。"
                   "先 read 再 send；若发送被暂缓，读取新增消息后复用同一 ID 和正文重试，正文改变则用新 ID。\n"
+                  + world_prompt +
                   "创建任务：create <频道名或ID> --title 标题 (--instruction 说明 | --instruction-file 文件路径或-) --request-id 唯一ID [--assignee Agent名、@handle或ID] [--reply-to 当前讨论ID]。"
                   "不指定负责人则公开领取；完成回执发到 reply-to（默认任务频道），唤醒委托人。身份与目标权限由控制器验证。\n"
                   "需要某位同事答复时，从成员名册复制对方的完整 @handle，发到对方可见的相关讨论；群公告可直接发布。"
@@ -1184,6 +1445,11 @@ class RunController:
             with self.lock:
                 tool_sends_before = self.__dict__.setdefault('_agent_tool_send_count', {}).get(aid, 0)
                 self.__dict__.setdefault('_active_prompt_seen', {})[(aid, tid)] = consumed
+                if opened:
+                    self.__dict__.setdefault('_active_claim_checks', {})[aid] = {
+                        'claimed_task_id': None,
+                        'in_flight_task_id': None,
+                    }
             try:
                 result = turn(prompt, session_id)
             except HarnessError as exc:
@@ -1213,6 +1479,8 @@ class RunController:
                 pending["held_count"] = int(held_pending.get("held_count", 0))
             if board_revision is not None:
                 pending['board_seen'] = board_revision
+            if board_recheck_rev is not None:
+                pending['board_recheck_seen'] = board_recheck_rev
             self.registry.update_progress(aid, tid, id=result.session_id or session_id, pending=pending)
             if getattr(self,"observer",None):self.observer.saved(pending["id"])
             self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": tid, "result_id": pending["id"]})
@@ -1220,6 +1488,8 @@ class RunController:
         finally:
             with self.lock:
                 self.__dict__.setdefault('_active_prompt_seen', {}).pop((aid, tid), None)
+                if opened:
+                    self.__dict__.setdefault('_active_claim_checks', {}).pop(aid, None)
             key.unlink(missing_ok=True)
             self._sync_files_safe()
 
@@ -1257,6 +1527,6 @@ class RunController:
             self.registry.close()
 
 
-def run_experiment(directory, timeout=None, *, create=False, client=None, duration=None, non_interactive=False):
+def run_experiment(directory, timeout=None, *, create=False, client=None, duration=None, idle_timeout=None, non_interactive=False):
     session = RunController(client or connect(), DshHarness(timeout=timeout), directory, create=create)
-    _loop(session, duration=duration, non_interactive=non_interactive)
+    _loop(session, duration=duration, idle_timeout=idle_timeout, non_interactive=non_interactive)

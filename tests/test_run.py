@@ -327,6 +327,270 @@ class RunTests(unittest.TestCase):
         self.assertTrue(c._eligible('A',channel,self.store.read()))
         self.assertFalse(c._eligible('X',channel,self.store.read()))
 
+    def _enable_multi_task_raft(self):
+        seq = {'msg': 0, 'thread': 0}
+        threads = {}
+        self.client.rows = {'C': [], 'C2': []}
+
+        def post_message(cid, content, random_id=None):
+            if random_id not in self.client.roots:
+                seq['msg'] += 1
+                mid = f'root-{seq["msg"]}'
+                msg = {'id': mid, 'seq': len(self.client.rows.setdefault(cid, [])) + 1,
+                       'content': content, 'senderId': 'human'}
+                self.client.roots[random_id] = msg
+                self.client.rows[cid].append(msg)
+                self.client.board.message_channels[mid] = cid
+            return self.client.roots[random_id]
+
+        def create_thread(cid, rid):
+            seq['thread'] += 1
+            tid = f'T{seq["thread"]}'
+            threads[tid] = {'id': tid, 'type': 'thread', 'parentChannelId': cid, 'parentMessageId': rid}
+            self.client.rows[tid] = []
+            return {'threadChannelId': tid}
+
+        def get_channel(tid):
+            if tid in threads:
+                return threads[tid]
+            return {'id': tid, 'type': 'channel'}
+
+        self.client.post_message = post_message
+        self.client.create_thread = create_thread
+        self.client.get_channel = get_channel
+        return threads
+
+    def test_complete_rechecks_same_channel_backlog_only_for_finisher_and_stops_when_empty(self):
+        with self.store.transaction() as s:
+            s['channels']['C2'] = {'name': 'channel2', 'raft_name': 'channel2', 'owner_group_id': None, 'members': ['A', 'B']}
+        self._enable_multi_task_raft()
+        c = self.controller()
+        c.api_keys = {'A': 'k1', 'B': 'k2'}
+        t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
+        t2 = c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
+        c.tasks.create('C2', 'other-channel-task', 'instr-3', request_id='op-3')
+        ch_c = {'id': 'C', 'type': 'channel'}
+        ch_c2 = {'id': 'C2', 'type': 'channel'}
+
+        def claim_t1(*args, **kwargs):
+            c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = claim_t1
+        c.reply_once('A', ch_c)
+        c.harness.turn.side_effect = None
+        c.harness.turn.return_value = HarnessResult('NO_REPLY', 'raw', session_id='SC-other')
+        c.reply_once('B', ch_c)
+        c.reply_once('A', ch_c2)
+
+        state = self.store.read()
+        self.assertFalse(c._eligible('A', ch_c, state))
+        self.assertFalse(c._eligible('B', ch_c, state))
+        self.assertFalse(c._eligible('A', ch_c2, state))
+        self.assertTrue(state['sessions'][f"A:{t1['thread_id']}"]['wake'])
+
+        # Completing t1 wakes only finisher A on same channel C, not B and not C2.
+        c.tasks.change(t1['id'], 'A', 'complete')
+        state = self.store.read()
+        self.assertFalse(state['sessions'][f"A:{t1['thread_id']}"]['wake'])
+        self.assertEqual(state['sessions']['A:C']['board_recheck_rev'], 1)
+        self.assertTrue(c._eligible('A', ch_c, state))
+        self.assertFalse(c._eligible('B', ch_c, state))
+        self.assertFalse(c._eligible('A', ch_c2, state))
+
+        # Recheck turn claims t2; completing the last open task in C does not bump board_recheck_rev again.
+        def claim_t2(*args, **kwargs):
+            c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = claim_t2
+        c.reply_once('A', ch_c)
+        self.assertEqual(self.store.progress('A', 'C')['board_recheck_seen'], 1)
+        self.assertFalse(c._eligible('A', ch_c, self.store.read()))
+
+        c.tasks.change(t2['id'], 'A', 'complete')
+        state = self.store.read()
+        self.assertFalse(state['sessions'][f"A:{t2['thread_id']}"]['wake'])
+        self.assertEqual(state['sessions']['A:C']['board_recheck_rev'], 1)
+        self.assertFalse(c._eligible('A', ch_c, state))
+
+    def test_board_recheck_declining_remaining_open_task_converges_without_spin(self):
+        threads = self._enable_multi_task_raft()
+        c = self.controller()
+        c._poll_count = 1
+        c._thinking_agents = set()
+        c._retry_after = {}
+        t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
+        c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
+        ch_c = {'id': 'C', 'type': 'channel'}
+        c._targets = lambda: [ch_c, *threads.values()]
+
+        def claim_t1(*args, **kwargs):
+            c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = claim_t1
+        c.reply_once('A', ch_c)
+        c.tasks.change(t1['id'], 'A', 'complete')
+        self.assertTrue(c._eligible('A', ch_c, self.store.read()))
+        self.assertFalse(c.is_quiescent())
+
+        # Declining the remaining open task advances board_recheck_seen and reaches quiescence.
+        c.harness.turn.side_effect = None
+        c.harness.turn.return_value = HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+        c.reply_once('A', ch_c)
+        self.assertEqual(self.store.progress('A', 'C')['board_recheck_seen'], 1)
+        self.assertFalse(c._eligible('A', ch_c, self.store.read()))
+        self.assertTrue(c.is_quiescent())
+
+    def test_mid_turn_complete_recheck_is_not_clobbered_by_deliver(self):
+        self._enable_multi_task_raft()
+        c = self.controller()
+        t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
+        c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
+        ch_c = {'id': 'C', 'type': 'channel'}
+        rev = self.store.read()['board_revisions']['C']
+        c.tasks.change(t1['id'], 'A', 'claim')
+        self.store.update_progress('A', 'C', seen=2, board_seen=rev)
+        self.client.rows['C'].append({'id': 'chat-3', 'seq': 3, 'content': 'ping', 'senderId': 'human'})
+
+        def complete_mid_turn(*args, **kwargs):
+            c.tasks.change(t1['id'], 'A', 'complete')
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = complete_mid_turn
+        c.reply_once('A', ch_c)
+        progress = self.store.progress('A', 'C')
+        self.assertEqual(progress['board_seen'], rev)
+        self.assertEqual(progress['board_recheck_rev'], 1)
+        self.assertEqual(progress['board_recheck_seen'], 0)
+        self.assertTrue(c._eligible('A', ch_c, self.store.read()))
+
+    def test_spawn_thinkers_prefers_claimed_thread_over_channel_and_avoids_stale_state_race(self):
+        threads = self._enable_multi_task_raft()
+        c = self.controller()
+        c.stop_runs = threading.Event()
+        c.auto_run = True
+        c._thinking_agents = set()
+        c._retry_after = {}
+        t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
+        c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
+        ch_c = {'id': 'C', 'type': 'channel'}
+        t1_target = threads[t1['thread_id']]
+        rev = self.store.read()['board_revisions']['C']
+        c.tasks.change(t1['id'], 'A', 'claim')
+
+        # Both C (open task t2, board_seen=0) and T1 (wake=True) are eligible; Thread must win.
+        c._targets = lambda: [ch_c, t1_target]
+        with patch('maslab.app.controller.threading.Thread') as thread:
+            c._spawn_thinkers()
+            self.assertEqual(thread.call_count, 1)
+            self.assertEqual(thread.call_args.kwargs['args'], ('A', t1_target))
+
+        # Stale-state race: worker clears pending/board_seen and leaves _thinking_agents during _targets().
+        c._thinking_agents = {'A'}
+        self.store.update_progress('A', 'C', pending={'id': 'p1', 'body': '', 'seen': 2}, seen=0, board_seen=0)
+        self.store.update_progress('A', t1['thread_id'], wake=False)
+
+        def finishing_during_targets():
+            self.store.update_progress('A', 'C', pending=None, seen=2, wake=False, board_seen=rev)
+            with c.lock:
+                c._thinking_agents.discard('A')
+            return [ch_c, t1_target]
+
+        c._targets = finishing_during_targets
+        with patch('maslab.app.controller.threading.Thread') as thread:
+            c._spawn_thinkers()
+            thread.assert_not_called()
+
+    def test_claim_check_enforces_at_most_one_claim_per_turn_and_allows_retry_and_release(self):
+        self._enable_multi_task_raft()
+        c = self.controller()
+        t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
+        t2 = c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
+        t3 = c.tasks.create('C', 'task-3', 'instr-3', request_id='op-3')
+        c.tasks.change(t1['id'], 'B', 'claim')
+        ch_c = {'id': 'C', 'type': 'channel'}
+
+        def claim_turn(*args, **kwargs):
+            self.assertIn('最多只能领取 1 个任务', args[1])
+            # Failed competition claim does not burn the single-claim quota.
+            with self.assertRaises(RegistryError):
+                c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+            # First successful claim succeeds; same-task re-claim stays idempotent.
+            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})['status'], 'claimed')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})['assignee_agent_id'], 'A')
+            # Second distinct task claim in the same CLAIM_CHECK turn is rejected.
+            with self.assertRaisesRegex(RegistryError, '最多只能领取 1 个任务'):
+                c.tool_dispatch('A', {'action': 'claim', 'task': t3['id']})
+            self.assertEqual(self.store.read()['tasks'][t3['id']]['status'], 'open')
+            # Releasing t2 frees the slot so A may claim t3 instead, then t2 is blocked.
+            self.assertEqual(c.tool_dispatch('A', {'action': 'release', 'task': t2['id']})['status'], 'open')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t3['id']})['assignee_agent_id'], 'A')
+            with self.assertRaisesRegex(RegistryError, '最多只能领取 1 个任务'):
+                c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = claim_turn
+        c.reply_once('A', ch_c)
+        self.assertNotIn('A', getattr(c, '_active_claim_checks', {}))
+        self.assertEqual(self.store.read()['tasks'][t2['id']]['status'], 'open')
+        self.assertEqual(self.store.read()['tasks'][t3['id']]['assignee_agent_id'], 'A')
+        failed = [call.args[0] for call in c.trace.append.call_args_list if call.args[0].get('op') == 'task_failed']
+        self.assertGreaterEqual(len(failed), 2)
+
+        # After completing t3, next CLAIM_CHECK turn can cleanly claim t2.
+        c.tasks.change(t3['id'], 'A', 'complete')
+        self.assertTrue(c._eligible('A', ch_c, self.store.read()))
+
+        def next_claim_turn(*args, **kwargs):
+            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})['assignee_agent_id'], 'A')
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = next_claim_turn
+        c.reply_once('A', ch_c)
+        self.assertEqual(self.store.read()['tasks'][t2['id']]['assignee_agent_id'], 'A')
+
+    def test_claim_check_blocks_concurrent_parallel_claims_in_same_turn(self):
+        self._enable_multi_task_raft()
+        c = self.controller()
+        t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
+        t2 = c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
+        ch_c = {'id': 'C', 'type': 'channel'}
+
+        entered = threading.Event()
+        release_gate = threading.Event()
+        real_change = c.tasks.change
+
+        def slow_first_claim(task_id, aid, action):
+            if task_id == t1['id'] and action == 'claim':
+                entered.set()
+                release_gate.wait(timeout=5)
+            return real_change(task_id, aid, action)
+
+        c.tasks.change = slow_first_claim
+        results = {}
+
+        def parallel_turn(*args, **kwargs):
+            def claim_first():
+                results['t1'] = c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+
+            worker = threading.Thread(target=claim_first)
+            worker.start()
+            self.assertTrue(entered.wait(timeout=5))
+            try:
+                with self.assertRaisesRegex(RegistryError, '并发领取'):
+                    c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})
+            finally:
+                release_gate.set()
+                worker.join(timeout=5)
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
+
+        c.harness.turn.side_effect = parallel_turn
+        c.reply_once('A', ch_c)
+        self.assertEqual(results['t1']['assignee_agent_id'], 'A')
+        self.assertEqual(self.store.read()['tasks'][t2['id']]['status'], 'open')
+
     def test_cli_and_tool_record_only_actual_task_changes(self):
         task=self.task(); c=self.controller()
         c.execute(f"task claim {task['id']} A")
@@ -736,6 +1000,83 @@ class RunTests(unittest.TestCase):
         self.assertGreaterEqual(c.poll.call_count, 1)
         c._halt_agents.assert_called_once()
         self.assertIn('非交互自动调度模式', out.getvalue())
+
+    def test_headless_idle_timeout_waits_for_quiescence_and_converges_cleanly(self):
+        import io
+        import queue
+        import time
+        from maslab.app.controller import _loop
+
+        c = self.controller()
+        c._thinking_agents = set()
+        c._retry_after = {}
+        c._notes = queue.Queue()
+        orig_get_channel = self.client.get_channel
+        self.client.get_channel = lambda tid: {'id': 'C', 'type': 'channel'} if tid == 'C' else orig_get_channel(tid)
+        self.client.threads = lambda cid: []
+        # Before first poll(), controller is not quiescent.
+        self.assertFalse(c.is_quiescent())
+        c.api_keys = {'A': 'k-a', 'B': 'k-b'}
+        c._poll_count = 1
+        # Active agent thinking prevents quiescence.
+        c._thinking_agents.add('A')
+        self.assertFalse(c.is_quiescent())
+        c._thinking_agents.clear()
+        # Active retry backoff prevents quiescence.
+        c._retry_after['A'] = time.monotonic() + 30.0
+        self.assertFalse(c.is_quiescent())
+        c._retry_after.clear()
+        # Unfired scheduled event prevents quiescence.
+        with c.registry.transaction() as st:
+            st['config']['scheduled_events'] = [{'id': 'ev1', 'at_seconds': 5.0, 'action': 'send', 'channel': 'channel'}]
+        self.assertFalse(c.is_quiescent())
+        with c.registry.transaction() as st:
+            st['schedule'] = {'elapsed_seconds': 6.0, 'fired': {'ev1': {'fired_at_elapsed': 5.1}}}
+        # Pending eligible board task (A/B haven't checked board yet) prevents quiescence.
+        self.task()
+        self.assertFalse(c.is_quiescent())
+        # Once board is seen (or no eligible targets) and nothing active, becomes quiescent.
+        c._eligible = Mock(return_value=False)
+        self.assertTrue(c.is_quiescent())
+        # Completed scenario/system task (handoff=None) must NOT block quiescence.
+        with c.registry.transaction() as st:
+            st['tasks']['Ksys'] = {'id': 'Ksys', 'channel_id': 'C', 'thread_id': 'T', 'title': 'sys', 'status': 'done', 'assignee_agent_id': 'A'}
+            st['operations']['scenario-0'] = {'kind': 'create_task', 'id': 'Ksys', 'handoff': None}
+        self.assertTrue(c.is_quiescent())
+        # Delegated task (handoff present) without receipt_sent MUST block quiescence until receipt is sent.
+        with c.registry.transaction() as st:
+            st['tasks']['Kdel'] = {'id': 'Kdel', 'channel_id': 'C', 'thread_id': 'T', 'title': 'del', 'status': 'done', 'assignee_agent_id': 'B'}
+            st['operations']['create:A:r1'] = {'kind': 'create_task', 'id': 'Kdel', 'handoff': {'requester_agent_id': 'A', 'reply_to': 'C'}}
+        self.assertFalse(c.is_quiescent())
+        with c.registry.transaction() as st:
+            st['operations']['create:A:r1']['receipt_sent'] = {'id': 'msg-1'}
+        self.assertTrue(c.is_quiescent())
+
+        # _loop waits while not quiescent, then exits cleanly after idle_timeout once quiescent.
+        c.prepare_admin = Mock(return_value='')
+        c.agents = [{'id': 'A', 'name': 'Alice'}]
+        c.poll = Mock(return_value='')
+        c._halt_agents = Mock()
+        calls = {'n': 0}
+
+        def fake_quiescent(now=None):
+            calls['n'] += 1
+            if calls['n'] >= 2:
+                c._last_activity_at = time.monotonic() - 5.0
+                return True
+            return False
+
+        c.is_quiescent = fake_quiescent
+        out = io.StringIO()
+        t_start = time.monotonic()
+        _loop(c, stdout=out, duration=5.0, idle_timeout=0.2, non_interactive=True)
+        elapsed = time.monotonic() - t_start
+        self.assertLess(elapsed, 2.0)
+        self.assertGreaterEqual(calls['n'], 3)
+        c._halt_agents.assert_called_once()
+        self.assertIn('实验已自然收敛并安全退出', out.getvalue())
+        trace_ops = [call.args[0].get('op') for call in c.trace.append.call_args_list if call.args]
+        self.assertIn('run_converged', trace_ops)
 
     def test_tools_cli_file_and_stdin_and_broken_pipe(self):
         import io

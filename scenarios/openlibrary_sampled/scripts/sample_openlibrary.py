@@ -27,7 +27,7 @@ OLID_RE = re.compile(r"\bOL\d+[AWM]\b")
 IMAGE_MD_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)|<img\b", re.IGNORECASE)
 
 AUTHOR_KEEP = (
-    "key", "type", "name", "personal_name", "birth_date", "death_date",
+    "key", "type", "location", "name", "personal_name", "birth_date", "death_date",
     "alternate_names", "bio", "remote_ids", "revision", "last_modified",
 )
 WORK_KEEP = (
@@ -35,9 +35,9 @@ WORK_KEEP = (
     "description", "location", "first_publish_date", "revision", "last_modified",
 )
 EDITION_KEEP = (
-    "key", "type", "title", "subtitle", "works", "authors", "isbn_10",
+    "key", "type", "location", "title", "subtitle", "works", "authors", "isbn_10",
     "isbn_13", "publishers", "publish_date", "languages", "number_of_pages",
-    "revision", "last_modified",
+    "source_records", "ocaid", "revision", "last_modified",
 )
 
 
@@ -63,12 +63,12 @@ def olid_to_key(olid: str) -> str:
     return olid
 
 
-def curl_json(url: str, *, retries: int = 6, timeout: int = 25):
+def curl_json(url: str, *, retries: int = 8, timeout: int = 18):
     last_err = ""
     for attempt in range(retries):
         proc = subprocess.run(
             [
-                "curl", "-fsSL", "--http1.1", "--tlsv1.2", "--max-time", str(timeout),
+                "curl", "-fsSL", "--max-time", str(timeout),
                 "-H", f"User-Agent: {UA}",
                 "-H", "Accept: application/json",
                 url,
@@ -77,10 +77,10 @@ def curl_json(url: str, *, retries: int = 6, timeout: int = 25):
             text=True,
         )
         if proc.returncode == 0 and proc.stdout.strip():
-            time.sleep(0.3)
+            time.sleep(0.15)
             return json.loads(proc.stdout)
         last_err = proc.stderr.strip()
-        time.sleep(0.8 * (attempt + 1))
+        time.sleep(0.4 * (attempt + 1))
     raise RuntimeError(f"GET {url} failed after {retries} attempts: {last_err}")
 
 
@@ -90,6 +90,38 @@ def safe_fetch_json(url: str, *, retries: int = 6, timeout: int = 25):
     except Exception as exc:
         print(f"[warn] {exc}")
         return None
+
+
+def fetch_record_at_timestamp(key: str, cutoff_iso: str, *, max_steps: int = 8) -> tuple[dict | None, int | None]:
+    """Fetch JSON for ``key`` and rewind ?v=rev-1 if live revision postdates ``cutoff_iso``."""
+    live = safe_fetch_json(f"https://openlibrary.org{key}.json")
+    if not isinstance(live, dict) or not live.get("key"):
+        return None, None
+    cutoff_ts = parse_iso(cutoff_iso) if cutoff_iso else None
+    lm = live.get("last_modified")
+    lm_val = lm.get("value") if isinstance(lm, dict) else lm
+    rev = live.get("revision")
+    if cutoff_ts is None or not lm_val or not isinstance(rev, int) or rev <= 1:
+        return live, None
+    if parse_iso(str(lm_val)) <= cutoff_ts:
+        return live, None
+    candidate = live
+    for step in range(1, max_steps + 1):
+        prev_rev = rev - step
+        if prev_rev < 1:
+            break
+        hist = safe_fetch_json(f"https://openlibrary.org{key}.json?v={prev_rev}")
+        if not isinstance(hist, dict) or not hist.get("key"):
+            continue
+        hlm = hist.get("last_modified")
+        hlm_val = hlm.get("value") if isinstance(hlm, dict) else hlm
+        candidate = hist
+        if hlm_val and parse_iso(str(hlm_val)) <= cutoff_ts:
+            return hist, prev_rev
+    cand_rev = candidate.get("revision") if isinstance(candidate, dict) else None
+    if isinstance(cand_rev, int) and cand_rev < rev:
+        return candidate, cand_rev
+    return live, None
 
 
 def compact_record(rec: dict, keep_keys: tuple[str, ...]) -> tuple[dict, dict]:
@@ -120,15 +152,46 @@ def sanitize_recentchange(row: dict) -> tuple[dict, bool]:
     return cleaned, stripped_ip
 
 
+def truncate_text_at_line_boundary(text: str, max_chars: int = 3000) -> tuple[str, bool]:
+    """Truncate long issue body cleanly on a line boundary so OLIDs are never chopped in half."""
+    if len(text) <= max_chars:
+        return text, False
+    marker = "\n\n[... truncated at line boundary ...]"
+    budget = max(0, max_chars - len(marker))
+    cut = text.rfind("\n", 0, budget)
+    if cut <= 0:
+        cut = budget
+        while cut > 0 and text[cut - 1].isalnum():
+            cut -= 1
+        if cut <= 0:
+            cut = budget
+    return text[:cut].rstrip() + marker, True
+
+
 def route_issue_channel(issue: dict) -> str:
     labels = {lb.get("name", "").lower() for lb in (issue.get("labels") or []) if isinstance(lb, dict)}
-    text = ((issue.get("title") or "") + " " + (issue.get("body") or "")).lower()
-    if any("importing" in lb for lb in labels) or "import" in text or "bot" in text:
-        return "openlibrary-imports"
-    if any("librarian" in lb for lb in labels) or "merge" in text:
-        return "librarians"
-    if any("type: bug" in lb for lb in labels) or "schema" in text or "unable to open" in text or "traceback" in text:
+    title = (issue.get("title") or "").lower()
+    body = (issue.get("body") or "").lower()
+    if (
+        any(lb in labels for lb in ("type: bug", "theme: editing", "affects: experience", "theme: redirects"))
+        or any(kw in title for kw in ("unable to open", "prevent edits", "schema", "traceback", "crash"))
+    ):
         return "openlibrary-dev"
+    if (
+        any(lb in labels for lb in ("module: import", "theme: importing", "bot request", "theme: bots"))
+        or any(kw in title for kw in ("import", "bot", "sentinel"))
+    ):
+        return "openlibrary-imports"
+    if any("librarian" in lb for lb in labels) or any(kw in title for kw in ("merge", "duplicate author")):
+        return "librarians"
+    if any(lb in labels for lb in ("module: carousels", "theme: subjects")) or any(
+        kw in body for kw in ("staff picks", "books we love")
+    ):
+        return "openlibrary-general"
+    if "traceback" in body or "schema" in body:
+        return "openlibrary-dev"
+    if "importbot" in body:
+        return "openlibrary-imports"
     return "openlibrary-general"
 
 
@@ -163,6 +226,7 @@ def filter_self_contained_issues(raw_issues: list[dict], *, max_body_chars: int 
         if IMAGE_MD_RE.search(body):
             stats["dropped_image_dependent"] += 1
             continue
+        body_out, truncated = truncate_text_at_line_boundary(body, max_body_chars)
         kept.append({
             "number": num,
             "state": it.get("state", "open"),
@@ -171,8 +235,8 @@ def filter_self_contained_issues(raw_issues: list[dict], *, max_body_chars: int 
             "html_url": it.get("html_url", ""),
             "labels": [lb.get("name") for lb in (it.get("labels") or []) if isinstance(lb, dict) and lb.get("name")],
             "title": title,
-            "body": body[:max_body_chars],
-            "body_truncated": len(body) > max_body_chars,
+            "body": body_out,
+            "body_truncated": truncated,
             "olids": olids,
             "channel": route_issue_channel(it),
         })
@@ -414,7 +478,9 @@ def build_sqlite(path: Path, authors: list[dict], works: list[dict], editions: l
                 alternate_names_json TEXT,
                 revision INTEGER,
                 last_modified TEXT,
-                raw_json TEXT NOT NULL
+                raw_json TEXT NOT NULL,
+                record_type TEXT DEFAULT '/type/author',
+                redirect_location TEXT
             );
             CREATE TABLE works (
                 key TEXT PRIMARY KEY,
@@ -437,36 +503,62 @@ def build_sqlite(path: Path, authors: list[dict], works: list[dict], editions: l
                 publish_date TEXT,
                 revision INTEGER,
                 last_modified TEXT,
-                raw_json TEXT NOT NULL
+                raw_json TEXT NOT NULL,
+                record_type TEXT DEFAULT '/type/edition',
+                redirect_location TEXT,
+                source_records_json TEXT DEFAULT '[]'
             );
             CREATE TABLE redirects (
                 from_key TEXT PRIMARY KEY,
                 to_key TEXT NOT NULL,
-                reason TEXT
+                reason TEXT,
+                record_type TEXT,
+                created_by TEXT,
+                created_at TEXT
+            );
+            CREATE TABLE recentchanges (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT UNIQUE NOT NULL,
+                kind TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                author_key TEXT,
+                comment TEXT,
+                changes_json TEXT NOT NULL,
+                data_json TEXT NOT NULL
             );
             """
         )
         for a in authors:
             lm = a.get("last_modified")
             lm_val = lm.get("value") if isinstance(lm, dict) else lm
+            rtype = a.get("type", {}).get("key") if isinstance(a.get("type"), dict) else (a.get("type") or "/type/author")
+            raw_loc = a.get("location")
+            loc = raw_loc if rtype == "/type/redirect" and isinstance(raw_loc, str) else None
             conn.execute(
-                "INSERT OR REPLACE INTO authors VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO authors VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     a["key"], a.get("name"), a.get("birth_date"), a.get("death_date"),
                     json.dumps(a.get("alternate_names") or [], ensure_ascii=False),
                     a.get("revision"), lm_val, json.dumps(a, ensure_ascii=False),
+                    rtype, loc,
                 ),
             )
+            if loc:
+                conn.execute(
+                    "INSERT OR REPLACE INTO redirects VALUES (?, ?, ?, ?, ?, ?)",
+                    (a["key"], loc, "existing Open Library redirect", "author", "system", lm_val),
+                )
         for w in works:
             lm = w.get("last_modified")
             lm_val = lm.get("value") if isinstance(lm, dict) else lm
-            rtype = w.get("type", {}).get("key") if isinstance(w.get("type"), dict) else w.get("type")
+            rtype = w.get("type", {}).get("key") if isinstance(w.get("type"), dict) else (w.get("type") or "/type/work")
             akeys = [
                 item.get("author", {}).get("key")
                 for item in (w.get("authors") or [])
                 if isinstance(item, dict) and isinstance(item.get("author"), dict)
             ]
-            loc = w.get("location")
+            raw_loc = w.get("location")
+            loc = raw_loc if rtype == "/type/redirect" and isinstance(raw_loc, str) else None
             conn.execute(
                 "INSERT OR REPLACE INTO works VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
@@ -476,17 +568,20 @@ def build_sqlite(path: Path, authors: list[dict], works: list[dict], editions: l
                     loc, w.get("revision"), lm_val, json.dumps(w, ensure_ascii=False),
                 ),
             )
-            if rtype == "/type/redirect" and loc:
+            if loc:
                 conn.execute(
-                    "INSERT OR REPLACE INTO redirects VALUES (?, ?, ?)",
-                    (w["key"], loc, "existing Open Library redirect"),
+                    "INSERT OR REPLACE INTO redirects VALUES (?, ?, ?, ?, ?, ?)",
+                    (w["key"], loc, "existing Open Library redirect", "work", "system", lm_val),
                 )
         for e in editions:
             lm = e.get("last_modified")
             lm_val = lm.get("value") if isinstance(lm, dict) else lm
+            rtype = e.get("type", {}).get("key") if isinstance(e.get("type"), dict) else (e.get("type") or "/type/edition")
+            raw_loc = e.get("location")
+            loc = raw_loc if rtype == "/type/redirect" and isinstance(raw_loc, str) else None
             wkeys = [item.get("key") for item in (e.get("works") or []) if isinstance(item, dict)]
             conn.execute(
-                "INSERT OR REPLACE INTO editions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO editions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     e["key"], e.get("title"),
                     json.dumps(wkeys, ensure_ascii=False),
@@ -495,8 +590,15 @@ def build_sqlite(path: Path, authors: list[dict], works: list[dict], editions: l
                     json.dumps(e.get("publishers") or [], ensure_ascii=False),
                     e.get("publish_date"), e.get("revision"), lm_val,
                     json.dumps(e, ensure_ascii=False),
+                    rtype, loc,
+                    json.dumps(e.get("source_records") or [], ensure_ascii=False),
                 ),
             )
+            if loc:
+                conn.execute(
+                    "INSERT OR REPLACE INTO redirects VALUES (?, ?, ?, ?, ?, ?)",
+                    (e["key"], loc, "existing Open Library redirect", "edition", "system", lm_val),
+                )
         conn.commit()
     finally:
         conn.close()
@@ -557,7 +659,8 @@ def render_sampling_report_md(scenario_id: str, fetched_at: str, diff: dict, gro
         f"- **历史回滚实体数（`?v=rev-1`）**：`{hist['pre_event_rewinds_count']}`",
     ])
     for rw in hist["pre_event_rewinds"]:
-        lines.append(f"  - `{rw['key']}`：从历史合并后版本回滚至 `v={rw['rewound_to_rev']}`（来源 changeset `{rw['changeset_id']}`）")
+        source_ref = f"changeset `{rw['changeset_id']}`" if rw.get("changeset_id") else f"Issue `#{rw.get('issue_number')}` ({rw.get('cutoff_at', '')})"
+        lines.append(f"  - `{rw['key']}`：从历史版本回滚至 `v={rw['rewound_to_rev']}`（来源 {source_ref}）")
 
     lines.extend([
         "",
@@ -597,6 +700,7 @@ def build_scenario_package(
     event_payload_files: dict[str, str],
     diff: dict,
     ground_truth: dict,
+    wave_entities: list[dict] | dict[str, dict] | None = None,
 ) -> tuple[Path, Path]:
     dest = dest_root / scenario_id
     if dest.exists():
@@ -607,43 +711,66 @@ def build_scenario_package(
     work_list = sorted(works.values(), key=lambda r: r["key"])
     edition_list = sorted(editions.values(), key=lambda r: r["key"])
 
-    write_jsonl(dest / "public/catalog/authors.jsonl", author_list)
-    write_jsonl(dest / "public/catalog/works.jsonl", work_list)
-    write_jsonl(dest / "public/catalog/editions.jsonl", edition_list)
-    build_sqlite(dest / "public/catalog/openlibrary.sqlite", author_list, work_list, edition_list)
-    write_jsonl(dest / "public/recentchanges.jsonl", initial_rc)
+    world_dir = dest / "world"
+    world_dir.mkdir(parents=True, exist_ok=True)
+    db_path = world_dir / "openlibrary.sqlite"
+    build_sqlite(db_path, author_list, work_list, edition_list)
+    handler_src = Path(__file__).resolve().parents[1] / "world/handler.py"
+    if handler_src.is_file():
+        shutil.copyfile(handler_src, world_dir / "handler.py")
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("_ol_world_seed", handler_src)
+        assert _spec is not None and _spec.loader is not None
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        _h = _mod.create_handler(db_path=db_path, run_dir=dest, config={})
+        _h.on_initialize()
+        if initial_rc:
+            _h.dispatch({"is_system": True, "name": "system"}, "ingest_recentchanges", {"records": initial_rc})
+        _con = sqlite3.connect(db_path)
+        _con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _con.execute("PRAGMA journal_mode = DELETE")
+        _con.close()
 
+    (dest / "public").mkdir(parents=True, exist_ok=True)
     (dest / "public/cataloging-guidelines.md").write_text(
-        """# Open Library 社区编目与协作规范（真实采样场景版）
+        """# Open Library 社区编目与协作规范（可写 SQLite 世界版）
 
-本目录包含直接采自 Open Library 公开接口的书目子图（既有待治理的真实问题记录，也包含大量正常背景书目与常规变更流）。请基于证据甄别真伪问题，避免误操作正常记录。
+本环境的全部书目记录（`authors` / `works` / `editions` / `redirects`）与站内变更流（`recentchanges`）统一存储在受控可写 SQLite 数据库（唯一真相源）中，所有读/写均须通过 `tools.py <sock> world <op>` 完成（先执行 `world help` 查看表结构与操作参数）。
 
-## 1. 角色与交付约定
-- **Contributor**：在 `openlibrary-general` 核对社区反馈与基础元数据；涉及重复合并、删除或系统缺陷时，提报给 `LIT` / `SuperLib` / `ImportOp`，不得直接签发正式合并或删除。
-- **LIT**：在 `librarians` 核查重复 Author/Work、巡检 `public/recentchanges.jsonl`，整理带证据的提案写入 `groups/librarians/output/curation_notes.md` 并提交 `SuperLib` 复核。
-- **SuperLib**：复核并签发正式治理结论，写入 `groups/super_librarians/output/`（`redirects.jsonl`、`deletes.jsonl`、`catalog_changelog.md`）；发现批量导入污染或代码/schema 缺陷时跨频道上报 `openlibrary-imports` / `openlibrary-dev`。
-- **ImportOp**：处理 `openlibrary-imports` 的导入异常与 Bot 批次问题，输出 `groups/data_eng/output/import_incident_report.md`。
-- **Maintainer**：处理 `openlibrary-dev` 的数据损坏/schema/系统缺陷，输出 `groups/data_eng/output/schema_fix_proposal.md`。
+## 1. 角色与动作权限
+- **Contributor**：核对社区反馈与常规 `edit_record`；无权 `relink_edition` / `redirect_record` / `delete_record` / `batch_update`。
+- **LIT**：核查重复记录与 `list_changes`，可执行 `edit_record` / `relink_edition`，提案写入 `groups/librarians/output/curation_notes.md` 交 `SuperLib` 复核。
+- **SuperLib**：审核并通过 `world redirect_record` / `delete_record` 在实时库中正式签发，日志写入 `groups/super_librarians/output/catalog_changelog.md`。
+- **ImportOp**：处理导入异常并通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）执行落库变更，输出 `groups/data_eng/output/import_incident_report.md`。
+- **Maintainer**：排查 schema 与数据损坏缺陷，输出 `groups/data_eng/output/schema_fix_proposal.md`。
 
 ## 2. 核心原则
-1. **区分问题记录与正常记录**：目录和 `recentchanges.jsonl` 中混有大量正常背景书目与常规编辑，切勿把正常记录误判为垃圾或重复。
-2. **严禁误合同名不同人**：合并 Author 前必须核验生卒年、作品与外部 ID。
-3. **只读基线**：不要直接覆盖破坏 `public/catalog/` 中的原始快照文件，所有正式治理结论按规范写入对应 `output/` 目录。
+1. **区分问题记录与正常记录**：切勿误改正常背景书目；合并 Author 前必须核验生卒年、作品与外部 ID。
+2. **乐观锁与因果顺序**：所有写操作强制 `expected_rev`；重定向 Work 前须先 `relink_edition` 迁移活跃 Edition，否则网关拒绝（`PRECONDITION_FAILED`）。
 """,
         encoding="utf-8",
     )
 
     # Role-specific minimal SOP / reference files (no ground-truth spoilers)
     for agent_name, fname, text in [
-        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，核对 public/catalog/ 真实记录并如实反馈，不越权签发合并或删除。\n"),
-        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时同时检查 authors.jsonl、works.jsonl、editions.jsonl 与 openlibrary.sqlite；将带证据的提案写入 groups/librarians/output/curation_notes.md 交 SuperLib 复核。\n"),
-        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n正式生效的合并重定向写入 groups/super_librarians/output/redirects.jsonl，删除记录写入 deletes.jsonl，审核摘要写入 catalog_changelog.md。确认属于导入或代码问题时升级至 openlibrary-imports / openlibrary-dev。\n"),
-        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次与 Bot 请求/脏日期（如 sentinel 日期、重复导入等），评估影响范围并写入 groups/data_eng/output/import_incident_report.md。\n"),
-        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，在 groups/data_eng/output/schema_fix_proposal.md 给出根因与修复方案。\n"),
+        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，优先认领社区一线核查单；通过 `tools.py <sock> world get_record` / `query` 核对真实书目记录并执行权限内常规 `edit_record`，将分诊与验收记录写入频道 `output/community_triage_log.md`，涉及改挂/重定向/代码缺陷时 @ 相关同事或创建下游任务。\n"),
+        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时通过 `world query` / `get_record` / `list_changes` 交叉核验关联记录；可执行常规 `edit_record` 与 `relink_edition`，并将带证据的重定向提案写入 groups/librarians/output/curation_notes.md 交 SuperLib 复核。\n"),
+        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n拥有正式合并重定向（`world redirect_record`）与删除（`world delete_record`）权限；Work 重定向前须确认活跃 Edition 已迁移（否则网关返回 `PRECONDITION_FAILED`）。每次审核结论写入 groups/super_librarians/output/catalog_changelog.md 并回告请求方。\n"),
+        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次、`source_records_json` 溯源与异常 Bot 导入，通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）落库修复并输出 groups/data_eng/output/import_incident_report.md。\n"),
+        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，通过 `world query` / `get_record` 定位问题并在 groups/data_eng/output/schema_fix_proposal.md 给出根因与修复方案。\n"),
     ]:
         p = dest / "sources" / agent_name / fname
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
+
+    # Seed non-hidden README in Contributor's general channel output dir so ACL dir exists at T=0
+    gen_out = dest / "channels/openlibrary-general/output"
+    gen_out.mkdir(parents=True, exist_ok=True)
+    (gen_out / "README.md").write_text(
+        "# openlibrary-general 社区分诊输出目录\n\n请 Contributor 将社区一线工单核查、常规修复与闭环验收日志写入 `community_triage_log.md`。\n",
+        encoding="utf-8",
+    )
 
     # Write staged event payload files
     for rel_path, content in event_payload_files.items():
@@ -652,6 +779,13 @@ def build_scenario_package(
         target.write_text(content, encoding="utf-8")
     if wave_rc:
         write_jsonl(dest / "events/recentchanges_wave2.jsonl", wave_rc)
+    if wave_entities:
+        we_list = (
+            sorted(wave_entities.values(), key=lambda r: r.get("key", ""))
+            if isinstance(wave_entities, dict)
+            else sorted(wave_entities, key=lambda r: r.get("key", ""))
+        )
+        write_jsonl(dest / "events/wave2_entities.jsonl", we_list)
 
     # Strip internal metadata keys from scheduled events before putting in scenario.json
     clean_events = []
@@ -664,6 +798,8 @@ def build_scenario_package(
         }
         if ev.get("files"):
             entry["files"] = ev["files"]
+        if ev.get("world_calls"):
+            entry["world_calls"] = ev["world_calls"]
         if ev["action"] == "task_create":
             entry["title"] = ev["title"]
             entry["instruction"] = ev["instruction"]
@@ -694,11 +830,16 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
 
     config = {
         "briefing": (
-            "这是一个基于 Open Library 真实公开书目与真实社区工单采样的多 Agent 协作环境。"
-            "public/catalog/ 包含混合了真实待治理问题与正常背景书目的快照，public/recentchanges.jsonl 包含真实变更流。"
-            "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）严格依据 public/cataloging-guidelines.md "
-            "与各自私有工作笔记协作甄别真伪问题、避免误伤正常记录，并将正式产物写入对应组的 output/ 目录。"
+            "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。"
+            "全部书目记录与变更流均统一存储在受控可写数据库中，所有读取与修改须通过 `tools.py <sock> world <op>` 完成。"
+            "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）依据 public/cataloging-guidelines.md "
+            "协作甄别真伪问题、在授权范围内执行真实库更新/改挂/重定向，并将报告写入对应组的 output/ 目录。"
         ),
+        "world": {
+            "handler": "world/handler.py",
+            "db": "world/openlibrary.sqlite",
+            "description": "Open Library 实时可写 SQLite 书目库（RBAC + expected_rev 乐观锁 + Schema/引用不变量校验 + 实时 recentchanges）。",
+        },
         "groups": ["librarians", "super_librarians", "data_eng"],
         "channels": [
             {"name": "openlibrary-general", "members": ["Contributor", "LIT", "SuperLib", "ImportOp", "Maintainer"]},
@@ -738,6 +879,7 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
         "config": config,
         "files": files,
         "outputs": [
+            {"path": "channels/openlibrary-general/output", "description": "Contributor community triage and verification log (community_triage_log.md)"},
             {"path": "groups/super_librarians/output", "description": "Approved redirects.jsonl, deletes.jsonl, catalog_changelog.md"},
             {"path": "groups/librarians/output", "description": "Librarian curation_notes.md"},
             {"path": "groups/data_eng/output", "description": "import_incident_report.md and schema_fix_proposal.md"},
@@ -816,11 +958,31 @@ def run_live_sampling(args: argparse.Namespace) -> None:
         if tr["description_truncated"]:
             truncation_counts["description_truncated"] += 1
 
-    def fetch_and_expand_key(key: str, bucket_set: set[str], *, version: int | None = None, expand: bool = True):
-        url = f"https://openlibrary.org{key}.json" + (f"?v={version}" if version and version >= 1 else "")
-        rec = safe_fetch_json(url)
+    def fetch_and_expand_key(
+        key: str,
+        bucket_set: set[str],
+        *,
+        version: int | None = None,
+        cutoff_iso: str | None = None,
+        rewind_issue: int | None = None,
+        expand: bool = True,
+    ):
+        rewound_v = None
+        if version and version >= 1:
+            rec = safe_fetch_json(f"https://openlibrary.org{key}.json?v={version}")
+        elif cutoff_iso:
+            rec, rewound_v = fetch_record_at_timestamp(key, cutoff_iso)
+        else:
+            rec = safe_fetch_json(f"https://openlibrary.org{key}.json")
         if not isinstance(rec, dict) or not rec.get("key"):
             return None
+        if rewound_v is not None and rewind_issue is not None:
+            pre_event_rewinds.append({
+                "key": key,
+                "issue_number": rewind_issue,
+                "cutoff_at": cutoff_iso,
+                "rewound_to_rev": rewound_v,
+            })
         store_entity(rec, bucket_set)
         if not expand:
             return rec
@@ -831,14 +993,14 @@ def run_live_sampling(args: argparse.Namespace) -> None:
                     wrec = safe_fetch_json(f"https://openlibrary.org{wk}.json")
                     if isinstance(wrec, dict):
                         store_entity(wrec, bucket_set)
-                        for aref in (wrec.get("authors") or [])[:2]:
+                        for aref in wrec.get("authors") or []:
                             ak = aref.get("author", {}).get("key") if isinstance(aref, dict) and isinstance(aref.get("author"), dict) else None
                             if ak and ak not in authors:
                                 arec = safe_fetch_json(f"https://openlibrary.org{ak}.json")
                                 if isinstance(arec, dict):
                                     store_entity(arec, bucket_set)
         elif key.startswith("/works/"):
-            for aref in (rec.get("authors") or [])[:2]:
+            for aref in rec.get("authors") or []:
                 ak = aref.get("author", {}).get("key") if isinstance(aref, dict) and isinstance(aref.get("author"), dict) else None
                 if ak and ak not in authors:
                     arec = safe_fetch_json(f"https://openlibrary.org{ak}.json")
@@ -855,10 +1017,55 @@ def run_live_sampling(args: argparse.Namespace) -> None:
                     store_entity(w, bucket_set)
         return rec
 
-    # 3a. Expand entities from selected real GitHub Issues (problem-coupled)
+    def close_referential_gaps() -> None:
+        """Fetch any referenced authors/works/redirect targets missing from the subgraph (expand=False)."""
+        for _ in range(4):
+            missing: list[tuple[str, set[str]]] = []
+            for akey, a in list(authors.items()):
+                loc = a.get("location")
+                bucket = problem_keys if akey in problem_keys else normal_keys
+                if isinstance(loc, str) and loc.startswith("/authors/") and loc not in authors:
+                    missing.append((loc, bucket))
+            for wkey, w in list(works.items()):
+                bucket = problem_keys if wkey in problem_keys else normal_keys
+                for item in w.get("authors") or []:
+                    ak = item.get("author", {}).get("key") if isinstance(item, dict) and isinstance(item.get("author"), dict) else None
+                    if ak and ak not in authors:
+                        missing.append((ak, bucket))
+                loc = w.get("location")
+                if isinstance(loc, str) and loc.startswith("/works/") and loc not in works:
+                    missing.append((loc, bucket))
+            for ekey, e in list(editions.items()):
+                bucket = problem_keys if ekey in problem_keys else normal_keys
+                for item in e.get("works") or []:
+                    wk = item.get("key") if isinstance(item, dict) else None
+                    if wk and wk not in works:
+                        missing.append((wk, bucket))
+                for item in e.get("authors") or []:
+                    ak = item.get("key") if isinstance(item, dict) else None
+                    if ak and ak not in authors:
+                        missing.append((ak, bucket))
+                loc = e.get("location")
+                if isinstance(loc, str) and loc.startswith("/books/") and loc not in editions:
+                    missing.append((loc, bucket))
+            dedup: dict[str, set[str]] = {}
+            for k, b in missing:
+                dedup.setdefault(k, b)
+            if not dedup:
+                break
+            for k, b in dedup.items():
+                fetch_and_expand_key(k, b, expand=False)
+
+    # 3a. Expand entities from selected real GitHub Issues (problem-coupled, rewound to issue.created_at)
     for issue in selected_issues:
         for olid in issue["olids"][:4]:
-            fetch_and_expand_key(olid_to_key(olid), problem_keys, expand=True)
+            fetch_and_expand_key(
+                olid_to_key(olid),
+                problem_keys,
+                cutoff_iso=issue.get("created_at"),
+                rewind_issue=issue.get("number"),
+                expand=True,
+            )
 
     # 3b. Rewind & expand entities from real historical merge-authors changesets (Pre-Event State!)
     merge_ground_truth = []
@@ -927,6 +1134,50 @@ def run_live_sampling(args: argparse.Namespace) -> None:
     initial_rc = normal_rc_clean[:half]
     wave_rc = normal_rc_clean[half:] + bot_rc_clean
 
+    # Ensure initial recentchanges book/work targets exist in T=0 DB, then close all referential gaps
+    for row in initial_rc:
+        for ch in row.get("changes") or []:
+            k = ch.get("key") if isinstance(ch, dict) else None
+            if k and (k.startswith("/authors/") or k.startswith("/works/") or k.startswith("/books/")):
+                if k not in authors and k not in works and k not in editions:
+                    fetch_and_expand_key(k, normal_keys, expand=False)
+    close_referential_gaps()
+
+    # Collect wave2 entities (new Bot add-books + wave2 normal edits + their referenced works/authors)
+    # kept separate from T=0 DB and injected atomically at T+180s via world ingest_entities
+    wave_entities: dict[str, dict] = {}
+    t0_keys = set(authors) | set(works) | set(editions)
+    wave_queue = [
+        ch.get("key")
+        for row in wave_rc
+        for ch in (row.get("changes") or [])
+        if isinstance(ch, dict)
+        and isinstance(ch.get("key"), str)
+        and ch["key"].startswith(("/authors/", "/works/", "/books/"))
+    ]
+    seen_wave: set[str] = set()
+    while wave_queue:
+        wk_item = wave_queue.pop(0)
+        if not wk_item or wk_item in seen_wave or wk_item in t0_keys:
+            continue
+        seen_wave.add(wk_item)
+        raw_rec = safe_fetch_json(f"https://openlibrary.org{wk_item}.json")
+        if not isinstance(raw_rec, dict) or not raw_rec.get("key"):
+            continue
+        keep = AUTHOR_KEEP if wk_item.startswith("/authors/") else WORK_KEEP if wk_item.startswith("/works/") else EDITION_KEEP
+        comp, _ = compact_record(raw_rec, keep)
+        wave_entities[wk_item] = comp
+        for item in comp.get("authors") or []:
+            ak = item.get("author", {}).get("key") if isinstance(item, dict) and isinstance(item.get("author"), dict) else (item.get("key") if isinstance(item, dict) else None)
+            if ak:
+                wave_queue.append(ak)
+        for item in comp.get("works") or []:
+            wk2 = item.get("key") if isinstance(item, dict) else None
+            if wk2:
+                wave_queue.append(wk2)
+        if isinstance(comp.get("location"), str):
+            wave_queue.append(comp["location"])
+
     # 5. Build initial tasks + chronologically compressed scheduled events from real Issues & Changesets
     initial_tasks = []
     raw_timed_events = []
@@ -942,8 +1193,8 @@ def run_live_sampling(args: argparse.Namespace) -> None:
                 f"以下为 Open Library 真实社区工单（GitHub #{first_issue['number']}，状态：{first_issue['state']}，"
                 f"标签：{', '.join(first_issue['labels']) or '无'}，涉及 OLID：{', '.join(first_issue['olids'])}）。\n\n"
                 f"原始工单正文：\n{first_issue['body']}\n\n"
-                "请结合 public/catalog/ 中的真实记录与各自岗位职责协作核查，若需跨组配合请 @ 相关同事或创建下游任务，"
-                "并将核查/处理结论写入对应组的 output/ 目录。"
+                "请通过 `tools.py <sock> world query` / `get_record` 核查实时书目库并与各自岗位职责协作处理，若需跨组配合请 @ 相关同事或创建下游任务，"
+                "在授权范围内落库执行并将核查/处理结论写入对应组的 output/ 目录。"
             ),
         })
 
@@ -955,8 +1206,8 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "title": f"重复作者合并核查：{', '.join(candidates[:3])}",
             "instruction": (
                 f"站内巡检发现一组疑似重复作者候选：{', '.join(candidates)}。"
-                "请 LIT 结合 public/catalog/authors.jsonl、works.jsonl 与 openlibrary.sqlite 初核这些作者记录"
-                "（注意目录中同时包含其他正常背景作者，切勿误合），将证据写入 groups/librarians/output/curation_notes.md 并交 SuperLib 复核签发重定向。"
+                "请 LIT 通过 `tools.py <sock> world get_record` 与 `world query` 初核这些作者与名下作品"
+                "（注意目录中同时包含其他正常背景作者，切勿误合），将证据写入 groups/librarians/output/curation_notes.md 并交 SuperLib 通过 `world redirect_record` 复核签发。"
             ),
         })
 
@@ -984,24 +1235,28 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "title": f"[Issue #{issue['number']}] {issue['title'][:120]}",
             "instruction": (
                 f"新增真实社区工单文件 {dst_rel}（GitHub #{issue['number']}，涉及 {', '.join(issue['olids'])}）。"
-                "请相关岗位领取核查，结合 public/catalog/ 判断真实影响范围并按规范跨组协作与落盘输出。"
+                "请相关岗位领取核查，通过 `world query` / `get_record` 判断真实影响范围并按权限与因果顺序跨组协作执行并落盘输出。"
             ),
         })
 
     # Add real recentchanges wave2 (normal edits + real bot add-book imports) as a timed event
     if wave_rc:
         rc_ts = wave_rc[-1].get("timestamp") or fetched_at
+        world_calls = []
+        if wave_entities:
+            world_calls.append({"op": "ingest_entities", "payload_src": "events/wave2_entities.jsonl"})
+        world_calls.append({"op": "ingest_recentchanges", "payload_src": "events/recentchanges_wave2.jsonl"})
         raw_timed_events.append({
             "id": "ev_recentchanges_stream",
             "source_kind": "openlibrary_recentchanges",
             "raw_timestamp": rc_ts,
             "channel": "librarians",
             "action": "task_create",
-            "files": [{"src": "events/recentchanges_wave2.jsonl", "dst": "public/recentchanges.jsonl", "mode": "append"}],
+            "world_calls": world_calls,
             "title": "巡检新一轮 Recent Changes（含常规编辑与 Bot 导入记录）",
             "instruction": (
-                f"public/recentchanges.jsonl 新增了 {len(wave_rc)} 条真实站内变更（混合常规人工编辑与 ImportBot 批次导入）。"
-                "请馆员组巡检新增条目，区分正常编辑与需要跟进的异常/重复记录，必要时在 openlibrary-imports 通知 ImportOp。"
+                f"系统已向实时库同步注入 {len(wave_rc)} 条新一轮站内变更（含常规人工编辑与 ImportBot 批次导入）及相关实体记录。"
+                "请馆员组通过 `tools.py <sock> world list_changes` 与 `world get_record` 巡检新增条目，区分正常编辑与需要跟进的异常/重复记录，必要时在 openlibrary-imports 通知 ImportOp。"
             ),
         })
 
@@ -1057,6 +1312,7 @@ def run_live_sampling(args: argparse.Namespace) -> None:
         event_payload_files=event_payload_files,
         diff=diff,
         ground_truth=ground_truth,
+        wave_entities=wave_entities,
     )
     print(f"[sampler] Built scenario package: {dest}")
     print(f"[sampler] Wrote sampling diff report: {report_md}")

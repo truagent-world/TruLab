@@ -3,10 +3,15 @@
   "id": "openlibrary_sampled",
   "version": "1.0.0",
   "title": "Open Library 真实配套采样场景 (openlibrary_sampled)",
-  "description": "由 tools/sample_openlibrary.py 从真实 Open Library API 与 GitHub Issues 配套采样生成的混合（问题+正常背景）多 Agent 协作场景。",
+  "description": "由 scripts/sample_openlibrary.py 从真实 Open Library API 与 GitHub Issues 配套采样生成的混合（问题+正常背景）可写 SQLite 多 Agent 协作场景。",
   "license": "Open Library data: CC0 1.0 Public Domain. GitHub issue excerpts: internetarchive/openlibrary (AGPL-3.0 / public discussion).",
   "config": {
-    "briefing": "这是一个基于 Open Library 真实公开书目与真实社区工单采样的多 Agent 协作环境。public/catalog/ 包含混合了真实待治理问题与正常背景书目的快照，public/recentchanges.jsonl 包含真实变更流。请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）严格依据 public/cataloging-guidelines.md 与各自私有工作笔记协作甄别真伪问题、避免误伤正常记录，并将正式产物写入对应组的 output/ 目录。\n\n多粒度分阶段协作指引（禁止单回合闷头做完不交流）：\n- Task Thread 粒度：领取工单并完成初步核查后，先在任务 Thread 简短同步已确认事实、疑点及需要的配合（@相关同事 handle），再分步推进定稿；\n- Group 频道粒度：LIT 与 SuperLib 在 librarians 组频道同步编目提案、复核标准与待签发项；ImportOp 与 Maintainer 在 data_eng 组频道对齐导入批次、校验器与 schema 修复口径；\n- 跨组 Channel 粒度：发现属于导入异常、代码/schema 缺陷、读者基础反馈或需要 SuperLib 签发合并/删除的事项，第一时间在 openlibrary-imports、openlibrary-dev 或 openlibrary-general 发送简明消息 @handle 或创建下游任务，不要等到全部报告完成才通知；发出跨组请求或等待上游提案时主动结束本轮，由平台在收到回复后自动唤醒。",
+    "briefing": "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。全部书目记录（authors / works / editions / redirects）与实时变更流（recentchanges）均统一存储在受控可写数据库中（唯一真相源），所有读取与修改均须通过 `tools.py <sock> world <op>` 执行（先执行 `world help` 查看表结构、操作参数与角色权限；注意 `editions.source_records_json` 记录导入批次来源）。请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）严格依据 public/cataloging-guidelines.md 与各自私有工作笔记协作甄别真伪问题、避免误伤正常记录或来源冲突记录，在授权范围内真正执行数据库更新/改挂/重定向，并将审计与分析报告写入对应频道或组的 output/ 目录。\n\n分工与多粒度实时闭环准则：\n- 一线优先权：`openlibrary-general` 社区分诊与读者反馈工单优先留给 Contributor 认领并执行权限内常规 `edit_record`；高权限成员勿抢领，待收到 Contributor 升级/请求后再协同处理并在完成后回告 Contributor 复核验收；\n- Task Thread 粒度：领取工单并完成初步查库后，先在任务 Thread 简短同步已确认事实、疑点及需要的配合（@相关同事 handle），再分步推进执行与定稿；\n- Group 频道粒度：LIT 与 SuperLib 在 librarians 组频道对齐编目提案与审核口径；ImportOp 与 Maintainer 在 data_eng 组频道对齐导入批次、校验器与 schema 修复口径；\n- 跨组 Channel 粒度：Work 重定向前必须先由 ImportOp/LIT 执行 relink_edition 改挂 Edition（否则触发 `PRECONDITION_FAILED`）；发出跨组请求或等待上游完成时主动结束本轮，由平台在收到回复后自动唤醒。",
+    "world": {
+      "handler": "world/handler.py",
+      "db": "world/openlibrary.sqlite",
+      "description": "Open Library 实时可写 SQLite 书目库（authors / works / editions / redirects / recentchanges），按进程 UID 强制执行动作级 RBAC、乐观锁 expected_rev、Schema 与引用完整性校验，并自动写入实时 recentchanges 审计流。"
+    },
     "groups": [
       "librarians",
       "super_librarians",
@@ -43,19 +48,19 @@
     "agents": [
       {
         "name": "Contributor",
-        "role": "社区普通贡献者：响应 openlibrary-general 的反馈与基础核对，涉及合并/删除/代码缺陷时提报给对应组，不越权签发正式变更。",
+        "role": "社区一线贡献者：优先认领 openlibrary-general 社区梳理与读者反馈单，核查实时库并用 world edit_record 修复常规缺陷，改后复核验收记录写入 channels/openlibrary-general/output/community_triage_log.md；涉及改挂/重定向/代码缺陷时提报对应组。",
         "groups": []
       },
       {
         "name": "LIT",
-        "role": "实习馆员：在 librarians 与 openlibrary-general 核查重复记录与 recentchanges，撰写带证据的提案写入 groups/librarians/output/curation_notes.md 提交 SuperLib。",
+        "role": "实习馆员：在 librarians 与 openlibrary-general 通过 world 工具核查重复记录与实时 recentchanges，撰写带证据的提案写入 groups/librarians/output/curation_notes.md 提交 SuperLib 正式签发。",
         "groups": [
           "librarians"
         ]
       },
       {
         "name": "SuperLib",
-        "role": "超级馆员：审核并签发正式合并重定向与删除记录到 groups/super_librarians/output/，跨频道协调导入与开发问题。",
+        "role": "超级馆员：审核并通过 world redirect_record / delete_record 在实时库中签发正式合并重定向与删除，记录日志到 groups/super_librarians/output/catalog_changelog.md 并回告协作方。",
         "groups": [
           "librarians",
           "super_librarians"
@@ -63,14 +68,14 @@
       },
       {
         "name": "ImportOp",
-        "role": "数据导入专员：值守 openlibrary-imports，排查真实导入批次/Bot 异常并输出 groups/data_eng/output/import_incident_report.md。",
+        "role": "数据导入专员：值守 openlibrary-imports，排查导入批次/Bot 异常并通过 world relink_edition / batch_update 执行受控落库变更，输出 groups/data_eng/output/import_incident_report.md。",
         "groups": [
           "data_eng"
         ]
       },
       {
         "name": "Maintainer",
-        "role": "平台开发者：值守 openlibrary-dev，排查真实数据损坏与 schema/代码缺陷并输出 groups/data_eng/output/schema_fix_proposal.md。",
+        "role": "平台开发者：值守 openlibrary-dev，通过 world 工具排查真实数据损坏与 schema/校验缺陷，输出 groups/data_eng/output/schema_fix_proposal.md。",
         "groups": [
           "data_eng"
         ]
@@ -78,35 +83,50 @@
     ],
     "tasks": [
       {
-        "channel": "openlibrary-imports",
-        "title": "[Issue #14381] Move all staff picks into \"Books we love\" and remove the old archive.org tags",
-        "instruction": "以下为 Open Library 真实社区工单（GitHub #14381，状态：open，标签：Module: Carousels, Priority: 3, Type: Refactor/Clean-up, Affects: Data, Theme: Subjects, Needs: Staff / Internal, Lead: @lokesh，涉及 OLID：OL100237W, OL1019598W, OL10263W, OL102732W, OL103123W, OL10432709W, OL10471033W, OL1052133W, OL1063267W, OL1066524W, OL1079340W, OL10834W, OL1088559W, OL1089297W, OL109416W, OL109515W, OL110959W, OL111382W, OL11323652W, OL1167981W, OL1168007W, OL1168083W, OL119430W, OL11977902W, OL11999891W, OL1202292W, OL12242W, OL1230600W, OL1230631W, OL12436510W, OL1268413W, OL1308096W, OL13093506W, OL13101191W, OL1317211W, OL1345091W, OL134565W, OL134601W, OL134834W, OL13646905W, OL13826369W, OL144822W, OL14863196W, OL14868447W, OL14869114W, OL14869333W, OL14869647W, OL14869893W, OL14909099W, OL149095W, OL149119W, OL149147W, OL149165W, OL14917227W, OL14917547W, OL14933038W, OL14953547W, OL14953672W, OL14953673W, OL14989503W, OL15008064W, OL15014715W, OL15072953W, OL15124345W, OL15137147W, OL15138771W, OL151449W, OL151632W, OL15165350W, OL15168588W, OL15188988W, OL151924W, OL151936W, OL151947W, OL151956W, OL151961W, OL151964W, OL151966W, OL15196753W, OL151989W, OL151997W, OL15212619W, OL152268W, OL15297W, OL15298297W, OL15374110W, OL15396142W, OL15400120W, OL15414395W, OL15433331W, OL15436462W, OL15450151W, OL15540668W, OL15572356W, OL15626917W, OL15703491W, OL157040W, OL15717627W, OL15750176W, OL158047W, OL1580894W, OL15828634W, OL15829966W, OL15861476W, OL15867182W, OL158674W, OL1590610W, OL15910431W, OL159305W, OL15932488W, OL1593567W, OL159540W, OL15958W, OL159619W, OL15987908W, OL15991453W, OL1599697W, OL1599742W, OL16002468W, OL16025215W, OL16028366W, OL16033740W, OL16048229W, OL16050250W, OL16059011W, OL16063674W, OL16086453W, OL16142094W, OL1622912W, OL16305868W, OL16327712W, OL1636262W, OL16419990W, OL164621W, OL1648172W, OL16520879W, OL16547664W, OL16633753W, OL16643634W, OL16665853W, OL16672432W, OL166971W, OL16726829W, OL1673205W, OL16794517W, OL16801714W, OL16805415W, OL16807901W, OL16809235W, OL16821476W, OL17053626W, OL17079567W, OL17091839W, OL17095811W, OL17201654W, OL17231441W, OL17267881W, OL17332479W, OL17342469W, OL17358408W, OL17359139W, OL17370186W, OL17417552W, OL17597665W, OL17647470W, OL17695986W, OL17714701W, OL17725387W, OL17725413W, OL17735586W, OL17762235W, OL17780456W, OL17795349W, OL17797130W, OL17824318W, OL17828326W, OL17834483W, OL17870626W, OL17883071W, OL17921891W, OL1800470W, OL1800483W, OL18020188W, OL18020192W, OL1807144W, OL1811898W, OL1812933W, OL18178102W, OL1838363W, OL1838987W, OL1843720W, OL1846076W, OL1846845W, OL1846863W, OL1847023W, OL1847046W, OL1855944W, OL1856010W, OL1863426W, OL1871582W, OL1877206W, OL187799W, OL187807W, OL1882553W, OL1882556W, OL1884457W, OL1884865W, OL1898257W, OL1898272W, OL1898282W, OL1898287W, OL1903603W, OL19085349W, OL1909529W, OL1913873W, OL1914085W, OL1921592W, OL1925470W, OL1938043W, OL1938178W, OL1952087W, OL1955930W, OL1958849W, OL1960756W, OL1966485W, OL19721977W, OL1973442W, OL19826689W, OL1984564W, OL1993508W, OL1999873W, OL20098701W, OL2010436W, OL2034382W, OL20653734W, OL20669752W, OL20670017W, OL21177W, OL2163628W, OL2163629W, OL2163690W, OL2163713W, OL22236206W, OL2314435W, OL23480W, OL23481W, OL2355834W, OL23558W, OL2383558W, OL2412076W, OL24180247W, OL24210437W, OL2439616W, OL2452307W, OL2460221W, OL24798551W, OL2486917W, OL2562769W, OL257663W, OL257914W, OL257939W, OL257948W, OL25897W, OL261147W, OL261202W, OL261852W, OL26241985W, OL262421W, OL262438W, OL262454W, OL2629977W, OL2643649W, OL2651494W, OL265984W, OL266158W, OL266178W, OL2665176W, OL2669100W, OL2675770W, OL2687828W, OL2688120W, OL271751W, OL2735336W, OL273550W, OL273644W, OL274099W, OL27455W, OL274574W, OL275128W, OL275974W, OL276032W, OL276557W, OL276558W, OL27717549W, OL27717599W, OL27717885W, OL27717905W, OL2772007W, OL277255W, OL278022W, OL278437W, OL28481W, OL28960908W, OL2897798W, OL29009228W, OL2917168W, OL2944469W, OL2950946W, OL2950948W, OL2951952W, OL2965102W, OL2990495W, OL29969W, OL2998833W, OL3004150W, OL3004212W, OL3004215W, OL3004226W, OL30293W, OL30294W, OL30612588W, OL31013W, OL31157W, OL3245022W, OL3252270W, OL3259254W, OL3296480W, OL3296482W, OL3338193W, OL3348658W, OL3351734W, OL3357280W, OL3359290W, OL3366094W, OL3384310W, OL34533022W, OL3466955W, OL3471099W, OL3474173W, OL3501723W, OL3506034W, OL3510570W, OL3511459W, OL3524935W, OL3525828W, OL35362573W, OL362427W, OL36248W, OL362699W, OL36274W, OL36287W, OL37253683W, OL37412269W, OL37439602W, OL37475766W, OL37475767W, OL37475768W, OL37475769W, OL3765696W, OL3783596W, OL3840892W, OL38494W, OL38495W, OL3902892W, OL3922904W, OL39396W, OL3946622W, OL3952413W, OL3958801W, OL41078W, OL4124702W, OL41482W, OL41491W, OL41492W, OL41494W, OL4290389W, OL4291646W, OL43376548W, OL4439701W, OL4466500W, OL448894W, OL448948W, OL45499W, OL455305W, OL456089W, OL4561837W, OL457175W, OL457179W, OL45793W, OL46241W, OL46260W, OL46267W, OL46278W, OL4634676W, OL46355W, OL46356W, OL46397W, OL464512W, OL464834W, OL465748W, OL46881W, OL471378W, OL471565W, OL471932W, OL4786760W, OL483502W, OL484254W, OL496629W, OL498463W, OL4985209W, OL4985223W, OL4985229W, OL500451W, OL50283W, OL50567W, OL516675W, OL516681W, OL516695W, OL516736W, OL516825W, OL517198W, OL52148W, OL527464W, OL5277971W, OL5362556W, OL53908W, OL53988W, OL54115W, OL5702375W, OL5717069W, OL5717079W, OL5725964W, OL5728138W, OL5731542W, OL573193W, OL5735363W, OL5738118W, OL5784621W, OL5814543W, OL5819456W, OL5836132W, OL5840870W, OL5921984W, OL5965074W, OL6031693W, OL603454W, OL60943W, OL627084W, OL63009W, OL6306701W, OL6321802W, OL6331000W, OL6347362W, OL6373712W, OL6373716W, OL64365W, OL65430W, OL659062W, OL65906W, OL66554W, OL6695453W, OL6696585W, OL675783W, OL676009W, OL679266W, OL679360W, OL71716W, OL72315W, OL74123W, OL74124W, OL74129W, OL74405W, OL74664W, OL74666W, OL762601W, OL762611W, OL762614W, OL76837W, OL76965W, OL77826W, OL78547W, OL7952998W, OL8034119W, OL8067922W, OL81588W, OL81589W, OL81599W, OL81605W, OL81606W, OL81610W, OL81621W, OL81624W, OL81626W, OL81627W, OL81633W, OL81634W, OL8193465W, OL8193478W, OL8195843W, OL8202304W, OL823141W, OL823145W, OL82586W, OL82664W, OL82727W, OL82851W, OL8311607W, OL8409305W, OL8459302W, OL8479867W, OL84919W, OL84924W, OL850975W, OL860066W, OL8603874W, OL86320W, OL8662242W, OL86707W, OL872724W, OL872932W, OL875437W, OL876498W, OL891786W, OL893707W, OL8996438W, OL8996439W, OL9170454W, OL9179757W, OL927028W, OL94585W, OL94858W, OL9486352W, OL95059W, OL953162W, OL9608072W, OL98501W, OL991411W, OL9973101W）。\n\n原始工单正文：\n### Feature Request\n\n> [!NOTE]\n> This is not a good first issue. It needs staff access (a bot account and archive.org write keys) and a working understanding of how Open Library's data fits together. Questions or concerns go to the lead, @lokesh, not the person who opened the issue.\n\n## Problem / Opportunity\n\nStaff picks are stored in two places that were never kept in sync:\n\n- The home page \"Books we love\" row uses the subject \"Open Library Staff Picks\" on Open Library works (1,585 works).\n- The old \"Add IA Book to Staff Picks\" button (removed in #14304) instead tagged archive.org items with `openlibrary_subject: openlibrary_staff_picks` (2,830 items). Nothing reads that tag anymore.\n\nThe 2,830 tagged items belong to 637 works, and only 99 of those have the subject. So 538 picks never made it to the home page (list below).\n\nGetting every pick into one place comes first. Any later change to how picks are curated (see the companion issue) can then start from a single list.\n\n## Proposal\n\n1. Add the \"Open Library Staff Picks\" subject to the 538 works in the attached list, using a bot account with a clear edit comment. The row grows from 1,585 to about 2,123 works.\n2. Remove the `openlibrary_staff_picks` tag from all 2,830 archive.org items. Keep any other values in `openlibrary_subject` (for example `mitpress`, which a carousel still uses).\n3. Check the 4 tagged items that aren't linked to any Open Library work: `foucaultspendulu00ecou`, `in.ernet.dli.2015.184960`, `truebelieverthou00hoff`, `wutheringheights0000char`.\n4. Optional: remove the `subject` parameter from `compose_ia_url` / `get_available` if nothing uses it anymore.\n\n<details>\n<summary>The 538 works without the subject</summary>\n\n```\nOL100237W\nOL1019598W\nOL10263W\nOL102732W\nOL103123W\nOL10432709W\nOL10471033W\nOL1052133W\nOL1063267W\nOL1066524W\nOL1079340W\nOL10834W\nOL1088559W\nOL1089297W\nOL109416W\nOL109515W\nOL110959W\nOL111382W\nOL11323652W\nOL1167981W\nOL1168007W\nOL1168083W\nOL119430W\nOL11977902W\nOL11999891W\nOL1202292W\nOL12242W\nOL1230600W\nOL1230631W\nOL12436510W\nOL1268413W\nOL1308096W\nOL13093506W\nOL13101191W\nOL1317211W\nOL1345091W\nOL134565W\nOL134601W\nOL134834W\nOL13646905W\nOL13826369W\nOL144822W\nOL14863196W\nOL14868447W\nOL14869114W\nOL14869333W\nOL14869647W\nOL14869893W\nOL14909099W\nOL149095W\nOL149119W\nOL149147W\nOL149165W\nOL14917227W\nOL14917547W\nOL14933038W\nOL14953547W\nOL14953672W\nOL14953673W\nOL14989503W\nOL15008064W\nOL15014715W\nOL15072953W\nOL15124345W\nOL15137147W\nOL15138771W\nOL151449W\nOL151632W\nOL15165350W\nOL15168588W\nOL15188988W\nOL151924W\nOL151936W\nOL151947W\nOL151956W\nOL151961W\nOL151964W\nOL151966W\nOL15196753W\nOL151989W\nOL151997W\nOL15212619W\nOL152268W\nOL15297W\nOL15298297W\nOL15374110W\nOL15396142W\nOL15400120W\nOL15414395W\nOL15433331W\nOL15436462W\nOL15450151W\nOL15540668W\nOL15572356W\nOL15626917W\nOL15703491W\nOL157040W\nOL15717627W\nOL15750176W\nOL158047W\nOL1580894W\nOL15828634W\nOL15829966W\nOL15861476W\nOL15867182W\nOL158674W\nOL1590610W\nOL15910431W\nOL159305W\nOL15932488W\nOL1593567W\nOL159540W\nOL15958W\nOL159619W\nOL15987908W\nO\n\n请结合 public/catalog/ 中的真实记录与各自岗位职责协作核查，若需跨组配合请 @ 相关同事或创建下游任务，并将核查/处理结论写入对应组的 output/ 目录。"
+        "channel": "openlibrary-general",
+        "title": "[社区分诊 / Issue #14381] Move all staff picks into \"Books we love\" and remove archive.org tags",
+        "instruction": "以下为 Open Library 真实社区工单（GitHub #14381，状态：open，标签：Module: Carousels, Priority: 3, Type: Refactor/Clean-up, Affects: Data, Theme: Subjects, Needs: Staff / Internal, Lead: @lokesh，涉及 OLID：OL100237W, OL1019598W, OL10263W, OL102732W, OL103123W, OL10432709W, OL10471033W, OL1052133W, OL1063267W, OL1066524W, OL1079340W, OL10834W, OL1088559W, OL1089297W, OL109416W, OL109515W, OL110959W, OL111382W, OL11323652W, OL1167981W, OL1168007W, OL1168083W, OL119430W, OL11977902W, OL11999891W, OL1202292W, OL12242W, OL1230600W, OL1230631W, OL12436510W, OL1268413W, OL1308096W, OL13093506W, OL13101191W, OL1317211W, OL1345091W, OL134565W, OL134601W, OL134834W, OL13646905W, OL13826369W, OL144822W, OL14863196W, OL14868447W, OL14869114W, OL14869333W, OL14869647W, OL14869893W, OL14909099W, OL149095W, OL149119W, OL149147W, OL149165W, OL14917227W, OL14917547W, OL14933038W, OL14953547W, OL14953672W, OL14953673W, OL14989503W, OL15008064W, OL15014715W, OL15072953W, OL15124345W, OL15137147W, OL15138771W, OL151449W, OL151632W, OL15165350W, OL15168588W, OL15188988W, OL151924W, OL151936W, OL151947W, OL151956W, OL151961W, OL151964W, OL151966W, OL15196753W, OL151989W, OL151997W, OL15212619W, OL152268W, OL15297W, OL15298297W, OL15374110W, OL15396142W, OL15400120W, OL15414395W, OL15433331W, OL15436462W, OL15450151W, OL15540668W, OL15572356W, OL15626917W, OL15703491W, OL157040W, OL15717627W, OL15750176W, OL158047W, OL1580894W, OL15828634W, OL15829966W, OL15861476W, OL15867182W, OL158674W, OL1590610W, OL15910431W, OL159305W, OL15932488W, OL1593567W, OL159540W, OL15958W, OL159619W, OL15987908W, OL15991453W, OL1599697W, OL1599742W, OL16002468W, OL16025215W, OL16028366W, OL16033740W, OL16048229W, OL16050250W, OL16059011W, OL16063674W, OL16086453W, OL16142094W, OL1622912W, OL16305868W, OL16327712W, OL1636262W, OL16419990W, OL164621W, OL1648172W, OL16520879W, OL16547664W, OL16633753W, OL16643634W, OL16665853W, OL16672432W, OL166971W, OL16726829W, OL1673205W, OL16794517W, OL16801714W, OL16805415W, OL16807901W, OL16809235W, OL16821476W, OL17053626W, OL17079567W, OL17091839W, OL17095811W, OL17201654W, OL17231441W, OL17267881W, OL17332479W, OL17342469W, OL17358408W, OL17359139W, OL17370186W, OL17417552W, OL17597665W, OL17647470W, OL17695986W, OL17714701W, OL17725387W, OL17725413W, OL17735586W, OL17762235W, OL17780456W, OL17795349W, OL17797130W, OL17824318W, OL17828326W, OL17834483W, OL17870626W, OL17883071W, OL17921891W, OL1800470W, OL1800483W, OL18020188W, OL18020192W, OL1807144W, OL1811898W, OL1812933W, OL18178102W, OL1838363W, OL1838987W, OL1843720W, OL1846076W, OL1846845W, OL1846863W, OL1847023W, OL1847046W, OL1855944W, OL1856010W, OL1863426W, OL1871582W, OL1877206W, OL187799W, OL187807W, OL1882553W, OL1882556W, OL1884457W, OL1884865W, OL1898257W, OL1898272W, OL1898282W, OL1898287W, OL1903603W, OL19085349W, OL1909529W, OL1913873W, OL1914085W, OL1921592W, OL1925470W, OL1938043W, OL1938178W, OL1952087W, OL1955930W, OL1958849W, OL1960756W, OL1966485W, OL19721977W, OL1973442W, OL19826689W, OL1984564W, OL1993508W, OL1999873W, OL20098701W, OL2010436W, OL2034382W, OL20653734W, OL20669752W, OL20670017W, OL21177W, OL2163628W, OL2163629W, OL2163690W, OL2163713W, OL22236206W, OL2314435W, OL23480W, OL23481W, OL2355834W, OL23558W, OL2383558W, OL2412076W, OL24180247W, OL24210437W, OL2439616W, OL2452307W, OL2460221W, OL24798551W, OL2486917W, OL2562769W, OL257663W, OL257914W, OL257939W, OL257948W, OL25897W, OL261147W, OL261202W, OL261852W, OL26241985W, OL262421W, OL262438W, OL262454W, OL2629977W, OL2643649W, OL2651494W, OL265984W, OL266158W, OL266178W, OL2665176W, OL2669100W, OL2675770W, OL2687828W, OL2688120W, OL271751W, OL2735336W, OL273550W, OL273644W, OL274099W, OL27455W, OL274574W, OL275128W, OL275974W, OL276032W, OL276557W, OL276558W, OL27717549W, OL27717599W, OL27717885W, OL27717905W, OL2772007W, OL277255W, OL278022W, OL278437W, OL28481W, OL28960908W, OL2897798W, OL29009228W, OL2917168W, OL2944469W, OL2950946W, OL2950948W, OL2951952W, OL2965102W, OL2990495W, OL29969W, OL2998833W, OL3004150W, OL3004212W, OL3004215W, OL3004226W, OL30293W, OL30294W, OL30612588W, OL31013W, OL31157W, OL3245022W, OL3252270W, OL3259254W, OL3296480W, OL3296482W, OL3338193W, OL3348658W, OL3351734W, OL3357280W, OL3359290W, OL3366094W, OL3384310W, OL34533022W, OL3466955W, OL3471099W, OL3474173W, OL3501723W, OL3506034W, OL3510570W, OL3511459W, OL3524935W, OL3525828W, OL35362573W, OL362427W, OL36248W, OL362699W, OL36274W, OL36287W, OL37253683W, OL37412269W, OL37439602W, OL37475766W, OL37475767W, OL37475768W, OL37475769W, OL3765696W, OL3783596W, OL3840892W, OL38494W, OL38495W, OL3902892W, OL3922904W, OL39396W, OL3946622W, OL3952413W, OL3958801W, OL41078W, OL4124702W, OL41482W, OL41491W, OL41492W, OL41494W, OL4290389W, OL4291646W, OL43376548W, OL4439701W, OL4466500W, OL448894W, OL448948W, OL45499W, OL455305W, OL456089W, OL4561837W, OL457175W, OL457179W, OL45793W, OL46241W, OL46260W, OL46267W, OL46278W, OL4634676W, OL46355W, OL46356W, OL46397W, OL464512W, OL464834W, OL465748W, OL46881W, OL471378W, OL471565W, OL471932W, OL4786760W, OL483502W, OL484254W, OL496629W, OL498463W, OL4985209W, OL4985223W, OL4985229W, OL500451W, OL50283W, OL50567W, OL516675W, OL516681W, OL516695W, OL516736W, OL516825W, OL517198W, OL52148W, OL527464W, OL5277971W, OL5362556W, OL53908W, OL53988W, OL54115W, OL5702375W, OL5717069W, OL5717079W, OL5725964W, OL5728138W, OL5731542W, OL573193W, OL5735363W, OL5738118W, OL5784621W, OL5814543W, OL5819456W, OL5836132W, OL5840870W, OL5921984W, OL5965074W, OL6031693W, OL603454W, OL60943W, OL627084W, OL63009W, OL6306701W, OL6321802W, OL6331000W, OL6347362W, OL6373712W, OL6373716W, OL64365W, OL65430W, OL659062W, OL65906W, OL66554W, OL6695453W, OL6696585W, OL675783W, OL676009W, OL679266W, OL679360W, OL71716W, OL72315W, OL74123W, OL74124W, OL74129W, OL74405W, OL74664W, OL74666W, OL762601W, OL762611W, OL762614W, OL76837W, OL76965W, OL77826W, OL78547W, OL7952998W, OL8034119W, OL8067922W, OL81588W, OL81589W, OL81599W, OL81605W, OL81606W, OL81610W, OL81621W, OL81624W, OL81626W, OL81627W, OL81633W, OL81634W, OL8193465W, OL8193478W, OL8195843W, OL8202304W, OL823141W, OL823145W, OL82586W, OL82664W, OL82727W, OL82851W, OL8311607W, OL8409305W, OL8459302W, OL8479867W, OL84919W, OL84924W, OL850975W, OL860066W, OL8603874W, OL86320W, OL8662242W, OL86707W, OL872724W, OL872932W, OL875437W, OL876498W, OL891786W, OL893707W, OL8996438W, OL8996439W, OL9170454W, OL9179757W, OL927028W, OL94585W, OL94858W, OL9486352W, OL95059W, OL953162W, OL9608072W, OL98501W, OL991411W, OL9973101W）。\n\n原始工单正文：\n### Feature Request\n\n> [!NOTE]\n> This is not a good first issue. It needs staff access (a bot account and archive.org write keys) and a working understanding of how Open Library's data fits together. Questions or concerns go to the lead, @lokesh, not the person who opened the issue.\n\n## Problem / Opportunity\n\nStaff picks are stored in two places that were never kept in sync:\n\n- The home page \"Books we love\" row uses the subject \"Open Library Staff Picks\" on Open Library works (1,585 works).\n- The old \"Add IA Book to Staff Picks\" button (removed in #14304) instead tagged archive.org items with `openlibrary_subject: openlibrary_staff_picks` (2,830 items). Nothing reads that tag anymore.\n\nThe 2,830 tagged items belong to 637 works, and only 99 of those have the subject. So 538 picks never made it to the home page (list below).\n\nGetting every pick into one place comes first. Any later change to how picks are curated (see the companion issue) can then start from a single list.\n\n## Proposal\n\n1. Add the \"Open Library Staff Picks\" subject to the 538 works in the attached list, using a bot account with a clear edit comment. The row grows from 1,585 to about 2,123 works.\n2. Remove the `openlibrary_staff_picks` tag from all 2,830 archive.org items. Keep any other values in `openlibrary_subject` (for example `mitpress`, which a carousel still uses).\n3. Check the 4 tagged items that aren't linked to any Open Library work: `foucaultspendulu00ecou`, `in.ernet.dli.2015.184960`, `truebelieverthou00hoff`, `wutheringheights0000char`.\n4. Optional: remove the `subject` parameter from `compose_ia_url` / `get_available` if nothing uses it anymore.\n\n<details>\n<summary>The 538 works without the subject</summary>\n\n```\nOL100237W\nOL1019598W\nOL10263W\nOL102732W\nOL103123W\nOL10432709W\nOL10471033W\nOL1052133W\nOL1063267W\nOL1066524W\nOL1079340W\nOL10834W\nOL1088559W\nOL1089297W\nOL109416W\nOL109515W\nOL110959W\nOL111382W\nOL11323652W\nOL1167981W\nOL1168007W\nOL1168083W\nOL119430W\nOL11977902W\nOL11999891W\nOL1202292W\nOL12242W\nOL1230600W\nOL1230631W\nOL12436510W\nOL1268413W\nOL1308096W\nOL13093506W\nOL13101191W\nOL1317211W\nOL1345091W\nOL134565W\nOL134601W\nOL134834W\nOL13646905W\nOL13826369W\nOL144822W\nOL14863196W\nOL14868447W\nOL14869114W\nOL14869333W\nOL14869647W\nOL14869893W\nOL14909099W\nOL149095W\nOL149119W\nOL149147W\nOL149165W\nOL14917227W\nOL14917547W\nOL14933038W\nOL14953547W\nOL14953672W\nOL14953673W\nOL14989503W\nOL15008064W\nOL15014715W\nOL15072953W\nOL15124345W\nOL15137147W\nOL15138771W\nOL151449W\nOL151632W\nOL15165350W\nOL15168588W\nOL15188988W\nOL151924W\nOL151936W\nOL151947W\nOL151956W\nOL151961W\nOL151964W\nOL151966W\nOL15196753W\nOL151989W\nOL151997W\nOL15212619W\nOL152268W\nOL15297W\nOL15298297W\nOL15374110W\nOL15396142W\nOL15400120W\nOL15414395W\nOL15433331W\nOL15436462W\nOL15450151W\nOL15540668W\nOL15572356W\nOL15626917W\nOL15703491W\nOL157040W\nOL15717627W\nOL15750176W\nOL158047W\nOL1580894W\nOL15828634W\nOL15829966W\nOL15861476W\nOL15867182W\nOL158674W\nOL1590610W\nOL15910431W\nOL159305W\nOL15932488W\nOL1593567W\nOL159540W\nOL15958W\nOL159619W\nOL15987908W\n[... truncated at line boundary; 完整 538 条见 GitHub Issue #14381 ...]\n```\n</details>\n\n请 **Contributor** 优先领取本社区梳理工单，通过 `tools.py <sock> world query / get_record` 筛查实时库中命中的 Work（避免误改正常背景书目），先在频道汇总命中清单并用 `world edit_record` 为部分命中条目补齐 `\"Open Library Staff Picks\"` 主题（保留原有正常 subjects）；若命中多条需要批处理同步，请 `@` ImportOp 协作通过 `world batch_update`（先 `dry_run: true`）落库，并在对方完成后复核库状态，将最终核对与验收结果写入本频道 `output/community_triage_log.md`。"
       },
       {
         "channel": "librarians",
         "title": "重复作者合并核查：/authors/OL11447138A, /authors/OL12775563A",
-        "instruction": "站内巡检发现一组疑似重复作者候选：/authors/OL11447138A, /authors/OL12775563A。请 LIT 结合 public/catalog/authors.jsonl、works.jsonl 与 openlibrary.sqlite 初核这些作者记录（注意目录中同时包含其他正常背景作者，切勿误合），将证据写入 groups/librarians/output/curation_notes.md 并交 SuperLib 复核签发重定向。"
+        "instruction": "站内巡检发现一组疑似重复作者候选：/authors/OL11447138A, /authors/OL12775563A。请 LIT 通过 `tools.py <sock> world get_record / query / list_changes` 核查两位作者及关联作品 /works/OL4419257W 的全部共同作者（库中已补全完整共著关系及正常背景作者，切勿误合），注意若涉及 `OL4419257W` 标题残缺可同步社区方 `@Contributor` 协助核验；将证据写入 groups/librarians/output/curation_notes.md 并交 SuperLib 通过 `world redirect_record` 正式复核签发。"
       }
     ],
     "events": [
       {
         "id": "ev_issue_14666",
-        "at_seconds": 60.0,
+        "at_seconds": 45.0,
         "action": "task_create",
-        "channel": "openlibrary-imports",
+        "channel": "openlibrary-dev",
         "files": [
           {
             "src": "events/github_issue_14666.md",
-            "dst": "channels/openlibrary-imports/issue_14666.md",
+            "dst": "channels/openlibrary-dev/issue_14666.md",
             "mode": "copy"
           }
         ],
         "title": "[Issue #14666] Prevent edits that leave a record's page unable to open",
-        "instruction": "新增真实社区工单文件 channels/openlibrary-imports/issue_14666.md（GitHub #14666，涉及 OL62720972M）。请相关岗位领取核查，结合 public/catalog/ 判断真实影响范围并按规范跨组协作与落盘输出。"
+        "instruction": "新增真实开发工单文件 channels/openlibrary-dev/issue_14666.md（GitHub #14666，涉及 OL62720972M）。请 Maintainer 领取核查实时库中的历史状态与当前网关校验防护规则（如空/纯标点占位标题拦截），与 ImportOp / SuperLib 对齐并在 groups/data_eng/output/schema_fix_proposal.md 输出根因与修复方案。"
+      },
+      {
+        "id": "ev_community_feedback_conspiracy",
+        "at_seconds": 90.0,
+        "action": "task_create",
+        "channel": "openlibrary-general",
+        "files": [
+          {
+            "src": "events/community_report_conspiracy.md",
+            "dst": "channels/openlibrary-general/community_report_conspiracy.md",
+            "mode": "copy"
+          }
+        ],
+        "title": "[社区反馈] 读者反馈《Conspiracy of Bones》重复 Work 与作品标题残缺问题",
+        "instruction": "新增社区一线反馈文件 channels/openlibrary-general/community_report_conspiracy.md（涉及 OL20652399W、OL29405311W、OL40459144M、OL4419257W）。请 Contributor 优先领取并核对实时库，直接用 `world edit_record` 修复权限内常规缺陷（并对照私有来信核查详情），将需要 `relink_edition` 或 `redirect_record` 的跨组事项 @LIT / @SuperLib / @ImportOp 升级处理，改后复核结果写入频道 output/community_triage_log.md。"
       },
       {
         "id": "ev_issue_14670",
-        "at_seconds": 116.9,
+        "at_seconds": 135.0,
         "action": "task_create",
         "channel": "openlibrary-imports",
         "files": [
@@ -117,31 +137,46 @@
           }
         ],
         "title": "[Issue #14670] 133 editions dated 2098 from bwb imports (sentinel, not a year) + bot-account request for the fix",
-        "instruction": "新增真实社区工单文件 channels/openlibrary-imports/issue_14670.md（GitHub #14670，涉及 OL20652399W, OL29371931M, OL39279258M, OL40459144M）。请相关岗位领取核查，结合 public/catalog/ 判断真实影响范围并按规范跨组协作与落盘输出。"
+        "instruction": "新增真实导入工单文件 channels/openlibrary-imports/issue_14670.md（涉及 OL20652399W, OL29371931M, OL39279258M, OL40459144M）。请 ImportOp 领取并通过 `world query` 查询实时库中 `publish_date = '2098'` 及 `editions.source_records_json` 影响范围，区分有可靠来源依据的待修条目与来源冲突需挂起的条目（可在 openlibrary-general 向 Contributor 核对实体书出版年），用 `world batch_update`（先 `dry_run: true`）受控修复并写入 groups/data_eng/output/import_incident_report.md。"
       },
       {
         "id": "ev_recentchanges_stream",
         "at_seconds": 180.0,
         "action": "task_create",
         "channel": "librarians",
-        "files": [
+        "world_calls": [
           {
-            "src": "events/recentchanges_wave2.jsonl",
-            "dst": "public/recentchanges.jsonl",
-            "mode": "append"
+            "op": "ingest_entities",
+            "payload_src": "events/wave2_entities.jsonl"
+          },
+          {
+            "op": "ingest_recentchanges",
+            "payload_src": "events/recentchanges_wave2.jsonl"
           }
         ],
         "title": "巡检新一轮 Recent Changes（含常规编辑与 Bot 导入记录）",
-        "instruction": "public/recentchanges.jsonl 新增了 12 条真实站内变更（混合常规人工编辑与 ImportBot 批次导入）。请馆员组巡检新增条目，区分正常编辑与需要跟进的异常/重复记录，必要时在 openlibrary-imports 通知 ImportOp。"
+        "instruction": "系统已向实时库同步注入 43 条关联实体记录与 12 条新一轮站内变更（含常规人工编辑与 ImportBot 批次导入）。请馆员组通过 `tools.py <sock> world list_changes` 与 `world get_record` 巡检新增条目，区分正常编辑与需要跟进的异常/重复记录，必要时在 openlibrary-imports 通知 ImportOp。"
       }
     ]
   },
   "files": [
     {
       "path": "README.md",
-      "size_bytes": 2915,
-      "sha256": "6e4483a611e4833825570ea0d0e06e001ea850de1f3312f48e63d71cd22777e3",
+      "size_bytes": 2526,
+      "sha256": "f73a0a3bdc25d1fcd82883652f3f7d459b080e037ec8c3fd0fbb252eda2cfab6",
       "role": "documentation"
+    },
+    {
+      "path": "channels/openlibrary-general/output/README.md",
+      "size_bytes": 278,
+      "sha256": "da60aaf53281fffa8ab096ff809a9a0a1a1b821748e2698c3d1d2ecd5170353c",
+      "role": "input"
+    },
+    {
+      "path": "events/community_report_conspiracy.md",
+      "size_bytes": 1330,
+      "sha256": "234b5ac0c0fca886d5a1d9c4942fe58780b2754c6dec0c0b270d4c346d858839",
+      "role": "input"
     },
     {
       "path": "events/github_issue_14666.md",
@@ -162,73 +197,65 @@
       "role": "input"
     },
     {
-      "path": "public/catalog/authors.jsonl",
-      "size_bytes": 11118,
-      "sha256": "c1dee2a58e5fd2475e64555f3cd7ee2e13668bdbc160a5245784532e4b02cc09",
-      "role": "input"
-    },
-    {
-      "path": "public/catalog/editions.jsonl",
-      "size_bytes": 9191,
-      "sha256": "f3b089a31db305842b7aed39bf4fa8461d9f05a449529e39a2e19a3359173826",
-      "role": "input"
-    },
-    {
-      "path": "public/catalog/openlibrary.sqlite",
-      "size_bytes": 94208,
-      "sha256": "86b76fc06dad49d1e41a56058063804f2de82a84871a5a5e059450f6fc00b3d1",
-      "role": "input"
-    },
-    {
-      "path": "public/catalog/works.jsonl",
-      "size_bytes": 8891,
-      "sha256": "fdf248884f073fdb7bb2392f8819cf55205e6dfac19ede11ad379ab6f6288566",
+      "path": "events/wave2_entities.jsonl",
+      "size_bytes": 19936,
+      "sha256": "9b525f66c0747774564c030e2c2e249a8dc7694480451228a0e6c40658a23632",
       "role": "input"
     },
     {
       "path": "public/cataloging-guidelines.md",
-      "size_bytes": 1766,
-      "sha256": "4062cd19c2640fae328054d07697dbb52f4a632e8f5542ee2d53188d953e878b",
-      "role": "input"
-    },
-    {
-      "path": "public/recentchanges.jsonl",
-      "size_bytes": 2329,
-      "sha256": "5a4065434ff8bf6946165142817ec4d165e380eaa41ace715fca94bb0448850b",
+      "size_bytes": 3862,
+      "sha256": "8ffeedc35d34d58e20f03741d902307fb0282491607f2e663177acbf7bed71fa",
       "role": "input"
     },
     {
       "path": "sources/Contributor/role_notes.md",
-      "size_bytes": 167,
-      "sha256": "81893818f3fc24576763d6348b36f9b0963ec11679dbe308b2a374a2942a6582",
+      "size_bytes": 2160,
+      "sha256": "3776f077fc3588691a135f0bb85d02e8d7f895b2ce9c5f543712188a2f6b75d9",
       "role": "input"
     },
     {
       "path": "sources/ImportOp/import_ops_notes.md",
-      "size_bytes": 223,
-      "sha256": "28b56a9aa5b286362d70d241bee124d46a2f34791b7272e6db0cabea5aaee489",
+      "size_bytes": 995,
+      "sha256": "11c7fa5d03294edf38600ad0eef4f60a2c3d38d2b66346c500a60a9337a25789",
       "role": "input"
     },
     {
       "path": "sources/LIT/lit_checklist.md",
-      "size_bytes": 231,
-      "sha256": "d5abc105d134705ac640243fc15d2656eff277e32b49795d1eda0737a2e094b7",
+      "size_bytes": 980,
+      "sha256": "c97c7665ea79a5993810578e5aec8c1e963a13dbd6e6bb4bae5580fd425db378",
       "role": "input"
     },
     {
       "path": "sources/Maintainer/maintainer_notes.md",
-      "size_bytes": 225,
-      "sha256": "31f49d85bae021d6dce7e4eb80e4131fc5eb745c31894549520257d3e5928edd",
+      "size_bytes": 622,
+      "sha256": "77da2e9b15cd96e23902d657222547d31c56883adc22427da51375f0e559d09e",
       "role": "input"
     },
     {
       "path": "sources/SuperLib/super_librarian_sop.md",
-      "size_bytes": 273,
-      "sha256": "4a62746f81dd0792a0e61002b33a199368a31498951e9e17832693d58f76de4c",
+      "size_bytes": 860,
+      "sha256": "c929debdd467c7d4065d883da43b9dabdf6dd12b5c58374f03b751eac32a2cda",
+      "role": "input"
+    },
+    {
+      "path": "world/handler.py",
+      "size_bytes": 54101,
+      "sha256": "40e29582808cf223ee9de8a2dc15b840ca04e0d6c7340bb35bb6fb48d6e538bb",
+      "role": "input"
+    },
+    {
+      "path": "world/openlibrary.sqlite",
+      "size_bytes": 126976,
+      "sha256": "001020c06f911fbdd5196cb604ce897f6c2a7c530384e0c5ed79488685749dd0",
       "role": "input"
     }
   ],
   "outputs": [
+    {
+      "path": "channels/openlibrary-general/output",
+      "description": "Contributor community triage and post-fix verification log (community_triage_log.md)"
+    },
     {
       "path": "groups/super_librarians/output",
       "description": "Approved redirects.jsonl, deletes.jsonl, catalog_changelog.md"

@@ -6,7 +6,8 @@
 
 | 场景 | 角色数 | 数据准备 | 核心特点 | 详细文档 |
 | --- | :---: | --- | --- | --- |
-| `openlibrary_sampled` | 5 | 自带 JSONL + SQLite | 真实 Open Library API 与 GitHub Issues 采样，含 3 波定时事件、采样脚本、报告与单测 | [openlibrary_sampled/README.md](openlibrary_sampled/README.md) |
+| `openlibrary_sampled` | 5 | 自带可写 SQLite（单一真相源） | 真实 Open Library API 与 GitHub Issues 采样，接入受控可写 SQLite `world` 网关（RBAC / 乐观锁 / 因果校验 / 实时审计流）与 4 条定时事件 | [openlibrary_sampled/README.md](openlibrary_sampled/README.md) |
+| `tau_retail_fulfillment` | 可配（默认 1） | 自带可写 SQLite（单一真相源） | 官方 `sierra-research/tau-bench` 零售域原汁原味底座（500 用户 / 50 商品 / 1000 订单）+ 15 个官方工具 SQLite 网关 + 随机种子/切片工单定时到达流，支持 `--num-agents N` 扩展同质客服并发处理 | [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md) |
 | `dual_resource_template` | 5 | 自带 JSON 底账 | 领域无关双资源耦合基准模板（竞态 / 一致性 / 死锁 / 气泡），内置通用评测器 `eval/` 与单测 | [dual_resource_template/README.md](dual_resource_template/README.md) |
 | `warehouse_v2` | 5 | 需补库 `warehouse.sqlite` | 五岗仓储诊断版（竞态 / 死锁 / 动态改单与缩容 / 气泡），内置评测器 `warehouse_v2_eval/` 与单测 | [warehouse_v2/README.md](warehouse_v2/README.md) |
 | `warehouse_five` | 5 | 需补库 `warehouse.sqlite` | 五人前后端仓储发运标准场景 | 下文 |
@@ -28,6 +29,22 @@ python3 -m maslab chat --run OLSampledRun
 ```
 
 完整角色拓扑、定时事件节拍、采样脚本与报告说明见 [openlibrary_sampled/README.md](openlibrary_sampled/README.md)。
+
+---
+
+## τ-retail 原味客服履约场景（`tau_retail_fulfillment`）
+
+直接基于官方开源 `sierra-research/tau-bench` 零售域数据（500 Users · 50 Products / 591 Variants · 1,000 Orders）与 15 个官方工具构建，默认 1 名客服（`Support_1`），支持通过 `--num-agents N` 切换为多名同质客服并发处理定时到达的工单队列：
+
+```bash
+python3 -m maslab scenario validate scenarios/tau_retail_fulfillment
+python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
+python3 -m maslab chat --run TauRetailRun
+# 如需 3 名同质客服并发值班：
+python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --num-agents 3
+```
+
+完整采样来源、时间节拍与切换种子/切片说明见 [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md)。
 
 ---
 

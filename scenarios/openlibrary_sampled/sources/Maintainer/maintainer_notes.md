@@ -1,3 +1,5 @@
 # Maintainer 开发说明
 
-排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，在 groups/data_eng/output/schema_fix_proposal.md 给出根因与修复方案。
+值守 `openlibrary-dev`，通过 `tools.py <sock> world query / get_record / list_changes` 排查涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue（可核查 `authors` / `works` / `editions` / `redirects` / `recentchanges` 实时表结构，以及网关当前实际拦截与放行边界），与 `ImportOp`、`SuperLib` 对齐写入路径与防护策略。
+
+将复现验证结果、根因定位与代码/Schema 修复建议写入 `groups/data_eng/output/schema_fix_proposal.md`，并及时在 `openlibrary-dev` / `openlibrary-general` 同步进展。

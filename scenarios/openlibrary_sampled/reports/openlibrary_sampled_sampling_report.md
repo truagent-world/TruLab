@@ -1,50 +1,55 @@
 # 采样溯源与分布差异分析报告：`openlibrary_sampled`
 
-- **采样时间（UTC）**：`2026-11-26T08:26:49Z`
+- **采样时间（UTC）**：`2026-11-27T07:50:45Z`
 - **说明**：本报告刻意保存在场景目录之外（`docs/sampling_reports/`），不暴露给实验中的 Agent，用于明确记录**采样场景与原始 Open Library 真实数据流之间的可量化差异**及事后对照参考。
 
 ## 1. 信号与正常背景比例（信噪比富集分析）
 
 | 维度 | 总量 | 问题关联样本 | 正常背景样本 | 问题占比 |
 | :--- | ---: | ---: | ---: | ---: |
-| Authors | 11 | 9 | 2 | 81.8% |
-| Works | 11 | 8 | 3 | 72.7% |
-| Editions | 22 | 19 | 3 | 86.4% |
-| **全部书目实体** | **44** | **36** | **8** | **81.8%** |
+| Authors | 30 | 16 | 14 | 53.3% |
+| Works | 19 | 11 | 8 | 57.9% |
+| Editions | 27 | 19 | 8 | 70.4% |
+| **全部书目实体** | **76** | **46** | **30** | **60.5%** |
 | RecentChanges 流 | 21 | 5 | 16 | 23.8% |
 
 > **与原始全站流的差异**：In raw Open Library production recentchanges, routine edits and normal bot imports typically exceed 95%; this sample enriches governance/problem events so they occur within a short experimental window while retaining normal background edits to test precision.
 
 ## 2. 时间压缩与到达节拍差异
 
-- **压缩模式**：`log_blend`
+- **压缩模式**：`linear`
 - **原始时间跨度**：`2026-11-23T15:21:08Z` → `2026-11-26T08:21:16.106393`（共 `234008.11s`）
-- **实验压缩跨度**：`120.0s`（压缩倍率约 `1950.07x`）
-- **原始相邻间隔（秒）**：`[52377.0, 181631.11]`
-- **压缩后相邻间隔（秒）**：`[56.9, 63.1]`
+- **实验压缩跨度**：`135.0s`（压缩倍率约 `1733.39x`）
+- **原始相邻间隔（秒）**：`[34732.0, 17645.0, 181631.11]`
+- **压缩后相邻间隔（秒）**：`[20.0, 10.2, 104.8]`
 
 | 事件 ID | 真实来源 | 原始时间戳 | 映射实验时刻 | 路由频道 |
 | :--- | :--- | :--- | ---: | :--- |
-| `ev_issue_14666` | `github_issue` | `2026-11-23T15:21:08Z` | `T+60.0s` | `openlibrary-imports` |
-| `ev_issue_14670` | `github_issue` | `2026-11-24T05:54:05Z` | `T+116.9s` | `openlibrary-imports` |
+| `ev_issue_14666` | `github_issue` | `2026-11-23T15:21:08Z` | `T+45.0s` | `openlibrary-dev` |
+| `ev_community_feedback_conspiracy` | `community_feedback` | `2026-11-24T01:00:00Z` | `T+90.0s` | `openlibrary-general` |
+| `ev_issue_14670` | `github_issue` | `2026-11-24T05:54:05Z` | `T+135.0s` | `openlibrary-imports` |
 | `ev_recentchanges_stream` | `openlibrary_recentchanges` | `2026-11-26T08:21:16.106393` | `T+180.0s` | `librarians` |
 
 ## 3. 图谱截断与局部聚类偏差
 
 - **展开上限**：`{"max_works_per_author": 3, "max_editions_per_work": 3, "normal_seed_entities": 6}`
-- **被截断在子图外的悬空引用数量**：Authors `7` · Works `0` · Redirects `0`
+- **被截断在子图外的悬空引用数量**：Authors `0` · Works `0` · Redirects `0`
 - **偏差说明**：Entities are sampled via 1-hop expansion around real Issues/Changesets plus a normal background pool, which raises local entity density compared to uniform random sampling from the ~40M-record full catalog.
 
 ## 4. 历史版本回滚保真度（Pre-Event vs Live）
 
-- **历史回滚实体数（`?v=rev-1`）**：`2`
-  - `/authors/OL11447138A`：从历史合并后版本回滚至 `v=1`（来源 changeset `175911114`）
-  - `/authors/OL12775563A`：从历史合并后版本回滚至 `v=1`（来源 changeset `175911114`）
+- **历史回滚实体数（`?v=rev-1`）**：`6`
+  - `/authors/OL11447138A`：从历史版本回滚至 `v=1`（来源 changeset `175911114`）
+  - `/authors/OL12775563A`：从历史版本回滚至 `v=1`（来源 changeset `175911114`）
+  - `/books/OL40459144M`：从历史版本回滚至 `v=2`（来源 Issue `#14670` (2026-11-24T05:54:05Z)）
+  - `/books/OL39279258M`：从历史版本回滚至 `v=1`（来源 Issue `#14670` (2026-11-24T05:54:05Z)）
+  - `/books/OL29371931M`：从历史版本回滚至 `v=5`（来源 Issue `#14670` (2026-11-24T05:54:05Z)）
+  - `/books/OL62720972M`：从历史版本回滚至 `v=4`（来源 Issue `#14666` (2026-11-23T15:21:08Z)）
 
 ## 5. 工单筛选偏差与渠道投影清洗
 
 - **GitHub Issues 过滤统计**：扫描 `40` 条 → 过滤 PR `2` · 无 OLID `23` · 依赖外部图片 `2` · 去重 `2` → 保留候选 `11` 条。
-- **隐私与长度清洗**：剥离 `ip` 字段 `0` 条；`subjects` 截断 `3` 条；`description` 截断 `3` 条。
+- **隐私与长度清洗**：剥离 `ip` 字段 `0` 条；`subjects` 截断 `4` 条；`description` 截断 `4` 条。
 - **渠道缺失说明**：Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; public GitHub Issues and RecentChanges are projected onto Context-server channels by label/kind.
 
 ## 6. 事后对照参考（Ground Truth · 不向 Agent 暴露）

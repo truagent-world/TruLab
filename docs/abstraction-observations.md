@@ -76,7 +76,8 @@
 | 2026-11-26 | 全部定时事件触发后活跃时钟停止刷新 | `maslab/app/scheduled_events.py` 在所有事件均已触发后提前返回，导致 `events` 命令显示停留在最后一个事件时刻。已调整为继续累加并定期持久化活跃秒数。 | 已修复 |
 | 2026-11-26 | 安全隔离、防逃逸与调度首轮修复（`Run1 → Run2`） | 通过 `cordis.patch.yml` 禁用 `dsh` 6 个外网/内置多 Agent 插件；注入 Agent 私有 `TMPDIR` 修复 heredoc；将 `tools.py` 装至 `/usr/local/libexec/maslab/tools.py` 并固化 `0711`/`0700` 目录隔离；引入严格 `CLAIM_CHECK` 轮次与多粒度协作提示。禁用调用 43→0，仓库泄漏 51→0，协作消息 4→28。 | 已修复 |
 | 2026-11-26 | 并发锁、游标对齐与工程体验二轮修复（`Run2 → Run3`） | 拆分 `RunController.lock` 解除 `poll()` 对 `tool_dispatch()` 的阻塞（`tools.py` 均值 2.87s→0.84s，≥5s 慢调用 28→0）；对齐 `tools.py send` 游标并补充 Agent 视角 `send_held` 报错与 `tool_send_held` 日志；`_named()` 支持 `raft_name`/`@handle`；后台 1s 文件同步消除跨 Agent `output/` 权限拒绝；新增 `--duration` / `--non-interactive`、`--message-file` / `--instruction-file`、`zstd -dcq` 与停机去重统计。 | 已修复 |
-| 2026-11-26 | 仓库边界整理与场景包灵活校验 | 外部仅保留平台代码，`tests/` 精简为 8 个平台单测；场景脚本、报告与单测统一收拢至 `scenarios/`；放宽 `scenario_package.py` 对 `.py` 与附属目录/文件清单的强制阻断。 | 已完成 |
+| 2026-11-26 | 仓库边界整理与场景包灵活校验 | 外部仅保留平台代码，`tests/` 精简为平台单测；场景脚本、报告与单测统一收拢至 `scenarios/`；放宽 `scenario_package.py` 对 `.py` 与附属目录/文件清单的强制阻断。 | 已完成 |
+| 2026-11-27 | 补齐受控可写 SQLite 世界网关（议题 1 落地） | 平台新增领域无关的 `maslab/app/world_tools.py` 并复用 `tools.sock` / `tools.py world <op>`（`runs/<Run>/world/` 0700 控制器独占，UID 鉴权、`world_calls` 定时写入、`events.jsonl`/`world.tool_called`/`report.md`/`trace_viewer` 全链路埋点）；`openlibrary_sampled` 升级为单一真相源可写 SQLite 场景（`world/handler.py` 强制动作级 RBAC、乐观锁 `expected_rev`、Schema 校验、引用完整性前置条件与实时 `recentchanges` 流）。 | 已完成 |
 
 ---
 
