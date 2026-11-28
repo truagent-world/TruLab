@@ -1,8 +1,8 @@
 # 平台抽象表达力与真实场景观察记录
 
-本文档持续记录在真实业务与社区协作场景（当前以 `scenarios/openlibrary_sampled` 为核心样本）中，使用 `Context-server`（`maslab`）现有抽象运行实验时观察到的**语义缺口、近似失真与待讨论的演进方向**。
+本文档持续记录在真实业务与社区协作场景（`scenarios/openlibrary_sampled`、`scenarios/tau_retail_fulfillment` 等）中，使用 `Context-server`（`maslab`）现有**环境（Environment）**抽象运行实验时观察到的**语义缺口、近似失真与演进方向**。
 
-> 原则：在未充分验证前，优先用现有 `Group` / `Channel` / `Task` / `Agent` / 声明式文件与定时事件近似跑通真实场景，把“哪里别扭、哪里失真、哪里绕路”用实跑证据沉淀下来，再决定是否引入新抽象。
+> 术语与演进原则：抽象层使用 `Group` / `Workspace` / `Task` / `Resource` / `Writable World` / `Scheduled Event` / `Agent` 描述环境语义对象；实现层由 Raft `Channel`（承载 `Workspace` 与 `Group`）、`Thread`、`dsh Session` 与 `tools.sock` 承载。未充分验证前，优先用现有抽象近似跑通真实场景，把“哪里别扭、哪里失真、哪里绕路”用实跑证据沉淀下来，再决定是否引入新抽象。
 
 ---
 
@@ -44,12 +44,12 @@
 
 ---
 
-### 4. 只读事件流（Feed）与普通频道的全员广播唤醒
+### 4. 只读事件流（Feed）与工作空间（Workspace）的全员广播唤醒
 
 - **真实世界语义**：
-  `/recentchanges` 等系统审计流是只读追加源，并非多人聊天室；社区综合大频道中，大多数角色只在被 `@` 或命中关注主题时介入，而非每条普通发言都全员思考。
+  `/recentchanges` 等系统审计流是只读追加源，并非多人聊天室；社区综合工作空间中，大多数角色只在被 `@` 或命中关注主题时介入，而非每条普通发言都全员思考。
 - **当前近似方式与失真**：
-  普通 Channel 新消息会唤醒全体成员；当前通过 `config.events` 定时向 `public/recentchanges.jsonl` 追加数据并配合 `task_create`（让认领者进入独立 Thread）来降低噪声。
+  实现层普通 Raft `Channel`（承载 `Workspace`）的新消息会唤醒全体成员；当前通过 `config.events` 定时写入实时世界（`world_calls`）并配合 `task_create`（让认领者进入独立 `Thread`）来降低噪声。
 - **实跑证据（`OLRun1`）**：
   - 在并发推进期间，`LIT` 在 `librarians` 频道触发了 2 次 Raft 暂缓发送（`held`），原因是同频道 `SuperLib` 并发先发出了消息导致 `seq` 推进。这证明真实协作下无需刻意埋坑即可自然观测到并发写序冲突，但也可以进一步观察全员大频道的无效唤醒占比。
 

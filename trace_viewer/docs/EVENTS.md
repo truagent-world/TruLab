@@ -8,7 +8,7 @@
 
 `event_id` 在 run 内唯一。`occurred_at` 是来源记录的发生时间，`observed_at` 是观察时间，都需带时区；缺发生时间时标记使用观察时间，不猜时间。缺时间事件保留导出但不画到时间轴。
 
-Controller 的 run 是一次控制器会话，不自动等于业务任务。`invocation_id` 标识一次执行，`attempt_id` 标识重试。dsh 内部 turn 不能用控制器轮次猜配。`source_seq` 仅保证该来源顺序；`monotonic_ns` 只能在同一 `clock_id` 内计算耗时。
+Controller 的 run 是一次控制器会话，不自动等于业务任务。事件字段使用**实现层**标识：`channel_id` 对应承载抽象层 `Workspace` 或 `Group` 的 Raft `Channel` / `Thread`，`session_id` 对应 `dsh Session`；`invocation_id` 标识一次执行，`attempt_id` 标识重试。dsh 内部 turn 不能用控制器轮次猜配。`source_seq` 仅保证该来源顺序；`monotonic_ns` 只能在同一 `clock_id` 内计算耗时。
 
 消息关联使用同一 experiment/channel 下的消息 ID（缺 experiment 时保持 run 隔离），并要求 context.prepared.data.message_slice.included 明确包含该 ID。校验已记录的正文 SHA-256；正文版本冲突不连线。频道观测记录可关联接收上下文，缺少来源执行时不猜测。保留 partial；排除 dropped、自身 agent、未来消息和歧义来源。关联表示已提交上下文，不证明模型采用或因果影响。
 

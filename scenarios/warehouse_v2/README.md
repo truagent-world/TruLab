@@ -4,7 +4,7 @@
 
 ## 组织架构与资源
 
-场景包含 5 位 Agent、2 个 Group（身份频道）和 3 个普通 Channel。`A` 是唯一同时属于前端与后端的桥接成员；`dispatch` 覆盖全员并承载共享账本；两个单人频道分别作为外部事件的隔离入口。
+场景环境（Environment）包含 5 位 Agent、2 个团队（`Group`）和 3 个协作工作空间（`Workspace`，实现层由 Raft `Channel` 承载）。`A` 是唯一同时属于前端与后端的桥接成员；`dispatch` 工作空间覆盖全员并承载共享账本；两个单人工作空间（`client_c_desk`、`carrier_feed`）分别作为外部事件的隔离入口。
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%

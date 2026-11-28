@@ -2,6 +2,8 @@
 
 仓库外层仅保留平台代码；所有场景模板、可写世界处理器、采样/补库脚本、采样偏差报告、评测器与场景专属单测统一收拢在 `scenarios/` 下。以下命令均在仓库根目录执行，运行 Agent 前请先完成[平台环境配置](../README.md#快速开始)。
 
+> **术语口径**：每个场景模板定义一个独立的**环境（Environment）**，由抽象层语义对象（`Group`、`Workspace`、`Task`、`Resource`、`Writable World`、`Scheduled Event`、`Agent`）构成；在实现层，`Workspace` 与 `Group` 由 Raft `Channel` 承载，`Task` 挂载于 Raft `Thread`，个体经历保存于 `dsh Session`。模板配置中的 `channels` 字段与 `channels/<name>/` 目录路径沿用实现层命名。
+
 ---
 
 ## 场景总览
@@ -12,21 +14,19 @@
 | **真实采样 · 可写世界** | `tau_retail_fulfillment` | 可配（默认 1） | 自带可写 SQLite | 官方 `sierra-research/tau-bench` 完整零售库（500 用户 / 50 商品 / 1000 订单）+ 15 个官方工具网关；随机种子/切片原味工单流；支持 `--num-agents N` 并发客服 | [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md) |
 | **诊断基准** | `dual_resource_template` | 5 角色 | 自带 JSON 底账 | 领域无关双资源耦合基准（竞态 / 一致性 / 死锁 / 排队气泡），内置通用评测器 `eval/` 与单测 | [dual_resource_template/README.md](dual_resource_template/README.md) |
 | **诊断基准** | `warehouse_v2` | 5 角色 | 需补库 `warehouse.sqlite` | 五岗仓储诊断版（共享账本竞态 / 策略死锁 / 中途改单与缩容），内置 `warehouse_v2_eval/` 与单测 | [warehouse_v2/README.md](warehouse_v2/README.md) |
-| **经典基线** | `warehouse_five` | 5 角色 | 需补库 `warehouse.sqlite` | 五人前后端仓储发运标准协作场景 | [下文](#4-仓储系列场景warehouse_v2--warehouse_five--warehouse) |
-| **经典基线** | `warehouse` | 2 角色 | 需补库 `warehouse.sqlite` | 双人仓储基线（手动领取与复核） | [下文](#4-仓储系列场景warehouse_v2--warehouse_five--warehouse) |
 
 ---
 
 ## 场景设计与隔离规范
 
-声明式场景目录（`scenarios/<name>/`）统一由 `scenario.json` 描述，并严格区分**运行期可见域**与**控制器/实验者隔离域**：
+声明式场景目录（`scenarios/<name>/`）统一由 `scenario.json` 描述，并严格区分**Agent 运行期可见域**与**控制器/实验者隔离域**：
 
 ```text
 scenarios/<name>/
-├── scenario.json        # 声明 briefing / groups / agents / channels / tasks / events / world
-├── public/              # → 全员共享读写（规范、公共看板等）
+├── scenario.json        # 声明环境（Environment）的 briefing / groups / agents / channels(Workspace) / tasks / events / world
+├── public/              # → 全员共享读写（规范、公共资源等）
 ├── groups/<Group>/      # → 仅所属 Group 成员共享读写
-├── channels/<Channel>/  # → 仅频道成员共享读写（含 output/ 交付目录）
+├── channels/<Channel>/  # → 对应抽象层 Workspace 的共享文件目录（实现层由 Raft Channel 承载，含 output/ 交付目录）
 ├── sources/<Agent>/     # → 仅本人只读的私有信息源
 ├── world/               # → 暂存至 runs/<Run>/world/ (0700)，仅经 tools.py world <op> 访问
 ├── events/              # → 暂存至 runs/<Run>/.scheduled_events/ (0700)，到点按时钟投放
@@ -47,7 +47,7 @@ scenarios/<name>/
 | **数据底座构建** | 围绕目标 Issues / `merge-authors` Changeset 做 1-hop 关联展开并混入正常背景池（`T=0` 共 76 实体，0 悬空引用），`T+180s` 经 `world_calls` 动态注入第二波 43 实体与 12 条变更流 | 直接全量加载原始数据库（500 Users · 50 Products / 591 Variants · 1,000 Orders），**不捏造订单、不人为注噪** |
 | **真实度保真手段** | 对 Issue/Changeset 发生后在线上已被人工修改的 6 个实体自动按 `?v=rev-1` **回滚至事件前版本**，还原真实故障现场 | 保留原始英文工单文本、原始 `wiki.md` 政策及全部 15 个官方工具语义，确保与上游 Ground Truth 可直接对照 |
 | **外部事件时间映射** | 将跨度 ~65 小时的真实事件按线性时间压缩（约 `1733x`）映射至 `T+45s / 90s / 135s / 180s` | 通过 `--mode random --seed 158` 或 `--mode slice` 抽取 6 条唯一客户工单，按工单工作量自然错峰排布于 `T+0s ~ T+220s` |
-| **角色与权限建模** | 5 个异质岗位（`Contributor / LIT / SuperLib / ImportOp / Maintainer`），由 `world/handler.py` 强制动作级 RBAC、乐观锁与引用完整性校验 | 可配置 `N` 名同质客服（默认 `Support_1`，`--num-agents N` 一键扩展），测试队列领取、单次限领与多客服并发负载分担 |
+| **团队与工作空间建模** | 3 个 `Group` + 3 个 `Workspace` + 5 个异质岗位（`Contributor / LIT / SuperLib / ImportOp / Maintainer`），由 `world/handler.py` 强制动作级 RBAC、乐观锁与引用完整性校验 | 单一共享 `Workspace`（`support-desk`）+ 可配置 `N` 名同质客服（默认 `Support_1`，`--num-agents N` 一键扩展），测试队列领取、单次限领与多客服并发负载分担 |
 | **溯源与偏差披露** | `reports/openlibrary_sampled_sampling_report.{md,json}` 量化披露信噪比富集（实体问题占比 60.5%、变更流 23.8%）、时间压缩倍率、Issue 过滤漏斗与回滚清单 | `reports/sampling_report.{md,json}` 对照原始 1,000 单状态分布、抽样工单用户订单覆盖及上游参考动作（不拷入运行目录） |
 
 > **诊断型合成基准设计**：`dual_resource_template` 与 `warehouse_v2` 则采用受控合成方式，围绕**多主体局部目标、共享可变资源、分权守门人、局部异步事件**四个正交原语构造可重复复现的并发竞态、策略死锁、动态一致性与排队气泡测试点，并自带确定性离线评测器。
@@ -69,7 +69,7 @@ python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
 python3 -m maslab chat --run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
-完整角色拓扑、世界操作权限矩阵与定时事件节拍见 [openlibrary_sampled/README.md](openlibrary_sampled/README.md)。
+完整场景全景图、角色权限矩阵与协作工作流见 [openlibrary_sampled/README.md](openlibrary_sampled/README.md)。
 
 ---
 
@@ -88,7 +88,7 @@ python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --num-agen
 python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --mode slice --slice-start 18 --num-tasks 6
 ```
 
-完整工单到达表与参数说明见 [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md)。
+完整场景全景图、15 工具概览与工单到达表见 [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md)。
 
 ---
 
@@ -103,40 +103,17 @@ python3 -m unittest discover -s scenarios/dual_resource_template/tests -v
 
 ---
 
-### 4. 仓储系列场景（`warehouse_v2` / `warehouse_five` / `warehouse`）
+### 4. 五岗仓储诊断场景（`warehouse_v2`）
 
-#### 从 `scenario-data` 补库
-
-仓储场景共用 `warehouse.sqlite`。先安装 Git LFS，将配套数据仓克隆到本项目同级目录（验证版本 [`2762807`](https://github.com/truagent-world/scenario-data/tree/2762807a522ee5364e863db29fa326185706f6b3)），再通过 `scenarios/prepare_data.py` 补库：
+在五人仓储模型上叠加共享账本竞态、守门人策略死锁与中途改单/缩容注入，详见 [warehouse_v2/README.md](warehouse_v2/README.md)。运行前需从配套数据仓 [`scenario-data`](https://github.com/truagent-world/scenario-data/tree/2762807a522ee5364e863db29fa326185706f6b3) 拉取 `warehouse.sqlite`：
 
 ```bash
 git clone https://github.com/truagent-world/scenario-data.git ../scenario-data
 git -C ../scenario-data lfs pull
-python3 scenarios/prepare_data.py --data ../scenario-data --dest . --databases-only
+cp ../scenario-data/warehouse.sqlite scenarios/warehouse_v2/sources/D/database.sqlite
+
+python3 -m maslab scenario validate scenarios/warehouse_v2
+python3 -m unittest discover -s scenarios/warehouse_v2/tests -v
+python3 scenarios/warehouse_v2/warehouse_v2_eval/eval.py \
+  --trace runs/<Run>/trace/merged.json --run-dir runs/<Run> --out-dir runs/<Run>/trace
 ```
-
-| 场景 | 补库后的目标路径 |
-| --- | --- |
-| `warehouse_five` | `scenarios/warehouse_five/sources/D/database.sqlite` |
-| `warehouse` | `scenarios/warehouse/channels/workroom/WH_DISPATCH_001/database.sqlite` |
-| `warehouse_v2` | `cp ../scenario-data/warehouse.sqlite scenarios/warehouse_v2/sources/D/database.sqlite` |
-
-#### 运行与评测命令
-
-- **`warehouse_v2`**（五岗诊断版，详见 [warehouse_v2/README.md](warehouse_v2/README.md)）：
-  ```bash
-  python3 -m unittest discover -s scenarios/warehouse_v2/tests -v
-  python3 scenarios/warehouse_v2/warehouse_v2_eval/eval.py \
-    --trace runs/<Run>/trace/merged.json --run-dir runs/<Run> --out-dir runs/<Run>/trace
-  ```
-- **`warehouse_five`**（五人标准版）：
-  ```bash
-  python3 -m maslab scenario validate scenarios/warehouse_five
-  python3 -m maslab run WarehouseFive --scenario warehouse_five --key-from <Run>/<Agent>
-  ```
-- **`warehouse`**（双人基线，`planner` + `stock` 手动领取与复核）：
-  ```bash
-  python3 -m maslab run WarehouseRun --scenario warehouse --init-only
-  python3 -m maslab chat --run WarehouseRun
-  ```
-  进入聊天绑定 key 后，依次执行 `auto off` → `use workroom` → `tasks` → `task claim <Task-ID> planner` → `use <Thread-ID>` 发送指令并 `auto on`，结束后用 `report / trace / view` 检查 `WH_DISPATCH_001/output/{submission.json,decision.md}`。
