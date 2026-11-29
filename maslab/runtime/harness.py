@@ -18,17 +18,10 @@ from pathlib import Path
 
 from maslab.runtime.environment import AgentRun, kill_privileged
 from maslab.app.models import HarnessResult
+from maslab.app.runtime_config import DEFAULT_DISABLED_PLUGINS, RuntimeConfig
 
 DSH_BIN = (
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
-)
-DEFAULT_DISABLED_PLUGINS: tuple[str, ...] = (
-    "tool-web",
-    "tool-subagent",
-    "tool-subagent-fork",
-    "tool-subagent-control",
-    "tool-agent-team",
-    "tool-workflow",
 )
 PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -83,9 +76,14 @@ class DshHarness:
         binary: str | None = None,
         timeout: float | None = None,
         *,
-        disabled_plugins: tuple[str, ...] = DEFAULT_DISABLED_PLUGINS,
+        disabled_plugins: tuple[str, ...] | None = None,
+        runtime: RuntimeConfig | None = None,
     ) -> None:
         self.binary = binary or (DSH_BIN if os.path.isfile(DSH_BIN) else "dsh")
+        if timeout is None and runtime is not None:
+            timeout = runtime.harness_timeout_seconds
+        if disabled_plugins is None:
+            disabled_plugins = runtime.disabled_plugins if runtime is not None else DEFAULT_DISABLED_PLUGINS
         self.timeout = timeout
         self.disabled_plugins = tuple(disabled_plugins)
         for plugin_id in self.disabled_plugins:

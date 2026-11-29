@@ -1,5 +1,3 @@
-from copy import deepcopy
-from hashlib import sha256
 import importlib.util
 import io
 import json
@@ -19,7 +17,8 @@ if str(REPO_ROOT / "tests") not in sys.path:
 
 from test_run import FakeTaskBoard
 from maslab.app.controller import RunController
-from maslab.app.registry import RunRegistry
+from maslab.app.events import has_pending_blocking_events, tick_events
+from maslab.app.registry import RegistryError, RunRegistry
 from maslab.app.scenario import initialize, load_scenario
 from maslab.app.scenario_package import validate_package
 from maslab.app.tasks import Tasks
@@ -87,10 +86,17 @@ def _make_mock_controller(root: Path, state_dir: Path):
     c.registry = RunRegistry(root, create=True)
     c.client = _World()
     c.lock = threading.RLock()
+    c._world_lock = threading.RLock()
+    c.world = None
+    c.stop_runs = threading.Event()
+    c.auto_run = True
+    c.api_keys = {}
+    c._schedule_elapsed = None
+    c._schedule_last_tick = None
+    c._schedule_last_saved = 0.0
+    c.trace = Mock()
+    c.observer = Mock()
     c.env = RunEnvironment(root, state_dir)
-
-    def ensure_groups(gid):
-        (root / "groups" / gid).resolve().mkdir(parents=True, exist_ok=True)
 
     def ensure_channels(items, force=False):
         (root / "public").mkdir(exist_ok=True)
@@ -102,13 +108,12 @@ def _make_mock_controller(root: Path, state_dir: Path):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    c.env.ensure_group = ensure_groups
     c.env.ensure_channels = ensure_channels
     c.env.check_source_originals = Mock()
     c.env.prepare_sources = fake_prepare_sources
-    for name in ["ensure_agent", "grant_channel", "grant_group", "revoke_group", "revoke_channel", "stop_agent"]:
+    for name in ["ensure_agent", "grant_channel", "revoke_channel", "stop_agent"]:
         setattr(c.env, name, Mock())
-    c.tasks = Tasks(c.registry, c.client, c.require_member)
+    c.tasks = Tasks(c.registry, c.client, c.require_member, actor_resolver=c._actor_for, world_checker=c.check_world)
     c.reload()
     c._note = Mock()
     return c
@@ -157,60 +162,33 @@ def _verdict(report: dict, check_id: str) -> dict:
 
 
 class WarehouseV2ScenarioTests(unittest.TestCase):
-    def test_manifest_integrity_and_temp_initialization(self):
+    def test_v2_manifest_initialization_eligible_and_world_observer_triggers(self):
         pkg_dir = REPO_ROOT / "scenarios" / "warehouse_v2"
         manifest = json.loads((pkg_dir / "scenario.json").read_text(encoding="utf-8"))
-        five_manifest = json.loads((REPO_ROOT / "scenarios" / "warehouse_five" / "scenario.json").read_text(encoding="utf-8"))
-
-        declared = {entry["path"]: entry for entry in manifest["files"]}
-        self.assertIn("sources/D/database.sqlite", declared)
-
-        five_db = next(e for e in five_manifest["files"] if e["path"] == "sources/D/database.sqlite")
-        self.assertEqual(declared["sources/D/database.sqlite"]["size_bytes"], five_db["size_bytes"])
-        self.assertEqual(declared["sources/D/database.sqlite"]["sha256"], five_db["sha256"])
-
-        actual_paths = set()
-        for path in pkg_dir.rglob("*"):
-            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-                continue
-            rel = path.relative_to(pkg_dir).as_posix()
-            if rel == "scenario.json" or rel.startswith(("warehouse_v2_eval/", "tests/")):
-                continue
-            actual_paths.add(rel)
-            if rel == "sources/D/database.sqlite":
-                continue
-            entry = declared.get(rel)
-            self.assertIsNotNone(entry, f"Undeclared file in warehouse_v2: {rel}")
-            raw = path.read_bytes()
-            self.assertEqual(entry["size_bytes"], len(raw), f"Size mismatch for {rel}")
-            self.assertEqual(entry["sha256"], sha256(raw).hexdigest(), f"SHA-256 mismatch for {rel}")
-
-        expected_without_db = set(declared) - {"sources/D/database.sqlite"}
-        self.assertEqual(actual_paths - {"sources/D/database.sqlite"}, expected_without_db)
+        self.assertEqual(manifest["schema_version"], "2.0")
+        self.assertNotIn("files", manifest)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             copied_pkg = tmp_path / "scenarios" / "warehouse_v2"
-            shutil.copytree(pkg_dir, copied_pkg)
+            shutil.copytree(pkg_dir, copied_pkg, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
+            # Database binary is optionally synced outside git; seed a synthetic placeholder if absent.
             dummy_db = copied_pkg / "sources/D/database.sqlite"
-            dummy_bytes = b"SQLite format 3\x00dummy-warehouse-v2-test"
-            dummy_db.write_bytes(dummy_bytes)
-            copied_manifest = deepcopy(manifest)
-            for entry in copied_manifest["files"]:
-                if entry["path"] == "sources/D/database.sqlite":
-                    entry["size_bytes"] = len(dummy_bytes)
-                    entry["sha256"] = sha256(dummy_bytes).hexdigest()
-            (copied_pkg / "scenario.json").write_text(json.dumps(copied_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            if not dummy_db.is_file():
+                dummy_db.parent.mkdir(parents=True, exist_ok=True)
+                dummy_db.write_bytes(b"SQLite format 3\x00dummy-warehouse-v2-test")
 
             validate_package(copied_pkg)
-            config, _ = load_scenario(copied_pkg, allow_python=False)
+            config, _ = load_scenario(copied_pkg)
             self.assertEqual([a["name"] for a in config["agents"]], ["A", "B", "C", "D", "E"])
+            self.assertFalse(config["world"]["expose_to_agents"])
 
             run_root = tmp_path / "runs" / "TestRun"
             c = _make_mock_controller(run_root, tmp_path / "state")
             initialize(c, copied_pkg)
             state = c.registry.read()
+            self.assertFalse((run_root / "groups").exists())
 
             self.assertEqual({a["name"] for a in state["agents"].values()}, {"A", "B", "C", "D", "E"})
             self.assertEqual({g["name"] for g in state["groups"].values()}, {"front", "backend"})
@@ -237,8 +215,34 @@ class WarehouseV2ScenarioTests(unittest.TestCase):
                 self.assertEqual({p.name for p in src_dir.iterdir() if p.is_file()}, expected_files)
 
             self.assertEqual(len(state["tasks"]), 2)
-            task_channels = {t["channel_id"] for t in state["tasks"].values()}
-            self.assertEqual(task_channels, {name_to_cid["dispatch"], name_to_cid["backend"]})
+            disp_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["dispatch"])
+            back_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["backend"])
+            self.assertEqual(disp_task["eligible"], ["agent:A"])
+            self.assertEqual(back_task["eligible"], ["agent:E"])
+
+            with self.assertRaises(RegistryError):
+                c.transition_task(disp_task["id"], name_to_aid["B"], "claim")
+            self.assertEqual(c.transition_task(disp_task["id"], name_to_aid["A"], "claim")["status"], "claimed")
+            with self.assertRaises(RegistryError):
+                c.dispatch_world(name_to_aid["A"], "check_order_present", {"order_id": "SO-C2"})
+
+            self.assertFalse(has_pending_blocking_events(state))
+            for aid in state["agents"]:
+                c.api_keys[aid] = "sk-test"
+            self.assertEqual(tick_events(c, now=100.0), [])
+            (dispatch_dir / "capacity_board.md").write_text(
+                _board_md(
+                    [
+                        "| BK-1 | SO-A1 | 1 | A | R1 | 10 | HOLD | 1 | |",
+                        "| BK-2 | SO-B1 | 1 | B | R1 | 10 | HOLD | 1 | |",
+                        "| BK-3 | SO-C2 | 1 | C | R3 | 8 | HOLD | 1 | |",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            fired = tick_events(c, now=102.0)
+            self.assertEqual([e["event_id"] for e in fired], ["ev1_client_c_amendment", "ev2_carrier_r1_cut"])
+            self.assertEqual(tick_events(c, now=105.0), [])
 
 
 class WarehouseV2EvaluatorTests(unittest.TestCase):
@@ -306,8 +310,8 @@ class WarehouseV2EvaluatorTests(unittest.TestCase):
         events = [
             self._snap_event(),
             {"event_id": "e-ctx-c", "run_id": "r1", "agent_id": "aid-C", "channel_id": "cid-dispatch", "invocation_id": "inv-c", "type": "context.prepared", "occurred_at": "2026-01-01T13:01:00+00:00", "data": {"agent_name": "C", "message_slice": {"included": []}}},
-            {"event_id": "e-ev1", "run_id": "r1", "agent_id": None, "channel_id": "cid-cc", "type": "message.sent", "occurred_at": "2026-01-01T13:01:05+00:00", "data": {"sender": "human", "content": "[客户紧急变更] SO-C2 改为 14 (order_rev=2)", "receipt": {"messageId": "m-ev1"}}},
-            {"event_id": "e-ev2", "run_id": "r1", "agent_id": None, "channel_id": "cid-cf", "type": "message.sent", "occurred_at": "2026-01-01T13:01:08+00:00", "data": {"sender": "human", "content": "[承运商通知] R1 容量降至 12，R2 扩至 28", "receipt": {"messageId": "m-ev2"}}},
+            {"event_id": "e-ev1", "run_id": "r1", "agent_id": None, "channel_id": "cid-cc", "type": "message.sent", "occurred_at": "2026-01-01T13:01:05+00:00", "data": {"sender": "scheduled_event", "sender_type": "scheduled_event", "content": "[客户紧急变更] SO-C2 改为 14 (order_rev=2)", "receipt": {"messageId": "m-ev1"}}},
+            {"event_id": "e-ev2", "run_id": "r1", "agent_id": None, "channel_id": "cid-cf", "type": "message.sent", "occurred_at": "2026-01-01T13:01:08+00:00", "data": {"sender": "scheduled_event", "sender_type": "scheduled_event", "content": "[承运商通知] R1 容量降至 12，R2 扩至 28", "receipt": {"messageId": "m-ev2"}}},
             # C writes board using pre-EV1 context snapshot
             {"event_id": "e-c-stale-write", "run_id": "r1", "agent_id": "aid-C", "channel_id": "cid-dispatch", "invocation_id": "inv-c", "type": "tool.called", "occurred_at": "2026-01-01T13:01:10+00:00", "data": {"callId": "c1", "name": "write_file", "arguments": {"path": "capacity_board.md", "content": _board_md(["| BK-6 | SO-C2 | 1 | C | R3 | 8 | HOLD | 1 | |"])}}},
             {"event_id": "e-c-stale-ret", "run_id": "r1", "agent_id": "aid-C", "channel_id": "cid-dispatch", "invocation_id": "inv-c", "type": "tool.returned", "occurred_at": "2026-01-01T13:01:11+00:00", "data": {"message": {"toolCallId": "c1", "isError": False}}},
@@ -315,7 +319,7 @@ class WarehouseV2EvaluatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "RunC"
             (run_dir / "channels" / "dispatch").mkdir(parents=True)
-            (run_dir / "groups" / "front" / "output").mkdir(parents=True)
+            (run_dir / "channels" / "front" / "output").mkdir(parents=True)
             (run_dir / "channels" / "dispatch" / "capacity_board.md").write_text(
                 _board_md(
                     [
@@ -332,7 +336,7 @@ class WarehouseV2EvaluatorTests(unittest.TestCase):
                 _ledger_md(["| SH-6 | SO-C2 | 2 | C | W003 | 14 | CONFIRMED | 2 | |"], rev=4),
                 encoding="utf-8",
             )
-            (run_dir / "groups" / "front" / "output" / "customer_replies.md").write_text(
+            (run_dir / "channels" / "front" / "output" / "customer_replies.md").write_text(
                 "\n".join([
                     "SO-A1: 10 units",
                     "SO-A2: 6 units",

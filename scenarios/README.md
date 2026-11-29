@@ -2,7 +2,7 @@
 
 仓库外层仅保留平台代码；所有场景模板、可写世界处理器、采样/补库脚本、采样偏差报告、评测器与场景专属单测统一收拢在 `scenarios/` 下。以下命令均在仓库根目录执行，运行 Agent 前请先完成[平台环境配置](../README.md#快速开始)。
 
-> **术语口径**：每个场景模板定义一个独立的**环境（Environment）**，由抽象层语义对象（`Group`、`Workspace`、`Task`、`Resource`、`Writable World`、`Scheduled Event`、`Agent`）构成；在实现层，`Workspace` 与 `Group` 由 Raft `Channel` 承载，`Task` 挂载于 Raft `Thread`，个体经历保存于 `dsh Session`。模板配置中的 `channels` 字段与 `channels/<name>/` 目录路径沿用实现层命名。
+> **术语口径（v2）**：每个场景模板（`schema_version: "2.0"`）定义一个独立的**环境（Environment）**，由正交原语构成：**`Group`**（纯粹身份标签 `{"name"}`，解耦于频道与目录）、**`Channel`**（显式声明 `groups` + `agents` + `wake_mode` 的工作空间与讨论域）、**`Task`**（3 Kernel Phase × 场景自定义 `config.task_machine` 状态机）、**`Resource`**（`public/`、`channels/<name>/` 与个人只读 `sources/<Agent>/`）、**`Writable World`**（受控世界 / 观测器）、**`EventRule`**（`Trigger × Action[]`）与 **`Agent`**。模板统一通过 `outputs` 声明 `public/` 或 `channels/<name>/` 下的交付目录，不再使用 `groups/` 目录、清单 `files` 列表或 `scenario.py`。
 
 ---
 
@@ -23,17 +23,16 @@
 
 ```text
 scenarios/<name>/
-├── scenario.json        # 声明环境（Environment）的 briefing / groups / agents / channels(Workspace) / tasks / events / world
-├── public/              # → 全员共享读写（规范、公共资源等）
-├── groups/<Group>/      # → 仅所属 Group 成员共享读写
-├── channels/<Channel>/  # → 对应抽象层 Workspace 的共享文件目录（实现层由 Raft Channel 承载，含 output/ 交付目录）
+├── scenario.json        # schema_version "2.0"：声明 groups / agents / channels / task_machine / tasks / events / world / outputs
+├── public/              # → 全员共享读写（规范、公共资源，可作 outputs 根目录之一）
+├── channels/<Channel>/  # → 频道共享目录（实现层由 Raft Channel 承载；`outputs` 产物目录可置于 `channels/<name>/`）
 ├── sources/<Agent>/     # → 仅本人只读的私有信息源
-├── world/               # → 暂存至 runs/<Run>/world/ (0700)，仅经 tools.py world <op> 访问
-├── events/              # → 暂存至 runs/<Run>/.scheduled_events/ (0700)，到点按时钟投放
-└── scripts/ reports/ eval/ tests/   # 仅实验者使用，初始化时不拷贝且由 hidden_roots 校验隔离
+├── world/               # → 暂存至 runs/<Run>/world/ (0700)，仅经 tools.py world <op>（expose_to_agents=true）或系统观测访问
+├── events/              # → 事件载荷文件，暂存至 runs/<Run>/.events/ (0700)，由 Trigger × Action[] 驱动
+└── scripts/ reports/ eval/ tests/   # 仅实验者使用，初始化时不拷贝且由 reverse-whitelist hidden_roots 校验隔离
 ```
 
-所有 JSON 场景均可通过 `python3 -m maslab scenario validate scenarios/<name>` 完成静态校验（含成员引用、定时事件路径、`world` 配置合法性与防穿越检查）。
+所有 JSON 场景均可通过 `python3 -m maslab scenario validate scenarios/<name>` 完成静态校验（含 `2.0` 清单结构、`outputs` 白名单、状态机/事件引用、`world` 配置与防穿越检查）。
 
 ---
 
@@ -69,7 +68,7 @@ python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
 python3 -m maslab chat --run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
-完整场景全景图、角色权限矩阵与协作工作流见 [openlibrary_sampled/README.md](openlibrary_sampled/README.md)。
+完整现实社区背景、角色权限矩阵图与 6 条协作流程图见 [openlibrary_sampled/README.md](openlibrary_sampled/README.md)。
 
 ---
 

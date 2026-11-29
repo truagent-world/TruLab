@@ -140,7 +140,7 @@ class OpenLibrarySamplerTests(unittest.TestCase):
                 ground_truth={"issues": [], "merges": [], "problem_entity_keys": ["/books/OL1M"], "normal_background_keys": ["/books/OL2M"]},
                 wave_entities={"/books/OL3M": {"key": "/books/OL3M", "type": {"key": "/type/edition"}, "title": "Wave Ed", "revision": 1}},
             )
-            config, fingerprint = load_scenario(dest, allow_python=False)
+            config, fingerprint = load_scenario(dest)
             self.assertTrue(fingerprint)
             self.assertIn("world", config)
             self.assertTrue((dest / "world/openlibrary.sqlite").is_file())
@@ -149,6 +149,7 @@ class OpenLibrarySamplerTests(unittest.TestCase):
             self.assertTrue((dest / "channels/openlibrary-general/output/README.md").is_file())
             self.assertFalse((dest / "public/catalog").exists())
             self.assertEqual(len(config["events"]), 1)
+            self.assertEqual(config["events"][0]["trigger"], {"type": "at", "seconds": 60.0})
             self.assertTrue(report_md.is_file())
             self.assertTrue((dest / "reports/ol_unit_sample_sampling_report.json").is_file())
 

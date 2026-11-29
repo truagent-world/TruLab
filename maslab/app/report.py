@@ -28,14 +28,16 @@ def generate_report(directory: Path) -> Path:
         lines.append("")
     table("Agent", ["名字 / ID", "角色", "Group"],
           [(named('agents', aid), a.get('role', ''), ', '.join(named('groups', g) for g in a.get('groups', []))) for aid, a in state['agents'].items()])
-    table("Group", ["名字 / ID", "身份频道", "保留的旧频道"],
-          [(named('groups', gid), named('channels', g.get('channel_id')), ', '.join(named('channels', c) for c in g.get('default_channels', []))) for gid, g in state['groups'].items()])
-    table("Channel", ["名字 / ID", "所属组", "成员"],
-          [(named('channels', cid), named('groups', c.get('owner_group_id')), ', '.join(named('agents', a) for a in c.get('members', []))) for cid, c in state['channels'].items()])
-    counts = Counter(t['status'] for t in state['tasks'].values())
-    lines.extend(["任务数量：" + ' · '.join(f"{s} {counts[s]}" for s in ('open', 'claimed', 'done')), ""])
-    table("Task", ["ID", "标题", "频道", "状态", "负责人", "Thread"],
-          [(t['id'], t['title'], named('channels', t['channel_id']), t['status'], named('agents', t['assignee_agent_id']), t['thread_id']) for t in state['tasks'].values()])
+    group_members = {gid: [named('agents', aid) for aid, a in state['agents'].items() if gid in (a.get('groups') or [])] for gid in state['groups']}
+    table("Group", ["名字 / ID", "成员"],
+          [(named('groups', gid), ', '.join(group_members.get(gid, [])) or '—') for gid in state['groups']])
+    table("Channel", ["名字 / ID", "绑定 Group", "唤醒模式", "成员"],
+          [(named('channels', cid), ', '.join(named('groups', g) for g in c.get('groups', [])) or '—', c.get('wake_mode', 'all'), ', '.join(named('agents', a) for a in c.get('members', []))) for cid, c in state['channels'].items()])
+    phase_counts = Counter(t.get('phase') or t['status'] for t in state['tasks'].values())
+    status_counts = Counter(t['status'] for t in state['tasks'].values())
+    lines.extend(["任务相位：" + ' · '.join(f"{p} {phase_counts[p]}" for p in ('unassigned', 'active', 'terminal')) + "；状态：" + ' · '.join(f"{k} {v}" for k, v in sorted(status_counts.items())), ""])
+    table("Task", ["ID", "标题", "频道", "状态", "相位", "负责人", "Thread"],
+          [(t['id'], t['title'], named('channels', t['channel_id']), t['status'], t.get('phase', '—'), named('agents', t['assignee_agent_id']), t['thread_id']) for t in state['tasks'].values()])
     def pending_label(pending):
         if isinstance(pending, dict) and pending.get('held'):
             return '暂缓 (held)'

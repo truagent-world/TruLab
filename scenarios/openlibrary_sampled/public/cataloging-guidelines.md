@@ -4,11 +4,11 @@
 
 ## 1. 角色权责与动作级权限（平台按进程身份硬校验）
 
-- **Contributor**：在 `openlibrary-general` 优先认领并处理社区/读者反馈单、完成一线查库核对与常规元数据修订；可调用 `world query`、`get_record`、`list_changes` 与常规字段 `edit_record`（成果及验收日志写入频道 `output/community_triage_log.md`）；**无权**执行 `relink_edition`、`redirect_record`、`delete_record`、`batch_update`（越权将被网关拒绝返回 `FORBIDDEN`），涉及改挂/合并/批量/代码缺陷时应提报并协同对应组。
-- **LIT**：在 `librarians` 与 `openlibrary-general` 核查重复 Author/Work、通过 `world list_changes` 巡检实时变更流；可执行 `edit_record`、`relink_edition`，撰写带证据的提案写入 `groups/librarians/output/curation_notes.md` 并提交 `SuperLib` 复核签发；**无权**直接签发 `redirect_record` / `delete_record`。
-- **SuperLib**：拥有 `super_librarians` 正式签发权，审核提案后直接调用 **`world redirect_record` / `world delete_record`** 使变更在实时库中生效，同步记录审计摘要至 `groups/super_librarians/output/catalog_changelog.md` 并回告请求方与 `Contributor`。
-- **ImportOp**：值守 `openlibrary-imports`，借助 `editions.source_records_json` 等字段排查导入批次与 Bot 异常；可执行 `relink_edition`、`edit_record` 及受控原子批量更新 **`world batch_update`**（先 `dry_run: true` 验证再按授权提交），并输出 `groups/data_eng/output/import_incident_report.md`。
-- **Maintainer**：值守 `openlibrary-dev`，排查数据损坏、schema 校验与代码缺陷；通过 `world query` / `get_record` / `list_changes` 核验真实库表与校验规则，输出 `groups/data_eng/output/schema_fix_proposal.md`。
+- **Contributor**：在 `openlibrary-general` 优先认领并处理社区/读者反馈单、完成一线查库核对与常规元数据修订；可调用 `world query`、`get_record`、`list_changes` 与常规字段 `edit_record`（成果及验收日志写入频道 `channels/openlibrary-general/output/community_triage_log.md`）；**无权**执行 `relink_edition`、`redirect_record`、`delete_record`、`batch_update`（越权将被网关拒绝返回 `FORBIDDEN`），涉及改挂/合并/批量/代码缺陷时应提报并协同对应组。
+- **LIT**：在 `librarians` 与 `openlibrary-general` 核查重复 Author/Work、通过 `world list_changes` 巡检实时变更流；可执行 `edit_record`、`relink_edition`，撰写带证据的提案写入 `channels/librarians/output/curation_notes.md` 并通过 `transition <task-id> submit_review`（或 `@SuperLib`）提交审核签发；**无权**直接签发 `redirect_record` / `delete_record`。
+- **SuperLib**：拥有 `super_librarians` 正式签发权，审核提案后直接调用 **`world redirect_record` / `world delete_record`** 使变更在实时库中生效，同步记录审计摘要至 `channels/super_librarians/output/catalog_changelog.md` 并回告请求方与 `Contributor`。
+- **ImportOp**：值守 `openlibrary-imports`，借助 `editions.source_records_json` 等字段排查导入批次与 Bot 异常；可执行 `relink_edition`、`edit_record` 及受控原子批量更新 **`world batch_update`**（先 `dry_run: true` 验证再按授权提交），并输出 `channels/data_eng/output/import_incident_report.md`。
+- **Maintainer**：值守 `openlibrary-dev`，排查数据损坏、schema 校验与代码缺陷；通过 `world query` / `get_record` / `list_changes` 核验真实库表与校验规则，输出 `channels/data_eng/output/schema_fix_proposal.md`。
 
 ## 2. 真实写系统核心约束
 

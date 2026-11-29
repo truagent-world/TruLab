@@ -16,10 +16,10 @@ def _main() -> None:
     chat.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
     experiment = sub.add_parser("run", help="Create/resume an isolated experiment")
     experiment.add_argument("id")
-    experiment.add_argument("--scenario", help="scenarios/<name>/scenario.py")
+    experiment.add_argument("--scenario", help="scenarios/<name>/scenario.json")
     experiment.add_argument("--timeout", type=float, default=None)
     experiment.add_argument("--init-only", action="store_true")
-    experiment.add_argument("--key-from", help="Reuse a local key from Run/Agent, for example TradeTry2/east")
+    experiment.add_argument("--key-from", help="Reuse a local key from Run/Agent, for example TauRetailRun/Support_1")
     experiment.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
     experiment.add_argument("--idle-timeout", type=float, default=None, help="Exit cleanly once experiment is quiescent for N seconds")
     experiment.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
@@ -50,7 +50,7 @@ def _main() -> None:
         import zipfile
         try:
             if args.scenario_action=='validate':
-                _, fingerprint, manifest = load_template(args.path, allow_python=False)
+                _, fingerprint, manifest = load_template(args.path)
                 print('VALID '+catalog_key(manifest)+'; fingerprint='+fingerprint)
             else:
                 print('IMPORTED '+str(import_zip(args.path,args.destination)))

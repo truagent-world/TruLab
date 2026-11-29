@@ -8,12 +8,16 @@
 
 ## 环境对象与弹性客服分工
 
-- **工作空间（`Workspace`）**：`support-desk`（实现层由 Raft `Channel` 与 `channels/support-desk/` 承载），汇聚客户工单公告栏、定时投递的原始工单文件（`tickets/*.md`）与结案台账（`output/ticket_log.md`）。
-- **公共政策资源（`Resource`）**：`public/retail-policy.md` 完整保留原版 `τ-retail` `wiki.md` 客服政策（仅附录补充异步工单与 `world` 工具调用方式）。
-- **同质客服池（`Agent`）**：默认配置 `1` 名客服（`Support_1`），可通过 `--num-agents N` 一键扩展为 `Support_1 … Support_N` 并发值班。结合平台调度规则：
+`tau_retail_fulfillment`（`schema_version: 2.0`）使用正交的 v2 核心原语表达单队列/并发客服场景：
+
+- **身份组（`Group`）**：`support`（纯角色标签），与 `support-desk` 频道权限绑定；
+- **工作空间（`Workspace / Channel`）**：`support-desk`（实现层由 Raft `Channel` 与 `channels/support-desk/` 承载，`wake_mode: "all"`），汇聚客户工单公告栏、事件投递的原始工单文件（`tickets/*.md`）与结案台账（`output/ticket_log.md`）；
+- **公共政策文档**：`public/retail-policy.md` 完整保留原版 `τ-retail` `wiki.md` 客服政策（仅附录补充异步工单、`transition` 状态机与 `world` 工具调用方式）；
+- **同质客服池（`Agent.count`）**：默认配置 `"name": "Support", "count": 1`（自动展开为 `Support_1`），可一键调整 `count`（或 `--num-agents N`）扩展为 `Support_1 … Support_N` 并发值班；
+- **任务状态机（`config.task_machine`）**：显式配置 `open -> claimed -> done` 与 `max_claims_per_turn: 1`：
   - 每次 `CLAIM_CHECK` 最多领取 **1** 张工单（防单个客服囤积积压队列，确保多客服公平负载分担）；
   - 每张工单在独立 Raft `Thread` 与独立 `dsh Session` 中闭环处理，互不污染上下文；
-  - 调用 `complete` 结案后，若 `support-desk` 仍有 `open` 工单，通过同空间 `board_recheck_rev` 自动唤醒完成者续领。
+  - 调用 `transition <task-id> complete` 结案后，若 `support-desk` 仍有 `open` 工单，通过同空间 `board_recheck_rev` 自动唤醒完成者续领。
 
 ---
 
@@ -49,8 +53,8 @@
 - `world/retail.sqlite`：单一真相源 SQLite 零售库（运行期拷贝至 `runs/<Run>/world/`，`0700`）
 - `world/handler.py`：官方 `τ-retail` 15 工具 + 审计查询 SQLite 领域网关
 - `public/retail-policy.md`：原版 `τ-retail` `wiki.md` 政策文档
-- `channels/support-desk/output/`：`support-desk` Workspace 工单结案记录目录（`ticket_log.md`）
-- `events/`：按时刻投放的工单原始文本附件（暂存至 `.scheduled_events/` `0700`）
+- `channels/support-desk/output/`：`support-desk` Channel 工单结案记录目录（`ticket_log.md`）
+- `events/`：按时刻投放的工单原始文本附件（暂存至 `.events/` `0700`）
 - `scripts/sample_tau_retail.py` & `scripts/upstream_retail/`：离线可复现生成器与官方 MIT 原始数据包（经 `hidden_roots` 隔离，不对 Agent 可见）
 - `reports/sampling_report.{json,md}`：采样来源与数据分布对照报告（仅实验者可见，不拷入运行目录）
 

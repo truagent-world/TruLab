@@ -506,78 +506,73 @@ def build_environment_objects() -> str:
     return "\n".join(els) + "\n"
 
 
-def build_scenario_openlibrary() -> str:
-    W, H = 1440, 896
-    els = _svg_open(W, H, "openlibrary_sampled 场景全景：环境对象、5 角色分工与协作工作流")
+def build_scenario_openlibrary_env() -> str:
+    W, H = 1440, 886
+    els = _svg_open(W, H, "openlibrary_sampled 环境结构：5 角色分工、权限范围与可交互资源")
 
     # Header
-    els.append(_text(36, 40, "openlibrary_sampled 场景全景：环境对象、5 角色分工与实时协同流", size=20, weight="700", fill="#0f172a"))
-    els.append(_text(36, 63, "真实 Open Library API + GitHub Issues 配套采样（6 实体历史回滚 · 0 悬空引用），基于受控可写 SQLite 书目库的多角色异步协作环境", size=12, fill="#475569"))
-    els.extend(_pill(1042, 22, 112, 24, "团队与角色", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=11))
-    els.extend(_pill(1164, 22, 114, 24, "可写世界库", fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=11))
-    els.extend(_pill(1288, 22, 116, 24, "模拟工作流", fill="#f0f9ff", stroke="#7dd3fc", text_fill="#075985", size=11))
+    els.append(_text(36, 40, "openlibrary_sampled 环境结构：角色分工、权限范围与可交互资源", size=20, weight="700", fill="#0f172a"))
+    els.append(_text(36, 63, "将真实 Open Library 社区的 5 类岗位分工、分层目录边界与动作级 RBAC 忠实投影至 Context-server 环境（Environment）", size=12, fill="#475569"))
+    els.extend(_pill(1018, 22, 118, 24, "5 角色分工", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=11))
+    els.extend(_pill(1146, 22, 126, 24, "空间与 RBAC 矩阵", fill="#fffbeb", stroke="#fcd34d", text_fill="#92400e", size=11))
+    els.extend(_pill(1282, 22, 122, 24, "环境可交互资源", fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=11))
 
     # =========================================================================
-    # BAND 1: TEAM, WORKSPACES & 5 AGENTS
+    # BAND 1: 5 ROLES & REAL-WORLD COMMUNITY MAPPING
     # =========================================================================
-    b1_x, b1_y, b1_w, b1_h = 32, 82, 1376, 300
+    b1_x, b1_y, b1_w, b1_h = 32, 82, 1376, 268
     els.append(f'  <rect x="{b1_x}" y="{b1_y}" width="{b1_w}" height="{b1_h}" rx="14" fill="#f8faff" stroke="#c7d2fe" stroke-width="1.4"/>')
-    els.extend(_pill(b1_x + 16, b1_y + 12, 286, 24, "团队（Group）、工作空间与 5 角色分工", fill="#4f46e5", stroke="#4f46e5", text_fill="#ffffff", size=11))
-    els.append(_text(b1_x + 316, b1_y + 28, "3 个 Workspace（实现层 Raft Channel）+ 3 个 Group（身份频道）+ 5 份岗位只读私有信息源（sources/）", size=12, fill="#4338ca"))
+    els.extend(_pill(b1_x + 16, b1_y + 12, 276, 24, "一、5 位 Agent 角色分工（对应真实社区岗位）", fill="#4f46e5", stroke="#4f46e5", text_fill="#ffffff", size=11))
+    els.append(_text(b1_x + 306, b1_y + 28, "每位 Agent 拥有独立的岗位职责、个人只读信息源（含不对称一线线索）与明确交付物", size=12, fill="#4338ca"))
 
     roles = [
         (
             "Contributor", "社区一线贡献者", "无专属 Group", "#6366f1",
             [
-                ("空间", "openlibrary-general"),
-                ("私有源", "role_notes.md"),
-                ("写权", "world edit_record"),
-                ("职责", "一线分诊 #14381 与反馈"),
-                ("交付", "community_triage_log.md"),
+                ("现实对应", "普通社区志愿者编辑"),
+                ("主责范围", "一线分诊、常规修订与验收"),
+                ("私有线索", "实体书版权页/书名实拍"),
+                ("核心交付", "community_triage_log.md"),
             ],
         ),
         (
             "LIT", "实习馆员", "Group: librarians", "#4f46e5",
             [
-                ("空间", "general · librarians"),
-                ("私有源", "lit_checklist.md"),
-                ("写权", "edit · relink_edition"),
-                ("职责", "查重取证与变更巡检"),
-                ("交付", "curation_notes.md"),
+                ("现实对应", "Librarian-in-Training"),
+                ("主责范围", "查重取证、改挂与变更巡检"),
+                ("私有线索", "编目查重与引用核查清单"),
+                ("核心交付", "curation_notes.md"),
             ],
         ),
         (
             "SuperLib", "超级馆员（终审）", "librarians + super_lib", "#7c3aed",
             [
-                ("空间", "全 3 Workspace + 2 组"),
-                ("私有源", "super_librarian_sop.md"),
-                ("写权", "独占 redirect / delete"),
-                ("职责", "审核并签发合并重定向"),
-                ("交付", "catalog_changelog.md"),
+                ("现实对应", "Super Librarian 高权馆员"),
+                ("主责范围", "审核提案并签发重定向/删除"),
+                ("私有线索", "合并签发与冲突回告 SOP"),
+                ("核心交付", "catalog_changelog.md"),
             ],
         ),
         (
             "ImportOp", "数据导入专员", "Group: data_eng", "#0284c7",
             [
-                ("空间", "general · imports · dev"),
-                ("私有源", "import_ops_notes.md"),
-                ("写权", "relink · batch_update"),
-                ("职责", "排查 2098 脏年份与批次"),
-                ("交付", "import_incident_report"),
+                ("现实对应", "ImportBot / 数据源运维"),
+                ("主责范围", "BWB 批次溯源与受控批改"),
+                ("私有线索", "批次 dry_run 与冲突挂起准则"),
+                ("核心交付", "import_incident_report"),
             ],
         ),
         (
             "Maintainer", "平台开发者", "Group: data_eng", "#0f766e",
             [
-                ("空间", "general · imports · dev"),
-                ("私有源", "maintainer_notes.md"),
-                ("写权", "edit_record（诊断为主）"),
-                ("职责", "排查 #14666 与校验缺陷"),
-                ("交付", "schema_fix_proposal.md"),
+                ("现实对应", "开源仓库核心 Maintainer"),
+                ("主责范围", "数据损坏排查与 Schema 防护"),
+                ("私有线索", "表结构与校验规则排查笔记"),
+                ("核心交付", "schema_fix_proposal.md"),
             ],
         ),
     ]
-    rw, rh, rgap = 258, 198, 14
+    rw, rh, rgap = 258, 206, 14
     rx0, ry0 = 48, b1_y + 46
     for idx, (rname, rsub, rgrp, raccent, bullets) in enumerate(roles):
         rx = rx0 + idx * (rw + rgap)
@@ -585,129 +580,323 @@ def build_scenario_openlibrary() -> str:
         els.append(f'  <rect x="{rx}" y="{ry0}" width="{rw}" height="5" rx="3" fill="{raccent}"/>')
         els.append(_text(rx + 12, ry0 + 25, rname, size=14, weight="700", fill="#0f172a"))
         els.append(_text(rx + rw - 12, ry0 + 24, rsub, size=11, weight="600", fill=raccent, anchor="end"))
-        els.extend(_pill(rx + 12, ry0 + 34, rw - 24, 21, rgrp, fill="#eef2ff", stroke="#c7d2fe", text_fill="#3730a3", size=10, mono=True))
-        els.extend(_bullet_lines(rx + 12, ry0 + 76, bullets, line_gap=24, dot_fill=raccent, size=11))
-
-    # Workspace & Group strip at bottom of Band 1
-    ws_y = b1_y + 256
-    els.append(f'  <rect x="48" y="{ws_y}" width="1346" height="32" rx="8" fill="#ffffff" stroke="#c7d2fe"/>')
-    els.append(_text(62, ws_y + 20, "协作空间拓扑：", size=11.5, weight="700", fill="#312e81"))
-    els.extend(_pill(158, ws_y + 5, 232, 22, "Workspace: openlibrary-general (5人)", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=10))
-    els.extend(_pill(400, ws_y + 5, 240, 22, "Workspace: openlibrary-imports (3人)", fill="#f0f9ff", stroke="#7dd3fc", text_fill="#075985", size=10))
-    els.extend(_pill(650, ws_y + 5, 216, 22, "Workspace: openlibrary-dev (3人)", fill="#f0fdfa", stroke="#5eead4", text_fill="#115e59", size=10))
-    els.extend(_pill(876, ws_y + 5, 294, 22, "Groups: librarians · super_librarians · data_eng", fill="#f5f3ff", stroke="#c4b5fd", text_fill="#5b21b6", size=10))
-    els.extend(_pill(1180, ws_y + 5, 202, 22, "实现层载体：Raft Channel", fill="#f0fdfa", stroke="#99f6e4", text_fill="#0f766e", size=10))
+        els.extend(_pill(rx + 12, ry0 + 35, rw - 24, 21, rgrp, fill="#eef2ff", stroke="#c7d2fe", text_fill="#3730a3", size=10, mono=True))
+        els.extend(_bullet_lines(rx + 12, ry0 + 78, bullets, line_gap=28, dot_fill=raccent, size=11))
 
     # =========================================================================
-    # BAND 2: INTERACTIVE ENVIRONMENT OBJECTS (WRITABLE WORLD & RBAC)
+    # BAND 2: ACCESS & ACTION-LEVEL RBAC MATRICES
     # =========================================================================
-    b2_x, b2_y, b2_w, b2_h = 32, 400, 1376, 218
-    els.append(f'  <rect x="{b2_x}" y="{b2_y}" width="{b2_w}" height="{b2_h}" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.4"/>')
-    els.extend(_pill(b2_x + 16, b2_y + 12, 326, 24, "环境核心对象：受控可写书目世界与 RBAC 网关", fill="#059669", stroke="#059669", text_fill="#ffffff", size=11))
-    els.append(_text(b2_x + 356, b2_y + 28, "单一真相源独占于 runs/<Run>/world/ (0700)，全员仅通过 tools.sock + world <op> 受控读写，禁止裸文件直改", size=12, fill="#065f46"))
+    b2_x, b2_y, b2_w, b2_h = 32, 368, 1376, 256
+    els.append(f'  <rect x="{b2_x}" y="{b2_y}" width="{b2_w}" height="{b2_h}" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.4"/>')
+    els.extend(_pill(b2_x + 16, b2_y + 12, 312, 24, "二、双重权限边界：空间/目录可见性 × 世界库 RBAC", fill="#d97706", stroke="#d97706", text_fill="#ffffff", size=11))
+    els.append(_text(b2_x + 342, b2_y + 28, "OS 目录 ACL 管控上下文可见性，tools.sock 内核 UID 鉴权（SO_PEERCRED）强制拦截越权世界写操作（返回 FORBIDDEN）", size=12, fill="#92400e"))
 
-    # Left card: Writable SQLite World
-    w1_x, w1_y, w1_w, w1_h = 48, b2_y + 46, 658, 158
-    els.append(f'  <rect x="{w1_x}" y="{w1_y}" width="{w1_w}" height="{w1_h}" rx="10" fill="#ffffff" stroke="#a7f3d0" filter="url(#card-shadow)"/>')
-    els.append(_text(w1_x + 14, w1_y + 24, "受控可写书目库（Writable World · world/openlibrary.sqlite）", size=13, weight="700", fill="#064e3b"))
-    els.extend(_pill(w1_x + w1_w - 118, w1_y + 9, 106, 21, "0700 真相源", fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=10))
-    els.extend(_bullet_lines(
-        w1_x + 14, w1_y + 52,
+    def _draw_matrix(
+        mx: float,
+        my: float,
+        mw: float,
+        mh: float,
+        title: str,
+        subtitle: str,
+        headers: list[str],
+        col_widths: list[float],
+        rows: list[tuple[str, list[str]]],
+    ) -> None:
+        els.append(f'  <rect x="{mx}" y="{my}" width="{mw}" height="{mh}" rx="10" fill="#ffffff" stroke="#fde68a" filter="url(#card-shadow)"/>')
+        els.append(_text(mx + 14, my + 22, title, size=13, weight="700", fill="#78350f"))
+        els.append(_text(mx + mw - 14, my + 21, subtitle, size=10.5, fill="#92400e", anchor="end"))
+
+        # Table header
+        tx = mx + 12
+        ty = my + 32
+        tw = mw - 24
+        els.append(f'  <rect x="{tx}" y="{ty}" width="{tw}" height="26" rx="5" fill="#f8fafc" stroke="#e2e8f0"/>')
+        cx = tx
+        for idx, (hdr, cw) in enumerate(zip(headers, col_widths)):
+            anchor = "start" if idx == 0 else "middle"
+            hx = cx + 8 if idx == 0 else cx + cw / 2
+            els.append(_text(hx, ty + 17, hdr, size=10.5, weight="700", fill="#334155", anchor=anchor))
+            cx += cw
+
+        # Table rows
+        rh_row = 27
+        for ridx, (rlabel, vals) in enumerate(rows):
+            ry = ty + 28 + ridx * rh_row
+            if ridx % 2 == 1:
+                els.append(f'  <rect x="{tx}" y="{ry}" width="{tw}" height="{rh_row}" fill="#f8fafc"/>')
+            els.append(f'  <line x1="{tx}" y1="{ry}" x2="{tx + tw}" y2="{ry}" stroke="#e2e8f0" stroke-width="0.8"/>')
+            els.append(_text(tx + 8, ry + 17.5, rlabel, size=11, weight="700", fill="#0f172a"))
+            cx = tx + col_widths[0]
+            for val, cw in zip(vals, col_widths[1:]):
+                mid = cx + cw / 2
+                if val.startswith("✓"):
+                    els.extend(_pill(mid - 26, ry + 4, 52, 19, val, fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=10))
+                elif val == "只读":
+                    els.extend(_pill(mid - 22, ry + 4, 44, 19, val, fill="#f0f9ff", stroke="#7dd3fc", text_fill="#075985", size=10))
+                elif val == "本人":
+                    els.extend(_pill(mid - 22, ry + 4, 44, 19, val, fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=10))
+                else:
+                    els.append(_text(mid, ry + 17.5, "—", size=11, fill="#cbd5e1", anchor="middle"))
+                cx += cw
+
+    # Left Matrix: Workspace & Group Scope Visibility
+    _draw_matrix(
+        48, b2_y + 46, 676, 196,
+        "Workspace / Group 访问范围（实现层 Raft Channel + ACL）",
+        "✓ 成员读写",
+        ["角色", "general", "imports", "dev", "librarians", "super_lib", "data_eng", "sources/"],
+        [98, 76, 76, 66, 86, 86, 82, 82],
         [
-            ("T=0 初始子图", "30 Authors · 19 Works · 27 Editions（0 悬空引用，含正常背景池）"),
-            ("历史现场回滚", "6 个关键实体按 ?v=rev-1 回滚至 Issue/合并发生前状态"),
-            ("T+180s 增量注库", "系统 world_calls 原子写入 +43 实体与 +12 条 recentchanges"),
-            ("5 张实时真相表", "authors · works · editions(含 source_records) · redirects · recentchanges"),
+            ("Contributor", ["✓", "—", "—", "—", "—", "—", "本人"]),
+            ("LIT", ["✓", "—", "—", "✓", "—", "—", "本人"]),
+            ("SuperLib", ["✓", "✓", "✓", "✓", "✓", "—", "本人"]),
+            ("ImportOp", ["✓", "✓", "✓", "—", "—", "✓", "本人"]),
+            ("Maintainer", ["✓", "✓", "✓", "—", "—", "✓", "本人"]),
         ],
-        line_gap=25, dot_fill="#059669", size=11.5,
-    ))
+    )
 
-    # Right card: Action-level RBAC & Domain Guards
-    w2_x, w2_y, w2_w, w2_h = 730, b2_y + 46, 664, 158
-    els.append(f'  <rect x="{w2_x}" y="{w2_y}" width="{w2_w}" height="{w2_h}" rx="10" fill="#ffffff" stroke="#fcd34d" filter="url(#card-shadow)"/>')
-    els.append(_text(w2_x + 14, w2_y + 24, "领域网关动作级 RBAC 与强不变量（world/handler.py）", size=13, weight="700", fill="#78350f"))
-    els.extend(_pill(w2_x + w2_w - 134, w2_y + 9, 122, 21, "SO_PEERCRED 鉴权", fill="#fffbeb", stroke="#fcd34d", text_fill="#92400e", size=10))
-    els.extend(_bullet_lines(
-        w2_x + 14, w2_y + 52,
+    # Right Matrix: Writable World Action-level RBAC
+    _draw_matrix(
+        742, b2_y + 46, 650, 196,
+        "受控世界库动作级 RBAC（world/handler.py 硬拦截）",
+        "越权返回 FORBIDDEN",
+        ["角色", "query/get/changes", "edit_record", "relink_edition", "batch_update", "redirect/delete"],
+        [98, 126, 98, 102, 100, 102],
         [
-            ("只读查询（全员）", "query (mode=ro) · get_record · list_changes"),
-            ("分级写权（RBAC）", "edit_record(全员) · relink_edition(LIT/Super/Import) · batch_update(Import/Super)"),
-            ("高危独占（SuperLib）", "redirect_record · delete_record（普通角色调用直接拒绝）"),
-            ("强制护栏不变量", "expected_rev 乐观锁 · 占位标题/2098 校验 · 活跃引用拦截 PRECONDITION_FAILED"),
+            ("Contributor", ["✓ 读", "✓", "—", "—", "—"]),
+            ("LIT", ["✓ 读", "✓", "✓", "—", "—"]),
+            ("SuperLib", ["✓ 读", "✓", "✓", "✓", "✓ 独占"]),
+            ("ImportOp", ["✓ 读", "✓", "✓", "✓", "—"]),
+            ("Maintainer", ["✓ 读", "✓", "—", "—", "—"]),
         ],
-        line_gap=25, dot_fill="#d97706", size=11.5,
-    ))
+    )
 
     # =========================================================================
-    # BAND 3: SIMULATED WORKFLOW & EVENT TIMELINE
+    # BAND 3: INTERACTIVE ENVIRONMENT RESOURCES
     # =========================================================================
-    b3_x, b3_y, b3_w, b3_h = 32, 636, 1376, 224
-    els.append(f'  <rect x="{b3_x}" y="{b3_y}" width="{b3_w}" height="{b3_h}" rx="14" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.4"/>')
-    els.extend(_pill(b3_x + 16, b3_y + 12, 294, 24, "场景模拟时间线与跨角色协作工作流", fill="#0284c7", stroke="#0284c7", text_fill="#ffffff", size=11))
-    els.append(_text(b3_x + 324, b3_y + 28, "线性时间压缩（约 1733x）将 ~65h 真实事件映射至 T=0s ~ T+180s，驱动 5 角色多粒度异步闭环直至自然收敛", size=12, fill="#075985"))
+    b3_x, b3_y, b3_w, b3_h = 32, 642, 1376, 212
+    els.append(f'  <rect x="{b3_x}" y="{b3_y}" width="{b3_w}" height="{b3_h}" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.4"/>')
+    els.extend(_pill(b3_x + 16, b3_y + 12, 260, 24, "三、环境中的可交互资源与硬护栏", fill="#059669", stroke="#059669", text_fill="#ffffff", size=11))
+    els.append(_text(b3_x + 290, b3_y + 28, "取消静态副本，一切书目读写归口单一 SQLite 真相源；分层文件与定时载荷各司其职", size=12, fill="#065f46"))
 
-    stages = [
+    res_cards = [
         (
-            "T+0s 开班工单 (2单)", "#4f46e5",
-            "Staff Picks & 作者查重",
+            48, 434, "分层共享与交付文件（Resource）", "ACL 目录读写", "#0284c7",
             [
-                ("general", "#14381 由 Contributor 分诊"),
-                ("协作", "edit_record / @ImportOp 批改"),
-                ("librarians", "LIT 查重 → SuperLib 签发"),
+                ("公共规范", "public/cataloging-guidelines.md（全员可读）"),
+                ("定时事件文档", "T+45/90/135s 投递至对应 Workspace 目录"),
+                ("社区交付", "openlibrary-general/output/community_triage_log.md"),
+                ("馆员/工程交付", "librarians · super_librarians · data_eng output/"),
             ],
         ),
         (
-            "T+45s ev_issue_14666", "#0f766e",
-            "页面无法打开缺陷",
+            504, 434, "个人只读源与隔离数据（Isolation）", "0700 / ACL 隔离", "#4f46e5",
             [
-                ("dev", "Maintainer 领取 #14666"),
-                ("查库", "核查 OL62720972M 与校验"),
-                ("产出", "schema_fix_proposal.md"),
+                ("不对称一线线索", "Contributor 独有实体书全名与 2020 版权页线索"),
+                ("岗位 SOP 笔记", "LIT / SuperLib / ImportOp / Maintainer 各自只读"),
+                ("事件载荷暂存", ".scheduled_events/ (0700) 按时钟精准投递"),
+                ("防剧透保护", "scripts/ · reports/ · tests/ 经 hidden_roots 隔离"),
             ],
         ),
         (
-            "T+90s ev_feedback", "#6366f1",
-            "读者反馈跨组闭环",
+            960, 432, "受控可写书目世界（Writable World）", "0700 单一真相源", "#059669",
             [
-                ("general", "Contributor 核查常规缺陷"),
-                ("门禁", "先 relink_edition 改挂"),
-                ("终审", "再 SuperLib 重定向并回告"),
-            ],
-        ),
-        (
-            "T+135s ev_issue_14670", "#0284c7",
-            "2098 BWB 脏年份修复",
-            [
-                ("imports", "ImportOp 查 source_records"),
-                ("协同", "核实实体年，冲突项挂起"),
-                ("落库", "dry_run → batch_update"),
-            ],
-        ),
-        (
-            "T+180s ev_rc_stream", "#d97706",
-            "实时变更流增量巡检",
-            [
-                ("world_calls", "+43 实体 +12 变更写库"),
-                ("librarians", "甄别正常编辑 vs 异常导入"),
-                ("收敛", "全部 done + 静默 60s 退出"),
+                ("5 张真相表", "authors · works · editions(source_records) · redirects · rc"),
+                ("初始 + 增量规模", "T=0 共 76 实体（6 实体 ?v=rev-1 回滚）+ T+180s 43 实体"),
+                ("并发与校验护栏", "expected_rev 乐观锁 · 拦截空/占位标题与 2098 年"),
+                ("因果引用门禁", "活跃子记录未改挂前 redirect 触发 PRECONDITION_FAILED"),
             ],
         ),
     ]
-    sw, sh, sgap = 254, 162, 19
-    sx0, sy0 = 48, b3_y + 46
-    for idx, (st_time, st_accent, st_title, bullets) in enumerate(stages):
-        sx = sx0 + idx * (sw + sgap)
-        els.append(f'  <rect x="{sx}" y="{sy0}" width="{sw}" height="{sh}" rx="10" fill="#ffffff" stroke="#bae6fd" filter="url(#card-shadow)"/>')
-        els.extend(_pill(sx + 10, sy0 + 10, sw - 20, 22, st_time, fill=st_accent, stroke=st_accent, text_fill="#ffffff", size=10.5))
-        els.append(_text(sx + 12, sy0 + 50, st_title, size=13, weight="700", fill="#0c4a6e"))
-        els.extend(_bullet_lines(sx + 12, sy0 + 74, bullets, line_gap=26, dot_fill=st_accent, size=11))
-        if idx < len(stages) - 1:
-            ax1 = sx + sw + 2
-            ax2 = sx + sw + sgap - 3
-            ay = sy0 + sh / 2
-            els.append(f'  <line x1="{ax1}" y1="{ay:.1f}" x2="{ax2}" y2="{ay:.1f}" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arrow-slate)"/>')
+    for cx, cw, title, badge, accent, bullets in res_cards:
+        cy, ch = b3_y + 46, 152
+        els.append(f'  <rect x="{cx}" y="{cy}" width="{cw}" height="{ch}" rx="10" fill="#ffffff" stroke="#a7f3d0" filter="url(#card-shadow)"/>')
+        els.append(_text(cx + 14, cy + 24, title, size=13, weight="700", fill="#064e3b"))
+        bw = max(90.0, _visual_width(badge, 10.0) + 22.0)
+        els.extend(_pill(cx + cw - bw - 12, cy + 9, bw, 21, badge, fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=10))
+        els.extend(_bullet_lines(cx + 14, cy + 52, bullets, line_gap=24, dot_fill=accent, size=11))
 
-    els.append(_text(36, 882, "公共规范：public/cataloging-guidelines.md（全员可读）；采样脚本与 Ground Truth 报告位于 scripts/ 与 reports/，初始化时通过 hidden_roots 严格隔离。", size=11, fill="#64748b"))
+    els.append(_text(36, 872, "注：左侧空间矩阵中的 general / imports / dev 属于抽象层 Workspace，librarians / super_lib / data_eng 属于 Group，实现层均由 Raft Channel 承载。", size=11, fill="#64748b"))
+    els.append("</svg>")
+    return "\n".join(els) + "\n"
+
+
+def build_scenario_openlibrary_workflow() -> str:
+    W, H = 1440, 916
+    els = _svg_open(W, H, "openlibrary_sampled 协作流程：6 条真实工单流与跨角色闭环")
+
+    # Header
+    els.append(_text(36, 40, "openlibrary_sampled 协作流程：5 角色联动与 6 条实时工单闭环", size=20, weight="700", fill="#0f172a"))
+    els.append(_text(36, 63, "线性时间压缩（约 1733x）将 ~65h 真实社区事件映射至 T+0s ~ T+180s，驱动跨 Workspace 升级、强因果门禁与改后闭环验收", size=12, fill="#475569"))
+
+    # Role color legend pills at top right
+    role_colors = {
+        "Contributor": ("#eef2ff", "#818cf8", "#312e81", "#6366f1"),
+        "LIT": ("#e0e7ff", "#6366f1", "#1e1b4b", "#4f46e5"),
+        "SuperLib": ("#f5f3ff", "#a78bfa", "#4c1d95", "#7c3aed"),
+        "ImportOp": ("#f0f9ff", "#38bdf8", "#0c4a6e", "#0284c7"),
+        "Maintainer": ("#f0fdfa", "#2dd4bf", "#134e4a", "#0f766e"),
+        "System": ("#fffbeb", "#f59e0b", "#78350f", "#d97706"),
+    }
+    lx = 776
+    for rname in ("Contributor", "LIT", "SuperLib", "ImportOp", "Maintainer", "System"):
+        rf, rs, rt, _ = role_colors[rname]
+        rw = max(68.0, _visual_width(rname, 10.5) + 22.0)
+        els.extend(_pill(lx, 22, rw, 24, rname, fill=rf, stroke=rs, text_fill=rt, size=10.5))
+        lx += rw + 8
+
+    # =========================================================================
+    # TIMELINE HEADER STRIP
+    # =========================================================================
+    th_x, th_y, th_w, th_h = 32, 82, 1376, 56
+    els.append(f'  <rect x="{th_x}" y="{th_y}" width="{th_w}" height="{th_h}" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>')
+    els.append(_text(th_x + 16, th_y + 33, "活跃实验时钟节拍：", size=12, weight="700", fill="#0f172a"))
+    ticks = [
+        ("T+0s · 初始 2 单", "#4f46e5", 156, 152),
+        ("T+45s · #14666", "#0f766e", 334, 146),
+        ("T+90s · 读者反馈", "#6366f1", 506, 154),
+        ("T+135s · #14670", "#0284c7", 686, 150),
+        ("T+180s · wave2 注库", "#d97706", 862, 174),
+        ("静默 60s · 自然收敛", "#059669", 1062, 174),
+    ]
+    for idx, (label, acc, tx, tw) in enumerate(ticks):
+        els.extend(_pill(tx, th_y + 14, tw, 28, label, fill="#ffffff", stroke=acc, text_fill=acc, size=11))
+        if idx < len(ticks) - 1:
+            nx = ticks[idx + 1][2]
+            els.append(f'  <line x1="{tx + tw + 3}" y1="{th_y + 28}" x2="{nx - 4}" y2="{th_y + 28}" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow-slate)"/>')
+    els.append(_text(1252, th_y + 32, "单轮限领 1 单 · 积压续领", size=11, weight="600", fill="#475569"))
+
+    # =========================================================================
+    # 6 COLLABORATION WORKFLOW LANES
+    # =========================================================================
+    lanes = [
+        (
+            "流 1 · T+0s", "openlibrary-general", "Issue #14381 · Staff Picks 批标", "#6366f1",
+            [
+                ("Contributor", "优先领单查库", "world query 筛查命中 Work", "避免误伤正常背景书目"),
+                ("Contributor", "常规字段补标", "world edit_record 补标签", "保留原有正常 subjects"),
+                ("ImportOp", "跨组批量同步", "@ImportOp batch_update", "先 dry_run:true 再提交"),
+                ("Contributor", "改后验收归档", "get_record 复核线上状态", "写入 community_triage_log"),
+            ],
+            ["先修常规", "@ImportOp", "回告验收"],
+        ),
+        (
+            "流 2 · T+0s", "librarians (Group)", "重复作者合并（OL11447138A）", "#4f46e5",
+            [
+                ("LIT", "领单查重取证", "query / list_changes 核共著", "核验生卒年与关联作品"),
+                ("Contributor", "按需核实书名", "回查私有实体书版权页", "确认 OL4419257W 书名"),
+                ("LIT", "提交合并提案", "整理证据与反向引用计数", "写入 curation_notes.md"),
+                ("SuperLib", "终审签发合并", "redirect_record 生效落库", "写入 catalog_changelog"),
+            ],
+            ["@核实书名", "证据回传", "提请终审"],
+        ),
+        (
+            "流 3 · T+45s", "openlibrary-dev", "Issue #14666 · 页面无法打开", "#0f766e",
+            [
+                ("Maintainer", "领单复现定位", "get_record 查 OL62720972M", "对比历史回滚损坏状态"),
+                ("Maintainer", "验证网关护栏", "核查空/占位标题拦截规则", "确认表结构与写入路径"),
+                ("ImportOp", "跨岗对齐防护", "与 ImportOp/SuperLib 对齐", "明确校验策略与回退边界"),
+                ("Maintainer", "输出修复方案", "沉淀根因与 Schema 防护", "写入 schema_fix_proposal"),
+            ],
+            ["边界核验", "跨岗对齐", "定稿同步"],
+        ),
+        (
+            "流 4 · T+90s", "openlibrary-general", "读者反馈《Conspiracy of Bones》", "#7c3aed",
+            [
+                ("Contributor", "一线核查修复", "凭版权页 edit_record 修标题", "升级重复 Work 跨组处理"),
+                ("LIT", "先改挂（硬门禁）", "LIT/ImportOp relink_edition", "未改挂直接重定向被拦截"),
+                ("SuperLib", "签发重定向", "确认无活跃引用后 redirect", "生效后回告 Contributor"),
+                ("Contributor", "线上闭环验收", "world list_changes 复核", "归档 community_triage_log"),
+            ],
+            ["升级改挂", "因果门禁", "回告验收"],
+        ),
+        (
+            "流 5 · T+135s", "openlibrary-imports", "Issue #14670 · 2098 脏年份", "#0284c7",
+            [
+                ("ImportOp", "溯源批次影响", "query 查 publish_date='2098'", "核对 source_records_json"),
+                ("Contributor", "核对实体版权", "@Contributor 核实实物年份", "确认 OL40459144M=2020"),
+                ("ImportOp", "分流预演落库", "dry_run → batch_update", "来源冲突项挂起不盲改"),
+                ("ImportOp", "输出事故报告", "记录 dry_run 与 change_seq", "写入 import_incident_report"),
+            ],
+            ["@查证实物", "回传线索", "分流落库"],
+        ),
+        (
+            "流 6 · T+180s", "librarians (Group)", "Wave-2 实时变更流增量巡检", "#d97706",
+            [
+                ("System", "定时系统写库", "world_calls ingest_entities", "+43 实体 & +12 变更流"),
+                ("LIT", "巡检新增变更", "list_changes 增量排查", "区分常规编辑与 Bot 异常"),
+                ("SuperLib", "协同处置异常", "发现异常导入时 @ImportOp", "零误伤正常背景记录"),
+                ("System", "全员自然收敛", "任务全 done + 静默 60s", "安全退出并导出轨迹"),
+            ],
+            ["自动派发", "跨组预警", "自然收敛"],
+        ),
+    ]
+
+    ly0 = 152
+    lane_h = 100
+    lane_gap = 10
+    meta_w = 232
+    step_w = 224
+    step_gap = 70
+
+    for lidx, (ltime, lws, ltitle, lacc, steps, arrow_labels) in enumerate(lanes):
+        ly = ly0 + lidx * (lane_h + lane_gap)
+        els.append(f'  <rect x="32" y="{ly}" width="1376" height="{lane_h}" rx="11" fill="#ffffff" stroke="#cbd5e1" filter="url(#card-shadow)"/>')
+        els.append(f'  <rect x="32" y="{ly}" width="6" height="{lane_h}" rx="3" fill="{lacc}"/>')
+
+        # Left meta column
+        els.extend(_pill(46, ly + 12, 86, 20, ltime, fill=lacc, stroke=lacc, text_fill="#ffffff", size=9.5))
+        els.extend(_pill(138, ly + 12, 126, 20, lws, fill="#f1f5f9", stroke="#cbd5e1", text_fill="#334155", size=9.2, mono=True))
+        els.append(_text(46, ly + 54, ltitle, size=12, weight="700", fill="#0f172a"))
+        els.append(_text(46, ly + 78, "入口：Task Thread 独立上下文", size=10.5, fill="#64748b"))
+
+        # Vertical divider
+        div_x = 32 + meta_w + 10
+        els.append(f'  <line x1="{div_x}" y1="{ly + 10}" x2="{div_x}" y2="{ly + lane_h - 10}" stroke="#e2e8f0" stroke-width="1"/>')
+
+        # 4 step boxes in this lane
+        sx0 = div_x + 14
+        for sidx, (role, stitle, line1, line2) in enumerate(steps):
+            sx = sx0 + sidx * (step_w + step_gap)
+            rf, rs, rt, racc = role_colors[role]
+            sy = ly + 10
+            sh = lane_h - 20
+            els.append(f'  <rect x="{sx}" y="{sy}" width="{step_w}" height="{sh}" rx="8" fill="{rf}" stroke="{rs}"/>')
+            rbw = max(52.0, _visual_width(role, 9.0) + 14.0)
+            els.extend(_pill(sx + 8, sy + 7, rbw, 18, role, fill=racc, stroke=racc, text_fill="#ffffff", size=9.0))
+            els.append(_text(sx + rbw + 14, sy + 20, stitle, size=11, weight="700", fill=rt))
+            els.append(_text(sx + 10, sy + 45, line1, size=10.2, weight="500", fill="#1e293b"))
+            els.append(_text(sx + 10, sy + 64, line2, size=9.8, fill="#475569"))
+
+            if sidx < len(steps) - 1:
+                ax1 = sx + step_w + 4
+                ax2 = sx + step_w + step_gap - 5
+                ay = sy + sh / 2 + 4
+                els.append(f'  <line x1="{ax1}" y1="{ay:.1f}" x2="{ax2}" y2="{ay:.1f}" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow-slate)"/>')
+                alabel = arrow_labels[sidx]
+                els.append(_text((ax1 + ax2) / 2, ay - 9, alabel, size=9.5, weight="600", fill="#475569", anchor="middle"))
+
+    # =========================================================================
+    # BOTTOM: 4 CROSS-CUTTING COLLABORATION GUARANTEES
+    # =========================================================================
+    bg_y = 814
+    els.append(f'  <rect x="32" y="{bg_y}" width="1376" height="72" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>')
+    guarantees = [
+        ("1. 一线不抢单 + 闭环验收", "openlibrary-general 留给 Contributor 分诊与改后复核", "#6366f1"),
+        ("2. 信息不对称驱动真实协同", "实体书线索在 Contributor · 批次溯源在 ImportOp", "#0284c7"),
+        ("3. 强因果引用完整性门禁", "relink_edition 必须先于 redirect_record（否则硬拦截）", "#7c3aed"),
+        ("4. 乐观锁 + 实时审计流", "expected_rev 防覆盖 · 写入自动追加 recentchanges", "#059669"),
+    ]
+    gw = 324
+    ggap = 16
+    for idx, (gt, gd, gacc) in enumerate(guarantees):
+        gx = 48 + idx * (gw + ggap)
+        els.append(f'  <rect x="{gx}" y="{bg_y + 10}" width="{gw}" height="52" rx="8" fill="#ffffff" stroke="#e2e8f0"/>')
+        els.append(f'  <rect x="{gx}" y="{bg_y + 10}" width="4" height="52" rx="2" fill="{gacc}"/>')
+        els.append(_text(gx + 14, bg_y + 30, gt, size=11.5, weight="700", fill="#0f172a"))
+        els.append(_text(gx + 14, bg_y + 49, gd, size=10.5, fill="#475569"))
+
+    els.append(_text(36, 904, "注：每条工单对应独立 Raft Thread 与私有 Session；跨组请求发出后 Agent 主动结束本轮（NO_REPLY），待同事 send 回复后由控制器自动唤醒推进。", size=11, fill="#64748b"))
     els.append("</svg>")
     return "\n".join(els) + "\n"
 
@@ -903,7 +1092,8 @@ def main() -> None:
     outputs = [
         ("platform-architecture.svg", build_platform_architecture()),
         ("environment-objects.svg", build_environment_objects()),
-        ("scenario-openlibrary.svg", build_scenario_openlibrary()),
+        ("scenario-openlibrary-env.svg", build_scenario_openlibrary_env()),
+        ("scenario-openlibrary-workflow.svg", build_scenario_openlibrary_workflow()),
         ("scenario-tau-retail.svg", build_scenario_tau_retail()),
     ]
     for name, content in outputs:

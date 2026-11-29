@@ -84,8 +84,6 @@ class Observer:
             self.trace.scenario_id=manifest['id'];self.trace.scenario_version=manifest['version']
         else:
             self.trace.scenario_id=name
-        path=folder/'business.json'
-        if path.is_file():self.trace.task_id=json.loads(path.read_text())['business_task_id']
         return state
 
     def snapshot(self):
@@ -242,12 +240,12 @@ class Observer:
             'parent_channel_id':target.get('parentChannelId') or target['id']})
         self.request_export()
 
-    def scheduled_event_message(self,channel_id,body,receipt,**metadata):
+    def event_message(self,channel_id,body,receipt,**metadata):
         self.trace.emit('message.sent',channel_id=channel_id,data={'sender':'scheduled_event','sender_type':'scheduled_event',
             'content':body,'receipt':receipt,'parent_channel_id':channel_id,**metadata})
         self.request_export()
 
-    def scheduled_event_fired(self,detail):
+    def event_fired(self,detail):
         self.trace.emit('scenario.event_fired',channel_id=detail.get('channel_id'),
             platform_task_id=detail.get('task_id'),data=detail)
         self.request_export()

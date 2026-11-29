@@ -59,8 +59,8 @@ class Handler(socketserver.StreamRequestHandler):
                 raise ValueError("请求过长或不完整")
             request = json.loads(raw)
             allowed = {
-                "action", "task", "channel", "title", "instruction", "request_id",
-                "target", "body", "after", "limit", "reply_to", "assignee",
+                "action", "task", "transition", "note", "eligible", "channel", "title", "instruction",
+                "request_id", "target", "body", "after", "limit", "reply_to", "assignee",
                 "op", "params",
             }
             if not isinstance(request, dict) or set(request) - allowed:
@@ -102,8 +102,9 @@ def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description="Run collaboration and world tools (identity from process UID)")
     parser.add_argument("socket")
-    parser.add_argument("action", choices=["channels", "read", "send", "list", "claim", "release", "complete", "create", "world"])
+    parser.add_argument("action", choices=["channels", "read", "send", "list", "create", "transition", "task-schema", "world"])
     parser.add_argument("target", nargs="?", help="Channel name/ID, Thread ID, Task ID, or world op name")
+    parser.add_argument("verb", nargs="?", help="Task transition action name (for `transition <task-id> <verb>`)")
     parser.add_argument("--title")
     parser.add_argument("--instruction")
     parser.add_argument("--instruction-file", dest="instruction_file")
@@ -116,8 +117,10 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--reply-to")
     parser.add_argument("--assignee")
+    parser.add_argument("--note")
+    parser.add_argument("--eligible", action="append", default=[])
     args = parser.parse_args(argv)
-    if args.action != "channels" and not args.target:
+    if args.action not in {"channels", "task-schema"} and not args.target:
         parser.error("this action requires a target")
     if args.action == "world":
         raw_params = _read_text_arg(args.params, args.params_file, "params", parser)
@@ -131,6 +134,18 @@ def main(argv=None):
             if not isinstance(parsed_params, dict):
                 parser.error("--params/--params-file must decode to a JSON object")
         payload = {"action": "world", "op": args.target, "params": parsed_params}
+    elif args.action == "task-schema":
+        payload = {"action": "task-schema"}
+    elif args.action == "transition":
+        if not args.verb:
+            parser.error("transition requires <task-id> <action>")
+        payload = {
+            "action": "transition",
+            "task": args.target,
+            "transition": args.verb,
+            "assignee": args.assignee,
+            "note": args.note,
+        }
     else:
         field = "target" if args.action in {"read", "send"} else "channel" if args.action in {"list", "create"} else "task"
         payload = {"action": args.action}
@@ -138,8 +153,9 @@ def main(argv=None):
             payload[field] = args.target
         if args.action == "create":
             instruction = _read_text_arg(args.instruction, args.instruction_file, "instruction", parser)
+            eligible = [item.strip() for raw in (args.eligible or []) for item in raw.split(",") if item.strip()]
             payload.update(title=args.title, instruction=instruction, request_id=args.request_id,
-                           reply_to=args.reply_to, assignee=args.assignee)
+                           reply_to=args.reply_to, assignee=args.assignee, eligible=eligible or None)
         elif args.action == "read":
             payload.update(after=args.after, limit=args.limit)
         elif args.action == "send":

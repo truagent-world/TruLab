@@ -61,8 +61,6 @@ def main(argv: list[str]) -> int:
             sync_shared(_public_args(argv[2:]))
         elif command == "ensure-channel":
             ensure_channel(_channel_args(argv[2:]))
-        elif command == "ensure-group":
-            ensure_group(_group_args(argv[2:]))
         elif command == "ensure-agent":
             ensure_agent(_agent_args(argv[2:]))
         elif command == "delete-run":
@@ -102,7 +100,6 @@ def sync_shared(args: argparse.Namespace) -> None:
         if state.path.name == "env-accounts.json":
             raise AdminError("共享文件同步只用于独立 Run")
         scopes = [(root / "public", int(state.data["public_gid"]))]
-        scopes.extend((root / "groups" / _segment(key), int(value["gid"])) for key, value in state.data.get("groups", {}).items())
         scopes.extend((root / "channels" / _segment(key), int(value["gid"])) for key, value in state.data.get("channel_groups", {}).items())
         for directory, gid in scopes:
             if directory.is_symlink() or not directory.is_dir():
@@ -158,19 +155,6 @@ def ensure_channel(args: argparse.Namespace) -> None:
         _group_dir(env_root / "channels" / segment, lab, int(group["gid"]))
 
 
-def ensure_group(args: argparse.Namespace) -> None:
-    lab = _lab(args.lab_user)
-    env_root = _contained(args.env_root, Path(lab.pw_dir))
-    name = _segment(args.group_name)
-    with _State(args.state, lab) as state:
-        gid = _ensure_public_group(state)
-        _add_member(lab.pw_name, str(state.data.get("public_group", PUBLIC_GROUP)))
-        _public_dirs(env_root, lab, gid)
-        group = _ensure_named_group(state, "groups", name, "maslabg", f"maslab group {name}")
-        _add_member(lab.pw_name, str(group["group"]))
-        _group_dir(env_root / "groups" / name, lab, int(group["gid"]))
-
-
 def ensure_agent(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
     home = Path(lab.pw_dir)
@@ -208,8 +192,8 @@ def run_dsh(args: argparse.Namespace) -> None:
     if not marker.is_dir() or marker.stat().st_uid != args.lab_uid:
         raise AdminError("公共目录还没有建好")
     cwd = _under(env_root, _existing_dir(args.cwd, lab_home))
-    if cwd.parent not in {(env_root / name).resolve() for name in ("channels", "groups")}:
-        raise AdminError("工作目录必须是频道或组目录")
+    if cwd.parent != (env_root / "channels").resolve():
+        raise AdminError("工作目录必须是频道目录")
     if env_root == data_root:
         home = _leaf(data_root / "agents", args.home, lab_home)
         tmpdir = _existing_dir(args.tmpdir, lab_home)
@@ -331,15 +315,6 @@ def _public_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _group_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--env-root", type=Path, required=True)
-    parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--lab-user", required=True)
-    parser.add_argument("--group-name", required=True)
-    return parser.parse_args(argv)
-
-
 def _agent_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--env-root", type=Path, required=True)
@@ -409,8 +384,7 @@ def delete_run_data(args: argparse.Namespace) -> None:
             namespace = str(expected) + ":"
             groups = {}
             # Validate the whole map before making any account changes.
-            for bucket, prefix in (("run_public","maslabr"),("groups","maslabg"),
-                                   ("channel_groups","maslabh"),("agents","maslabp")):
+            for bucket, prefix in (("run_public","maslabr"),("channel_groups","maslabh"),("agents","maslabp")):
                 for key, record in accounts.data.get(bucket, {}).items():
                     suffix = hashlib.sha256((namespace + key).encode()).hexdigest()[:8]
                     group = prefix + suffix
@@ -434,7 +408,7 @@ def delete_run_data(args: argparse.Namespace) -> None:
                     raise AdminError("用户组仍被其他账号使用")
                 command = ["groupdel",group] if _linux() else ["dseditgroup","-o","delete",group]
                 _run_text(command, "删除 Run 用户组失败")
-    for name in ("agents","public","groups","channels"):
+    for name in ("agents","public","channels"):
         path = root / name
         if path.is_symlink():
             path.unlink()
@@ -678,11 +652,10 @@ def _public_dirs(env_root: Path, lab: pwd.struct_passwd, public_gid: int) -> Non
     os.chmod(env_root, 0o711)
     os.chown(public, lab.pw_uid, lab.pw_gid)
     os.chmod(public, 0o755)
-    for folder_name in ("channels", "groups"):
-        folder = env_root / folder_name
-        folder.mkdir(exist_ok=True)
-        os.chown(folder, lab.pw_uid, lab.pw_gid)
-        os.chmod(folder, 0o711)
+    channels_dir = env_root / "channels"
+    channels_dir.mkdir(exist_ok=True)
+    os.chown(channels_dir, lab.pw_uid, lab.pw_gid)
+    os.chmod(channels_dir, 0o711)
     _group_dir(public, lab, public_gid)
     for legacy in ("visible", "operable"):
         _drop_empty(public / legacy)
@@ -992,7 +965,7 @@ def _member(group: str, user_name: str) -> bool:
 
 def _free_id(state: _State) -> int:
     used = _used_ids() | state.reserved
-    for bucket in ("channels", "agents", "groups", "blocks", "channel_groups"):
+    for bucket in ("channels", "agents", "channel_groups"):
         stored = state.data.get(bucket)
         if not isinstance(stored, dict):
             continue
@@ -1189,8 +1162,6 @@ class _State:
             self.data = loaded
             if not isinstance(channels, dict):
                 self.data["channels"] = {}
-            if "groups" not in self.data and isinstance(self.data.get("blocks"), dict):
-                self.data["groups"] = self.data.pop("blocks")
         return self
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:

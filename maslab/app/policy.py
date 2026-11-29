@@ -67,10 +67,14 @@ def _trim(text: str, max_bytes: int) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def collaboration_context(channel, channel_id, group_name, collaborators, directories):
+def collaboration_context(channel, channel_id, bound_groups, collaborators, directories):
     """Format only controller-filtered identities and authorized paths."""
-    lines = [f"当前频道：{channel['name']} ({channel_id})；所属组：{group_name or '无'}", "可协作成员："]
+    if isinstance(bound_groups, (list, tuple)):
+        group_text = ", ".join(str(g) for g in bound_groups if g) or "无"
+    else:
+        group_text = str(bound_groups) if bound_groups else "无"
+    lines = [f"当前频道：{channel['name']} ({channel_id})；绑定组：{group_text}", "可协作成员："]
     lines.extend(f"- {a['name']}：{a['role']}；@{a['raft_name']}" for a in collaborators)
-    lines.append("授权目录（按需读取其中的规则与业务资料；Run 根目录及 groups/、channels/ 父目录不可列目录，请直接访问以下绝对路径）：")
+    lines.append("授权目录（按需读取其中的规则与业务资料；Run 根目录及 channels/ 父目录不可列目录，请直接访问以下绝对路径）：")
     lines.extend(f"- {label} → {path}" for label, path in directories)
     return "\n".join(lines) + "\n"

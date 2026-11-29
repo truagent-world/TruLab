@@ -212,7 +212,16 @@ class RaftClient:
 
     def sync_native_task(self, channel_id: str, root_id: str, status: str, assignee_id: str | None) -> str:
         """Project the controller's task onto its existing Raft root message."""
-        desired = {"open": "todo", "claimed": "in_progress", "done": "done"}[status]
+        desired = {
+            "unassigned": "todo",
+            "active": "in_progress",
+            "terminal": "done",
+            "open": "todo",
+            "claimed": "in_progress",
+            "todo": "todo",
+            "in_progress": "in_progress",
+            "done": "done",
+        }[status]
         task = self._native_task_for_root(channel_id, root_id)
         if task is None:
             http_status, payload = self._call("POST", "/api/tasks/convert-message", {"messageId": root_id})

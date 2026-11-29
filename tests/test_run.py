@@ -107,7 +107,7 @@ class RunTests(unittest.TestCase):
         self.store = RunRegistry(self.root, create=True)
         with self.store.transaction() as s:
             s['agents'] = {a: {'name': a, 'raft_name': a.lower(), 'role': 'role', 'groups': []} for a in ('A', 'B', 'X')}
-            s['channels'] = {'C': {'name': 'channel', 'raft_name': 'channel', 'owner_group_id': None, 'members': ['A', 'B']}}
+            s['channels'] = {'C': {'name': 'channel', 'raft_name': 'channel', 'groups': [], 'agents': ['A', 'B'], 'wake_mode': 'all'}}
         self.client = FakeRaft()
         self.tasks = Tasks(self.store, self.client, lambda a, c: self.require_member(a))
 
@@ -142,7 +142,7 @@ class RunTests(unittest.TestCase):
     def test_recover_links_a_completed_legacy_task_without_creating_new_discussion(self):
         root_id = self.client.post_message('C', 'legacy instruction', random_id='old')['id']
         task = dict(id='K-old', channel_id='C', thread_id='T', title='legacy',
-                    status='done', assignee_agent_id='B')
+                    status='done', phase='terminal', assignee_agent_id='B', eligible=None)
         with self.store.transaction() as state:
             state['tasks'][task['id']] = task
             state['operations']['old'] = dict(kind='create_task', id=task['id'], channel_id='C',
@@ -162,7 +162,7 @@ class RunTests(unittest.TestCase):
                 return 503, {'error': 'temporary outage'}
             return board.request(method, path, *args)
         with patch.object(board.client, 'transport', side_effect=unavailable_status):
-            local = self.tasks.change(task['id'], 'B', 'claim')
+            local = self.tasks.transition(task['id'], 'B', 'claim')
         self.assertEqual((local['status'], local['assignee_agent_id']), ('claimed', 'B'))
         self.assert_native_task('todo', 'B')
         self.tasks.recover()
@@ -174,28 +174,28 @@ class RunTests(unittest.TestCase):
         barrier = threading.Barrier(2)
         def claim(aid):
             barrier.wait()
-            try: return self.tasks.change(task['id'], aid, 'claim')['assignee_agent_id']
+            try: return self.tasks.transition(task['id'], aid, 'claim')['assignee_agent_id']
             except RegistryError: return None
         with ThreadPoolExecutor(2) as pool:
             winners = list(pool.map(claim, ['A','B']))
         winner = next(w for w in winners if w)
         self.assertEqual(sum(w is not None for w in winners), 1)
-        self.assertEqual(self.tasks.change(task['id'], winner, 'claim')['assignee_agent_id'], winner)
+        self.assertEqual(self.tasks.transition(task['id'], winner, 'claim')['assignee_agent_id'], winner)
         self.assert_native_task('in_progress', winner)
 
     def test_membership_and_owner_enforced_and_done_keeps_owner(self):
         t = self.task()
         with self.assertRaises(RegistryError): self.tasks.list('C','X')
-        with self.assertRaises(RegistryError): self.tasks.change(t['id'],'X','claim')
-        self.tasks.change(t['id'],'A','claim')
+        with self.assertRaises(RegistryError): self.tasks.transition(t['id'],'X','claim')
+        self.tasks.transition(t['id'],'A','claim')
         for action in ('release','complete'):
-            with self.assertRaises(RegistryError): self.tasks.change(t['id'],'B',action)
-        released = self.tasks.change(t['id'],'A','release')
+            with self.assertRaises(RegistryError): self.tasks.transition(t['id'],'B',action)
+        released = self.tasks.transition(t['id'],'A','release')
         self.assertIsNone(released['assignee_agent_id'])
         self.assert_native_task('todo', None)
         self.assertFalse(self.store.progress('A','T')['wake'])
-        self.tasks.change(t['id'],'B','claim')
-        done = self.tasks.change(t['id'],'B','complete')
+        self.tasks.transition(t['id'],'B','claim')
+        done = self.tasks.transition(t['id'],'B','complete')
         self.assertEqual((done['status'],done['assignee_agent_id']),('done','B'))
         self.assert_native_task('done', 'B')
         self.assertEqual(done['thread_id'],t['thread_id'])
@@ -217,12 +217,34 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(RegistryError): RunRegistry(self.root).acquire_controller()
 
     def controller(self):
+        import queue, time
+        from maslab.app.runtime_config import RuntimeConfig
         c = object.__new__(RunController)
         c.registry, c.client = self.store, self.client
+        c.runtime = RuntimeConfig()
+        c.current = None
+        c.world = None
         c.api_keys, c.raft_keys = {'A':'fake-model-key'}, {}
         c._note = Mock()
+        c._notes = queue.Queue()
         c.lock = threading.RLock()
+        c._poll_lock = threading.Lock()
+        c._sync_lock = threading.Lock()
+        c._key_lock = threading.Lock()
+        c._world_lock = threading.RLock()
+        c._thinking_agents = set()
+        c._retry_after = {}
+        c._last_file_sync = 0.0
+        c._sync_thread_active = False
+        c._schedule_elapsed = None
+        c._schedule_last_tick = None
+        c._schedule_last_saved = 0.0
+        c._poll_count = 0
+        c._last_activity_at = time.monotonic()
+        c._agent_tool_send_count = {}
+        c._active_prompt_seen = {}
         c.trace = Mock()
+        c.observer = None
         c.policy = SimpleNamespace(render=lambda rows:'\n'.join(r.body for r in rows), pending_batch=lambda rows: rows)
         run = SimpleNamespace(cwd=self.root/'channels/C', add_dirs=(), dsh_home=self.root/'agents/A/sessions/T')
         def key(value):
@@ -230,7 +252,8 @@ class RunTests(unittest.TestCase):
         c.env = SimpleNamespace(ensure_agent=Mock(), grant_channel=Mock(), sync_files=Mock(),
                                 agent_run=Mock(return_value=run),write_key=key, data_root=self.root,
                                 paths=lambda cid: SimpleNamespace(channel_dir=self.root/'channels'/cid))
-        c.tasks = Tasks(self.store, self.client, c.require_member, c.trace)
+        c.tasks = Tasks(self.store, self.client, c.require_member, c.trace,
+                        actor_resolver=c._actor_for, world_checker=c.check_world)
         c.harness = Mock()
         c.harness.turn.return_value = HarnessResult('```raft-send\nRESULT\n```','raw',session_id='S')
         return c
@@ -281,7 +304,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual([m.seq for m in next_batch], [2])
 
     def test_task_thread_only_wakes_owner_followers_or_mentions(self):
-        t=self.task(); self.tasks.change(t['id'],'A','claim')
+        t=self.task(); self.tasks.transition(t['id'],'A','claim')
         c=self.controller(); target=self.client.get_channel('T')
         self.assertTrue(c._eligible('A',target,self.store.read()))
         self.assertFalse(c._eligible('B',target,self.store.read()))
@@ -298,7 +321,7 @@ class RunTests(unittest.TestCase):
         self.assertTrue(c._eligible('B', target, self.store.read()))
         message['content'] = '@b-extra and user@b.example'
         self.assertFalse(c._eligible('B', target, self.store.read()))
-        self.tasks.change(t['id'],'A','complete')
+        self.tasks.transition(t['id'],'A','complete')
         self.assertFalse(c._eligible('A',target,self.store.read()))
 
     def test_oversized_unread_is_not_consumed_or_sent_to_model(self):
@@ -321,9 +344,9 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.store.progress('A', 'C')['seen'], 1)
         self.assertFalse(c._eligible('A',channel,self.store.read()))
         self.assertEqual(self.client.sent, [])
-        c.tasks.change(task['id'],'A','claim')
+        c.tasks.transition(task['id'],'A','claim')
         self.assertTrue(c._eligible('A', self.client.get_channel('T'), self.store.read()))
-        c.tasks.change(task['id'],'A','release')
+        c.tasks.transition(task['id'],'A','release')
         self.assertTrue(c._eligible('A',channel,self.store.read()))
         self.assertFalse(c._eligible('X',channel,self.store.read()))
 
@@ -362,7 +385,7 @@ class RunTests(unittest.TestCase):
 
     def test_complete_rechecks_same_channel_backlog_only_for_finisher_and_stops_when_empty(self):
         with self.store.transaction() as s:
-            s['channels']['C2'] = {'name': 'channel2', 'raft_name': 'channel2', 'owner_group_id': None, 'members': ['A', 'B']}
+            s['channels']['C2'] = {'name': 'channel2', 'raft_name': 'channel2', 'groups': [], 'agents': ['A', 'B'], 'wake_mode': 'all'}
         self._enable_multi_task_raft()
         c = self.controller()
         c.api_keys = {'A': 'k1', 'B': 'k2'}
@@ -373,7 +396,7 @@ class RunTests(unittest.TestCase):
         ch_c2 = {'id': 'C2', 'type': 'channel'}
 
         def claim_t1(*args, **kwargs):
-            c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+            c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'claim'})
             return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
 
         c.harness.turn.side_effect = claim_t1
@@ -390,7 +413,7 @@ class RunTests(unittest.TestCase):
         self.assertTrue(state['sessions'][f"A:{t1['thread_id']}"]['wake'])
 
         # Completing t1 wakes only finisher A on same channel C, not B and not C2.
-        c.tasks.change(t1['id'], 'A', 'complete')
+        c.tasks.transition(t1['id'], 'A', 'complete')
         state = self.store.read()
         self.assertFalse(state['sessions'][f"A:{t1['thread_id']}"]['wake'])
         self.assertEqual(state['sessions']['A:C']['board_recheck_rev'], 1)
@@ -400,7 +423,7 @@ class RunTests(unittest.TestCase):
 
         # Recheck turn claims t2; completing the last open task in C does not bump board_recheck_rev again.
         def claim_t2(*args, **kwargs):
-            c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})
+            c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})
             return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
 
         c.harness.turn.side_effect = claim_t2
@@ -408,7 +431,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.store.progress('A', 'C')['board_recheck_seen'], 1)
         self.assertFalse(c._eligible('A', ch_c, self.store.read()))
 
-        c.tasks.change(t2['id'], 'A', 'complete')
+        c.tasks.transition(t2['id'], 'A', 'complete')
         state = self.store.read()
         self.assertFalse(state['sessions'][f"A:{t2['thread_id']}"]['wake'])
         self.assertEqual(state['sessions']['A:C']['board_recheck_rev'], 1)
@@ -426,12 +449,12 @@ class RunTests(unittest.TestCase):
         c._targets = lambda: [ch_c, *threads.values()]
 
         def claim_t1(*args, **kwargs):
-            c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+            c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'claim'})
             return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
 
         c.harness.turn.side_effect = claim_t1
         c.reply_once('A', ch_c)
-        c.tasks.change(t1['id'], 'A', 'complete')
+        c.tasks.transition(t1['id'], 'A', 'complete')
         self.assertTrue(c._eligible('A', ch_c, self.store.read()))
         self.assertFalse(c.is_quiescent())
 
@@ -450,12 +473,12 @@ class RunTests(unittest.TestCase):
         c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
         ch_c = {'id': 'C', 'type': 'channel'}
         rev = self.store.read()['board_revisions']['C']
-        c.tasks.change(t1['id'], 'A', 'claim')
+        c.tasks.transition(t1['id'], 'A', 'claim')
         self.store.update_progress('A', 'C', seen=2, board_seen=rev)
         self.client.rows['C'].append({'id': 'chat-3', 'seq': 3, 'content': 'ping', 'senderId': 'human'})
 
         def complete_mid_turn(*args, **kwargs):
-            c.tasks.change(t1['id'], 'A', 'complete')
+            c.tasks.transition(t1['id'], 'A', 'complete')
             return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
 
         c.harness.turn.side_effect = complete_mid_turn
@@ -478,7 +501,7 @@ class RunTests(unittest.TestCase):
         ch_c = {'id': 'C', 'type': 'channel'}
         t1_target = threads[t1['thread_id']]
         rev = self.store.read()['board_revisions']['C']
-        c.tasks.change(t1['id'], 'A', 'claim')
+        c.tasks.transition(t1['id'], 'A', 'claim')
 
         # Both C (open task t2, board_seen=0) and T1 (wake=True) are eligible; Thread must win.
         c._targets = lambda: [ch_c, t1_target]
@@ -509,26 +532,26 @@ class RunTests(unittest.TestCase):
         t1 = c.tasks.create('C', 'task-1', 'instr-1', request_id='op-1')
         t2 = c.tasks.create('C', 'task-2', 'instr-2', request_id='op-2')
         t3 = c.tasks.create('C', 'task-3', 'instr-3', request_id='op-3')
-        c.tasks.change(t1['id'], 'B', 'claim')
+        c.tasks.transition(t1['id'], 'B', 'claim')
         ch_c = {'id': 'C', 'type': 'channel'}
 
         def claim_turn(*args, **kwargs):
             self.assertIn('最多只能领取 1 个任务', args[1])
             # Failed competition claim does not burn the single-claim quota.
             with self.assertRaises(RegistryError):
-                c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+                c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'claim'})
             # First successful claim succeeds; same-task re-claim stays idempotent.
-            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})['status'], 'claimed')
-            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})['assignee_agent_id'], 'A')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})['status'], 'claimed')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})['assignee_agent_id'], 'A')
             # Second distinct task claim in the same CLAIM_CHECK turn is rejected.
             with self.assertRaisesRegex(RegistryError, '最多只能领取 1 个任务'):
-                c.tool_dispatch('A', {'action': 'claim', 'task': t3['id']})
+                c.tool_dispatch('A', {'action': 'transition', 'task': t3['id'], 'transition': 'claim'})
             self.assertEqual(self.store.read()['tasks'][t3['id']]['status'], 'open')
             # Releasing t2 frees the slot so A may claim t3 instead, then t2 is blocked.
-            self.assertEqual(c.tool_dispatch('A', {'action': 'release', 'task': t2['id']})['status'], 'open')
-            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t3['id']})['assignee_agent_id'], 'A')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'release'})['status'], 'open')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t3['id'], 'transition': 'claim'})['assignee_agent_id'], 'A')
             with self.assertRaisesRegex(RegistryError, '最多只能领取 1 个任务'):
-                c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})
+                c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})
             return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
 
         c.harness.turn.side_effect = claim_turn
@@ -540,11 +563,11 @@ class RunTests(unittest.TestCase):
         self.assertGreaterEqual(len(failed), 2)
 
         # After completing t3, next CLAIM_CHECK turn can cleanly claim t2.
-        c.tasks.change(t3['id'], 'A', 'complete')
+        c.tasks.transition(t3['id'], 'A', 'complete')
         self.assertTrue(c._eligible('A', ch_c, self.store.read()))
 
         def next_claim_turn(*args, **kwargs):
-            self.assertEqual(c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})['assignee_agent_id'], 'A')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})['assignee_agent_id'], 'A')
             return HarnessResult('NO_REPLY', 'raw', session_id='SC-A')
 
         c.harness.turn.side_effect = next_claim_turn
@@ -560,27 +583,27 @@ class RunTests(unittest.TestCase):
 
         entered = threading.Event()
         release_gate = threading.Event()
-        real_change = c.tasks.change
+        real_transition = c.tasks.transition
 
-        def slow_first_claim(task_id, aid, action):
+        def slow_first_claim(task_id, aid, action, *args, **kwargs):
             if task_id == t1['id'] and action == 'claim':
                 entered.set()
                 release_gate.wait(timeout=5)
-            return real_change(task_id, aid, action)
+            return real_transition(task_id, aid, action, *args, **kwargs)
 
-        c.tasks.change = slow_first_claim
+        c.tasks.transition = slow_first_claim
         results = {}
 
         def parallel_turn(*args, **kwargs):
             def claim_first():
-                results['t1'] = c.tool_dispatch('A', {'action': 'claim', 'task': t1['id']})
+                results['t1'] = c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'claim'})
 
             worker = threading.Thread(target=claim_first)
             worker.start()
             self.assertTrue(entered.wait(timeout=5))
             try:
                 with self.assertRaisesRegex(RegistryError, '并发领取'):
-                    c.tool_dispatch('A', {'action': 'claim', 'task': t2['id']})
+                    c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})
             finally:
                 release_gate.set()
                 worker.join(timeout=5)
@@ -593,10 +616,10 @@ class RunTests(unittest.TestCase):
 
     def test_cli_and_tool_record_only_actual_task_changes(self):
         task=self.task(); c=self.controller()
-        c.execute(f"task claim {task['id']} A")
-        c.tool_dispatch('A', {'action':'claim','task':task['id']})
-        c.tool_dispatch('A', {'action':'complete','task':task['id']})
-        c.execute(f"task complete {task['id']} A")
+        c.execute(f"task transition {task['id']} A claim")
+        c.tool_dispatch('A', {'action':'transition','task':task['id'],'transition':'claim'})
+        c.tool_dispatch('A', {'action':'transition','task':task['id'],'transition':'complete'})
+        c.execute(f"task transition {task['id']} A complete")
         changes=[call.args[0] for call in c.trace.append.call_args_list if call.args[0]['op']=='task_changed']
         self.assertEqual([e['action'] for e in changes], ['claim','complete'])
 
@@ -627,7 +650,7 @@ class RunTests(unittest.TestCase):
         task=self.task(); c=self.controller(); channel={'id':'C','type':'channel'}
         def decide(*args,**kwargs):
             self.assertIn('领取检查',args[1])
-            c.tool_dispatch('A',{'action':'claim','task':task['id']})
+            c.tool_dispatch('A',{'action':'transition','task':task['id'],'transition':'claim'})
             return HarnessResult('NO_REPLY','raw',session_id='channel-session')
         c.harness.turn.side_effect=decide
         c.reply_once('A',channel)
@@ -686,7 +709,9 @@ class RunTests(unittest.TestCase):
                 with self.subTest(aid=aid, target=target, action=action), self.assertRaises(RegistryError):
                     c.tool_dispatch(aid, {'action': action, 'target': target, 'body': 'x', 'request_id': 'x'})
         with self.store.transaction() as state:
-            state['channels']['C']['owner_group_id'] = 'G'
+            state['groups']['G'] = {'name': 'ops'}
+            state['channels']['C']['agents'] = []
+            state['channels']['C']['groups'] = ['G']
         with self.assertRaises(RegistryError):
             c.tool_dispatch('A', {'action': 'read', 'target': 'T'})
         self.assertEqual(self.client.sent, [])
@@ -723,10 +748,10 @@ class RunTests(unittest.TestCase):
         self.assert_native_task('in_progress', 'B')
         self.assertTrue(self.store.progress('B', 'T')['wake'])
         with self.assertRaises(RegistryError):
-            c.tool_dispatch('A', {'action': 'complete', 'task': task['id']})
+            c.tool_dispatch('A', {'action': 'transition', 'task': task['id'], 'transition': 'complete'})
         post = self.client.post_message
         with patch.object(self.client, 'post_message', side_effect=RaftError('offline')):
-            result = c.tool_dispatch('B', {'action': 'complete', 'task': task['id']})
+            result = c.tool_dispatch('B', {'action': 'transition', 'task': task['id'], 'transition': 'complete'})
         self.assertEqual(result['status'], 'done')
         self.assertNotIn('receipt_sent', self.store.read()['operations']['create:A:confirm'])
         self.client.agent_members = lambda _: [{'id': 'B'}]
@@ -763,7 +788,7 @@ class RunTests(unittest.TestCase):
     def test_tool_notification_wakes_peer_to_continue_owned_task(self):
         c = self.communication_controller()
         task = self.task()
-        c.tasks.change(task['id'], 'B', 'claim')
+        c.tasks.transition(task['id'], 'B', 'claim')
         self.store.update_progress('B', 'C', seen=1, board_seen=99)
         self.assertFalse(c._eligible('B', {'id': 'C', 'type': 'channel'}, self.store.read()))
         send = self.client.send_as_agent
@@ -788,7 +813,7 @@ class RunTests(unittest.TestCase):
         c._retry_after = {}
         c._agent_tool_send_count = {}
         with self.store.transaction() as state:
-            state['channels']['C2'] = {'name': 'channel2', 'raft_name': 'channel2', 'owner_group_id': None, 'members': ['A', 'B']}
+            state['channels']['C2'] = {'name': 'channel2', 'raft_name': 'channel2', 'groups': [], 'agents': ['A', 'B'], 'wake_mode': 'all'}
         self.client.rows['C2'] = [{'id': 'm2', 'seq': 1, 'content': 'peer ping', 'senderId': 'B'}]
         original_get = self.client.get_channel
         self.client.get_channel = lambda tid: {'id': 'C2', 'type': 'channel'} if tid == 'C2' else original_get(tid)
@@ -938,7 +963,7 @@ class RunTests(unittest.TestCase):
         })
         th = created_open['thread_id']
         self.client.rows[th] = [{'id': 'sys1', 'seq': 30, 'senderId': 'system', 'senderType': 'system', 'content': 'claimed'}]
-        c.tool_dispatch('B', {'action': 'claim', 'task': created_open['id']})
+        c.tool_dispatch('B', {'action': 'transition', 'task': created_open['id'], 'transition': 'claim'})
         self.assertEqual(self.store.progress('B', th)['tool_seen'], 30)
 
         # If a non-system peer message already exists in the thread, claim must NOT skip over it.
@@ -949,7 +974,7 @@ class RunTests(unittest.TestCase):
         th2 = created_peer['thread_id']
         self.store.update_progress('B', th2, tool_seen=0)
         self.client.rows[th2] = [{'id': 'peer1', 'seq': 35, 'senderId': 'A', 'senderType': 'agent', 'content': 'heads up'}]
-        c.tool_dispatch('B', {'action': 'claim', 'task': created_peer['id']})
+        c.tool_dispatch('B', {'action': 'transition', 'task': created_peer['id'], 'transition': 'claim'})
         self.assertEqual(self.store.progress('B', th2).get('tool_seen', 0), 0)
 
     def test_poll_does_not_block_tool_dispatch_and_headless_duration_exits(self):
@@ -1026,12 +1051,19 @@ class RunTests(unittest.TestCase):
         c._retry_after['A'] = time.monotonic() + 30.0
         self.assertFalse(c.is_quiescent())
         c._retry_after.clear()
-        # Unfired scheduled event prevents quiescence.
+        # Unfired blocking event prevents quiescence.
         with c.registry.transaction() as st:
-            st['config']['scheduled_events'] = [{'id': 'ev1', 'at_seconds': 5.0, 'action': 'send', 'channel': 'channel'}]
+            st['config']['events'] = [
+                {
+                    'id': 'ev1',
+                    'blocking': True,
+                    'trigger': {'type': 'at', 'seconds': 5.0},
+                    'actions': [{'type': 'message_send', 'channel': 'channel', 'body': 'ping'}],
+                }
+            ]
         self.assertFalse(c.is_quiescent())
         with c.registry.transaction() as st:
-            st['schedule'] = {'elapsed_seconds': 6.0, 'fired': {'ev1': {'fired_at_elapsed': 5.1}}}
+            st['schedule'] = {'elapsed_seconds': 6.0, 'fired': {'ev1': {'count': 1, 'last_fired_at_elapsed': 5.1}}}
         # Pending eligible board task (A/B haven't checked board yet) prevents quiescence.
         self.task()
         self.assertFalse(c.is_quiescent())
@@ -1040,12 +1072,12 @@ class RunTests(unittest.TestCase):
         self.assertTrue(c.is_quiescent())
         # Completed scenario/system task (handoff=None) must NOT block quiescence.
         with c.registry.transaction() as st:
-            st['tasks']['Ksys'] = {'id': 'Ksys', 'channel_id': 'C', 'thread_id': 'T', 'title': 'sys', 'status': 'done', 'assignee_agent_id': 'A'}
+            st['tasks']['Ksys'] = {'id': 'Ksys', 'channel_id': 'C', 'thread_id': 'T', 'title': 'sys', 'status': 'done', 'phase': 'terminal', 'assignee_agent_id': 'A', 'eligible': None}
             st['operations']['scenario-0'] = {'kind': 'create_task', 'id': 'Ksys', 'handoff': None}
         self.assertTrue(c.is_quiescent())
         # Delegated task (handoff present) without receipt_sent MUST block quiescence until receipt is sent.
         with c.registry.transaction() as st:
-            st['tasks']['Kdel'] = {'id': 'Kdel', 'channel_id': 'C', 'thread_id': 'T', 'title': 'del', 'status': 'done', 'assignee_agent_id': 'B'}
+            st['tasks']['Kdel'] = {'id': 'Kdel', 'channel_id': 'C', 'thread_id': 'T', 'title': 'del', 'status': 'done', 'phase': 'terminal', 'assignee_agent_id': 'B', 'eligible': None}
             st['operations']['create:A:r1'] = {'kind': 'create_task', 'id': 'Kdel', 'handoff': {'requester_agent_id': 'A', 'reply_to': 'C'}}
         self.assertFalse(c.is_quiescent())
         with c.registry.transaction() as st:
@@ -1106,6 +1138,215 @@ class RunTests(unittest.TestCase):
         with patch.object(rt_tools, 'peer_uid', return_value=1500):
             handler.handle()  # Must not raise.
 
+    def test_runtime_config_controls_max_held_rereviews_and_context_budget(self):
+        from maslab.app.policy import ContextPolicy
+        from maslab.app.runtime_config import RuntimeConfig
+
+        c = self.communication_controller()
+        c.runtime = RuntimeConfig(context_max_bytes=50, max_held_rereviews=1)
+        c.policy = ContextPolicy(max_bytes=c.runtime.context_max_bytes)
+
+        self.client.rows['T'] = [{'id': 'big', 'seq': 4, 'content': 'x' * 51, 'senderId': 'human'}]
+        with self.assertRaisesRegex(ValueError, '超过上下文预算'):
+            c.reply_once('A', self.client.get_channel('T'))
+        self.assertEqual(self.store.progress('A', 'T'), {})
+
+        def hold_send(*args, **kwargs):
+            raise RaftError('消息被 Raft 暂缓', status=200, code='send_held')
+
+        self.client.send_as_agent = hold_send
+        c.harness.turn.return_value = HarnessResult('```raft-send\nRETRY\n```', 'raw', session_id='SC')
+        for expected_count in (1, 2):
+            self.client.rows['C'].append({'id': f'm-{expected_count}', 'seq': 1 + expected_count, 'content': 'update', 'senderId': 'B'})
+            with self.assertRaises(RaftError):
+                c.reply_once('A', self.client.get_channel('C'))
+            pending = self.store.progress('A', 'C')['pending']
+            self.assertEqual(pending['held_count'], expected_count)
+            self.assertEqual(pending['held_needs_review'], expected_count <= 1)
+
+    def test_custom_task_machine_four_state_review_flow_and_task_schema_tool(self):
+        from maslab.app.task_machine import validate_task_machine
+
+        machine = validate_task_machine(
+            {
+                'max_claims_per_turn': 1,
+                'initial': 'open',
+                'states': {
+                    'open': {'phase': 'unassigned', 'requires_assignee': False},
+                    'claimed': {'phase': 'active', 'requires_assignee': True},
+                    'in_review': {'phase': 'active', 'requires_assignee': True},
+                    'done': {'phase': 'terminal', 'requires_assignee': False},
+                },
+                'transitions': {
+                    'claim': {
+                        'from': ['open'], 'to': 'claimed', 'by': ['eligible'],
+                        'assignee': 'set_caller', 'wake': ['assignee'], 'counts_as_claim': True,
+                    },
+                    'release': {
+                        'from': ['claimed'], 'to': 'open', 'by': ['assignee'],
+                        'assignee': 'clear', 'wake': ['board'], 'counts_as_claim': False,
+                    },
+                    'submit_review': {
+                        'from': ['claimed'], 'to': 'in_review', 'by': ['assignee'],
+                        'assignee': 'keep', 'wake': ['group:super'], 'counts_as_claim': False,
+                    },
+                    'approve': {
+                        'from': ['in_review'], 'to': 'done', 'by': ['group:super'],
+                        'assignee': 'clear', 'wake': [], 'counts_as_claim': False,
+                        'guard': {'type': 'world', 'op': 'can_approve', 'params': {'min': 1}},
+                    },
+                    'reopen': {
+                        'from': ['in_review'], 'to': 'open', 'by': ['group:super'],
+                        'assignee': 'clear', 'wake': ['board'], 'counts_as_claim': False,
+                    },
+                },
+            },
+            groups={'super'},
+            agent_names={'A', 'B', 'X'},
+            has_world=True,
+        )
+        with self.store.transaction() as st:
+            st['groups']['Gsup'] = {'name': 'super'}
+            st['agents']['B']['groups'] = ['Gsup']
+            st['config']['task_machine'] = machine
+            st['config']['world'] = {'handler': 'world/handler.py', 'expose_to_agents': True}
+
+        threads = self._enable_multi_task_raft()
+        c = self.controller()
+
+        schema_a = c.tool_dispatch('A', {'action': 'task-schema'})
+        schema_b = c.tool_dispatch('B', {'action': 'task-schema'})
+        self.assertEqual(set(schema_a['states']), {'open', 'claimed', 'in_review', 'done'})
+        self.assertTrue(schema_a['transitions']['approve']['has_guard'])
+        self.assertEqual(schema_a['actor']['groups'], [])
+        self.assertEqual(schema_b['actor']['groups'], ['super'])
+
+        t1 = c.tasks.create('C', 'review-1', 'draft', request_id='rv-1')
+        claimed = c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'claim'})
+        self.assertEqual((claimed['status'], claimed['phase'], claimed['assignee_agent_id']), ('claimed', 'active', 'A'))
+
+        reviewed = c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'submit_review', 'note': 'pls check'})
+        self.assertEqual((reviewed['status'], reviewed['phase'], reviewed['assignee_agent_id']), ('in_review', 'active', 'A'))
+        self.assertTrue(self.store.progress('B', t1['thread_id'])['wake'])
+
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'approve'})
+
+        c.world = SimpleNamespace(check=Mock(return_value=False))
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('B', {'action': 'transition', 'task': t1['id'], 'transition': 'approve'})
+
+        c.world = SimpleNamespace(check=Mock(return_value=True))
+        approved = c.tool_dispatch('B', {'action': 'transition', 'task': t1['id'], 'transition': 'approve'})
+        self.assertEqual((approved['status'], approved['phase'], approved['assignee_agent_id']), ('done', 'terminal', None))
+        self.assertFalse(self.store.progress('A', t1['thread_id'])['wake'])
+        c.world.check.assert_called_with(
+            {'agent_id': None, 'name': 'system', 'role': 'system', 'groups': [], 'group_names': [], 'is_system': True},
+            'can_approve',
+            {'min': 1},
+        )
+
+        # Second task: submit_review -> reopen resets to unassigned open
+        t2 = c.tasks.create('C', 'review-2', 'draft 2', request_id='rv-2')
+        c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})
+        c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'submit_review'})
+        reopened = c.tool_dispatch('B', {'action': 'transition', 'task': t2['id'], 'transition': 'reopen'})
+        self.assertEqual((reopened['status'], reopened['phase'], reopened['assignee_agent_id']), ('open', 'unassigned', None))
+        self.assertEqual(len(threads), 2)
+
+    def test_eligible_selector_scopes_task_visibility_and_claim(self):
+        self._enable_multi_task_raft()
+        c = self.controller()
+        created = c.tool_dispatch('A', {
+            'action': 'create', 'channel': 'C', 'title': 'Targeted', 'instruction': 'Only B can claim',
+            'request_id': 'el-1', 'eligible': ['agent:B'],
+        })
+        self.assertEqual(created['eligible'], ['agent:B'])
+        ch_c = {'id': 'C', 'type': 'channel'}
+        state = self.store.read()
+        self.assertFalse(c._eligible('A', ch_c, state))
+        self.assertTrue(c._eligible('B', ch_c, state))
+        self.assertEqual(c.tool_dispatch('A', {'action': 'list', 'channel': 'C'})[0]['eligible'], ['agent:B'])
+        self.assertEqual([t['id'] for t in c.tool_dispatch('B', {'action': 'list', 'channel': 'C'})], [created['id']])
+        with self.assertRaises(RegistryError):
+            c.tool_dispatch('A', {'action': 'transition', 'task': created['id'], 'transition': 'claim'})
+        claimed = c.tool_dispatch('B', {'action': 'transition', 'task': created['id'], 'transition': 'claim'})
+        self.assertEqual(claimed['assignee_agent_id'], 'B')
+
+    def test_max_claims_per_turn_configurable_and_unlimited(self):
+        from maslab.app.task_machine import validate_task_machine
+
+        self._enable_multi_task_raft()
+        c = self.controller()
+        ch_c = {'id': 'C', 'type': 'channel'}
+        t1 = c.tasks.create('C', 't1', 'i1', request_id='mc-1')
+        t2 = c.tasks.create('C', 't2', 'i2', request_id='mc-2')
+        t3 = c.tasks.create('C', 't3', 'i3', request_id='mc-3')
+
+        with self.store.transaction() as st:
+            st['config']['task_machine'] = validate_task_machine({'max_claims_per_turn': 2}, groups=set(), agent_names={'A', 'B', 'X'})
+
+        def two_claim_turn(*args, **kwargs):
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t1['id'], 'transition': 'claim'})['status'], 'claimed')
+            self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': t2['id'], 'transition': 'claim'})['status'], 'claimed')
+            with self.assertRaises(RegistryError):
+                c.tool_dispatch('A', {'action': 'transition', 'task': t3['id'], 'transition': 'claim'})
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-2')
+
+        c.harness.turn.side_effect = two_claim_turn
+        c.reply_once('A', ch_c)
+        self.assertIsNone(self.store.read()['tasks'][t3['id']]['assignee_agent_id'])
+
+        # Reset t1/t2 and set max_claims_per_turn=None (unlimited)
+        for tid in (t1['id'], t2['id']):
+            c.tasks.transition(tid, 'A', 'release')
+        with self.store.transaction() as st:
+            st['config']['task_machine'] = validate_task_machine({'max_claims_per_turn': None}, groups=set(), agent_names={'A', 'B', 'X'})
+
+        def unlimited_claim_turn(*args, **kwargs):
+            for tid in (t1['id'], t2['id'], t3['id']):
+                self.assertEqual(c.tool_dispatch('A', {'action': 'transition', 'task': tid, 'transition': 'claim'})['status'], 'claimed')
+            return HarnessResult('NO_REPLY', 'raw', session_id='SC-unlim')
+
+        c.harness.turn.side_effect = unlimited_claim_turn
+        c.reply_once('A', ch_c)
+        state = self.store.read()['tasks']
+        self.assertTrue(all(state[tid]['assignee_agent_id'] == 'A' for tid in (t1['id'], t2['id'], t3['id'])))
+
+    def test_channel_wake_mode_controls_unread_eligibility(self):
+        c = self.controller()
+        with self.store.transaction() as st:
+            st['channels']['C_all'] = {'name': 'allch', 'raft_name': 'allch', 'groups': [], 'agents': ['A', 'B'], 'wake_mode': 'all'}
+            st['channels']['C_mention'] = {'name': 'mentch', 'raft_name': 'mentch', 'groups': [], 'agents': ['A', 'B'], 'wake_mode': 'mention_only'}
+            st['channels']['C_none'] = {'name': 'nonech', 'raft_name': 'nonech', 'groups': [], 'agents': ['A', 'B'], 'wake_mode': 'none'}
+        for cid in ('C_all', 'C_mention', 'C_none'):
+            self.client.rows[cid] = [{'id': f'msg-{cid}', 'seq': 1, 'content': '@a please check', 'senderId': 'human'}]
+        state = self.store.read()
+        self.assertTrue(c._eligible('A', {'id': 'C_all', 'type': 'channel'}, state))
+        self.assertTrue(c._eligible('B', {'id': 'C_all', 'type': 'channel'}, state))
+        self.assertTrue(c._eligible('A', {'id': 'C_mention', 'type': 'channel'}, state))
+        self.assertFalse(c._eligible('B', {'id': 'C_mention', 'type': 'channel'}, state))
+        self.assertFalse(c._eligible('A', {'id': 'C_none', 'type': 'channel'}, state))
+        self.assertFalse(c._eligible('B', {'id': 'C_none', 'type': 'channel'}, state))
+
+    def test_tools_cli_transition_task_schema_and_eligible_roundtrip(self):
+        from maslab.runtime import tools as rt_tools
+
+        sent_payloads = []
+        def fake_req(sock, payload):
+            sent_payloads.append(payload)
+            return {'ok': True, 'result': {}}
+        with patch.object(rt_tools, 'request', side_effect=fake_req):
+            self.assertEqual(rt_tools.main(['/tmp/s.sock', 'task-schema']), 0)
+            self.assertEqual(rt_tools.main(['/tmp/s.sock', 'transition', 'K1', 'submit_review', '--assignee', 'B', '--note', 'ready']), 0)
+            self.assertEqual(
+                rt_tools.main(['/tmp/s.sock', 'create', 'C', '--title', 'T', '--instruction', 'I', '--eligible', 'group:ops', '--eligible', 'agent:B', '--request-id', 'r-el']),
+                0,
+            )
+        self.assertEqual(sent_payloads[0], {'action': 'task-schema'})
+        self.assertEqual(sent_payloads[1], {'action': 'transition', 'task': 'K1', 'transition': 'submit_review', 'assignee': 'B', 'note': 'ready'})
+        self.assertEqual(sent_payloads[2]['eligible'], ['group:ops', 'agent:B'])
+
 
 class GroupLaunchTests(unittest.TestCase):
     def setUp(self):
@@ -1115,7 +1356,7 @@ class GroupLaunchTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def test_run_accepts_group_and_channel_cwd_but_rejects_other_scopes(self):
+    def test_run_accepts_channel_cwd_but_rejects_groups_and_other_scopes(self):
         import argparse
         from maslab.runtime import env_admin as admin
         env = self.root / 'run'
@@ -1131,11 +1372,10 @@ class GroupLaunchTests(unittest.TestCase):
         with patch.object(admin, '_channel_user', return_value=object()), \
              patch.object(admin.pwd, 'getpwuid', return_value=argparse.Namespace(pw_dir=str(self.root))), \
              patch.object(admin, '_leaf', side_effect=CwdAccepted):
-            for name in ('channels/c', 'groups/g'):
-                with self.subTest(name=name), self.assertRaises(CwdAccepted):
-                    args.cwd = env / name
-                    admin.run_dsh(args)
-            for name in ('public', 'groups', 'groups/g/nested', 'agents/a', 'other/o', 'groups/escape'):
+            with self.subTest(name='channels/c'), self.assertRaises(CwdAccepted):
+                args.cwd = env / 'channels/c'
+                admin.run_dsh(args)
+            for name in ('public', 'groups', 'groups/g', 'groups/g/nested', 'agents/a', 'other/o', 'groups/escape'):
                 with self.subTest(name=name), self.assertRaises(admin.AdminError):
                     args.cwd = env / name
                     admin.run_dsh(args)

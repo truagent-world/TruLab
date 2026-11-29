@@ -11,17 +11,17 @@
 | Works | 19 | 11 | 8 | 57.9% |
 | Editions | 27 | 19 | 8 | 70.4% |
 | **全部书目实体** | **76** | **46** | **30** | **60.5%** |
-| RecentChanges 流 | 21 | 5 | 16 | 23.8% |
+| RecentChanges 流（初始 8 + Wave2 12） | 20 | 4 | 16 | 20.0% |
 
 > **与原始全站流的差异**：In raw Open Library production recentchanges, routine edits and normal bot imports typically exceed 95%; this sample enriches governance/problem events so they occur within a short experimental window while retaining normal background edits to test precision.
 
 ## 2. 时间压缩与到达节拍差异
 
-- **压缩模式**：`linear`
+- **压缩模式**：`equal_spaced`（相对 `#14666` 与 `wave2` 原始间隔按等步长投递）
 - **原始时间跨度**：`2026-11-23T15:21:08Z` → `2026-11-26T08:21:16.106393`（共 `234008.11s`）
-- **实验压缩跨度**：`135.0s`（压缩倍率约 `1733.39x`）
+- **实验压缩跨度**：`135.0s`（`T+45.0s` 至 `T+180.0s`，整体时间压缩比约 `1733.39x`）
 - **原始相邻间隔（秒）**：`[34732.0, 17645.0, 181631.11]`
-- **压缩后相邻间隔（秒）**：`[20.0, 10.2, 104.8]`
+- **压缩后相邻间隔（秒）**：`[45.0, 45.0, 45.0]`
 
 | 事件 ID | 真实来源 | 原始时间戳 | 映射实验时刻 | 路由频道 |
 | :--- | :--- | :--- | ---: | :--- |

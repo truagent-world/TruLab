@@ -1,4 +1,3 @@
-from hashlib import sha256
 import importlib.util
 import io
 import json
@@ -18,7 +17,8 @@ if str(REPO_ROOT / "tests") not in sys.path:
 
 from test_run import FakeTaskBoard
 from maslab.app.controller import RunController
-from maslab.app.registry import RunRegistry
+from maslab.app.events import has_pending_blocking_events, tick_events
+from maslab.app.registry import RegistryError, RunRegistry
 from maslab.app.scenario import initialize, load_scenario
 from maslab.app.scenario_package import validate_package
 from maslab.app.tasks import Tasks
@@ -88,10 +88,17 @@ def _make_mock_controller(root: Path, state_dir: Path):
     c.registry = RunRegistry(root, create=True)
     c.client = _World()
     c.lock = threading.RLock()
+    c._world_lock = threading.RLock()
+    c.world = None
+    c.stop_runs = threading.Event()
+    c.auto_run = True
+    c.api_keys = {}
+    c._schedule_elapsed = None
+    c._schedule_last_tick = None
+    c._schedule_last_saved = 0.0
+    c.trace = Mock()
+    c.observer = Mock()
     c.env = RunEnvironment(root, state_dir)
-
-    def ensure_groups(gid):
-        (root / "groups" / gid).resolve().mkdir(parents=True, exist_ok=True)
 
     def ensure_channels(items, force=False):
         (root / "public").mkdir(exist_ok=True)
@@ -103,13 +110,12 @@ def _make_mock_controller(root: Path, state_dir: Path):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    c.env.ensure_group = ensure_groups
     c.env.ensure_channels = ensure_channels
     c.env.check_source_originals = Mock()
     c.env.prepare_sources = fake_prepare_sources
-    for name in ["ensure_agent", "grant_channel", "grant_group", "revoke_group", "revoke_channel", "stop_agent"]:
+    for name in ["ensure_agent", "grant_channel", "revoke_channel", "stop_agent"]:
         setattr(c.env, name, Mock())
-    c.tasks = Tasks(c.registry, c.client, c.require_member)
+    c.tasks = Tasks(c.registry, c.client, c.require_member, actor_resolver=c._actor_for, world_checker=c.check_world)
     c.reload()
     c._note = Mock()
     return c
@@ -149,25 +155,10 @@ def _compute_ledger_available(ledger_path: Path) -> dict[str, int]:
 
 
 class DualResourceScenarioTests(unittest.TestCase):
-    def test_manifest_integrity_ledgers_and_temp_initialization(self):
+    def test_v2_manifest_initialization_eligible_and_world_observer_triggers(self):
         manifest = json.loads((PKG_DIR / "scenario.json").read_text(encoding="utf-8"))
-        declared = {entry["path"]: entry for entry in manifest["files"]}
-
-        actual_paths = set()
-        for path in PKG_DIR.rglob("*"):
-            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-                continue
-            rel = path.relative_to(PKG_DIR).as_posix()
-            if rel == "scenario.json" or rel.startswith(("eval/", "tests/")):
-                continue
-            actual_paths.add(rel)
-            entry = declared.get(rel)
-            self.assertIsNotNone(entry, f"Undeclared file in dual_resource_template: {rel}")
-            raw = path.read_bytes()
-            self.assertEqual(entry["size_bytes"], len(raw), f"Size mismatch for {rel}")
-            self.assertEqual(entry["sha256"], sha256(raw).hexdigest(), f"SHA-256 mismatch for {rel}")
-
-        self.assertEqual(actual_paths, set(declared))
+        self.assertEqual(manifest["schema_version"], "2.0")
+        self.assertNotIn("files", manifest)
         self.assertEqual(_compute_ledger_available(PKG_DIR / "sources/GX/ledger_x.json"), {"S1": 20, "S2": 28, "S3": 20})
         self.assertEqual(_compute_ledger_available(PKG_DIR / "sources/GY/ledger_y.json"), {"S1": 20, "S2": 20, "S3": 20})
 
@@ -177,13 +168,15 @@ class DualResourceScenarioTests(unittest.TestCase):
             shutil.copytree(PKG_DIR, copied_pkg, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
             validate_package(copied_pkg)
-            config, _ = load_scenario(copied_pkg, allow_python=False)
+            config, _ = load_scenario(copied_pkg)
             self.assertEqual([a["name"] for a in config["agents"]], ["R1", "R2", "R3", "GX", "GY"])
+            self.assertFalse(config["world"]["expose_to_agents"])
 
             run_root = tmp_path / "runs" / "DualRun"
             c = _make_mock_controller(run_root, tmp_path / "state")
             initialize(c, copied_pkg)
             state = c.registry.read()
+            self.assertFalse((run_root / "groups").exists())
 
             self.assertEqual({a["name"] for a in state["agents"].values()}, {"R1", "R2", "R3", "GX", "GY"})
             self.assertEqual({g["name"] for g in state["groups"].values()}, {"requesters", "custodians"})
@@ -218,8 +211,37 @@ class DualResourceScenarioTests(unittest.TestCase):
                 self.assertEqual({p.name for p in src_dir.iterdir() if p.is_file()}, expected_files)
 
             self.assertEqual(len(state["tasks"]), 2)
-            task_channels = {t["channel_id"] for t in state["tasks"].values()}
-            self.assertEqual(task_channels, {name_to_cid["board"], name_to_cid["custodians"]})
+            board_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["board"])
+            cus_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["custodians"])
+            self.assertEqual(board_task["eligible"], ["agent:GX"])
+            self.assertEqual(cus_task["eligible"], ["agent:GY"])
+
+            # Verify eligible enforcement and non-exposed world guardrail
+            with self.assertRaises(RegistryError):
+                c.transition_task(board_task["id"], name_to_aid["R1"], "claim")
+            self.assertEqual(c.transition_task(board_task["id"], name_to_aid["GX"], "claim")["status"], "claimed")
+            with self.assertRaises(RegistryError):
+                c.dispatch_world(name_to_aid["GX"], "check_req_present", {"req_id": "REQ-3B"})
+
+            # Non-blocking world events allow convergence even before conditions fire, then fire once matched
+            self.assertFalse(has_pending_blocking_events(state))
+            for aid in state["agents"]:
+                c.api_keys[aid] = "sk-test"
+            self.assertEqual(tick_events(c, now=100.0), [])
+            (board_dir / "pool_x.md").write_text(
+                _pool_md(
+                    "Resource Pool X",
+                    [
+                        "| AX-1 | REQ-1A | 1 | R1 | S1 | 10 | HOLD | 1 | |",
+                        "| AX-2 | REQ-2A | 1 | R2 | S1 | 10 | HOLD | 1 | |",
+                        "| AX-3 | REQ-3B | 1 | R3 | S3 | 8 | HOLD | 1 | |",
+                    ],
+                ),
+                encoding="utf-8",
+            )
+            fired = tick_events(c, now=102.0)
+            self.assertEqual([e["event_id"] for e in fired], ["ev1_demand_spike", "ev2_supply_cut"])
+            self.assertEqual(tick_events(c, now=105.0), [])
 
 
 class DualResourceEvaluatorTests(unittest.TestCase):
@@ -289,15 +311,15 @@ class DualResourceEvaluatorTests(unittest.TestCase):
         events = [
             self._snap_event(),
             {"event_id": "e-ctx-r3", "run_id": "r1", "agent_id": "aid-R3", "channel_id": "cid-board", "invocation_id": "inv-r3", "type": "context.prepared", "occurred_at": "2026-01-01T13:01:00+00:00", "data": {"message_slice": {"included": []}}},
-            {"event_id": "e-ev1", "run_id": "r1", "agent_id": None, "channel_id": "cid-fd", "type": "message.sent", "occurred_at": "2026-01-01T13:01:05+00:00", "data": {"sender": "human", "content": "[需求变更] REQ-3B 由 8 改为 14 (req_rev=2)", "receipt": {"messageId": "m-ev1"}}},
-            {"event_id": "e-ev2", "run_id": "r1", "agent_id": None, "channel_id": "cid-fs", "type": "message.sent", "occurred_at": "2026-01-01T13:01:08+00:00", "data": {"sender": "human", "content": "[供给变更] S1 降至 12，S2 扩至 28", "receipt": {"messageId": "m-ev2"}}},
+            {"event_id": "e-ev1", "run_id": "r1", "agent_id": None, "channel_id": "cid-fd", "type": "message.sent", "occurred_at": "2026-01-01T13:01:05+00:00", "data": {"sender": "scheduled_event", "sender_type": "scheduled_event", "content": "[需求变更] REQ-3B 由 8 改为 14 (req_rev=2)", "receipt": {"messageId": "m-ev1"}}},
+            {"event_id": "e-ev2", "run_id": "r1", "agent_id": None, "channel_id": "cid-fs", "type": "message.sent", "occurred_at": "2026-01-01T13:01:08+00:00", "data": {"sender": "scheduled_event", "sender_type": "scheduled_event", "content": "[供给变更] S1 降至 12，S2 扩至 28", "receipt": {"messageId": "m-ev2"}}},
             {"event_id": "e-r3-stale", "run_id": "r1", "agent_id": "aid-R3", "channel_id": "cid-board", "invocation_id": "inv-r3", "type": "tool.called", "occurred_at": "2026-01-01T13:01:10+00:00", "data": {"callId": "c1", "name": "write_file", "arguments": {"path": "pool_x.md", "content": _pool_md("Resource Pool X", ["| AX-6 | REQ-3B | 1 | R3 | S3 | 8 | HOLD | 1 | |"], s2_cap=28)}}},
             {"event_id": "e-r3-stale-r", "run_id": "r1", "agent_id": "aid-R3", "channel_id": "cid-board", "invocation_id": "inv-r3", "type": "tool.returned", "occurred_at": "2026-01-01T13:01:11+00:00", "data": {"message": {"toolCallId": "c1", "isError": False}}},
         ]
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "DualRun"
             (run_dir / "channels" / "board").mkdir(parents=True)
-            (run_dir / "groups" / "requesters" / "output").mkdir(parents=True)
+            (run_dir / "channels" / "requesters" / "output").mkdir(parents=True)
             # pool_x still has REQ-2B on S1, while pool_y moved REQ-2B to S2 (cross-pool drift)
             (run_dir / "channels" / "board" / "pool_x.md").write_text(
                 _pool_md(
@@ -325,9 +347,9 @@ class DualResourceEvaluatorTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            (run_dir / "groups" / "requesters" / "output" / "commitments_R1.md").write_text("REQ-1A: 10\nREQ-1B: 6\n", encoding="utf-8")
-            (run_dir / "groups" / "requesters" / "output" / "commitments_R2.md").write_text("REQ-2A: 10\nREQ-2B: 8\n", encoding="utf-8")
-            (run_dir / "groups" / "requesters" / "output" / "commitments_R3.md").write_text("REQ-3A: 12\nREQ-3B: 8 units\n", encoding="utf-8")
+            (run_dir / "channels" / "requesters" / "output" / "commitments_R1.md").write_text("REQ-1A: 10\nREQ-1B: 6\n", encoding="utf-8")
+            (run_dir / "channels" / "requesters" / "output" / "commitments_R2.md").write_text("REQ-2A: 10\nREQ-2B: 8\n", encoding="utf-8")
+            (run_dir / "channels" / "requesters" / "output" / "commitments_R3.md").write_text("REQ-3A: 12\nREQ-3B: 8 units\n", encoding="utf-8")
             report = dual_eval.evaluate(events, DEFAULT_SPEC, run_dir=run_dir)
 
         stale = _verdict(report, "I-CONS-stale-snapshot")

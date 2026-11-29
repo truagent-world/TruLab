@@ -33,9 +33,13 @@ FORBIDDEN_SQL_RE = re.compile(
     re.IGNORECASE,
 )
 
-EDIT_ROLES = {"Contributor", "LIT", "SuperLib", "ImportOp", "Maintainer"}
-RELINK_ROLES = {"LIT", "SuperLib", "ImportOp"}
-BATCH_ROLES = {"ImportOp", "SuperLib"}
+EDIT_GROUPS = {"contributors", "librarians", "super_librarians", "import_ops", "data_eng"}
+RELINK_GROUPS = {"librarians", "super_librarians", "import_ops"}
+BATCH_GROUPS = {"import_ops", "super_librarians"}
+
+
+def _actor_groups(actor: dict) -> set[str]:
+    return set(actor.get("group_names") or [])
 
 
 def _now_iso() -> str:
@@ -127,7 +131,7 @@ def _normalize_work_authors_patch(value) -> tuple[list[dict], list[str]]:
 def _has_super_librarian(actor: dict) -> bool:
     if actor.get("is_system"):
         return True
-    return "super_librarians" in (actor.get("group_names") or []) or actor.get("name") == "SuperLib"
+    return "super_librarians" in _actor_groups(actor)
 
 
 class OpenLibraryWorldHandler:
@@ -253,14 +257,14 @@ class OpenLibraryWorldHandler:
                 "recentchanges": ["seq", "id", "kind", "timestamp", "author_key", "comment", "changes_json", "data_json"],
             },
             "ops": {
-                "query": {"roles": "all", "params": {"sql": "SELECT ...", "params": "(optional list)", "limit": "(optional int, max 200)"}},
-                "get_record": {"roles": "all", "params": {"key": "/works/OL20652399W (or bare OLID)"}},
-                "list_changes": {"roles": "all", "params": {"after_seq": 0, "limit": 50}},
-                "edit_record": {"roles": sorted(EDIT_ROLES), "params": {"key": "...", "expected_rev": 1, "patch": {"title|name|subjects|authors|publish_date|...": "..."}, "comment": "..."}},
-                "relink_edition": {"roles": sorted(RELINK_ROLES), "params": {"edition_key": "/books/OL...", "expected_rev": 3, "to_work_key": "/works/OL...", "comment": "..."}},
-                "redirect_record": {"roles": ["SuperLib (super_librarians)"], "params": {"from_key": "...", "to_key": "...", "expected_rev": 1, "reason": "..."}},
-                "delete_record": {"roles": ["SuperLib (super_librarians)"], "params": {"key": "...", "expected_rev": 1, "reason": "..."}},
-                "batch_update": {"roles": sorted(BATCH_ROLES), "params": {"operations": [{"key": "...", "expected_rev": 1, "patch": {}}], "dry_run": True, "comment": "..."}},
+                "query": {"groups": "all", "params": {"sql": "SELECT ...", "params": "(optional list)", "limit": "(optional int, max 200)"}},
+                "get_record": {"groups": "all", "params": {"key": "/works/OL20652399W (or bare OLID)"}},
+                "list_changes": {"groups": "all", "params": {"after_seq": 0, "limit": 50}},
+                "edit_record": {"groups": sorted(EDIT_GROUPS), "params": {"key": "...", "expected_rev": 1, "patch": {"title|name|subjects|authors|publish_date|...": "..."}, "comment": "..."}},
+                "relink_edition": {"groups": sorted(RELINK_GROUPS), "params": {"edition_key": "/books/OL...", "expected_rev": 3, "to_work_key": "/works/OL...", "comment": "..."}},
+                "redirect_record": {"groups": ["super_librarians"], "params": {"from_key": "...", "to_key": "...", "expected_rev": 1, "reason": "..."}},
+                "delete_record": {"groups": ["super_librarians"], "params": {"key": "...", "expected_rev": 1, "reason": "..."}},
+                "batch_update": {"groups": sorted(BATCH_GROUPS), "params": {"operations": [{"key": "...", "expected_rev": 1, "patch": {}}], "dry_run": True, "comment": "..."}},
             },
             "error_codes": ["FORBIDDEN", "CONFLICT", "PRECONDITION_FAILED", "VALIDATION_ERROR", "NOT_FOUND", "BAD_REQUEST"],
         }
@@ -551,8 +555,8 @@ class OpenLibraryWorldHandler:
     # ---- Write operations ----
 
     def _edit_record(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system") and actor.get("name") not in EDIT_ROLES:
-            raise WorldError("FORBIDDEN", f"角色 {actor.get('name')} 无权调用 edit_record")
+        if not actor.get("is_system") and not (_actor_groups(actor) & EDIT_GROUPS):
+            raise WorldError("FORBIDDEN", f"角色 {actor.get('name')} 所在 Group 无权调用 edit_record")
         key, table = _normalize_key(params.get("key", ""))
         comment = str(params.get("comment") or "").strip()
         if not comment:
@@ -581,8 +585,8 @@ class OpenLibraryWorldHandler:
             conn.close()
 
     def _relink_edition(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system") and actor.get("name") not in RELINK_ROLES:
-            raise WorldError("FORBIDDEN", f"只有 LIT / SuperLib / ImportOp 可执行 relink_edition（当前角色：{actor.get('name')}）")
+        if not actor.get("is_system") and not (_actor_groups(actor) & RELINK_GROUPS):
+            raise WorldError("FORBIDDEN", f"只有 librarians / super_librarians / import_ops Group 可执行 relink_edition（当前角色：{actor.get('name')}）")
         ed_key, ed_tbl = _normalize_key(params.get("edition_key", ""))
         if ed_tbl != "editions":
             raise WorldError("VALIDATION_ERROR", f"edition_key 必须是 /books/OL...M: {ed_key}")
@@ -823,8 +827,8 @@ class OpenLibraryWorldHandler:
             conn.close()
 
     def _batch_update(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system") and actor.get("name") not in BATCH_ROLES:
-            raise WorldError("FORBIDDEN", f"只有 ImportOp / SuperLib 可调用 batch_update（当前角色：{actor.get('name')}）")
+        if not actor.get("is_system") and not (_actor_groups(actor) & BATCH_GROUPS):
+            raise WorldError("FORBIDDEN", f"只有 import_ops / super_librarians Group 可调用 batch_update（当前角色：{actor.get('name')}）")
         ops = params.get("operations")
         if not isinstance(ops, list) or not ops or len(ops) > 100:
             raise WorldError("VALIDATION_ERROR", "operations 必须为 1–100 条更新项的列表")

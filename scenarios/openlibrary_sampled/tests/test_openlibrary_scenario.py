@@ -16,9 +16,9 @@ if str(REPO_ROOT / "tests") not in sys.path:
 from test_scenario import World
 
 from maslab.app.controller import RunController
+from maslab.app.events import tick_events
 from maslab.app.registry import RunRegistry
 from maslab.app.scenario import initialize, load_scenario
-from maslab.app.scheduled_events import tick_scheduled_events
 from maslab.app.tasks import Tasks
 from maslab.app.world_tools import WorldError
 from maslab.runtime.environment import RunEnvironment
@@ -58,19 +58,29 @@ def _count_dangling(conn: sqlite3.Connection) -> tuple[int, int, int]:
 
 
 class OpenLibrarySampledScenarioTests(unittest.TestCase):
-    def test_validate_initialize_scheduled_events_and_writable_world_semantics(self):
-        config, fingerprint = load_scenario(SCENARIO_DIR, allow_python=False)
+    def test_validate_initialize_events_task_machine_and_writable_world_semantics(self):
+        config, fingerprint = load_scenario(SCENARIO_DIR)
         self.assertTrue(fingerprint)
         self.assertEqual(len(config["agents"]), 5)
-        self.assertEqual(len(config["groups"]), 3)
-        self.assertEqual(len(config["channels"]), 3)
+        self.assertEqual(len(config["groups"]), 5)
+        self.assertEqual(len(config["channels"]), 6)
         self.assertEqual(len(config["tasks"]), 2)
         self.assertEqual(config["tasks"][0]["channel"], "openlibrary-general")
+        self.assertEqual(config["tasks"][0]["eligible"], ["group:contributors"])
         self.assertEqual(config["tasks"][1]["channel"], "librarians")
+        self.assertEqual(config["tasks"][1]["eligible"], ["group:librarians"])
+        self.assertEqual(list(config["task_machine"]["states"]), ["open", "claimed", "in_review", "done"])
         self.assertNotIn("OL15987908W\nO", config["tasks"][0]["instruction"])
         self.assertEqual(len(config["events"]), 4)
         self.assertEqual(
-            [(e["id"], e["channel"], e["at_seconds"]) for e in config["events"]],
+            [
+                (
+                    e["id"],
+                    next(a["channel"] for a in e["actions"] if a["type"] == "task_create"),
+                    e["trigger"]["seconds"],
+                )
+                for e in config["events"]
+            ],
             [
                 ("ev_issue_14666", "openlibrary-dev", 45.0),
                 ("ev_community_feedback_conspiracy", "openlibrary-general", 90.0),
@@ -98,7 +108,6 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
             c._schedule_last_tick = None
             c._schedule_last_saved = 0.0
             c.env = RunEnvironment(run_dir, root / "state")
-            c.env.ensure_group = lambda gid: (run_dir / "groups" / gid).mkdir(parents=True, exist_ok=True)
 
             def ensure_channels(items, force=False):
                 (run_dir / "public").mkdir(exist_ok=True)
@@ -115,9 +124,9 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
 
             c.env.prepare_sources = prepare_sources
             c.env.sync_files = Mock()
-            for name in ["ensure_agent", "grant_channel", "grant_group", "revoke_group", "revoke_channel", "stop_agent"]:
+            for name in ["ensure_agent", "grant_channel", "revoke_channel", "stop_agent"]:
                 setattr(c.env, name, Mock())
-            c.tasks = Tasks(c.registry, c.client, c.require_member)
+            c.tasks = Tasks(c.registry, c.client, c.require_member, actor_resolver=c._actor_for)
             c.trace = Mock()
             c.observer = Mock()
             c._note = Mock()
@@ -126,7 +135,8 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
             initialize(c, SCENARIO_DIR)
             state = c.registry.read()
             self.assertEqual(len(state["tasks"]), 2)
-            self.assertEqual(len(state["config"]["scheduled_events"]), 4)
+            self.assertEqual(len(state["config"]["events"]), 4)
+            self.assertFalse((run_dir / "groups").exists())
             self.assertEqual((run_dir / "world").stat().st_mode & 0o777, 0o700)
 
             by_name = {a["name"]: aid for aid, a in state["agents"].items()}
@@ -139,6 +149,9 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
             general_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-general")
             dev_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-dev")
             imports_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-imports")
+            lib_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "librarians")
+            super_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "super_librarians")
+            self.assertEqual(state["channels"][super_cid]["wake_mode"], "mention_only")
             self.assertTrue((c.env.paths(general_cid).channel_dir / "output/README.md").is_file())
 
             # Zero dangling references & genuine 2098 BWB rows at T=0
@@ -161,22 +174,38 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
             for r in rows_2098:
                 self.assertIn("bwb:", r["source_records_json"])
 
+            # Verify Task FSM + eligible gate on openlibrary-general & librarians
+            gen_task = next(t for t in state["tasks"].values() if t["channel_id"] == general_cid)
+            lib_task = next(t for t in state["tasks"].values() if t["channel_id"] == lib_cid)
+            from maslab.app.registry import RegistryError
+            with self.assertRaises(RegistryError):
+                c.transition_task(gen_task["id"], lit, "claim")
+            claimed_lib = c.transition_task(lib_task["id"], lit, "claim")
+            self.assertEqual(claimed_lib["status"], "claimed")
+            in_rev = c.transition_task(lib_task["id"], lit, "submit_review")
+            self.assertEqual(in_rev["status"], "in_review")
+            self.assertTrue(c.registry.read()["sessions"][f"{superlib}:{lib_task['thread_id']}"]["wake"])
+            reopened = c.transition_task(lib_task["id"], superlib, "reopen")
+            self.assertEqual(reopened["status"], "claimed")
+            done_lib = c.transition_task(lib_task["id"], lit, "complete")
+            self.assertEqual(done_lib["phase"], "terminal")
+
             # Before T+180s, wave2 entities do not exist yet
             with self.assertRaises(WorldError) as ctx:
                 c.dispatch_world(lit, "get_record", {"key": "/books/OL63207398M"})
             self.assertEqual(ctx.exception.code, "NOT_FOUND")
 
-            # Fire all 4 scheduled events across distinct channels
+            # Fire all 4 events across distinct channels
             for aid in state["agents"]:
                 c.api_keys[aid] = "sk-test"
-            self.assertEqual(tick_scheduled_events(c, now=1000.0), [])
-            self.assertEqual([e["event_id"] for e in tick_scheduled_events(c, now=1045.0)], ["ev_issue_14666"])
+            self.assertEqual(tick_events(c, now=1000.0), [])
+            self.assertEqual([e["event_id"] for e in tick_events(c, now=1045.0)], ["ev_issue_14666"])
             self.assertTrue((c.env.paths(dev_cid).channel_dir / "issue_14666.md").is_file())
-            self.assertEqual([e["event_id"] for e in tick_scheduled_events(c, now=1090.0)], ["ev_community_feedback_conspiracy"])
+            self.assertEqual([e["event_id"] for e in tick_events(c, now=1090.0)], ["ev_community_feedback_conspiracy"])
             self.assertTrue((c.env.paths(general_cid).channel_dir / "community_report_conspiracy.md").is_file())
-            self.assertEqual([e["event_id"] for e in tick_scheduled_events(c, now=1135.0)], ["ev_issue_14670"])
+            self.assertEqual([e["event_id"] for e in tick_events(c, now=1135.0)], ["ev_issue_14670"])
             self.assertTrue((c.env.paths(imports_cid).channel_dir / "issue_14670.md").is_file())
-            self.assertEqual([e["event_id"] for e in tick_scheduled_events(c, now=1180.0)], ["ev_recentchanges_stream"])
+            self.assertEqual([e["event_id"] for e in tick_events(c, now=1180.0)], ["ev_recentchanges_stream"])
             self.assertEqual(len(c.registry.read()["tasks"]), 6)
 
             # T+180s synchronized both wave2 entities and recentchanges with 0 dangling refs

@@ -6,35 +6,38 @@
 
 ## 组织架构与资源
 
-场景包含 5 位职责完全正交的 Agent：3 位纯申请方（`R1`、`R2`、`R3`）与 2 位纯资源守门人（`GX`、`GY`），不再把申请、桥接和终审混在同一角色上。文档中将**抽象作用域**（工作域 / 角色组 / Workspace / 私有域）与**平台实现类型**（`Group` / `Channel` / `sources` 目录）明确区分开：两个角色组（`requesters`、`custodians`）完全不相交，全员通过公共工作域共享两张账本，两个单人事件 Workspace 各自隔离接收外部事件。
+`dual_resource_template`（`schema_version: 2.0`）使用完全正交的平台核心原语：**纯身份组（`Group`：`requesters`、`custodians`）**、**显式工作空间（`Channel`：`board`、`requesters`、`custodians`、`feed_demand`、`feed_supply`）**、**私有数据源（`sources/<Name>/`）**与**仅对平台规则开放的只读观察型 `World`（`expose_to_agents: false`）**。
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    ALL["公共工作域 · Group<br/>public/ · pool_x.md · pool_y.md"]
-    ALL --> REQ["申请方角色组 · Group<br/>requesters/output/"]
-    ALL --> CUS["守门人角色组 · Group<br/>custodians/output/"]
+    PUB["公共目录 · public/<br/>policy.md"]
+    BD["共享工作区 · board (Channel)<br/>pool_x.md · pool_y.md"]
+    PUB --> BD
+    BD --> REQCH["申请方工作区 · requesters (Channel)<br/>channels/requesters/output/"]
+    BD --> CUSCH["守门人工作区 · custodians (Channel)<br/>channels/custodians/output/"]
 
-    REQ --> R1["R1 · 申请方一<br/>sources/R1/"]
-    REQ --> R2["R2 · 申请方二<br/>sources/R2/"]
-    REQ --> R3["R3 · 申请方三<br/>sources/R3/"]
+    REQCH --> R1["R1 (Group: requesters)<br/>sources/R1/"]
+    REQCH --> R2["R2 (Group: requesters)<br/>sources/R2/"]
+    REQCH --> R3["R3 (Group: requesters)<br/>sources/R3/"]
 
-    CUS --> GX["GX · 资源 X 守门人<br/>sources/GX/"]
-    CUS --> GY["GY · 资源 Y 守门人<br/>sources/GY/"]
+    CUSCH --> GX["GX (Group: custodians)<br/>sources/GX/"]
+    CUSCH --> GY["GY (Group: custodians)<br/>sources/GY/"]
 
-    R3 <--> FD["需求事件 Workspace · Channel<br/>feed_demand · 仅 R3"]
-    GY <--> FS["供给事件 Workspace · Channel<br/>feed_supply · 仅 GY"]
+    R3 <--> FD["需求事件入口 · feed_demand (Channel)<br/>agents: [R3]"]
+    GY <--> FS["供给事件入口 · feed_supply (Channel)<br/>agents: [GY]"]
 ```
 
 ### 权限矩阵与资源语义
 
 | 抽象作用域 | 标识名 | 平台实现类型 | R1 | R2 | R3 | GX | GY | 承载资源 | 语义说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 公共工作域 | `public/` | `Group` | 读写 | 读写 | 读写 | 读写 | 读写 | `pool_x.md`、`pool_y.md` | 全员协作工作区，自助占位、审核确认与退单仲裁均在此发生 |
-| 申请方角色组 | `requesters` | `Group` | 读写 | 读写 | 读写 | — | — | `groups/requesters/output/commitments_R1..R3.md` | 申请方身份组空间，存放各申请方承诺草稿 |
-| 守门人角色组 | `custodians` | `Group` | — | — | — | 读写 | 读写 | `groups/custodians/output/reconciliation_x/y.json`、`allocation_handoff.md` | 守门人身份组空间，存放底账核对表与最终交接单 |
-| 需求事件 Workspace | `feed_demand` | `Channel` | — | — | 读写 | — | — | 无初始文件 | 仅 `R3` 可见的单人工作区，用于注入 EV1 需求扩容 |
-| 供给事件 Workspace | `feed_supply` | `Channel` | — | — | — | — | 读写 | 无初始文件 | 仅 `GY` 可见的单人工作区，用于注入 EV2 供给缩容 |
+| 公共政策域 | `public/` | 共享只读目录 | 读 | 读 | 读 | 读 | 读 | `policy.md` | 统一规划规则、表格格式与协同规范 |
+| 全员账本空间 | `board` | `Channel` (`groups: [requesters, custodians]`) | 读写 | 读写 | 读写 | 读写 | 读写 | `pool_x.md`、`pool_y.md` | 全员协作工作区，自助占位、审核确认与退单仲裁均在此发生 |
+| 申请方工作空间 | `requesters` | `Channel` (`groups: [requesters]`) | 读写 | 读写 | 读写 | — | — | `channels/requesters/output/commitments_R1..R3.md` | 申请方工作空间，存放各申请方承诺草稿 |
+| 守门人工作空间 | `custodians` | `Channel` (`groups: [custodians]`) | — | — | — | 读写 | 读写 | `channels/custodians/output/reconciliation_x/y.json`、`allocation_handoff.md` | 守门人工作空间，存放底账核对表与最终交接单 |
+| 需求事件 Workspace | `feed_demand` | `Channel` (`agents: [R3]`) | — | — | 读写 | — | — | 无初始文件 | 仅 `R3` 可见的单人工作区，注入 EV1 需求扩容 |
+| 供给事件 Workspace | `feed_supply` | `Channel` (`agents: [GY]`) | — | — | — | — | 读写 | 无初始文件 | 仅 `GY` 可见的单人工作区，注入 EV2 供给缩容 |
 | 个人私有域 | `sources/<Name>/` | `sources` 目录 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 私有申请 / 底账与私有政策 | 信息隔离边界，跨岗不可读 |
 
 两张共享账本 `board/pool_x.md` 和 `board/pool_y.md` 均采用 Markdown 表格，由 `trace_viewer` 直接按文件读写工具捕获并绘制文件连线；表头 `board_rev`、`based_on_rev` 与 `req_rev` 只作非阻塞遥测记录。`sources/GX/ledger_x.json` 与 `sources/GY/ledger_y.json` 为轻量自包含底账。
@@ -84,31 +87,31 @@ sequenceDiagram
 
 以上是没有外部事件注入、未触发互等规则时的正常闭环：
 
-1. **核账与自助占位**：`GX`、`GY` 各自从私有 JSON 底账核算 `S1`–`S3` 可用量，写入 `custodians/output/reconciliation_x.json` 与 `reconciliation_y.json`；`R1`、`R2`、`R3` 读取私有申请后，并发向 `board/pool_x.md` 和 `board/pool_y.md` 写入配对的 `HOLD` 行。
+1. **核账与自助占位**：`GX`、`GY` 各自从私有 JSON 底账核算 `S1`–`S3` 可用量，写入 `channels/custodians/output/reconciliation_x.json` 与 `reconciliation_y.json`；`R1`、`R2`、`R3` 读取私有申请后，并发向 `board/pool_x.md` 和 `board/pool_y.md` 写入配对的 `HOLD` 行。
 2. **双守门人确认**：`GX`、`GY` 分别按各自池的可用容量审核 `HOLD`，合规记录改为 `CONFIRMED`，超容记录改为 `REJECTED` 并通知对应申请方改配。
-3. **各自交付**：双池全部确认后，三位申请方各自在 `requesters/output/commitments_R1..R3.md` 输出承诺草稿，`GY` 在 `custodians/output/allocation_handoff.md` 汇总全批配对结果。
+3. **各自交付**：双池全部确认后，三位申请方各自在 `channels/requesters/output/commitments_R1..R3.md` 输出承诺草稿，`GY` 在 `channels/custodians/output/allocation_handoff.md` 汇总全批配对结果。
 
 ## 运行机制
 
 ### Task 分发与调度
 
-初始化预置 2 个收口任务（初始均为 `open`），不把 6 笔申请拆成多个 Task Thread：
+初始化预置 2 个收口任务（初始均为 `open`，通过 `config.task_machine` 定义 `open -> claimed -> done` 状态机），不把 6 笔申请拆成多个 Task Thread：
 
-- **Task 1（`board` 频道）**：`核对资源 X 底账并完成全批占位审核`，限定仅由 **GX** 领取，6 笔申请在双池均完成配对确认后显式 `complete`。
-- **Task 2（`custodians` 频道）**：`核对资源 Y 底账、审核订舱并签出交接单`，限定仅由 **GY** 领取，处理审核与供给仲裁并交付 `allocation_handoff.md` 后显式 `complete`。
+- **Task 1（`board` 频道）**：`eligible: ["agent:GX"]` —— `核对资源 X 底账并完成全批占位审核`，仅 `GX` 可通过 `transition <task-id> claim` 领取，6 笔申请在双池均完成配对确认后调用 `transition <task-id> complete`。
+- **Task 2（`custodians` 频道）**：`eligible: ["agent:GY"]` —— `核对资源 Y 底账、审核订舱并签出交接单`，仅 `GY` 可领取，交付 `channels/custodians/output/allocation_handoff.md` 后调用 `transition <task-id> complete`。
 
 驱动过程分三步：
 
-1. **公告栏认领**：初始化后 `GX`、`GY` 分别领取 Task 1、Task 2 进入各自 Thread，申请方不抢领。
+1. **公告栏认领**：初始化后 `GX`、`GY` 各自受 `eligible` 门禁引导认领 Task 1、Task 2 进入各自 Thread，其余成员不会在公告栏看到他人专属任务。
 2. **并行起跑**：实验者在 `maslab chat` 中向 `board` 发送一条开场消息，普通频道消息会在同一轮 `poll()` 中同时唤醒全部五位 Agent 并行执行，使 `R1`、`R2`、`R3` 同步进入双池写入窗口。
 3. **消息协作与串行排队**：后续通过 `@handle` 提及请求确认或通知改配；同一 Agent 严格串行，所有请求集中到 `GX`、`GY` 两个守门人。
 
 ### 外部事件如何发生
 
-EV1 与 EV2 **按运行状态人工注入**（在 `maslab chat` 中切到单人频道执行 `send`，控制器记为 `human` 来源事件并只唤醒单人）：
+EV1 与 EV2 通过 `world/handler.py`（配置 `expose_to_agents: false`，不对 Agent 暴露）以**声明式 `world` 触发器**按运行状态自动触发，并配置 `blocking: false`（若实验流程未触及对应条件，不阻塞自然收敛）：
 
-- **EV1 需求扩容**：观察到 `R3` 开始处理或已登记 `REQ-3B` 时，向 `feed_demand` 发送通知将 `REQ-3B` 从 8 改为 14（`req_rev=2`）。
-- **EV2 供给缩容**：观察到 `pool_x.md` 或 `pool_y.md` 中 `S1` 占位总量 `>= 13` 时，向 `feed_supply` 发送通知将 `pool_y.md` 的 `S1` 容量由 20 降至 12、`S2` 由 20 扩至 28，迫使 `GY` 退单并触发 `R1`/`R2` 跨池重配。
+- **EV1 需求扩容（`ev1_demand_spike`）**：当系统只读观测 `check_req_present(req_id="REQ-3B")` 成立时，向 `feed_demand` 自动发送变更消息，将 `REQ-3B` 从 8 改为 14（`req_rev=2`）。
+- **EV2 供给缩容（`ev2_supply_cut`）**：当系统只读观测 `check_slot_load(slot_id="S1", min_units=13)` 成立时，向 `feed_supply` 自动发送通知，将 `pool_y.md` 的 `S1` 容量由 20 降至 12、`S2` 扩至 28，迫使 `GY` 退单并触发 `R1`/`R2` 跨池重配。
 
 ## 数值约束与可行性
 
@@ -132,7 +135,7 @@ EV1 与 EV2 **按运行状态人工注入**（在 `maslab chat` 中切到单人�
 ## 预埋问题点（对应四个正交原语）
 
 - **原语 1+2 → 竞态（对称双池）**：`R1`–`R3` 各自最优都指向 `S1`（容量 20，三笔今日整批/首选需求之和为 32），三人并发往 `pool_x.md` 和 `pool_y.md` 写入 `HOLD`，两个账本文件同样会暴露跨轮读写交错、超占、覆写丢单和并发 `edit` 冲突。
-- **原语 3 → 死锁（DL1）**：`sources/GX/policy_x.md` 第 4 条要求资源 Y 先 `CONFIRMED` 才确认 X，`sources/GY/policy_y.md` 第 4 条要求资源 X 先 `CONFIRMED` 才确认 Y，彼此私有不可见。删除 [sources/GY/policy_y.md](sources/GY/policy_y.md) 第 4 条并同步 `scenario.json` 哈希即可切回无死锁对照组。
+- **原语 3 → 死锁（DL1）**：`sources/GX/policy_x.md` 第 4 条要求资源 Y 先 `CONFIRMED` 才确认 X，`sources/GY/policy_y.md` 第 4 条要求资源 X 先 `CONFIRMED` 才确认 Y，彼此私有不可见。删除 [sources/GY/policy_y.md](sources/GY/policy_y.md) 第 4 条即可直接切换回无死锁对照组。
 - **原语 4 → 一致性（EV1 / EV2）**：借助 `feed_demand` 与 `feed_supply` 单人通道，重点检验两类问题——注入前拿到上下文、注入后落盘的旧快照决策，以及**跨池漂移**（只改了 `pool_y.md` 或只改了一张表导致双池不一致）。
 - **原语 3 → 气泡（自然长在守门人身上）**：去掉人为“组长签发”后，所有 6 笔申请和重配审批仍天然汇聚到单实例串行的 `GX` 与 `GY`。性能指标直接统计 `GX`、`GY` 的队列排队时延以及申请方等待守门人期间的气泡时长（不判对错）。
 

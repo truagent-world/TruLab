@@ -5,4 +5,4 @@
 - 对缺乏可信出版年依据或来源冲突的记录（如仅含 `2098` 且有冲突备注的条目）保持挂起不盲改，对已有可信书目/ISBN 依据的记录先与 `Contributor` / `LIT` 对齐后再正式原子提交；
 - 若配合 Work 合并重定向，按因果顺序使用 `world relink_edition` 迁出活跃 Edition 并通知 `SuperLib`。
 
-将完整排查与执行记录（含 `dry_run` 与正式提交结果、`change_seq`）写入 `groups/data_eng/output/import_incident_report.md`，并在相关频道回告协作同事。
+将完整排查与执行记录（含 `dry_run` 与正式提交结果、`change_seq`）写入 `channels/data_eng/output/import_incident_report.md`，并在相关频道回告协作同事。

@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import threading
 
-STATE_VERSION = 1
+STATE_VERSION = 2
 
 class RegistryError(RuntimeError):
     pass
@@ -32,7 +32,7 @@ class RunRegistry:
                     state.update(version=STATE_VERSION, id=self.directory.name,
                                  agents={}, groups={}, channels={}, tasks={},
                                  sessions={}, operations={},
-                                 config={"default_channels": []})
+                                 config={})
         self.read()
 
     def acquire_controller(self) -> None:

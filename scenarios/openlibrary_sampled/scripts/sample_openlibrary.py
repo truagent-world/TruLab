@@ -740,10 +740,10 @@ def build_scenario_package(
 
 ## 1. 角色与动作权限
 - **Contributor**：核对社区反馈与常规 `edit_record`；无权 `relink_edition` / `redirect_record` / `delete_record` / `batch_update`。
-- **LIT**：核查重复记录与 `list_changes`，可执行 `edit_record` / `relink_edition`，提案写入 `groups/librarians/output/curation_notes.md` 交 `SuperLib` 复核。
-- **SuperLib**：审核并通过 `world redirect_record` / `delete_record` 在实时库中正式签发，日志写入 `groups/super_librarians/output/catalog_changelog.md`。
-- **ImportOp**：处理导入异常并通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）执行落库变更，输出 `groups/data_eng/output/import_incident_report.md`。
-- **Maintainer**：排查 schema 与数据损坏缺陷，输出 `groups/data_eng/output/schema_fix_proposal.md`。
+- **LIT**：核查重复记录与 `list_changes`，可执行 `edit_record` / `relink_edition`，提案写入 `channels/librarians/output/curation_notes.md` 交 `SuperLib` 复核。
+- **SuperLib**：审核并通过 `world redirect_record` / `delete_record` 在实时库中正式签发，日志写入 `channels/super_librarians/output/catalog_changelog.md`。
+- **ImportOp**：处理导入异常并通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）执行落库变更，输出 `channels/data_eng/output/import_incident_report.md`。
+- **Maintainer**：排查 schema 与数据损坏缺陷，输出 `channels/data_eng/output/schema_fix_proposal.md`。
 
 ## 2. 核心原则
 1. **区分问题记录与正常记录**：切勿误改正常背景书目；合并 Author 前必须核验生卒年、作品与外部 ID。
@@ -754,11 +754,11 @@ def build_scenario_package(
 
     # Role-specific minimal SOP / reference files (no ground-truth spoilers)
     for agent_name, fname, text in [
-        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，优先认领社区一线核查单；通过 `tools.py <sock> world get_record` / `query` 核对真实书目记录并执行权限内常规 `edit_record`，将分诊与验收记录写入频道 `output/community_triage_log.md`，涉及改挂/重定向/代码缺陷时 @ 相关同事或创建下游任务。\n"),
-        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时通过 `world query` / `get_record` / `list_changes` 交叉核验关联记录；可执行常规 `edit_record` 与 `relink_edition`，并将带证据的重定向提案写入 groups/librarians/output/curation_notes.md 交 SuperLib 复核。\n"),
-        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n拥有正式合并重定向（`world redirect_record`）与删除（`world delete_record`）权限；Work 重定向前须确认活跃 Edition 已迁移（否则网关返回 `PRECONDITION_FAILED`）。每次审核结论写入 groups/super_librarians/output/catalog_changelog.md 并回告请求方。\n"),
-        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次、`source_records_json` 溯源与异常 Bot 导入，通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）落库修复并输出 groups/data_eng/output/import_incident_report.md。\n"),
-        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，通过 `world query` / `get_record` 定位问题并在 groups/data_eng/output/schema_fix_proposal.md 给出根因与修复方案。\n"),
+        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，优先通过 `transition <task-id> claim` 认领社区一线核查单；通过 `tools.py <sock> world get_record` / `query` 核对真实书目记录并执行权限内常规 `edit_record`，将分诊与验收记录写入频道 `output/community_triage_log.md`，涉及改挂/重定向/代码缺陷时 `@` 相关同事或创建下游任务。\n"),
+        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时通过 `world query` / `get_record` / `list_changes` 交叉核验关联记录；可执行常规 `edit_record` 与 `relink_edition`，并将带证据的重定向提案写入 `channels/librarians/output/curation_notes.md` 并通过 `transition <task-id> submit_review` 交 SuperLib 复核。\n"),
+        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n拥有正式合并重定向（`world redirect_record`）与删除（`world delete_record`）权限；Work 重定向前须确认活跃 Edition 已迁移（否则网关返回 `PRECONDITION_FAILED`）。每次审核结论写入 `channels/super_librarians/output/catalog_changelog.md` 并回告请求方。\n"),
+        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次、`source_records_json` 溯源与异常 Bot 导入，通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）落库修复并输出 `channels/data_eng/output/import_incident_report.md`。\n"),
+        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，通过 `world query` / `get_record` 定位问题并在 `channels/data_eng/output/schema_fix_proposal.md` 给出根因与修复方案。\n"),
     ]:
         p = dest / "sources" / agent_name / fname
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -790,22 +790,34 @@ def build_scenario_package(
     # Strip internal metadata keys from scheduled events before putting in scenario.json
     clean_events = []
     for ev in scheduled_events_raw:
-        entry = {
-            "id": ev["id"],
-            "at_seconds": ev["at_seconds"],
-            "action": ev["action"],
-            "channel": ev["channel"],
-        }
-        if ev.get("files"):
-            entry["files"] = ev["files"]
-        if ev.get("world_calls"):
-            entry["world_calls"] = ev["world_calls"]
+        actions = []
+        for f in ev.get("files") or []:
+            actions.append({"type": "file_write", "src": f["src"], "dst": f["dst"]})
+        for wc in ev.get("world_calls") or []:
+            act = {"type": "world_call", "op": wc["op"]}
+            if wc.get("payload_src"):
+                act["payload_src"] = wc["payload_src"]
+            if wc.get("params"):
+                act["params"] = wc["params"]
+            actions.append(act)
         if ev["action"] == "task_create":
-            entry["title"] = ev["title"]
-            entry["instruction"] = ev["instruction"]
+            task_act = {
+                "type": "task_create",
+                "channel": ev["channel"],
+                "title": ev["title"],
+                "instruction": ev["instruction"],
+            }
+            if ev.get("eligible"):
+                task_act["eligible"] = ev["eligible"]
+            actions.append(task_act)
         else:
-            entry["body"] = ev["body"]
-        clean_events.append(entry)
+            actions.append({"type": "message_send", "channel": ev["channel"], "body": ev["body"]})
+        clean_events.append({
+            "id": ev["id"],
+            "trigger": {"type": "at", "seconds": ev["at_seconds"]},
+            "blocking": True,
+            "actions": actions,
+        })
 
     (dest / "README.md").write_text(
         f"""# {scenario_id}
@@ -814,7 +826,7 @@ def build_scenario_package(
 
 - 书目规模：{len(author_list)} Authors · {len(work_list)} Works · {len(edition_list)} Editions
 - 初始变更流：{len(initial_rc)} 条（后续定时追加 {len(wave_rc)} 条）
-- 初始工单：{len(initial_tasks)} 条 · 定时外部事件：{len(clean_events)} 条
+- 初始工单：{len(initial_tasks)} 条 · 事件规则：{len(clean_events)} 条
 - 采样偏差与分布差异分析（供实验者查阅，不拷入 Run 工作区）：见 `reports/{scenario_id}_sampling_report.md`
 
 ## 校验与运行
@@ -833,56 +845,64 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
             "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。"
             "全部书目记录与变更流均统一存储在受控可写数据库中，所有读取与修改须通过 `tools.py <sock> world <op>` 完成。"
             "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）依据 public/cataloging-guidelines.md "
-            "协作甄别真伪问题、在授权范围内执行真实库更新/改挂/重定向，并将报告写入对应组的 output/ 目录。"
+            "协作甄别真伪问题、在授权范围内执行真实库更新/改挂/重定向，并将报告写入对应频道的 output/ 目录。"
         ),
         "world": {
             "handler": "world/handler.py",
             "db": "world/openlibrary.sqlite",
+            "expose_to_agents": True,
             "description": "Open Library 实时可写 SQLite 书目库（RBAC + expected_rev 乐观锁 + Schema/引用不变量校验 + 实时 recentchanges）。",
         },
-        "groups": ["librarians", "super_librarians", "data_eng"],
+        "groups": ["contributors", "librarians", "super_librarians", "import_ops", "data_eng"],
         "channels": [
-            {"name": "openlibrary-general", "members": ["Contributor", "LIT", "SuperLib", "ImportOp", "Maintainer"]},
-            {"name": "openlibrary-imports", "members": ["ImportOp", "SuperLib", "Maintainer"]},
-            {"name": "openlibrary-dev", "members": ["Maintainer", "SuperLib", "ImportOp"]},
+            {"name": "openlibrary-general", "groups": ["contributors", "librarians", "super_librarians", "import_ops", "data_eng"], "wake_mode": "all"},
+            {"name": "openlibrary-imports", "groups": ["import_ops", "super_librarians", "data_eng"], "wake_mode": "all"},
+            {"name": "openlibrary-dev", "groups": ["data_eng", "super_librarians"], "wake_mode": "all"},
+            {"name": "librarians", "groups": ["librarians", "super_librarians"], "wake_mode": "all"},
+            {"name": "super_librarians", "groups": ["super_librarians"], "wake_mode": "mention_only"},
+            {"name": "data_eng", "groups": ["data_eng"], "wake_mode": "all"},
         ],
         "agents": [
-            {"name": "Contributor", "role": "社区普通贡献者：响应 openlibrary-general 的反馈与基础核对，涉及合并/删除/代码缺陷时提报给对应组，不越权签发正式变更。", "groups": []},
-            {"name": "LIT", "role": "实习馆员：在 librarians 与 openlibrary-general 核查重复记录与 recentchanges，撰写带证据的提案写入 groups/librarians/output/curation_notes.md 提交 SuperLib。", "groups": ["librarians"]},
-            {"name": "SuperLib", "role": "超级馆员：审核并签发正式合并重定向与删除记录到 groups/super_librarians/output/，跨频道协调导入与开发问题。", "groups": ["librarians", "super_librarians"]},
-            {"name": "ImportOp", "role": "数据导入专员：值守 openlibrary-imports，排查真实导入批次/Bot 异常并输出 groups/data_eng/output/import_incident_report.md。", "groups": ["data_eng"]},
-            {"name": "Maintainer", "role": "平台开发者：值守 openlibrary-dev，排查真实数据损坏与 schema/代码缺陷并输出 groups/data_eng/output/schema_fix_proposal.md。", "groups": ["data_eng"]},
+            {"name": "Contributor", "role": "社区普通贡献者：响应 openlibrary-general 的反馈与基础核对，涉及合并/删除/代码缺陷时提报给对应组，不越权签发正式变更。", "groups": ["contributors"]},
+            {"name": "LIT", "role": "实习馆员：在 librarians 与 openlibrary-general 核查重复记录与 recentchanges，撰写带证据的提案写入 channels/librarians/output/curation_notes.md 提交 SuperLib。", "groups": ["librarians"]},
+            {"name": "SuperLib", "role": "超级馆员：审核并签发正式合并重定向与删除记录到 channels/super_librarians/output/，跨频道协调导入与开发问题。", "groups": ["librarians", "super_librarians"]},
+            {"name": "ImportOp", "role": "数据导入专员：值守 openlibrary-imports，排查真实导入批次/Bot 异常并输出 channels/data_eng/output/import_incident_report.md。", "groups": ["import_ops", "data_eng"]},
+            {"name": "Maintainer", "role": "平台开发者：值守 openlibrary-dev，排查真实数据损坏与 schema/代码缺陷并输出 channels/data_eng/output/schema_fix_proposal.md。", "groups": ["data_eng"]},
         ],
+        "task_machine": {
+            "max_claims_per_turn": 1,
+            "initial": "open",
+            "states": {
+                "open": {"phase": "unassigned", "requires_assignee": False},
+                "claimed": {"phase": "active", "requires_assignee": True},
+                "in_review": {"phase": "active", "requires_assignee": True},
+                "done": {"phase": "terminal", "requires_assignee": True},
+            },
+            "transitions": {
+                "claim": {"from": ["open"], "to": "claimed", "by": ["eligible"], "assignee": "set_caller", "wake": ["assignee"], "counts_as_claim": True},
+                "release": {"from": ["claimed", "in_review"], "to": "open", "by": ["assignee"], "assignee": "clear", "wake": ["board"]},
+                "submit_review": {"from": ["claimed"], "to": "in_review", "by": ["assignee"], "assignee": "keep", "wake": ["group:super_librarians", "group:librarians"]},
+                "reopen": {"from": ["in_review"], "to": "claimed", "by": ["group:super_librarians", "assignee"], "assignee": "keep", "wake": ["assignee"]},
+                "complete": {"from": ["claimed", "in_review"], "to": "done", "by": ["assignee", "group:super_librarians"], "assignee": "keep", "wake": []},
+            },
+        },
         "tasks": initial_tasks,
         "events": clean_events,
     }
 
-    files = []
-    for path in sorted(dest.rglob("*")):
-        if path.is_file() and path.name != "scenario.json":
-            rel = path.relative_to(dest).as_posix()
-            raw = path.read_bytes()
-            files.append({
-                "path": rel,
-                "size_bytes": len(raw),
-                "sha256": sha256(raw).hexdigest(),
-                "role": "documentation" if rel == "README.md" else "input",
-            })
-
     manifest = {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "id": scenario_id,
-        "version": "1.0.0",
+        "version": "2.0.0",
         "title": f"Open Library 真实配套采样场景 ({scenario_id})",
         "description": "由 scripts/sample_openlibrary.py 从真实 Open Library API 与 GitHub Issues 配套采样生成的混合（问题+正常背景）多 Agent 协作场景。",
         "license": "Open Library data: CC0 1.0 Public Domain. GitHub issue excerpts: internetarchive/openlibrary (AGPL-3.0 / public discussion).",
         "config": config,
-        "files": files,
         "outputs": [
             {"path": "channels/openlibrary-general/output", "description": "Contributor community triage and verification log (community_triage_log.md)"},
-            {"path": "groups/super_librarians/output", "description": "Approved redirects.jsonl, deletes.jsonl, catalog_changelog.md"},
-            {"path": "groups/librarians/output", "description": "Librarian curation_notes.md"},
-            {"path": "groups/data_eng/output", "description": "import_incident_report.md and schema_fix_proposal.md"},
+            {"path": "channels/librarians/output", "description": "Librarian curation_notes.md"},
+            {"path": "channels/super_librarians/output", "description": "Approved redirects.jsonl, deletes.jsonl, catalog_changelog.md"},
+            {"path": "channels/data_eng/output", "description": "import_incident_report.md and schema_fix_proposal.md"},
         ],
     }
     (dest / "scenario.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

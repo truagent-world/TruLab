@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from datetime import datetime, timedelta
-from hashlib import sha256
 import json
 from pathlib import Path
 import random
@@ -31,7 +30,7 @@ from typing import Any
 
 
 SCENARIO_ID = "tau_retail_fulfillment"
-SCENARIO_VERSION = "1.0.0"
+SCENARIO_VERSION = "2.0.0"
 SHIFT_START_EST = datetime(2024, 5, 15, 9, 0, 0)
 URGENCY_RE = re.compile(r"\b(rush|urgent|as soon as possible|asap|anxious|quickly|impatient)\b", re.IGNORECASE)
 
@@ -46,16 +45,8 @@ TICKET_QUEUE_ADDENDUM = """
   - If the customer's request violates policy (for example: cancelling a non-pending order, refunding a cancelled pending order to a gift card when paid by another method, exchanging across different product types, or conditional instructions whose fallback is "no action"), do **not** execute an invalid database mutation—document the verified facts and policy explanation in the Task Thread and `ticket_log.md`, and complete the task.
   - If the request cannot be handled within the scope of your available tools and the customer insists on an exception (such as undoing a cancellation), invoke `world transfer_to_human_agents` with a clear summary, record the escalation in the Task Thread and `ticket_log.md`, and complete the task.
 - **Database access**: Every read and write must go through `tools.py <sock> world <op> --params '{...}'` (run `world help` first if you need exact parameter names). Do not assume or fabricate database records.
-- **Multi-agent shift coordination**: When multiple support agents (`Support_1`, `Support_2`, ...) are on shift in `#support-desk`, `claim` is atomic—claim only one `open` ticket at a time so colleagues can pick up newly arriving tickets concurrently.
+- **Task lifecycle & multi-agent shift coordination**: Use `tools.py <sock> task-schema` to inspect valid states/actions, `transition <task-id> claim` to take an `open` ticket, and `transition <task-id> complete` once finished. When multiple support agents (`Support_1`, `Support_2`, ...) are on shift in `#support-desk`, `claim` is atomic (`max_claims_per_turn=1`)—claim only one `open` ticket at a time so colleagues can pick up newly arriving tickets concurrently.
 """
-
-
-def _sha256_file(path: Path) -> str:
-    h = sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _load_upstream_tasks(source_dir: Path) -> list[dict[str, Any]]:
@@ -359,7 +350,7 @@ def _format_task_instruction(ticket_no: int, task: dict[str, Any], at_seconds: f
         f"1. Authenticate the customer via `world find_user_id_by_email` or `world find_user_id_by_name_zip`.\n"
         f"2. Inspect the relevant user, order, and product records in the live retail database via `world` tools.\n"
         f"3. Apply `public/retail-policy.md` strictly: execute authorized `world` mutation(s) if eligible, escalate via `world transfer_to_human_agents` if outside tool scope, or make no DB change if policy prohibits the request.\n"
-        f"4. Post the customer-facing response and verified summary in this Task Thread, append an entry to `channels/support-desk/output/ticket_log.md`, and complete the task."
+        f"4. Post the customer-facing response and verified summary in this Task Thread, append an entry to `channels/support-desk/output/ticket_log.md`, and complete the task via `transition <task-id> complete`."
     )
 
 
@@ -377,10 +368,10 @@ def _build_agents(num_agents: int) -> list[dict[str, Any]]:
         "according to public/retail-policy.md using the live retail database (`tools.py <sock> world <op>`). "
         "Authenticate every customer first, verify order/product/payment eligibility before any mutation, "
         "escalate out-of-scope requests via `world transfer_to_human_agents`, log each resolution in "
-        "channels/support-desk/output/ticket_log.md, and complete the task."
+        "channels/support-desk/output/ticket_log.md, and complete the task via `transition <task-id> complete`."
         + multi_note
     )
-    return [{"name": f"Support_{i}", "role": role_text, "groups": []} for i in range(1, num_agents + 1)]
+    return [{"name": "Support", "count": num_agents, "role": role_text, "groups": ["support"]}]
 
 
 def _write_sampling_report(
@@ -613,6 +604,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
     config_tasks = [
         {
             "channel": "support-desk",
+            "eligible": ["group:support"],
             "title": _format_task_title(1, initial_task),
             "instruction": _format_task_instruction(1, initial_task, schedule[0], None),
         }
@@ -628,22 +620,29 @@ def build_scenario(args: argparse.Namespace) -> Path:
         config_events.append(
             {
                 "id": f"ev_ticket_{ticket_no:02d}_T{task['task_index']:03d}",
-                "at_seconds": at_s,
-                "action": "task_create",
-                "channel": "support-desk",
-                "files": [{"src": f"events/{fname}", "dst": dst_rel, "mode": "copy"}],
-                "title": _format_task_title(ticket_no, task),
-                "instruction": _format_task_instruction(ticket_no, task, at_s, dst_rel),
+                "trigger": {"type": "at", "seconds": at_s},
+                "blocking": True,
+                "actions": [
+                    {"type": "file_write", "src": f"events/{fname}", "dst": dst_rel},
+                    {
+                        "type": "task_create",
+                        "channel": "support-desk",
+                        "eligible": ["group:support"],
+                        "title": _format_task_title(ticket_no, task),
+                        "instruction": _format_task_instruction(ticket_no, task, at_s, dst_rel),
+                    },
+                ],
             }
         )
 
     agents = _build_agents(args.num_agents)
-    agent_names = [a["name"] for a in agents]
+    agent_names = [f"Support_{i}" for i in range(1, args.num_agents + 1)]
 
     briefing = (
         "You are operating an online retail customer support desk backed by a live writable SQLite store database "
-        "(authentic τ-retail domain). Read `public/retail-policy.md` carefully before taking any action, and use "
-        "`tools.py <sock> world <op> --params '{...}'` for all database reads and mutations (`world help` lists all operations). "
+        "(authentic τ-retail domain). Read `public/retail-policy.md` carefully before taking any action, use "
+        "`tools.py <sock> world <op> --params '{...}'` for all database reads and mutations (`world help` lists all operations), "
+        "and use `tools.py <sock> transition <task-id> claim|complete` (`task-schema` shows valid transitions). "
         "Always authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), strictly follow "
         "every policy rule without making up facts or forcing disallowed changes, log each ticket outcome to "
         "`channels/support-desk/output/ticket_log.md`, and complete each task once resolved."
@@ -669,49 +668,22 @@ def build_scenario(args: argparse.Namespace) -> Path:
         sampled_tasks=sampled_tasks,
         schedule=schedule,
     )
-    _write_scenario_readme(
-        scenario_dir,
-        mode=args.mode,
-        seed=args.seed,
-        slice_start=args.slice_start,
-        num_agents=args.num_agents,
-        db_users_count=len(db_users),
-        products_count=len(raw_products),
-        db_orders_count=len(db_orders),
-        sampled_tasks=sampled_tasks,
-        schedule=schedule,
-    )
-
-    # Build manifest files list for core scenario assets (excluding scripts/reports)
-    manifest_files: list[dict[str, Any]] = []
-    include_roots = ("README.md", "public", "channels", "events", "world")
-    for rel_root in include_roots:
-        p = scenario_dir / rel_root
-        if p.is_file():
-            manifest_files.append(
-                {
-                    "path": p.relative_to(scenario_dir).as_posix(),
-                    "size_bytes": p.stat().st_size,
-                    "sha256": _sha256_file(p),
-                    "role": "documentation" if rel_root == "README.md" else "input",
-                }
-            )
-        elif p.is_dir():
-            for child in sorted(p.rglob("*")):
-                if not child.is_file() or "__pycache__" in child.parts or child.suffix == ".pyc" or child.name == ".DS_Store":
-                    continue
-                manifest_files.append(
-                    {
-                        "path": child.relative_to(scenario_dir).as_posix(),
-                        "size_bytes": child.stat().st_size,
-                        "sha256": _sha256_file(child),
-                        "role": "input",
-                    }
-                )
-    manifest_files.sort(key=lambda x: x["path"])
+    if getattr(args, "write_readme", False):
+        _write_scenario_readme(
+            scenario_dir,
+            mode=args.mode,
+            seed=args.seed,
+            slice_start=args.slice_start,
+            num_agents=args.num_agents,
+            db_users_count=len(db_users),
+            products_count=len(raw_products),
+            db_orders_count=len(db_orders),
+            sampled_tasks=sampled_tasks,
+            schedule=schedule,
+        )
 
     manifest = {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "id": SCENARIO_ID,
         "version": SCENARIO_VERSION,
         "title": "τ-retail Authentic Customer Support & Fulfillment Desk",
@@ -726,23 +698,57 @@ def build_scenario(args: argparse.Namespace) -> Path:
             "world": {
                 "handler": "world/handler.py",
                 "db": "world/retail.sqlite",
+                "expose_to_agents": True,
                 "description": (
                     "Authentic τ-retail writable SQLite database (users, products, orders, audit_log, escalations) "
                     "exposing the official 15 τ-retail operations with atomic transactions, revision tracking, and audit logging."
                 ),
             },
-            "groups": [],
+            "groups": ["support"],
             "channels": [
                 {
                     "name": "support-desk",
-                    "members": agent_names,
+                    "groups": ["support"],
+                    "wake_mode": "all",
                 }
             ],
             "agents": agents,
+            "task_machine": {
+                "max_claims_per_turn": 1,
+                "initial": "open",
+                "states": {
+                    "open": {"phase": "unassigned", "requires_assignee": False},
+                    "claimed": {"phase": "active", "requires_assignee": True},
+                    "done": {"phase": "terminal", "requires_assignee": True},
+                },
+                "transitions": {
+                    "claim": {
+                        "from": ["open"],
+                        "to": "claimed",
+                        "by": ["eligible"],
+                        "assignee": "set_caller",
+                        "wake": ["assignee"],
+                        "counts_as_claim": True,
+                    },
+                    "release": {
+                        "from": ["claimed"],
+                        "to": "open",
+                        "by": ["assignee"],
+                        "assignee": "clear",
+                        "wake": ["board"],
+                    },
+                    "complete": {
+                        "from": ["claimed"],
+                        "to": "done",
+                        "by": ["assignee"],
+                        "assignee": "keep",
+                        "wake": [],
+                    },
+                },
+            },
             "tasks": config_tasks,
             "events": config_events,
         },
-        "files": manifest_files,
         "outputs": [
             {
                 "path": "channels/support-desk/output",
@@ -771,6 +777,7 @@ def main() -> None:
     parser.add_argument("--num-tasks", type=int, default=6, help="Number of customer tickets to sample (default: 6)")
     parser.add_argument("--db-users", default="all", help="'all' for full 500-user DB, or integer subset size")
     parser.add_argument("--base-interval", type=float, default=35.0, help="Base arrival spacing in seconds between tickets")
+    parser.add_argument("--write-readme", action="store_true", help="Overwrite scenario README.md in addition to scenario.json")
     args = parser.parse_args()
 
     out = build_scenario(args)

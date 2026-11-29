@@ -1,75 +1,83 @@
 # openlibrary_sampled
 
-由 `scripts/sample_openlibrary.py` 从真实 **Open Library API** 与 **`internetarchive/openlibrary` GitHub Issues** 配套采样构建的**可写 SQLite 多角色实时协作环境（Environment）**。场景严格遵循平台抽象分层：由 3 个团队（`Group`）、3 个工作空间（`Workspace`，实现层由 Raft `Channel` 承载）、5 位异质 `Agent`、分层文件 `Resource`、4 条定时外部事件（`Scheduled Event`）与控制器独占的受控可写书目世界（`Writable World`）共同构成。
-
-![openlibrary_sampled 场景全景：环境对象、5 角色分工与实时协同流](../../docs/assets/scenario-openlibrary.svg)
+本场景由 `scripts/sample_openlibrary.py` 从真实 **Open Library API** 与 **`internetarchive/openlibrary` GitHub Issues** 配套采样构建，将真实开源书目社区的多角色运营、分级权限与实时写库协作投影为 `Context-server` 内的封闭可交互**环境（Environment）**。
 
 ---
 
-## 核心采样与环境规模
+## 一、背景：现实中的 Open Library 人工社区场景
 
-- **T=0 初始实时书目图谱**：`30` Authors · `19` Works · `27` Editions（`0` 悬空引用，同时保留正常背景书目池用于检验防误改精度）。
-- **历史状态回滚还原**：`pre_event_rewinds = 6`（对 Issue/Changeset 发生后在线上已被人工修改的 `#14670` BWB `2098`、`#14666` 与 `merge-authors` 关联实体按 `?v=rev-1` 回滚至事件前版本）。
-- **T+180s 动态增量注入**：经定时事件 `world_calls` 原子写入 `+43` 条实体与 `+12` 条 `recentchanges` 实时审计流。
+[**Open Library**](https://openlibrary.org) 是由 Internet Archive 运营的全球开放书目库（类似“维基百科版的图书馆总目录”），核心维护三层实体图谱——**作者（`Author`）→ 作品（`Work`）→ 版本（`Edition`）**，并持续产生全站变更审计流（`/recentchanges`）与开源仓库工单（`internetarchive/openlibrary` GitHub Issues）。
 
----
+### 现实社区日常在做什么
+1. **社区编目与读者纠错**：整理主页书单（如把历史 `archive.org` 标签迁入“Books we love / Staff Picks”）、根据读者手里实体书的版权页核对完整书名/出版年/ISBN、补全残缺字段。
+2. **书目图谱去重与治理**：甄别重复创建的 `Author` 或 `Work`（同时严防同名不同人误合），将散落的 `Edition` 改挂到规范主 `Work` 下，再执行正式合并重定向（`redirect`）或删除（`delete`）。
+3. **合作源批量导入与 Bot 运维**：图书馆 MARC、Better World Books（`bwb`）等外部数据源经 `ImportBot` 批量入库，常出现哨兵占位年份（如 `2098`）、来源字段冲突或重复记录，需要溯源 `source_records`、预演校验、分流批改并对争议项保持挂起。
+4. **平台缺陷与 Schema 防护**：排查破坏性编辑导致记录页面无法打开（如空/纯标点占位标题）等平台级缺陷，推动校验规则与代码修复。
+5. **实时变更流巡检**：馆员团队持续巡检 `/recentchanges`，在大量正常编辑与 Bot 导入中及时识别异常修改或重复入库。
 
-## 团队（Group）、工作空间（Workspace）与 5 角色分工
+### 现实中的 5 类核心角色与协作方式
 
-> 抽象层的 `Workspace` 与 `Group` 在实现层均由 Raft `Channel` 承载；每个待处理工单（`Task`）挂载于独立 Raft `Thread`，每位 Agent 在不同讨论目标中保有独立可续接的 `dsh Session`。
-
-| Agent | 岗位角色 | 所属 Group | 可访问 Workspace（实现层 `Channel`） | 私有只读源（`sources/`） | 世界库写权（RBAC） | 主要交付产物（`output/`） |
-| --- | --- | --- | --- | --- | --- | --- |
-| `Contributor` | 社区一线贡献者 | — | `openlibrary-general` | `role_notes.md` | `edit_record` | `channels/openlibrary-general/output/community_triage_log.md` |
-| `LIT` | 实习馆员 | `librarians` | `openlibrary-general` · `librarians` | `lit_checklist.md` | `edit_record` · `relink_edition` | `groups/librarians/output/curation_notes.md` |
-| `SuperLib` | 超级馆员（终审） | `librarians` · `super_librarians` | 全 3 个 Workspace + 2 组空间 | `super_librarian_sop.md` | 全写权 + 独占 `redirect_record` / `delete_record` | `groups/super_librarians/output/catalog_changelog.md` |
-| `ImportOp` | 数据导入专员 | `data_eng` | `openlibrary-general` · `openlibrary-imports` · `openlibrary-dev` | `import_ops_notes.md` | `edit_record` · `relink_edition` · `batch_update` | `groups/data_eng/output/import_incident_report.md` |
-| `Maintainer` | 平台开发者 | `data_eng` | `openlibrary-general` · `openlibrary-imports` · `openlibrary-dev` | `maintainer_notes.md` | `edit_record`（侧重只读排查） | `groups/data_eng/output/schema_fix_proposal.md` |
-
----
-
-## 受控可写书目世界（Writable World）
-
-书目库 `world/openlibrary.sqlite` 在运行期暂存于 `runs/<Run>/world/`（`0700` 控制器独占），包含 `authors`、`works`、`editions`（含 `source_records_json`）、`redirects` 与 `recentchanges` 五张单一真相表。所有读写均须经 `tools.sock` 调用 `tools.py <sock> world <op>`（按进程 UID 鉴权）：
-
-- **只读查询（全员）**：`world query`（`mode=ro` + `PRAGMA query_only = ON`）、`world get_record`、`world list_changes`。
-- **受控写入与硬护栏**：
-  - 强制乐观锁 `expected_rev`（版本漂移返回 `CONFLICT`），写入自动递增 `revision` 并追加实时 `recentchanges`；
-  - 强制 Schema 与领域不变量：`#14666` 空/纯标点占位标题拦截、`#14670` `2098` 哨兵年份拦截；
-  - 强制引用完整性门禁：Work 下仍有活跃 Edition 时直接调 `redirect_record` 会被硬拦截 `PRECONDITION_FAILED`，必须先由 `LIT / ImportOp / SuperLib` 执行 `relink_edition` 改挂后再由 `SuperLib` 正式重定向。
+| 现实社区角色 | 场景对应 Agent | 核心职责 | 为什么必须跨角色协作 |
+| --- | :---: | --- | --- |
+| **普通社区贡献者**（Community Contributor） | `Contributor` | 一线分诊社区工单与读者反馈，凭借实体书/一线线索做常规字段修订与改后验收 | 持有最贴近读者的实体书线索，但**无权**改挂 `Edition`、跑批或合并重定向，必须升级协作 |
+| **实习馆员**（Librarian-in-Training） | `LIT` | 查重取证、核验共同作者与反向引用、执行 `Edition` 改挂、巡检变更流并撰写合并提案 | 负责一线编目调查与前置整理，但**无权**直接签发不可逆的 `redirect / delete` |
+| **超级馆员**（Super Librarian） | `SuperLib` | 审核编目提案，唯一拥有正式 `redirect / delete` 签发权，并在变更生效后回告社区 | 高危操作受引用完整性硬门禁约束：合并 `Work` 前须先由 `LIT / ImportOp` 迁出活跃 `Edition` |
+| **数据导入 / Bot 运维**（Import Operator） | `ImportOp` | 排查 `bwb` 等导入批次脏数据，使用 `dry_run` 预演并执行受控原子批量更新 | 掌握导入批次溯源，但缺少实体书核实线索，需跨空间向 `Contributor` 求证后再决定改库或挂起 |
+| **开源平台维护者**（Maintainer） | `Maintainer` | 排查页面无法打开、数据损坏与 Schema 校验缺陷，沉淀工程与防护修复方案 | 定位系统边界问题后需与 `ImportOp`、`SuperLib` 对齐写入路径与防护口径 |
 
 ---
 
-## 模拟工作流与定时外部事件
+## 二、环境结构：角色分工、权限范围与可交互资源
 
-| 时刻 | 事件 / 工单 ID | 路由 Workspace（实现层 `Channel`） | 核心场景与跨角色协作链 |
+`openlibrary_sampled`（`schema_version: 2.0`）将上述真实运营体系映射为正交的平台核心抽象：**5 个纯身份标签（`Group`：`contributors / librarians / super_librarians / import_ops / data_eng`）**、**6 个独立协作空间（`Channel`：`openlibrary-general / openlibrary-imports / openlibrary-dev / librarians / super_librarians (wake_mode: mention_only) / data_eng`）**、**5 位异质 `Agent`**、**4 态可扩展任务状态机（`open -> claimed -> in_review -> done`，配合 `eligible` 认领门禁与 `max_claims_per_turn=1`）**以及控制器独占的**受控可写书目世界（`Writable World`）**：
+
+![openlibrary_sampled 环境结构：角色分工、权限范围与可交互资源](../../docs/assets/scenario-openlibrary-env.svg)
+
+### 采样规模与数据保真
+- **T=0 初始书目图谱**：`30` Authors · `19` Works · `27` Editions · `8` Initial RecentChanges（`0` 悬空引用，混入正常背景书目池以检验零误伤精度）。
+- **历史状态回滚（Pre-Event Rewind）**：`6` 个关键实体按 `?v=rev-1` 回滚至 Issue/合并发生前版本（含 `#14670` BWB `2098`、`#14666` 损坏前版本及 `merge-authors` 合并前 `v=1`）。
+- **T+180s 动态增量注入**：通过事件规则 `world_call` 动作向实时库原子注入 `+43` 条关联实体与 `+12` 条 `recentchanges`（全量累计 `20` 条）。
+
+### 受控可写世界与硬护栏（`world/handler.py`）
+书目库 `world/openlibrary.sqlite` 运行期暂存于 `runs/<Run>/world/`（`0700` 控制器独占），包含 `authors`、`works`、`editions`（含 `source_records_json`）、`redirects`、`recentchanges` 五张单一真相表，全员仅通过 `tools.sock` 调用 `tools.py <sock> world <op>`（内核 `SO_PEERCRED` UID 鉴权）：
+- **只读操作（全员）**：`world query`（`mode=ro`）、`world get_record`、`world list_changes`。
+- **基于 `Group` 的动作级 RBAC**：`edit_record`（全员组）、`relink_edition`（`librarians / super_librarians / import_ops`）、`batch_update`（`import_ops / super_librarians`，支持 `dry_run`）、`redirect_record / delete_record`（仅 `super_librarians` 独占）；越权调用直接返回 `FORBIDDEN`。
+- **三重数据护栏**：强制乐观锁 `expected_rev`（并发漂移返回 `CONFLICT`）；强制拦截空/纯标点占位标题（防 `#14666`）与非法 `2098` 年份（防 `#14670`）；强制引用完整性门禁（Work/Author 下仍有活跃引用时调 `redirect_record` 直接返回 `PRECONDITION_FAILED`）。
+
+---
+
+## 三、协作流程：6 条实时工单与跨角色闭环
+
+`T+0s ~ T+180s` 事件按等距节拍（`45s` 步进）触发，驱动 5 位 Agent 在各自的 `Task Thread`（独立 `dsh Session`）与共享 `Channel` 间异步协同：
+
+![openlibrary_sampled 协作流程：5 角色联动与 6 条实时工单闭环](../../docs/assets/scenario-openlibrary-workflow.svg)
+
+| 时刻 | 事件 / 工单 | 入口 Channel | 主导与联动链路 |
 | :---: | --- | --- | --- |
-| `T+0s` | 初始工单 #1（Issue `#14381`） | `openlibrary-general` | Staff Picks 社区整理与批标：优先由 `Contributor` 分诊与常规 `edit_record`，批量同步时 `@ImportOp` 配合 `dry_run` + `batch_update` 并回告复核 |
-| `T+0s` | 初始工单 #2（重复作者核查） | `librarians`（Group） | `OL11447138A` / `OL12775563A` 查重：`LIT` 核对共著关系写提案 → `SuperLib` 终审并执行 `redirect_record` |
-| `T+45s` | `ev_issue_14666` | `openlibrary-dev` | `#14666` 页面无法打开缺陷：`Maintainer` 排查 `OL62720972M` 历史版本与网关占位标题拦截规则，输出 `schema_fix_proposal.md` |
-| `T+90s` | `ev_community_feedback_conspiracy` | `openlibrary-general` | 《Conspiracy of Bones》读者反馈：`Contributor` 常规修复并升级跨组事项 → `relink_edition` 改挂 → `SuperLib` 重定向 → 回告 `Contributor` 验收 |
-| `T+135s` | `ev_issue_14670` | `openlibrary-imports` | `#14670` BWB `2098` 脏年份：`ImportOp` 核查 `source_records_json` 并向 `Contributor` 核实实体书，可确认项 `batch_update`、冲突项挂起 |
-| `T+180s` | `ev_recentchanges_stream` | `librarians`（Group） | 系统经 `world_calls` 同步注入 `wave2` 43 条实体与 12 条 `recentchanges`，馆员组巡检甄别正常编辑与异常导入 |
+| `T+0s` | 初始工单 #1 · Issue `#14381` | `openlibrary-general` | `eligible: group:contributors` → `Contributor` 认领核查并常规 `edit_record` → 批量 `@ImportOp` → 验收写 `channels/openlibrary-general/output/community_triage_log.md` |
+| `T+0s` | 初始工单 #2 · 重复作者合并 | `librarians` | `eligible: group:librarians` → `LIT` 写提案 `channels/librarians/output/curation_notes.md` 并 `submit_review` 唤醒 `SuperLib` → `redirect_record` 签发写 `channels/super_librarians/output/catalog_changelog.md` |
+| `T+45s` | `ev_issue_14666` | `openlibrary-dev` | `eligible: group:data_eng` → `Maintainer` 复现 `OL62720972M` 拦截边界 → 输出 `channels/data_eng/output/schema_fix_proposal.md` |
+| `T+90s` | `ev_community_feedback_conspiracy` | `openlibrary-general` | `eligible: group:contributors` → `Contributor` 修残缺标题并升级 `@LIT / @ImportOp` `relink_edition` → `@SuperLib` `redirect_record` → 回告复核 |
+| `T+135s` | `ev_issue_14670` | `openlibrary-imports` | `eligible: group:import_ops` → `ImportOp` 核查 `2098` → `@Contributor` 查版权页 → `dry_run + batch_update` 并写 `channels/data_eng/output/import_incident_report.md` |
+| `T+180s` | `ev_recentchanges_stream` | `librarians` | `world_call` 注入 `wave2` 43 实体 + 12 `recentchanges` → `eligible: group:librarians` 增量巡检 → 全员收敛退出 |
 
 ---
 
-## 目录结构
+## 四、目录结构与运行方式
 
-- `world/openlibrary.sqlite`：单一真相源 SQLite 书目库（运行期拷贝至 `runs/<Run>/world/`，`0700`）
-- `world/handler.py`：Open Library 领域网关（RBAC、`expected_rev`、`PRECONDITION_FAILED`、`#14666/#14670` 校验、`ingest_entities`/`ingest_recentchanges`）
+- `world/openlibrary.sqlite` & `world/handler.py`：单一真相源 SQLite 书目库与领域网关（运行期暂存至 `runs/<Run>/world/`，`0700`）
 - `public/cataloging-guidelines.md`：全员共享的社区编目与写系统协作规范
-- `channels/openlibrary-general/output/`：`openlibrary-general` Workspace 交付目录（`community_triage_log.md`）
-- `sources/<Agent>/`：5 位角色的私有只读值班说明与一线线索
-- `events/`：外部定时事件载荷（GitHub Issues、社区反馈与 `wave2` 实体/变更流，暂存至 `.scheduled_events/` `0700`）
-- `scripts/`、`reports/`、`tests/`：场景采样器、分布差异/Ground Truth 报告与场景单测（仅实验者可见，通过 `hidden_roots` 隔离）
-
-## 校验与运行
+- `channels/openlibrary-general/output/`：`openlibrary-general` Channel 交付目录（`community_triage_log.md`）；其余专有交付位于 `channels/librarians/output/`、`channels/super_librarians/output/`、`channels/data_eng/output/`
+- `sources/<Agent>/`：5 位角色的个人只读值班笔记与一线不对称线索
+- `events/`：外部事件载荷（暂存至 `.events/`，`0700`）
+- `scripts/`、`reports/`、`tests/`：离线采样脚本、量化采样偏差/Ground Truth 报告与场景单测（经 `hidden_roots` 隔离，不对 Agent 可见）
 
 ```bash
+# 静态校验与场景专属单测
 python3 -m maslab scenario validate scenarios/openlibrary_sampled
 python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v
 
+# 初始化并在绑定各角色 key 后启动无头自然收敛运行
 python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
-# 绑定各角色 key 后启动无头自然收敛运行：
 python3 -m maslab chat --run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
 ```

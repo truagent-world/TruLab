@@ -70,22 +70,19 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(merged['auto_merge']['state'],'partial')
         self.assertTrue(any(r['type']=='harness.started' for r in merged['events']))
 
-    def test_all_scenarios_valid_and_databases_match_manifest(self):
-        root=Path(__file__).resolve().parents[1]
-        if not all((root/'scenarios'/name/'channels/workroom'/task/'database.sqlite').exists() for name,task in [('administration','ADM_TRAVEL_001'),('ecommerce','EC_SUPPORT_001'),('finance','FIN_PAYMENT_001'),('medical','MED_HANDOVER_001'),('warehouse','WH_DISPATCH_001')]):
-            self.skipTest('业务数据库单独分发；补库后运行本项')
-        for name in ['administration','ecommerce','finance','medical','warehouse']:
+    def test_all_v2_scenarios_validate_cleanly(self):
+        root = Path(__file__).resolve().parents[1]
+        for name, exp_channels, exp_tasks in [
+            ('openlibrary_sampled', 6, 2),
+            ('tau_retail_fulfillment', 1, 1),
+            ('dual_resource_template', 5, 2),
+            ('warehouse_v2', 5, 2),
+        ]:
             with self.subTest(scenario=name):
-                config,_=load_scenario(root/'scenarios'/name)
-                self.assertEqual(len(config['agents']),2)
-                self.assertEqual(len(config['tasks']),1)
-                business=json.loads((root/'scenarios'/name/'business.json').read_text())
-                db=root/'scenarios'/name/'channels/workroom'/business['business_task_id']/'database.sqlite'
-                h=hashlib.sha256()
-                with db.open('rb') as f:
-                    for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
-                self.assertEqual(h.hexdigest(),business['database_sha256'])
-                self.assertTrue((db.parent/'output').is_dir());self.assertTrue((db.parent/'work').is_dir())
+                config, fingerprint = load_scenario(root / 'scenarios' / name)
+                self.assertTrue(fingerprint)
+                self.assertEqual(len(config['channels']), exp_channels)
+                self.assertEqual(len(config['tasks']), exp_tasks)
 
     def test_native_peer_uid_on_this_host(self):
         left,right=socket.socketpair()
@@ -116,39 +113,36 @@ class MigrationTests(unittest.TestCase):
             self.assertTrue(any(e['type']=='run.ended' for e in trace['events']))
             self.assertTrue(any(e.get('source')=='dsh' for e in trace['events']))
 
-    def test_business_database_preflight_fails_before_external_entities(self):
+    def test_legacy_python_and_v1_scenarios_rejected(self):
+        from maslab.app.registry import RegistryError
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);(root/'scenario.py').write_text('SCENARIO = {}')
-            (root/'business.json').write_text(json.dumps({'business_task_id':'DEMO','database_sha256':'0'*64}))
-            from maslab.app.registry import RegistryError
-            with self.assertRaisesRegex(RegistryError,'缺少业务数据库'):load_scenario(root)
+            root = Path(d)
+            (root / 'scenario.py').write_text('SCENARIO = {}')
+            with self.assertRaisesRegex(RegistryError, 'scenario.json'):
+                load_scenario(root)
+            (root / 'scenario.json').write_text(json.dumps({'schema_version': '1.0', 'id': 'old', 'version': '1.0.0', 'title': 'x', 'description': 'x', 'license': 'CC0', 'config': {}, 'files': [], 'outputs': []}))
+            with self.assertRaises(RegistryError):
+                load_scenario(root)
 
-    def test_warehouse_template_initializes_with_files_and_one_owner_task(self):
+    def test_v2_template_initializes_without_group_dirs_and_is_idempotent(self):
         import test_scenario
         from maslab.app.scenario import initialize
-        fixture=test_scenario.ScenarioTests();fixture.setUp();self.addCleanup(fixture.doCleanups)
-        root=Path(__file__).resolve().parents[1]
-        if not (root/'scenarios/warehouse/channels/workroom/WH_DISPATCH_001/database.sqlite').exists():
-            self.skipTest('仓储数据库单独分发；补库后运行本项')
-        initialize(fixture.c,root/'scenarios/warehouse')
-        state=fixture.c.registry.read()
-        self.assertEqual(len(state['tasks']),1)
-        task=next(iter(state['tasks'].values()))
-        channel=next(k for k,v in state['channels'].items() if v['name']=='workroom')
-        self.assertEqual(task['channel_id'],channel)
-        directory=fixture.c.env.paths(channel).channel_dir/'WH_DISPATCH_001'
-        self.assertTrue((directory/'database.sqlite').exists())
-        self.assertTrue((directory/'output').is_dir())
-        self.assertTrue((directory/'work').is_dir())
-        self.assertEqual((directory/'output').stat().st_mode&0o070,0o070)
-        self.assertEqual({a['name'] for a in state['agents'].values()},{'planner','stock'})
-        # Recovery does not reset the shared result, nor create a second Task.
-        (directory/'output/result.txt').write_text('keep')
-        if not (root/'scenarios/warehouse/channels/workroom/WH_DISPATCH_001/database.sqlite').exists():
-            self.skipTest('仓储数据库单独分发；补库后运行本项')
-        initialize(fixture.c,root/'scenarios/warehouse')
-        self.assertEqual((directory/'output/result.txt').read_text(),'keep')
-        self.assertEqual(len(fixture.c.registry.read()['tasks']),1)
+        fixture = test_scenario.ScenarioTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.c.env.prepare_sources = lambda aid: fixture.root / 'sources' / aid
+        root = Path(__file__).resolve().parents[1]
+        initialize(fixture.c, root / 'scenarios/dual_resource_template')
+        state = fixture.c.registry.read()
+        self.assertEqual(len(state['tasks']), 2)
+        self.assertFalse((fixture.c.registry.directory / 'groups').exists())
+        board_cid = next(k for k, v in state['channels'].items() if v['name'] == 'board')
+        pool_x = fixture.c.env.paths(board_cid).channel_dir / 'pool_x.md'
+        self.assertTrue(pool_x.is_file())
+        pool_x.write_text('keep-agent-edit')
+        initialize(fixture.c, root / 'scenarios/dual_resource_template')
+        self.assertEqual(pool_x.read_text(), 'keep-agent-edit')
+        self.assertEqual(len(fixture.c.registry.read()['tasks']), 2)
 
     def test_native_cache_survives_permission_failure_and_stays_redacted(self):
         fixture,c=self.controller();c.reply_once('A',c.client.get_channel('T'))

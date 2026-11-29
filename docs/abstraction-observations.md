@@ -2,7 +2,9 @@
 
 本文档持续记录在真实业务与社区协作场景（`scenarios/openlibrary_sampled`、`scenarios/tau_retail_fulfillment` 等）中，使用 `Context-server`（`maslab`）现有**环境（Environment）**抽象运行实验时观察到的**语义缺口、近似失真与演进方向**。
 
-> 术语与演进原则：抽象层使用 `Group` / `Workspace` / `Task` / `Resource` / `Writable World` / `Scheduled Event` / `Agent` 描述环境语义对象；实现层由 Raft `Channel`（承载 `Workspace` 与 `Group`）、`Thread`、`dsh Session` 与 `tools.sock` 承载。未充分验证前，优先用现有抽象近似跑通真实场景，把“哪里别扭、哪里失真、哪里绕路”用实跑证据沉淀下来，再决定是否引入新抽象。
+> 术语与演进原则（已更新至 **v2 正交内核**）：
+> - 在 **v2 内核** 中，`Group`（身份标签）、`Channel`（协作工作空间与 `wake_mode`）、`Task`（3 阶段 × 场景自定义状态机）、`EventRule`（`Trigger × Action[]`）、`Resource`（`public/`、`channels/<cid>/`、`sources/<aid>/`）与 `Writable World` 实现正交解耦；平台工程限制集中收拢至 `RuntimeConfig`。
+> - 下文“实跑观察日志”保留 v1 历史实验原文；议题 2 / 4 的架构债已随 v2 内核重构落地解决。
 
 ---
 
@@ -19,17 +21,14 @@
 
 ---
 
-### 2. `Task` 状态机过窄与缺少前置依赖 / 审批语义
+### 2. `Task` 状态机过窄与缺少前置依赖 / 审批语义 — 已通过可扩展状态机落地（v2）
 
 - **真实世界语义**：
   真实社区与企业协作工单往往具有多阶段流转与角色分离：`调研中 → 待审批（in_review）→ 已生效关闭` 或 `受阻（blocked）→ 升级下游修复`；常见“执行人起草提案 + 审核人签发关闭”的双角色模型，且工单直接关联具体业务实体（如 `OLID`）。
-- **当前近似方式与失真**：
-  `maslab/app/tasks.py` 当前为极简六字段模型，状态仅有 `open / claimed / done` 且强绑定单一 `assignee_agent_id`；跨阶段审批只能靠 Thread 内 `@mention` 协商，或手动 `create` 新的下游委托任务，原任务与下游任务之间无显式依赖/阻塞关系。
-- **实跑证据（`OLRun1`）**：
-  - Task #1（Orwell / Herbert 重复作者核查）由 `LIT` 认领并负责起草 `curation_notes.md`，但首轮 `LIT` 尚未落盘时，同频道并行唤醒的 `SuperLib` 没有等待前置提案进入“待审”状态，而是直接独立核对快照并抢先签发了 `groups/super_librarians/output/redirects.jsonl` 与 `catalog_changelog.md`（事后备注“待 LIT 补底稿归档”）。
-  - 这直观说明：**缺少 `in_review` / 前置依赖门禁时，高权角色在并行调度下容易越过上游提案环节直接终审**。
-- **后续讨论方向**：
-  - 评估是否有必要在 `Task` 中引入轻量审签态（如 `in_review` / `reviewer_agent_id`）或显式任务依赖（`depends_on` / `blocked_by`），以及是否需要保留极简核心而把审批流留给上层约定。
+- **v1 近似失真与实跑证据（`OLRun1`）**：
+  - 早期 `maslab/app/tasks.py` 仅硬编码 `open / claimed / done` 三态。`OLRun1` Task #1 由 `LIT` 认领起草时，同频道 `SuperLib` 未等提案进入“待审”即抢先签发 `redirects.jsonl` 与 `catalog_changelog.md`。
+- **v2 内核落地（2026-11-28）**：
+  - 引入“**3 Kernel Phase（`unassigned` / `active` / `terminal`）× 场景自定义 `config.task_machine`**”正交状态机（[maslab/app/task_machine.py](../maslab/app/task_machine.py)），统一使用 `tools.py transition <task> <verb>` 与 `tools.py task-schema`，并在 `openlibrary_sampled` 落地 `open → claimed → in_review → done`（含 `super_librarians` 专属 `approve/reopen` 审签边）及 `max_claims_per_turn` 场景策略；同步保留原生 Raft 看板三阶段同步。
 
 ---
 
@@ -38,20 +37,17 @@
 - **真实世界语义**：
   同一份共享对象在不同角色面前权限往往不对称：例如《编目规范》和正式书目库对普通贡献者应为**只读**，对超级馆员为**可写**；对同一个 `Work` 对象，普通人允许 `edit_metadata`，仅超级馆员允许 `merge / redirect / delete`。
 - **当前近似方式与失真**：
-  `maslab/runtime/environment.py` 目前仅支持“个人 `sources/<Agent>/` 只读”和“共享作用域（`public/`、`groups/`、`channels/`）全员同权读写（`0o660`）”，无法表达“A 组可写、B 组只读”。当前通过**拆目录**近似实现（`public/catalog/` 软约定只读，正式生效结果单独写入 `groups/super_librarians/output/`）。
-- **后续讨论方向**：
-  - 结构化业务对象的动作级 RBAC 现已由受控 `world` 网关（`world/handler.py`）统一承接；针对纯文件型场景，仍可按需评估目录权限模型是否需要引入“共享只读作用域（`readonly` / 按组声明 R 或 RW）”。
+  `maslab/runtime/environment.py` 支持“个人 `sources/<Agent>/` 只读”和“共享作用域（`public/`、`channels/<cid>/`）成员同权读写（`0o660`）”，尚不直接对单一共享目录区分组别 R vs RW。v2 中 `Group` 与 `Channel` 完全解耦（无 `groups/` 目录），可通过独立受限 `Channel` 共享目录（如仅绑定目标组的专用频道）或 `world` RBAC（按 `actor["group_names"]` 鉴权）表达；纯文件型场景的细粒度组内只读挂载可继续观察按需引入。
 
 ---
 
-### 4. 只读事件流（Feed）与工作空间（Workspace）的全员广播唤醒
+### 4. 只读事件流（Feed）与工作空间（Workspace）的全员广播唤醒 — 已通过 `wake_mode` 与条件事件落地（v2）
 
 - **真实世界语义**：
-  `/recentchanges` 等系统审计流是只读追加源，并非多人聊天室；社区综合工作空间中，大多数角色只在被 `@` 或命中关注主题时介入，而非每条普通发言都全员思考。
-- **当前近似方式与失真**：
-  实现层普通 Raft `Channel`（承载 `Workspace`）的新消息会唤醒全体成员；当前通过 `config.events` 定时写入实时世界（`world_calls`）并配合 `task_create`（让认领者进入独立 `Thread`）来降低噪声。
-- **实跑证据（`OLRun1`）**：
-  - 在并发推进期间，`LIT` 在 `librarians` 频道触发了 2 次 Raft 暂缓发送（`held`），原因是同频道 `SuperLib` 并发先发出了消息导致 `seq` 推进。这证明真实协作下无需刻意埋坑即可自然观测到并发写序冲突，但也可以进一步观察全员大频道的无效唤醒占比。
+  `/recentchanges` 等系统审计流是只读追加源，并非多人聊天室；高噪声工作空间中，部分角色只在被 `@` 或满足业务条件时介入，而非每条普通发言都全员思考。
+- **v2 内核落地（2026-11-28）**：
+  - 每个 `Channel` 显式配置 `groups`、`agents` 与 **`wake_mode`（`all` | `mention_only` | `none`）**（`openlibrary_sampled` 的 `super_librarians` 即为 `mention_only`）。
+  - 统一事件模型 `EventRule`（`Trigger (at/task/world) × Action[]`）支持 `world` 条件静默轮询（`blocking: false`，不刷活跃时钟）与 `task` 阶段条件触发，结合 `expose_to_agents: false` 只读观察器替换硬编码事件特例。
 
 ---
 
@@ -77,6 +73,8 @@
 | 2026-11-27 | 补齐受控可写 SQLite 世界网关（议题 1 落地） | 平台新增领域无关的 `maslab/app/world_tools.py` 并复用 `tools.sock` / `tools.py world <op>`（`runs/<Run>/world/` 0700 控制器独占，UID 鉴权、`world_calls` 定时写入、`events.jsonl`/`world.tool_called`/`report.md`/`trace_viewer` 全链路埋点）；`openlibrary_sampled` 升级为单一真相源可写 SQLite 场景（`world/handler.py` 强制动作级 RBAC、乐观锁 `expected_rev`、Schema 校验、引用完整性前置条件与实时 `recentchanges` 流）。 | 已完成 |
 | 2026-11-27 | 无头自然收敛退出（`--idle-timeout`） | `maslab run/chat` 新增 `--idle-timeout` 与 `RunController.is_quiescent()`，当全部定时事件触发完毕、无在途轮次/重试/待发回执且全部 Agent 无待办时，持续静默达阈值即安全退出并记录 `run_converged`。 | 已完成 |
 | 2026-11-27 | 任务队列积压重检、状态竞态与单次限领规则（`TauRetailRun1 → Run2`） | `Tasks._change` 在 `release/complete` 同步清零 Thread `wake`，并在 `complete` 后若同频道仍有 `open` 任务时仅递增完成者私有 `board_recheck_rev`（不广播扰动其他成员，队列清空即静默）；`_spawn_thinkers` 改为先拉取目标再读最新状态并优先调度活跃 Thread，消除陈旧快照误唤醒；平台规则层强制单次 `CLAIM_CHECK` 最多领取 1 个任务（两阶段原子占位拦截并发双领，竞争失败回滚、同任务幂等、`release` 释放）。 | 已修复 |
+| 2026-11-28 | **v2 正交内核重构落地（议题 2 / 4 解决）** | 彻底解耦 `Group`（纯主体标签 `{"name"}`，移除 `groups/` 目录与组频道）与 `Channel`（显式 `groups + agents + wake_mode`）；拆分平台 `RuntimeConfig` 与场景语义策略；引入统一 `EventRule`（`Trigger (at/task/world) × Action[]` 与 `blocking` 语义）及“3 Kernel Phase × 场景自定义 `config.task_machine`”状态机（统一 `tools.py transition / task-schema`、`max_claims_per_turn` 与 `eligible` 选择器）；4 个内置场景全部切换至 `schema_version: "2.0"`。 | 已完成 |
+| 2026-11-28 | **World 只读外部挂载扩展（`web` / `mcp`）** | 在 `maslab/app/world_mounts.py` 与 `WorldGateway` 引入 `config.world.mounts` 多后端只读挂载（`web` `GET` 与 `mcp` `stdio` / `http`）：默认禁写（MCP 默认仅放行 `readOnlyHint: true`，拦截 `destructiveHint` / `readOnlyHint: false`）、支持 `allowed_by` 角色过滤、域名/工具黑白名单及私有/回环网段拦截；外部 I/O 脱离本地世界锁，`RunController._halt_agents()` 负责关闭连接与回收子进程。 | 已完成 |
 
 ---
 

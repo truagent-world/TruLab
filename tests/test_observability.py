@@ -95,7 +95,7 @@ class ObservabilityTests(unittest.TestCase):
             store = RunRegistry(run_dir, create=True)
             with store.transaction() as s:
                 s['agents']['A'] = {'name': 'A', 'raft_name': 'a', 'role': 'r', 'groups': []}
-                s['channels']['C'] = {'name': 'c', 'raft_name': 'c', 'owner_group_id': None, 'members': ['A']}
+                s['channels']['C'] = {'name': 'c', 'raft_name': 'c', 'groups': [], 'agents': ['A'], 'members': ['A'], 'wake_mode': 'all'}
             obs = Observer(store, start_worker=False)
             with self.assertRaises(RaftError):
                 with obs.submission('A', {'id': 'C'}, {'id': 'res-1'}):

@@ -8,7 +8,7 @@
 
 `event_id` 在 run 内唯一。`occurred_at` 是来源记录的发生时间，`observed_at` 是观察时间，都需带时区；缺发生时间时标记使用观察时间，不猜时间。缺时间事件保留导出但不画到时间轴。
 
-Controller 的 run 是一次控制器会话，不自动等于业务任务。事件字段使用**实现层**标识：`channel_id` 对应承载抽象层 `Workspace` 或 `Group` 的 Raft `Channel` / `Thread`，`session_id` 对应 `dsh Session`；`invocation_id` 标识一次执行，`attempt_id` 标识重试。dsh 内部 turn 不能用控制器轮次猜配。`source_seq` 仅保证该来源顺序；`monotonic_ns` 只能在同一 `clock_id` 内计算耗时。
+Controller 的 run 是一次控制器会话，不自动等于业务任务。事件字段使用**实现层**标识：`channel_id` 对应独立 `Channel`（或其下的任务 `Thread`；v2 中 `Group` 已解耦为纯粹主体标签，不再自动创建群组 `Channel` 或目录），`session_id` 对应 `dsh Session`；`invocation_id` 标识一次执行，`attempt_id` 标识重试。dsh 内部 turn 不能用控制器轮次猜配。`source_seq` 仅保证该来源顺序；`monotonic_ns` 只能在同一 `clock_id` 内计算耗时。
 
 消息关联使用同一 experiment/channel 下的消息 ID（缺 experiment 时保持 run 隔离），并要求 context.prepared.data.message_slice.included 明确包含该 ID。校验已记录的正文 SHA-256；正文版本冲突不连线。频道观测记录可关联接收上下文，缺少来源执行时不猜测。保留 partial；排除 dropped、自身 agent、未来消息和歧义来源。关联表示已提交上下文，不证明模型采用或因果影响。
 
@@ -16,7 +16,7 @@ Controller 的 run 是一次控制器会话，不自动等于业务任务。事�
 
 未来的 block 事件需由实际 CRUD 提交边界产生，包含 block_id/revision；当前 Context-server 的旧 blocks 配置已迁移为 groups，不能据此声称有独立 block 生命周期。
 
-受控可写世界网关调用记录为 `world.tool_called`（`source: "controller"`，由 Agent 调用 `tools.py world <op>` 或定时事件 `world_calls` 触发），`data` 包含 `op`、`ok`、`mutated`、`target_keys`，失败时附带结构化 `error_code`、`error` 与可选 `details`。展示层据此区分只读世界查询、世界状态写入与权限拒绝/冲突。
+受控可写世界网关调用记录为 `world.tool_called`（`source: "controller"`，由 Agent 调用 `tools.py world <op>` 或系统事件动作 `world_call` 触发），`data` 包含 `op`、`ok`、`mutated`、`target_keys`，失败时附带结构化 `error_code`、`error` 与可选 `details`；仅在事件条件静默轮询（`check_world`）时不刷新活动时钟也不写 `world.tool_called`。展示层据此区分只读世界查询、世界状态写入与权限拒绝/冲突。
 
 ## Identity and observation extension
 
