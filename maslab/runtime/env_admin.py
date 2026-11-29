@@ -21,6 +21,7 @@ import os
 import pwd
 import re
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -34,8 +35,13 @@ ID_START = 1500
 USER_NAME = re.compile(r"^maslab[ac][0-9a-f]{8,32}$")
 GROUP_NAME = re.compile(r"^maslab[a-z][0-9a-f]{8,32}$|^maslabpub$")
 PRIVATE_GROUP = re.compile(r"^maslabp[0-9a-f]{8,32}$")
-DSH_ROOT = Path("/Applications/DeepSeek Harness.app")
+DSH_ROOTS = (
+    Path("/Applications/DeepSeek Harness.app"),
+    Path("/opt/deepseek-harness"),
+)
 LANG_NAME = re.compile(r"^[A-Za-z0-9._@-]+$")
+PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SENSITIVE_REPO_DIRS = ("maslab", "scenarios", "docs", "state", "tests", "tools", "trace_viewer")
 
 
 class AdminError(RuntimeError):
@@ -55,8 +61,6 @@ def main(argv: list[str]) -> int:
             sync_shared(_public_args(argv[2:]))
         elif command == "ensure-channel":
             ensure_channel(_channel_args(argv[2:]))
-        elif command == "ensure-group":
-            ensure_group(_group_args(argv[2:]))
         elif command == "ensure-agent":
             ensure_agent(_agent_args(argv[2:]))
         elif command == "delete-run":
@@ -96,14 +100,16 @@ def sync_shared(args: argparse.Namespace) -> None:
         if state.path.name == "env-accounts.json":
             raise AdminError("共享文件同步只用于独立 Run")
         scopes = [(root / "public", int(state.data["public_gid"]))]
-        scopes.extend((root / "groups" / _segment(key), int(value["gid"])) for key, value in state.data.get("groups", {}).items())
         scopes.extend((root / "channels" / _segment(key), int(value["gid"])) for key, value in state.data.get("channel_groups", {}).items())
         for directory, gid in scopes:
             if directory.is_symlink() or not directory.is_dir():
                 raise AdminError("共享目录不存在或是符号链接")
             for _path, _dirs, files, dirfd in os.fwalk(directory, follow_symlinks=False):
-                os.fchown(dirfd, -1, gid)
-                os.fchmod(dirfd, 0o2770)
+                dinfo = os.fstat(dirfd)
+                if dinfo.st_gid != gid:
+                    os.fchown(dirfd, -1, gid)
+                if stat.S_IMODE(dinfo.st_mode) != 0o2770:
+                    os.fchmod(dirfd, 0o2770)
                 for name in files:
                     try:
                         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
@@ -113,9 +119,11 @@ def sync_shared(args: argparse.Namespace) -> None:
                         info = os.fstat(fd)
                         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                             continue  # do not chmod a hardlink to private data
-                        os.fchown(fd, -1, gid)
+                        if info.st_gid != gid:
+                            os.fchown(fd, -1, gid)
                         mode = 0o770 if info.st_mode & 0o111 else 0o660
-                        os.fchmod(fd, mode)
+                        if stat.S_IMODE(info.st_mode) != mode:
+                            os.fchmod(fd, mode)
                     finally:
                         os.close(fd)
 
@@ -145,19 +153,6 @@ def ensure_channel(args: argparse.Namespace) -> None:
         group = _ensure_named_group(state, "channel_groups", channel_id, "maslabh", f"maslab channel {channel_id}")
         _add_member(lab.pw_name, str(group["group"]))
         _group_dir(env_root / "channels" / segment, lab, int(group["gid"]))
-
-
-def ensure_group(args: argparse.Namespace) -> None:
-    lab = _lab(args.lab_user)
-    env_root = _contained(args.env_root, Path(lab.pw_dir))
-    name = _segment(args.group_name)
-    with _State(args.state, lab) as state:
-        gid = _ensure_public_group(state)
-        _add_member(lab.pw_name, str(state.data.get("public_group", PUBLIC_GROUP)))
-        _public_dirs(env_root, lab, gid)
-        group = _ensure_named_group(state, "groups", name, "maslabg", f"maslab group {name}")
-        _add_member(lab.pw_name, str(group["group"]))
-        _group_dir(env_root / "groups" / name, lab, int(group["gid"]))
 
 
 def ensure_agent(args: argparse.Namespace) -> None:
@@ -197,8 +192,8 @@ def run_dsh(args: argparse.Namespace) -> None:
     if not marker.is_dir() or marker.stat().st_uid != args.lab_uid:
         raise AdminError("公共目录还没有建好")
     cwd = _under(env_root, _existing_dir(args.cwd, lab_home))
-    if cwd.parent not in {(env_root / name).resolve() for name in ("channels", "groups")}:
-        raise AdminError("工作目录必须是频道或组目录")
+    if cwd.parent != (env_root / "channels").resolve():
+        raise AdminError("工作目录必须是频道目录")
     if env_root == data_root:
         home = _leaf(data_root / "agents", args.home, lab_home)
         tmpdir = _existing_dir(args.tmpdir, lab_home)
@@ -222,8 +217,19 @@ def run_dsh(args: argparse.Namespace) -> None:
     command = _checked_command(command, data_root)
     if not command:
         raise AdminError("缺少 dsh 命令")
-    binary = Path(command[0]).resolve()
-    if DSH_ROOT not in binary.parents:
+    disable_plugins = list(getattr(args, "disable_plugins", None) or ())
+    for plugin_id in disable_plugins:
+        if not PLUGIN_ID.fullmatch(plugin_id):
+            raise AdminError("不支持的 dsh 插件名")
+    path = _safe_path(args.path)
+    binary = Path(command[0])
+    if not binary.is_absolute():
+        found = shutil.which(command[0], path=path)
+        if not found:
+            raise AdminError("只能启动 DeepSeek harness")
+        binary = Path(found)
+    binary = binary.resolve()
+    if not any(root in binary.parents for root in DSH_ROOTS):
         raise AdminError("只能启动 DeepSeek harness")
     command[0] = str(binary)
     if not dsh_home.parent.is_dir():
@@ -232,8 +238,9 @@ def run_dsh(args: argparse.Namespace) -> None:
     dsh_home.mkdir(exist_ok=True)
     os.chown(dsh_home, user.pw_uid, user.pw_gid)
     os.chmod(dsh_home, 0o700)
+    if disable_plugins:
+        _write_headless_patch(dsh_home, user, disable_plugins)
     lang = args.lang if args.lang and LANG_NAME.fullmatch(args.lang) else "en_US.UTF-8"
-    path = _safe_path(args.path)
     os.initgroups(user.pw_name, user.pw_gid)
     os.setgid(user.pw_gid)
     os.setuid(user.pw_uid)
@@ -308,15 +315,6 @@ def _public_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _group_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--env-root", type=Path, required=True)
-    parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--lab-user", required=True)
-    parser.add_argument("--group-name", required=True)
-    return parser.parse_args(argv)
-
-
 def _agent_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--env-root", type=Path, required=True)
@@ -359,6 +357,7 @@ def _run_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--lang", default="")
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--env-root", type=Path, required=True)
+    parser.add_argument("--disable-plugin", dest="disable_plugins", action="append", default=[])
     parser.add_argument("command", nargs=argparse.REMAINDER)
     return parser.parse_args(argv)
 
@@ -385,8 +384,7 @@ def delete_run_data(args: argparse.Namespace) -> None:
             namespace = str(expected) + ":"
             groups = {}
             # Validate the whole map before making any account changes.
-            for bucket, prefix in (("run_public","maslabr"),("groups","maslabg"),
-                                   ("channel_groups","maslabh"),("agents","maslabp")):
+            for bucket, prefix in (("run_public","maslabr"),("channel_groups","maslabh"),("agents","maslabp")):
                 for key, record in accounts.data.get(bucket, {}).items():
                     suffix = hashlib.sha256((namespace + key).encode()).hexdigest()[:8]
                     group = prefix + suffix
@@ -410,7 +408,7 @@ def delete_run_data(args: argparse.Namespace) -> None:
                     raise AdminError("用户组仍被其他账号使用")
                 command = ["groupdel",group] if _linux() else ["dseditgroup","-o","delete",group]
                 _run_text(command, "删除 Run 用户组失败")
-    for name in ("agents","public","groups","channels"):
+    for name in ("agents","public","channels"):
         path = root / name
         if path.is_symlink():
             path.unlink()
@@ -423,7 +421,7 @@ def delete_account(args: argparse.Namespace) -> None:
     if not PRIVATE_GROUP.fullmatch(args.group):
         raise AdminError("不是这个 agent 的私有用户组")
     real = _real_name(user.pw_name)
-    if not real.startswith("maslab:") and not real.startswith("maslab-agent:"):
+    if not real.startswith(("maslab:", "maslab-agent:", "maslab-agent ")):
         raise AdminError("只删除实验用户")
     _remove_member(user.pw_name, PUBLIC_GROUP)
     _remove_member(user.pw_name, args.group)
@@ -587,21 +585,81 @@ def _linux() -> bool:
     return sys.platform.startswith("linux")
 
 
+def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugins: list[str]) -> Path:
+    profiles = dsh_home / "profiles"
+    headless = profiles / "headless"
+    patch = headless / "cordis.patch.yml"
+    for candidate in (dsh_home, profiles, headless, patch):
+        if candidate.is_symlink():
+            raise AdminError("dsh 配置路径不能是符号链接")
+    for directory in (profiles, headless):
+        directory.mkdir(exist_ok=True)
+        os.chown(directory, user.pw_uid, user.pw_gid)
+        os.chmod(directory, 0o700)
+    lines = ["# Managed by maslab: disable external web access and built-in dsh subagent tools."]
+    for plugin_id in disable_plugins:
+        if not PLUGIN_ID.fullmatch(plugin_id):
+            raise AdminError("不支持的 dsh 插件名")
+        lines.append(f"- id: {plugin_id}")
+        lines.append("  disabled: true")
+    content = "\n".join(lines) + "\n"
+    temporary = headless / f".cordis.patch.{os.getpid()}.tmp"
+    if temporary.is_symlink():
+        raise AdminError("dsh 配置临时路径不能是符号链接")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, content.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chown(temporary, user.pw_uid, user.pw_gid)
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, patch)
+    os.chown(patch, user.pw_uid, user.pw_gid)
+    os.chmod(patch, 0o600)
+    return patch
+
+
+def _can_chmod(path: Path, lab: pwd.struct_passwd) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    return lab.pw_uid == 0 or path.stat().st_uid == lab.pw_uid
+
+
+def _harden_workspace_layout(env_root: Path, lab: pwd.struct_passwd) -> None:
+    """Restrict listing of Run/repo roots while keeping traverse-only access to Run scopes."""
+    if env_root.is_symlink() or env_root.parent.is_symlink():
+        return
+    runs_dir = env_root.parent
+    if runs_dir.name != "runs":
+        return
+    repo_root = runs_dir.parent
+    if repo_root.is_symlink() or not (repo_root / "maslab").is_dir():
+        return
+    if _can_chmod(runs_dir, lab):
+        os.chmod(runs_dir, 0o711)
+    if _can_chmod(repo_root, lab):
+        os.chmod(repo_root, 0o711)
+    for folder_name in SENSITIVE_REPO_DIRS:
+        candidate = repo_root / folder_name
+        if _can_chmod(candidate, lab):
+            os.chmod(candidate, 0o700)
+
+
 def _public_dirs(env_root: Path, lab: pwd.struct_passwd, public_gid: int) -> None:
     public = env_root / "public"
     public.mkdir(parents=True, exist_ok=True)
     os.chown(env_root, lab.pw_uid, lab.pw_gid)
-    os.chmod(env_root, 0o755)
+    os.chmod(env_root, 0o711)
     os.chown(public, lab.pw_uid, lab.pw_gid)
     os.chmod(public, 0o755)
-    for folder_name in ("channels", "groups"):
-        folder = env_root / folder_name
-        folder.mkdir(exist_ok=True)
-        os.chown(folder, lab.pw_uid, lab.pw_gid)
-        os.chmod(folder, 0o711)
+    channels_dir = env_root / "channels"
+    channels_dir.mkdir(exist_ok=True)
+    os.chown(channels_dir, lab.pw_uid, lab.pw_gid)
+    os.chmod(channels_dir, 0o711)
     _group_dir(public, lab, public_gid)
     for legacy in ("visible", "operable"):
         _drop_empty(public / legacy)
+    _harden_workspace_layout(env_root, lab)
     _open_ancestors(env_root, lab, grp.getgrgid(public_gid).gr_name)
 
 
@@ -682,10 +740,12 @@ def _create_user(name: str, uid: int, gid: int, home: str, real: str) -> None:
     password = secrets.token_urlsafe(18)
     try:
         if _linux():
+            # passwd GECOS cannot contain ':'. The lab marker stays recognizable.
+            comment = real.replace(":", " ")
             code, stdout, stderr = _run_bounded(
                 [
                     "useradd", "-u", str(uid), "-g", str(gid), "-d", home,
-                    "-s", "/usr/sbin/nologin", "-M", "-c", real, name,
+                    "-s", "/usr/sbin/nologin", "-M", "-c", comment, name,
                 ],
                 30,
             )
@@ -905,7 +965,7 @@ def _member(group: str, user_name: str) -> bool:
 
 def _free_id(state: _State) -> int:
     used = _used_ids() | state.reserved
-    for bucket in ("channels", "agents", "groups", "blocks", "channel_groups"):
+    for bucket in ("channels", "agents", "channel_groups"):
         stored = state.data.get(bucket)
         if not isinstance(stored, dict):
             continue
@@ -1102,8 +1162,6 @@ class _State:
             self.data = loaded
             if not isinstance(channels, dict):
                 self.data["channels"] = {}
-            if "groups" not in self.data and isinstance(self.data.get("blocks"), dict):
-                self.data["groups"] = self.data.pop("blocks")
         return self
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:

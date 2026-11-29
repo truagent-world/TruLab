@@ -20,16 +20,26 @@ def atomic_json(path, payload):
         if os.path.exists(name):os.unlink(name)
 
 
+def _zstd_bin():
+    found = shutil.which('zstd')
+    if found:
+        return found
+    for candidate in ('/usr/bin/zstd', '/usr/local/bin/zstd', '/opt/homebrew/bin/zstd'):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    raise RuntimeError('zstd binary not found; install zstd (e.g. apt-get install -y zstd or brew install zstd)')
+
+
 def collect_native(controller, root, *, sudo_read=False):
     required={a['session_id'] for a in attempts(controller['events'])}
     if not required:return {}
     root=Path(root).resolve();prefix=['sudo','-A'] if sudo_read else []
     paths=subprocess.check_output(prefix+['/usr/bin/find',str(root),'-name','session.v4.jsonl.zstd','-type','f'],text=True,timeout=30).splitlines()
-    native={};zstd=shutil.which('zstd') or '/opt/homebrew/bin/zstd'
+    native={};zstd=_zstd_bin()
     for name in paths:
         path=Path(name)
         if not path.is_relative_to(root) or path.parent.name not in required:continue
-        raw=subprocess.check_output(prefix+[zstd,'-dc',str(path)],timeout=30)
+        raw=subprocess.check_output(prefix+[zstd,'-dcq',str(path)],stderr=subprocess.DEVNULL,timeout=30)
         records=[json.loads(line) for line in raw.splitlines() if line.strip()]
         native.setdefault(path.parent.name,[]).extend(redact(e) for e in records if isinstance(e,dict) and e.get('type') in TYPES)
     missing=required-set(native)

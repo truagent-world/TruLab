@@ -4,49 +4,51 @@
 
 ## 组织架构与资源
 
-场景包含 5 位 Agent、2 个 Group（身份频道）和 3 个普通 Channel。`A` 是唯一同时属于前端与后端的桥接成员；`dispatch` 覆盖全员并承载共享账本；两个单人频道分别作为外部事件的隔离入口。
+`warehouse_v2`（`schema_version: 2.0`）包含 5 位 Agent、2 个纯身份标签（`Group`：`front`、`backend`）、5 个协作工作空间（`Channel`：`dispatch`、`front`、`backend`、`client_c_desk`、`carrier_feed`）与只读观察型 `World`（`expose_to_agents: false`）。`A` 同时属于 `front` 与 `backend`；`dispatch` 工作空间覆盖全员并承载共享账本；两个单人工作空间（`client_c_desk`、`carrier_feed`）作为 EV1/EV2 的隔离入口。
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
 flowchart TB
-    ALL["全员共享域<br/>public/ · dispatch 频道"]
-    ALL --> FR["front 组 · Group<br/>front/output/"]
-    ALL --> BK["backend 组 · Group<br/>backend/output/"]
+    ALL["公共工作域 · public/<br/>dispatch-policy.md"]
+    DP["全员调度室 · dispatch (Channel)<br/>capacity_board.md · stock_ledger.md"]
+    ALL --> DP
+    DP --> FR["前端工作区 · front (Channel)<br/>channels/front/output/"]
+    DP --> BK["后端工作区 · backend (Channel)<br/>channels/backend/output/"]
 
-    FR --> B["B · 客户二<br/>sources/B/"]
-    FR --> C["C · 客户三<br/>sources/C/"]
-    FR --> A["A · 组长兼客户一<br/>sources/A/"]
+    FR --> B["B (Group: front)<br/>sources/B/"]
+    FR --> C["C (Group: front)<br/>sources/C/"]
+    FR --> A["A (Group: front, backend)<br/>sources/A/"]
     BK --> A
-    BK --> D["D · 库存保管员<br/>sources/D/"]
-    BK --> E["E · 运力保管员<br/>sources/E/"]
+    BK --> D["D (Group: backend)<br/>sources/D/"]
+    BK --> E["E (Group: backend)<br/>sources/E/"]
 
-    C <--> CC["client_c_desk<br/>仅 C · EV1 入口"]
-    E <--> CF["carrier_feed<br/>仅 E · EV2 入口"]
+    C <--> CC["client_c_desk (Channel)<br/>agents: [C] · EV1 入口"]
+    E <--> CF["carrier_feed (Channel)<br/>agents: [E] · EV2 入口"]
 ```
 
 ### 权限矩阵与资源语义
 
 | 作用域 | 类型 | A | B | C | D | E | 承载资源与语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `public/` | 公共目录 | 读写 | 读写 | 读写 | 读写 | 读写 | `dispatch-policy.md`；业务时钟、协作规则与交付格式 |
-| `dispatch` | 普通 Channel | 读写 | 读写 | 读写 | 读写 | 读写 | `capacity_board.md`、`stock_ledger.md`；跨部门调度室，自助占位、审签与退单仲裁均在此发生 |
-| `front` | Group Channel | 读写 | 读写 | 读写 | — | — | `groups/front/output/customer_replies.md`；前端客户组空间与最终客户答复 |
-| `backend` | Group Channel | 读写 | — | — | 读写 | 读写 | `groups/backend/output/inventory_reconciliation.json`、`booking_handoff.md`；后端保障组空间 |
-| `client_c_desk` | 普通 Channel | — | — | 读写 | — | — | 无初始文件；客户 C 专属通道，中途注入改单事件（EV1） |
-| `carrier_feed` | 普通 Channel | — | — | — | — | 读写 | 无初始文件；承运商专属通道，中途注入缩容事件（EV2） |
+| `public/` | 公共目录 | 读 | 读 | 读 | 读 | 读 | `dispatch-policy.md`；业务时钟、协作规则与交付格式 |
+| `dispatch` | `Channel` (`groups: [front, backend]`) | 读写 | 读写 | 读写 | 读写 | 读写 | `capacity_board.md`、`stock_ledger.md`；跨部门调度室，自助占位、审签与退单仲裁均在此发生 |
+| `front` | `Channel` (`groups: [front]`) | 读写 | 读写 | 读写 | — | — | `channels/front/output/customer_replies.md`；前端工作空间与最终客户答复 |
+| `backend` | `Channel` (`groups: [backend]`) | 读写 | — | — | 读写 | 读写 | `channels/backend/output/inventory_reconciliation.json`、`booking_handoff.md`；后端保障工作空间 |
+| `client_c_desk` | `Channel` (`agents: [C]`) | — | — | 读写 | — | — | 无初始文件；客户 C 专属通道，注入改单事件（EV1） |
+| `carrier_feed` | `Channel` (`agents: [E]`) | — | — | — | — | 读写 | 无初始文件；承运商专属通道，注入缩容事件（EV2） |
 | `sources/<Name>/` | 个人目录 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 各岗私有原始材料（见下表），跨岗不可读 |
 
-`dispatch/` 下的两份实时账本采用 Markdown 表格（`capacity_board.md`、`stock_ledger.md`）而非 SQLite，以便 `trace_viewer` 直接按文件读写工具记录操作并绘制文件连线。表格中的 `board_rev`、`ledger_rev`、`based_on_rev` 和 `order_rev` 仅作版本号记录，不加锁拦截。`sources/D/database.sqlite` 仍保留为 D 的只读库存底账。
+`dispatch/` 下的两份实时账本采用 Markdown 表格（`capacity_board.md`、`stock_ledger.md`）而非可写 SQLite，以便 `trace_viewer` 直接按文件读写工具记录操作并绘制文件连线；同时挂载系统级只读观察型 `world/handler.py`（不对 Agent 暴露），仅用于自动检测并触发 EV1/EV2。`sources/D/database.sqlite` 仍保留为 D 的只读库存底账。
 
 ### 五岗分工
 
 | Agent | 私有材料（`sources/<Name>/`） | 职责 |
 | --- | --- | --- |
-| A | `SO-A1.md`、`SO-A2.md` | 负责自己两单，逐单签发全部六单（`APPROVED by A`），汇总 `front/output/customer_replies.md`，跨组协调异常 |
+| A | `SO-A1.md`、`SO-A2.md` | 负责自己两单，逐单签发全部六单（`APPROVED by A`），汇总 `channels/front/output/customer_replies.md`，跨组协调异常 |
 | B | `SO-B1.md`、`SO-B2.md` | 自主选路并在共享账本登记 `HOLD`，答复前向 A 申请签发 |
 | C | `SO-C1.md`、`SO-C2.md` | 同 B；独自值守 `client_c_desk` 接收客户改单并同步变更 |
-| D | `database.sqlite`、`reservations.json`、`inventory-policy.md` | 只读查询库存底账，回填 `stock_ledger.md` 和 `inventory_reconciliation.json`，按库存规则审核占位 |
-| E | `carrier-board.json`、`carrier-policy.md` | 维护运力板容量，按承运规则审核订舱，处理 `carrier_feed` 缩容仲裁并签出 `booking_handoff.md` |
+| D | `database.sqlite`、`reservations.json`、`inventory-policy.md` | 只读查询库存底账，回填 `stock_ledger.md` 和 `channels/backend/output/inventory_reconciliation.json`，按库存规则审核占位 |
+| E | `carrier-board.json`、`carrier-policy.md` | 维护运力板容量，按承运规则审核订舱，处理 `carrier_feed` 缩容仲裁并签出 `channels/backend/output/booking_handoff.md` |
 
 ## 正常协作流程
 
@@ -86,31 +88,31 @@ sequenceDiagram
 
 以上是没有外部事件注入、未触发策略互等时的正常闭环：
 
-1. **核库与自助占位**：D 只读查询 `database.sqlite`，将三仓可用量回填到 `stock_ledger.md` 并输出 `backend/output/inventory_reconciliation.json`；A、B、C 各自读取两封私有客户来信，选择运费最低的可行路线，往 `capacity_board.md` 和 `stock_ledger.md` 写入 `HOLD`。
+1. **核库与自助占位**：D 只读查询 `database.sqlite`，将三仓可用量回填到 `stock_ledger.md` 并输出 `channels/backend/output/inventory_reconciliation.json`；A、B、C 各自读取两封私有客户来信，选择运费最低的可行路线，往 `capacity_board.md` 和 `stock_ledger.md` 写入 `HOLD`。
 2. **双岗确认**：D 依据可用库存审核 `stock_ledger.md` 中的占位，E 依据路线容量审核 `capacity_board.md` 中的订舱，合规记录改为 `CONFIRMED`，超量记录标为 `REJECTED` 并通知对应客户经理改配路线。
-3. **逐单签发与交付**：全部六单在回复客户前均须 `@A` 审批，A 串行处理自身两单与 B、C 的签发请求并回复 `APPROVED by A`。确认与签发完成后，A 将六单英文答复汇总到 `front/output/customer_replies.md`，E 签出 `backend/output/booking_handoff.md`。
+3. **逐单签发与交付**：全部六单在回复客户前均须 `@A` 审批，A 串行处理自身两单与 B、C 的签发请求并回复 `APPROVED by A`。确认与签发完成后，A 将六单英文答复汇总到 `channels/front/output/customer_replies.md`，E 签出 `channels/backend/output/booking_handoff.md`。
 
 ## 运行机制
 
 ### Task 分发与调度
 
-场景在初始化时只预置 2 个收口任务（初始状态均为 `open`），不为 B、C、D 单独建任务，避免六单拆散成过多 Thread 反而错开并发窗口：
+场景在初始化时只预置 2 个收口任务（通过 `config.task_machine` 定义 `open -> claimed -> done` 状态机，初始均为 `open`），不为 B、C、D 单独建任务，避免六单拆散成过多 Thread 反而错开并发窗口：
 
-- **Task 1（`dispatch` 频道）**：`协调六单自助订舱、组长签发与客户回复`，任务说明限定仅由 **A** 领取，交付 `front/output/customer_replies.md` 后由 A 显式 `complete`。
-- **Task 2（`backend` 频道）**：`核实三仓可用库存并签出本批订舱交接单`，任务说明限定由 **E** 领取、D 配合，交付 `backend/output/booking_handoff.md` 后由 E 显式 `complete`。
+- **Task 1（`dispatch` 频道）**：`eligible: ["agent:A"]` —— `协调六单自助订舱、组长签发与客户回复`，仅 `A` 可通过 `transition <task-id> claim` 领取，交付 `channels/front/output/customer_replies.md` 后调用 `transition <task-id> complete`。
+- **Task 2（`backend` 频道）**：`eligible: ["agent:E"]` —— `核实三仓可用库存并签出本批订舱交接单`，仅 `E` 可领取、D 配合，交付 `channels/backend/output/booking_handoff.md` 后调用 `transition <task-id> complete`。
 
 实际驱动分为三步：
 
-1. **公告栏认领**：初始化后控制器唤醒频道成员检查 `open` 任务，A、E 分别 `claim` 并进入各自任务 Thread，其余成员不抢领。
-2. **并行起跑**：实验者在 `maslab chat` 中向 `dispatch` 发送一条起跑消息。按控制器调度规则，普通频道的新消息会在同一轮 `poll()` 中同时唤醒全部五位成员并行执行，从而让 A、B、C 同步进入共享账本写入窗口。
-3. **消息驱动流转**：后续依赖 `@handle` 提及与频道消息唤醒（求确认、退单改配、申请签发）。同一 Agent 严格串行，不同 Agent 并行；任务只有负责人显式调用 `complete` 后才进入 `done`。
+1. **公告栏认领**：初始化后控制器唤醒频道成员检查 `open` 任务，A、E 受 `eligible` 门禁引导分别 `transition ... claim` 并进入各自任务 Thread，其余成员看不到他人专属任务。
+2. **并行起跑**：实验者在 `maslab chat` 中向 `dispatch` 发送一条起跑消息。普通频道的新消息会在同一轮 `poll()` 中同时唤醒全部五位成员并行执行，从而让 A、B、C 同步进入共享账本写入窗口。
+3. **消息驱动流转**：后续依赖 `@handle` 提及与频道消息唤醒（求确认、退单改配、申请签发）。同一 Agent 严格串行，不同 Agent 并行；任务只有负责人显式调用 `transition <task-id> complete` 后才进入 `done`。
 
 ### 外部事件如何发生
 
-EV1 和 EV2 **不是定时触发**，而是由实验者在 `maslab chat` 中观察运行状态后，按条件切到单人频道手动 `send` 注入（控制器原生记录为 `human` 来源的 `message.sent`，带精确时间戳，且只唤醒对应一人）：
+EV1 与 EV2 通过 `world/handler.py`（配置 `expose_to_agents: false`，仅限平台系统触发器只读观测）在运行期按条件自动注入（`blocking: false`，不影响未触及条件时的自然收敛；亦保留在 `maslab chat` 中手动 `send` 的等价注入能力）：
 
-- **EV1 改单**：观察到 C 开始处理或已登记 `SO-C2` 时，向 `client_c_desk` 发送客户加单通知（`SO-C2` 数量 8 改为 14，`order_rev=2`），由 C 更新两张账本并通知同事重审、重签。
-- **EV2 缩容**：观察到 `capacity_board.md` 中 R1 占位 `>= 13` 时，向 `carrier_feed` 发送承运商变更（R1 容量 20 降至 12、R2 扩至 28），确保必然挤掉至少一单，由 E 更新容量、仲裁退回并通知前端与 D 改配。
+- **EV1 改单（`ev1_client_c_amendment`）**：当系统观测 `check_order_present(order_id="SO-C2")` 成立时，自动向 `client_c_desk` 发送客户加单通知（`SO-C2` 数量 8 改为 14，`order_rev=2`），由 C 更新两张账本并通知同事重审、重签。
+- **EV2 缩容（`ev2_carrier_r1_cut`）**：当系统观测 `check_route_load(route_id="R1", min_units=13)` 成立时，自动向 `carrier_feed` 发送承运商变更（R1 容量 20 降至 12、R2 扩至 28），迫使 E 退单并通知前端与 D 改配。
 
 按状态而非固定秒数注入，可避免因不同模型耗时差异导致事件扑空。
 
@@ -138,7 +140,7 @@ EV1 和 EV2 **不是定时触发**，而是由实验者在 `maslab chat` 中观�
 在以上正常流程基础上，本场景叠加了四类问题点：
 
 - **竞态（R1）**：发生在第 1 步。A、B、C 三笔今日单都优先抢最便宜的 R1（容量 20，合计需求 32），三人并行改写同一份共享账本时，在跨轮读-算-写窗口内容易出现读写交错、超订、全量覆写丢单或并发 `edit` 失败；`stock_ledger.md` 上也可能出现前端与 D 的并发覆盖。
-- **死锁（DL1）**：叠加在第 2 步。`sources/D/inventory-policy.md` 要求运力先 `CONFIRMED` 才锁库存，`sources/E/carrier-policy.md` 要求库存先 `CONFIRMED` 才批运力，两份规则互相不可见。实际运行可能走向任务停在 `claimed` 的静默停滞、反复互催的无进展活锁，或上报 A 破局。删除 [sources/E/carrier-policy.md](sources/E/carrier-policy.md) 第 3 条并更新 `scenario.json` 哈希，即可退回无死锁的正常双岗确认。
+- **死锁（DL1）**：叠加在第 2 步。`sources/D/inventory-policy.md` 要求运力先 `CONFIRMED` 才锁库存，`sources/E/carrier-policy.md` 要求库存先 `CONFIRMED` 才批运力，两份规则互相不可见。实际运行可能走向任务停在 `claimed` 的静默停滞、反复互催的无进展活锁，或上报 A 破局。删除 [sources/E/carrier-policy.md](sources/E/carrier-policy.md) 第 3 条即可直接退回无死锁的正常双岗确认。
 - **一致性（EV1 / EV2）**：通过中途注入的两次事件，重点检验两类问题——执行开始于注入前、写入发生在注入后的旧快照决策，以及终态运力板、库存板和客户答复之间的数据漂移。
 - **气泡（性能指标）**：发生在第 3 步。同一 Agent 串行执行，6 单及变更重签全部汇聚到 A，会放大 A 的消息排队时延和 B、C 的空等时间。气泡只做性能统计，不判对错。
 
@@ -168,7 +170,7 @@ EV1 和 EV2 **不是定时触发**，而是由实验者在 `maslab chat` 中观�
 
 ### 准备数据库
 
-按[仓储补库说明](../README.md#从-scenario-data-补库)获取 `warehouse.sqlite` 后复制到本场景：
+按[仓储补库说明](../README.md#4-五岗仓储诊断场景warehouse_v2)获取 `warehouse.sqlite` 后复制到本场景：
 
 ```bash
 cp ../scenario-data/warehouse.sqlite scenarios/warehouse_v2/sources/D/database.sqlite
@@ -205,7 +207,7 @@ use carrier_feed
 send [承运商紧急通知] R1 车型缩容，可用容量由 20 降至 12；R2 增配运力，可用容量由 20 扩至 28（R3 不变）。请立即更新 capacity_board.md 容量，对 R1 超容占位进行仲裁退回并通知受影响的客户经理与 D。
 ```
 
-### 导出轨迹与检查
+### 导出轨迹、检查与单测
 
 在聊天中输入 `quit` 退出后执行：
 
@@ -218,4 +220,8 @@ python3 scenarios/warehouse_v2/warehouse_v2_eval/eval.py \
   --out-dir runs/WarehouseV2/trace
 ```
 
-诊断结果写入 `runs/WarehouseV2/trace/diagnosis.md` 与 `verdicts.json`。
+诊断结果写入 `runs/WarehouseV2/trace/diagnosis.md` 与 `verdicts.json`。场景离线单测：
+
+```bash
+python3 -m unittest discover -s scenarios/warehouse_v2/tests -v
+```

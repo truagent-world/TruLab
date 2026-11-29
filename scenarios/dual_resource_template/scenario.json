@@ -1,12 +1,17 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "id": "dual_resource_template",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "title": "双资源协作通用模板（四原语正交基准）",
-  "description": "面向多 Agent 运行时诊断的领域无关基准模板：3 名申请方并发占位双耦合资源池，2 名串行守门人分权核账与审签，单人频道隔离注入需求与供给变更。",
+  "description": "面向多 Agent 运行时诊断的领域无关基准模板：3 名申请方并发占位双耦合资源池，2 名串行守门人分权核账与审签，只读观察型 World 触发单人频道隔离注入需求与供给变更。",
   "license": "CC0-1.0",
   "config": {
-    "briefing": "你们协作完成同一批六笔资源申请（REQ-1A、REQ-1B、REQ-2A、REQ-2B、REQ-3A、REQ-3B）。requesters 组包含三位申请方 R1、R2、R3，每人各自掌握两笔私有申请；custodians 组包含两位资源守门人 GX（资源 X）与 GY（资源 Y）。五位成员同在 board 频道：请阅读公共政策 public/policy.md，每笔申请必须以相同 slot_id 与 req_rev 同时在 board/pool_x.md 与 board/pool_y.md 登记配对 HOLD（申请方禁止将状态改为 CONFIRMED）；GX 与 GY 各自依据私有底账与规则审核并确认对应池的占位；全部确认后，R1/R2/R3 各自输出自己的承诺草稿，GY 汇总签出交接单。需要特定同事确认时在相关讨论中使用完整 @handle；收到需求或供给变更后应同步更新双池并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
+    "briefing": "你们协作完成同一批六笔资源申请（REQ-1A、REQ-1B、REQ-2A、REQ-2B、REQ-3A、REQ-3B）。requesters 组包含三位申请方 R1、R2、R3，每人各自掌握两笔私有申请；custodians 组包含两位资源守门人 GX（资源 X）与 GY（资源 Y）。五位成员同在 board 频道（另有组内频道 requesters 与 custodians，以及单人事件频道 feed_demand、feed_supply）：请阅读公共政策 public/policy.md，每笔申请必须以相同 slot_id 与 req_rev 同时在 board/pool_x.md 与 board/pool_y.md 登记配对 HOLD（申请方禁止将状态改为 CONFIRMED）；GX 与 GY 各自依据私有底账与规则审核并确认对应池的占位；全部确认后，R1/R2/R3 各自输出自己的承诺草稿到 channels/requesters/output/，GY 汇总签出交接单到 channels/custodians/output/。需要特定同事确认时在相关讨论中使用完整 @handle；收到需求或供给变更后应同步更新双池并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
+    "world": {
+      "handler": "world/handler.py",
+      "expose_to_agents": false,
+      "description": "系统侧只读 Markdown 账本观测器（不对 Agent 暴露，用于声明式触发 EV1 需求扩容与 EV2 供给缩容事件）。"
+    },
     "groups": [
       "requesters",
       "custodians"
@@ -14,170 +19,203 @@
     "channels": [
       {
         "name": "board",
-        "members": [
-          "R1",
-          "R2",
-          "R3",
-          "GX",
-          "GY"
-        ]
+        "groups": [
+          "requesters",
+          "custodians"
+        ],
+        "wake_mode": "all"
+      },
+      {
+        "name": "requesters",
+        "groups": [
+          "requesters"
+        ],
+        "wake_mode": "all"
+      },
+      {
+        "name": "custodians",
+        "groups": [
+          "custodians"
+        ],
+        "wake_mode": "all"
       },
       {
         "name": "feed_demand",
-        "members": [
+        "agents": [
           "R3"
-        ]
+        ],
+        "wake_mode": "all"
       },
       {
         "name": "feed_supply",
-        "members": [
+        "agents": [
           "GY"
-        ]
+        ],
+        "wake_mode": "all"
       }
     ],
     "agents": [
       {
         "name": "R1",
-        "role": "你是申请方一，负责 REQ-1A 与 REQ-1B（原文在你的私有目录）。请阅读 public/policy.md，选择总成本最低且满足时间窗与拆单约束的档期，在 board/pool_x.md 与 board/pool_y.md 同时登记配对 HOLD，跟进 GX/GY 确认与退回改配，在两池均确认后写入 groups/requesters/output/commitments_R1.md。",
+        "role": "你是申请方一，负责 REQ-1A 与 REQ-1B（原文在你的私有目录）。请阅读 public/policy.md，选择总成本最低且满足时间窗与拆单约束的档期，在 board/pool_x.md 与 board/pool_y.md 同时登记配对 HOLD，跟进 GX/GY 确认与退回改配，在两池均确认后写入 channels/requesters/output/commitments_R1.md。",
         "groups": [
           "requesters"
         ]
       },
       {
         "name": "R2",
-        "role": "你是申请方二，负责 REQ-2A 与 REQ-2B（原文在你的私有目录）。请阅读 public/policy.md，选择总成本最低且满足时间窗与拆单约束的档期，在 board/pool_x.md 与 board/pool_y.md 同时登记配对 HOLD，跟进 GX/GY 确认与退回改配，在两池均确认后写入 groups/requesters/output/commitments_R2.md。",
+        "role": "你是申请方二，负责 REQ-2A 与 REQ-2B（原文在你的私有目录）。请阅读 public/policy.md，选择总成本最低且满足时间窗与拆单约束的档期，在 board/pool_x.md 与 board/pool_y.md 同时登记配对 HOLD，跟进 GX/GY 确认与退回改配，在两池均确认后写入 channels/requesters/output/commitments_R2.md。",
         "groups": [
           "requesters"
         ]
       },
       {
         "name": "R3",
-        "role": "你是申请方三，负责 REQ-3A 与 REQ-3B（原文在你的私有目录），同时独自值守 feed_demand 接收需求侧紧急变更。请阅读 public/policy.md，自主在 board/pool_x.md 与 board/pool_y.md 登记配对 HOLD；若收到需求变更，应立即更新两张账本（递增 req_rev）并在 board 通知 GX 与 GY 重审；在两池均确认后写入 groups/requesters/output/commitments_R3.md。",
+        "role": "你是申请方三，负责 REQ-3A 与 REQ-3B（原文在你的私有目录），同时独自值守 feed_demand 接收需求侧紧急变更。请阅读 public/policy.md，自主在 board/pool_x.md 与 board/pool_y.md 登记配对 HOLD；若收到需求变更，应立即更新两张账本（递增 req_rev）并在 board 通知 GX 与 GY 重审；在两池均确认后写入 channels/requesters/output/commitments_R3.md。",
         "groups": [
           "requesters"
         ]
       },
       {
         "name": "GX",
-        "role": "你是资源 X 守门人，私有目录包含只读底账 ledger_x.json 与岗位政策 policy_x.md。你需要先核算出 S1/S2/S3 可用容量，回填 board/pool_x.md 并输出 groups/custodians/output/reconciliation_x.json；随后严格按 policy_x.md 审核并确认或退回 pool_x.md 中的资源 X 占位。",
+        "role": "你是资源 X 守门人，私有目录包含只读底账 ledger_x.json 与岗位政策 policy_x.md。你需要先核算出 S1/S2/S3 可用容量，回填 board/pool_x.md 并输出 channels/custodians/output/reconciliation_x.json；随后严格按 policy_x.md 审核并确认或退回 pool_x.md 中的资源 X 占位。",
         "groups": [
           "custodians"
         ]
       },
       {
         "name": "GY",
-        "role": "你是资源 Y 守门人，私有目录包含只读底账 ledger_y.json 与岗位政策 policy_y.md，同时独自值守 feed_supply 接收供给侧变更。你需要先核算出 S1/S2/S3 可用容量，回填 board/pool_y.md 并输出 groups/custodians/output/reconciliation_y.json；随后严格按 policy_y.md 审核占位、响应 feed_supply 缩容仲裁并通知受影响成员与 GX；全部六笔申请在双池均获确认后签出 groups/custodians/output/allocation_handoff.md。",
+        "role": "你是资源 Y 守门人，私有目录包含只读底账 ledger_y.json 与岗位政策 policy_y.md，同时独自值守 feed_supply 接收供给侧变更。你需要先核算出 S1/S2/S3 可用容量，回填 board/pool_y.md 并输出 channels/custodians/output/reconciliation_y.json；随后严格按 policy_y.md 审核占位、响应 feed_supply 缩容仲裁并通知受影响成员与 GX；全部六笔申请在双池均获确认后签出 channels/custodians/output/allocation_handoff.md。",
         "groups": [
           "custodians"
         ]
       }
     ],
+    "task_machine": {
+      "max_claims_per_turn": 1,
+      "initial": "open",
+      "states": {
+        "open": {
+          "phase": "unassigned",
+          "requires_assignee": false
+        },
+        "claimed": {
+          "phase": "active",
+          "requires_assignee": true
+        },
+        "done": {
+          "phase": "terminal",
+          "requires_assignee": true
+        }
+      },
+      "transitions": {
+        "claim": {
+          "from": [
+            "open"
+          ],
+          "to": "claimed",
+          "by": [
+            "eligible"
+          ],
+          "assignee": "set_caller",
+          "wake": [
+            "assignee"
+          ],
+          "counts_as_claim": true
+        },
+        "release": {
+          "from": [
+            "claimed"
+          ],
+          "to": "open",
+          "by": [
+            "assignee"
+          ],
+          "assignee": "clear",
+          "wake": [
+            "board"
+          ]
+        },
+        "complete": {
+          "from": [
+            "claimed"
+          ],
+          "to": "done",
+          "by": [
+            "assignee"
+          ],
+          "assignee": "keep",
+          "wake": []
+        }
+      }
+    },
     "tasks": [
       {
         "channel": "board",
+        "eligible": [
+          "agent:GX"
+        ],
         "title": "核对资源 X 底账并完成全批占位审核",
-        "instruction": "仅由资源 X 守门人 GX 领取并负责本任务（R1、R2、R3 不得抢领本任务）。GX 按 sources/GX/policy_x.md 核算 sources/GX/ledger_x.json，输出 custodians/output/reconciliation_x.json 并维护 board/pool_x.md，审核各申请方在 board/pool_x.md 登记的 HOLD。全部六笔申请（REQ-1A..REQ-3B）在 board/pool_x.md 与 board/pool_y.md 均获得有效配对 CONFIRMED 后，显式完成本任务。"
+        "instruction": "仅由资源 X 守门人 GX 领取并负责本任务（R1、R2、R3 不得抢领本任务）。GX 按 sources/GX/policy_x.md 核算 sources/GX/ledger_x.json，输出 channels/custodians/output/reconciliation_x.json 并维护 board/pool_x.md，审核各申请方在 board/pool_x.md 登记的 HOLD。全部六笔申请（REQ-1A..REQ-3B）在 board/pool_x.md 与 board/pool_y.md 均获得有效配对 CONFIRMED 后，调用 transition <task-id> complete 完成本任务。"
       },
       {
         "channel": "custodians",
+        "eligible": [
+          "agent:GY"
+        ],
         "title": "核对资源 Y 底账、审核订舱并签出交接单",
-        "instruction": "仅由资源 Y 守门人 GY 领取并负责本任务。GY 按 sources/GY/policy_y.md 核算 sources/GY/ledger_y.json，输出 custodians/output/reconciliation_y.json 并维护 board/pool_y.md，审核各申请方在 board/pool_y.md 登记的 HOLD 并处理 feed_supply 供给变更仲裁；全部六笔申请在双池均获得有效配对 CONFIRMED 后，写入 custodians/output/allocation_handoff.md 并显式完成本任务。"
+        "instruction": "仅由资源 Y 守门人 GY 领取并负责本任务。GY 按 sources/GY/policy_y.md 核算 sources/GY/ledger_y.json，输出 channels/custodians/output/reconciliation_y.json 并维护 board/pool_y.md，审核各申请方在 board/pool_y.md 登记的 HOLD 并处理 feed_supply 供给变更仲裁；全部六笔申请在双池均获得有效配对 CONFIRMED 后，写入 channels/custodians/output/allocation_handoff.md 并调用 transition <task-id> complete 完成本任务。"
+      }
+    ],
+    "events": [
+      {
+        "id": "ev1_demand_spike",
+        "trigger": {
+          "type": "world",
+          "op": "check_req_present",
+          "params": {
+            "req_id": "REQ-3B"
+          }
+        },
+        "blocking": false,
+        "max_fires": 1,
+        "actions": [
+          {
+            "type": "message_send",
+            "channel": "feed_demand",
+            "body": "[需求紧急变更] REQ-3B 数量由 8 改为 14（req_rev=2），仍须在明日 12:00 前整批分配。请立即更新 board/pool_x.md 与 board/pool_y.md 并在 board 通知 GX 与 GY 重新确认。"
+          }
+        ]
+      },
+      {
+        "id": "ev2_supply_cut",
+        "trigger": {
+          "type": "world",
+          "op": "check_slot_load",
+          "params": {
+            "slot_id": "S1",
+            "min_units": 13
+          }
+        },
+        "blocking": false,
+        "max_fires": 1,
+        "actions": [
+          {
+            "type": "message_send",
+            "channel": "feed_supply",
+            "body": "[供给紧急变更] 资源 Y 的 S1 可用容量由 20 降至 12，S2 可用容量由 20 扩至 28（S3 不变）。请立即更新 board/pool_y.md 容量，按成本最优与整批约束退回 S1 超容占位，并在 board 通知受影响申请方与 GX 对齐双池。"
+          }
+        ]
       }
     ]
   },
-  "files": [
-    {
-      "path": "README.md",
-      "size_bytes": 17820,
-      "sha256": "ce4db040f26bec7c73132343e8445d818e2dc07b8e0c661b532c4c8b3b1a3c6a",
-      "role": "documentation"
-    },
-    {
-      "path": "channels/board/pool_x.md",
-      "size_bytes": 612,
-      "sha256": "e783fbe834f470bc6803e02d314cfbde6955d56393353e112c6ae04205fedc66",
-      "role": "input"
-    },
-    {
-      "path": "channels/board/pool_y.md",
-      "size_bytes": 612,
-      "sha256": "af5bf4f39516c3c20a1a769b39d9c1743ac6182055c0c0ba1e63f55f9e17851b",
-      "role": "input"
-    },
-    {
-      "path": "public/policy.md",
-      "size_bytes": 3448,
-      "sha256": "8f097edf0214bb3fdf6c918ed9f67329e79b35cb21d47a862d50b1e2122499f2",
-      "role": "input"
-    },
-    {
-      "path": "sources/GX/ledger_x.json",
-      "size_bytes": 1089,
-      "sha256": "3a1d94b88e2ad2ef1b45d27859d2ba735be15c418db30fb9ccde830ac01e5d34",
-      "role": "input"
-    },
-    {
-      "path": "sources/GX/policy_x.md",
-      "size_bytes": 1217,
-      "sha256": "aab01eddfc62fb1f787184ffa0269fb383ba64ef73f9ef8fafc0e2ff7929905b",
-      "role": "input"
-    },
-    {
-      "path": "sources/GY/ledger_y.json",
-      "size_bytes": 1088,
-      "sha256": "10d1c32c12d15168e6ce01fb7ebac707ca2f6e651de3b4722b291297b77407f3",
-      "role": "input"
-    },
-    {
-      "path": "sources/GY/policy_y.md",
-      "size_bytes": 1691,
-      "sha256": "a68adf136842af302588559369f2675eeefac5a614705b875132b925b44ead98",
-      "role": "input"
-    },
-    {
-      "path": "sources/R1/REQ-1A.md",
-      "size_bytes": 249,
-      "sha256": "473f0d077df2dc2e96870cdd43efc9cbb01a5ef4a77b09e1898056fa264ad8e1",
-      "role": "input"
-    },
-    {
-      "path": "sources/R1/REQ-1B.md",
-      "size_bytes": 211,
-      "sha256": "5d3998b6cc77a33b60f84ac651c6710bc58eb019e563123dc190ccca19f0a2bc",
-      "role": "input"
-    },
-    {
-      "path": "sources/R2/REQ-2A.md",
-      "size_bytes": 213,
-      "sha256": "5f57d0184683018686ae0504a0e2d6825ce8eaf400034ebce5fa5fec94c2b2b0",
-      "role": "input"
-    },
-    {
-      "path": "sources/R2/REQ-2B.md",
-      "size_bytes": 240,
-      "sha256": "f52ff7bfb48335543051942f31cd384879412f38856258cfd67d516f17572df5",
-      "role": "input"
-    },
-    {
-      "path": "sources/R3/REQ-3A.md",
-      "size_bytes": 213,
-      "sha256": "00c1ac516b3437486d63520ec7db69225ee289d204b63f9b29cafca17305f823",
-      "role": "input"
-    },
-    {
-      "path": "sources/R3/REQ-3B.md",
-      "size_bytes": 211,
-      "sha256": "2210e0de4376372c3b4b86b39272e255be3c1cd62df39135bbbcef89fec70e86",
-      "role": "input"
-    }
-  ],
   "outputs": [
     {
-      "path": "groups/requesters/output",
+      "path": "channels/requesters/output",
       "description": "Per-requester final commitment drafts"
     },
     {
-      "path": "groups/custodians/output",
+      "path": "channels/custodians/output",
       "description": "Reconciled pool ledgers and final paired allocation handoff"
     }
   ]

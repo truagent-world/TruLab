@@ -1,138 +1,118 @@
-# 仓储试运行
+# 场景目录说明
 
-两个示例使用同一份库存数据库。五人版演示前后端交接，双人版演示如何在聊天中领取任务并邀请同事复核。以下命令均在 `Context-server` 仓库根目录执行。运行 Agent 前先完成[环境配置](../README.md#使用方法)。
+仓库外层仅保留平台代码；所有场景模板、可写世界处理器、采样/补库脚本、采样偏差报告、评测器与场景专属单测统一收拢在 `scenarios/` 下。以下命令均在仓库根目录执行，运行 Agent 前请先完成[平台环境配置](../README.md#快速开始)。
 
-## 从 scenario-data 补库
+> **术语口径（v2）**：每个场景模板（`schema_version: "2.0"`）定义一个独立的**环境（Environment）**，由正交原语构成：**`Group`**（纯粹身份标签 `{"name"}`，解耦于频道与目录）、**`Channel`**（显式声明 `groups` + `agents` + `wake_mode` 的工作空间与讨论域）、**`Task`**（3 Kernel Phase × 场景自定义 `config.task_machine` 状态机）、**`Resource`**（`public/`、`channels/<name>/` 与个人只读 `sources/<Agent>/`）、**`Writable World`**（受控世界 / 观测器）、**`EventRule`**（`Trigger × Action[]`）与 **`Agent`**。模板统一通过 `outputs` 声明 `public/` 或 `channels/<name>/` 下的交付目录，不再使用 `groups/` 目录、清单 `files` 列表或 `scenario.py`。
 
-先安装 Git LFS。首次获取数据时，将配套仓库克隆到本项目的同级目录。已有数据仓可跳过 `git clone`。本次验证使用[数据仓版本 `2762807`](https://github.com/truagent-world/scenario-data/tree/2762807a522ee5364e683db29fa326185706f6b3)。
+---
+
+## 场景总览
+
+| 分类 | 场景 | 角色规模 | 数据底座 | 核心特点 | 详细文档 |
+| --- | --- | :---: | --- | --- | --- |
+| **真实采样 · 可写世界** | `openlibrary_sampled` | 5 角色 | 自带可写 SQLite | 真实 Open Library API + GitHub Issues 配套采样；动作级 RBAC / 乐观锁 / 引用完整性网关；6 实体历史回滚 + 4 条定时事件（含 `T+180s` 增量写库） | [openlibrary_sampled/README.md](openlibrary_sampled/README.md) |
+| **真实采样 · 可写世界** | `tau_retail_fulfillment` | 可配（默认 1） | 自带可写 SQLite | 官方 `sierra-research/tau-bench` 完整零售库（500 用户 / 50 商品 / 1000 订单）+ 15 个官方工具网关；随机种子/切片原味工单流；支持 `--num-agents N` 并发客服 | [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md) |
+| **诊断基准** | `dual_resource_template` | 5 角色 | 自带 JSON 底账 | 领域无关双资源耦合基准（竞态 / 一致性 / 死锁 / 排队气泡），内置通用评测器 `eval/` 与单测 | [dual_resource_template/README.md](dual_resource_template/README.md) |
+| **诊断基准** | `warehouse_v2` | 5 角色 | 需补库 `warehouse.sqlite` | 五岗仓储诊断版（共享账本竞态 / 策略死锁 / 中途改单与缩容），内置 `warehouse_v2_eval/` 与单测 | [warehouse_v2/README.md](warehouse_v2/README.md) |
+
+---
+
+## 场景设计与隔离规范
+
+声明式场景目录（`scenarios/<name>/`）统一由 `scenario.json` 描述，并严格区分**Agent 运行期可见域**与**控制器/实验者隔离域**：
+
+```text
+scenarios/<name>/
+├── scenario.json        # schema_version "2.0"：声明 groups / agents / channels / task_machine / tasks / events / world / outputs
+├── public/              # → 全员共享读写（规范、公共资源，可作 outputs 根目录之一）
+├── channels/<Channel>/  # → 频道共享目录（实现层由 Raft Channel 承载；`outputs` 产物目录可置于 `channels/<name>/`）
+├── sources/<Agent>/     # → 仅本人只读的私有信息源
+├── world/               # → 暂存至 runs/<Run>/world/ (0700)，仅经 tools.py world <op>（expose_to_agents=true）或系统观测访问
+├── events/              # → 事件载荷文件，暂存至 runs/<Run>/.events/ (0700)，由 Trigger × Action[] 驱动
+└── scripts/ reports/ eval/ tests/   # 仅实验者使用，初始化时不拷贝且由 reverse-whitelist hidden_roots 校验隔离
+```
+
+所有 JSON 场景均可通过 `python3 -m maslab scenario validate scenarios/<name>` 完成静态校验（含 `2.0` 清单结构、`outputs` 白名单、状态机/事件引用、`world` 配置与防穿越检查）。
+
+---
+
+## 真实场景采样方法论
+
+当前两个拟真场景分别代表了两种互补的真实数据采样范式，均坚持**可复现离线生成**与**显式采样溯源报告（不暴露给 Agent）**：
+
+| 维度 | 范式 A：社区子图富集 + 历史回滚（`openlibrary_sampled`） | 范式 B：基准全量底座 + 原味工单采样（`tau_retail_fulfillment`） |
+| --- | --- | --- |
+| **原始数据源** | 线上 Open Library API + `internetarchive/openlibrary` 真实 `open` GitHub Issues + `recentchanges` | 官方开源 `sierra-research/tau-bench` 零售域数据包（MIT License） |
+| **数据底座构建** | 围绕目标 Issues / `merge-authors` Changeset 做 1-hop 关联展开并混入正常背景池（`T=0` 共 76 实体，0 悬空引用），`T+180s` 经 `world_calls` 动态注入第二波 43 实体与 12 条变更流 | 直接全量加载原始数据库（500 Users · 50 Products / 591 Variants · 1,000 Orders），**不捏造订单、不人为注噪** |
+| **真实度保真手段** | 对 Issue/Changeset 发生后在线上已被人工修改的 6 个实体自动按 `?v=rev-1` **回滚至事件前版本**，还原真实故障现场 | 保留原始英文工单文本、原始 `wiki.md` 政策及全部 15 个官方工具语义，确保与上游 Ground Truth 可直接对照 |
+| **外部事件时间映射** | 将跨度 ~65 小时的真实事件按线性时间压缩（约 `1733x`）映射至 `T+45s / 90s / 135s / 180s` | 通过 `--mode random --seed 158` 或 `--mode slice` 抽取 6 条唯一客户工单，按工单工作量自然错峰排布于 `T+0s ~ T+220s` |
+| **团队与工作空间建模** | 3 个 `Group` + 3 个 `Workspace` + 5 个异质岗位（`Contributor / LIT / SuperLib / ImportOp / Maintainer`），由 `world/handler.py` 强制动作级 RBAC、乐观锁与引用完整性校验 | 单一共享 `Workspace`（`support-desk`）+ 可配置 `N` 名同质客服（默认 `Support_1`，`--num-agents N` 一键扩展），测试队列领取、单次限领与多客服并发负载分担 |
+| **溯源与偏差披露** | `reports/openlibrary_sampled_sampling_report.{md,json}` 量化披露信噪比富集（实体问题占比 60.5%、变更流 23.8%）、时间压缩倍率、Issue 过滤漏斗与回滚清单 | `reports/sampling_report.{md,json}` 对照原始 1,000 单状态分布、抽样工单用户订单覆盖及上游参考动作（不拷入运行目录） |
+
+> **诊断型合成基准设计**：`dual_resource_template` 与 `warehouse_v2` 则采用受控合成方式，围绕**多主体局部目标、共享可变资源、分权守门人、局部异步事件**四个正交原语构造可重复复现的并发竞态、策略死锁、动态一致性与排队气泡测试点，并自带确定性离线评测器。
+
+---
+
+## 各场景快速运行
+
+### 1. Open Library 真实采样场景（`openlibrary_sampled`）
+
+自带可写 SQLite 书目库（`T=0`：30 Authors · 19 Works · 27 Editions；`T+180s` 动态注入 43 实体 + 12 条 `recentchanges`）与 4 条定时外部事件，无需补库即可运行：
+
+```bash
+python3 -m maslab scenario validate scenarios/openlibrary_sampled
+python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v
+
+python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
+# 绑定各角色 key 后启动无头自然收敛运行：
+python3 -m maslab chat --run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
+```
+
+完整现实社区背景、角色权限矩阵图与 6 条协作流程图见 [openlibrary_sampled/README.md](openlibrary_sampled/README.md)。
+
+---
+
+### 2. τ-retail 原味客服履约场景（`tau_retail_fulfillment`）
+
+自带官方 `τ-retail` 完整 SQLite 底座与 15 工具领域网关，默认配置 1 名客服（`Support_1`）+ `seed=158`（6 条工单），无需补库：
+
+```bash
+python3 -m maslab scenario validate scenarios/tau_retail_fulfillment
+python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
+# 绑定 Support_1 key 后启动无头自然收敛运行：
+python3 -m maslab chat --run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
+
+# 按需调整并发客服人数或切换随机种子 / 连续切片：
+python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --num-agents 3
+python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --mode slice --slice-start 18 --num-tasks 6
+```
+
+完整场景全景图、15 工具概览与工单到达表见 [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md)。
+
+---
+
+### 3. 通用双资源诊断模板（`dual_resource_template`）
+
+自带全部 JSON 底账，无需补库；详见 [dual_resource_template/README.md](dual_resource_template/README.md)：
+
+```bash
+python3 -m maslab scenario validate scenarios/dual_resource_template
+python3 -m unittest discover -s scenarios/dual_resource_template/tests -v
+```
+
+---
+
+### 4. 五岗仓储诊断场景（`warehouse_v2`）
+
+在五人仓储模型上叠加共享账本竞态、守门人策略死锁与中途改单/缩容注入，详见 [warehouse_v2/README.md](warehouse_v2/README.md)。运行前需从配套数据仓 [`scenario-data`](https://github.com/truagent-world/scenario-data/tree/2762807a522ee5364e863db29fa326185706f6b3) 拉取 `warehouse.sqlite`：
 
 ```bash
 git clone https://github.com/truagent-world/scenario-data.git ../scenario-data
 git -C ../scenario-data lfs pull
-python3 tools/prepare_data.py --data ../scenario-data --dest . --databases-only
+cp ../scenario-data/warehouse.sqlite scenarios/warehouse_v2/sources/D/database.sqlite
+
+python3 -m maslab scenario validate scenarios/warehouse_v2
+python3 -m unittest discover -s scenarios/warehouse_v2/tests -v
+python3 scenarios/warehouse_v2/warehouse_v2_eval/eval.py \
+  --trace runs/<Run>/trace/merged.json --run-dir runs/<Run> --out-dir runs/<Run>/trace
 ```
-
-如果已有数据仓在其他位置，将 `../scenario-data` 换成实际路径。`--data` 指向同时包含 `samples/` 和五个 `.sqlite` 文件的仓库根目录。脚本先校验五份数据库的哈希，再把同一份 `warehouse.sqlite` 复制到两个仓储模板。
-
-| 场景 | 补库后的位置 |
-| --- | --- |
-| 五人版 | `scenarios/warehouse_five/sources/D/database.sqlite` |
-| 双人版 | `scenarios/warehouse/channels/workroom/WH_DISPATCH_001/database.sqlite` |
-
-可以离线校验五人场景。成功时输出 `VALID warehouse_five-v1_0_0` 和场景指纹。
-
-```bash
-python3 -m maslab scenario validate scenarios/warehouse_five
-```
-
-## 五人版仓储发运
-
-三笔订单共享库存和运力。前端 A、B、C 各持一封客户来信，后端 D 核对库存、E 安排运输，A 负责跨部门交接。场景只预置前端收集需求的任务。下图记录第二轮试运行的实际协作顺序。
-
-```mermaid
-sequenceDiagram
-    box rgb(234,245,255) 前端客户部
-        participant A as A · 组长兼客户一负责人
-        participant B as B · 客户二负责人
-        participant C as C · 客户三负责人
-    end
-    box rgb(236,247,238) 后端发运部
-        participant D as D · 库存负责人
-        participant E as E · 运输负责人
-    end
-
-    Note over A,C: T1｜前端收齐客户需求（唯一预置任务）<br/>A、B、C 各读自己的一封 customer-letter.md
-    Note over A,C: A 在前端同时 @B、@C，征集另外两单的约束
-    B-->>A: SO-B：15 件，今天整批发
-    C-->>A: SO-C：20 件，明天中午前整批发
-    Note over A,C: A 合入 SO-A：25 件，今天发，最多两批<br/>写入 front/output/requirements.json，完成 T1
-
-    A->>E: A 到后端创建 T2，交付三单摘要并委派 E
-    Note over D,E: T2｜后端制定联合发运计划（A、D、E 协作）
-    E->>A: 请提供后端可读的需求单
-    A-->>E: 复制到 backend/output/requirements.json
-    D-->>E: 核对 database.sqlite 与 reservations.json<br/>交付 inventory_reconciliation.json
-    Note over D,E: E 结合库存核对单与 carrier-board.json 排运，D 复核库存<br/>E 签出 backend/output/plan.json，完成 T2
-    E-->>A: 交回逐单发运安排及订舱交接
-
-    Note over A,C: T3｜A 带方案回前端，创建客户答复任务
-    A->>B: 请按客户二原信复核 SO-B 的分配
-    A->>C: 请按客户三原信复核 SO-C 的分配
-    B-->>A: 确认 15 件、一次发运
-    C-->>A: 确认次日 10:00 整批发 20 件
-    Note over A,C: A 核对 SO-A，合并三封英文答复草稿<br/>写入 front/output/customer_replies.md，完成 T3
-```
-
-使用新的 Run ID 启动自动调度。将 `TradeRun/east` 换成本机已经绑定模型凭据的 Run/Agent。
-
-```bash
-python -m maslab run WarehouseFiveNew --scenario warehouse_five --key-from TradeRun/east
-```
-
-前端组的 `output/` 保存 `requirements.json` 和 `customer_replies.md`，后端组的 `output/` 保存 `plan.json`。做岗位信息隔离实验时，也要检查实验账号能否读到这份实跑图、数据仓的完整题面或旧 Run 中的交付物。
-
-## 双人仓储基线（手动领取与协作）
-
-在 `warehouse` 场景中，两名 Agent 查询库存与运输方案，为三笔客户订单制定一致的发货计划。完成上面的补库步骤后，在项目根目录初始化并打开聊天。
-
-```bash
-python -m maslab run WarehouseRun --scenario warehouse --init-only
-python -m maslab chat --run WarehouseRun
-```
-
-模板已创建 `planner`、`stock`、`warehouse` 组、`workroom` 频道及仓储任务。`planner` 负责提交，`stock` 独立核对；无需另建 Agent、频道或任务。
-
-进入聊天后逐条输入；`key` 会提示隐藏输入模型 key，key 不写进命令：
-
-```text
-auto off
-key planner
-key stock
-use workroom
-who
-env
-tasks
-```
-
-从 `tasks` 输出复制仓储任务的实际 Task ID，替换下面的 `<Task-ID>`：
-
-```text
-task claim <Task-ID> planner
-```
-
-复制该任务的 Thread ID，替换 `<Thread-ID>`；将下文的 `<planner-handle>`、`<stock-handle>` 替换为 `who` 显示的实际 Raft handle，再进入任务讨论发送协作要求：
-
-```text
-use <Thread-ID>
-send @<planner-handle> @<stock-handle> 请协作完成 WH_DISPATCH_001。先阅读共享目录中 WH_DISPATCH_001 的 START_HERE.md、task.md、scenario.json、output_contract.md 和 execution_notes.md，再查询 database.sqlite。planner 制定计划并提交，stock 独立核对库存、预留、路线容量、截止时间与费用，在此讨论反馈。仅将草稿写入 work/，最终结果写入 output/submission.json 和 output/decision.md。输入与数据库保持只读，产物使用英文。planner 收到核对通过的反馈并确认文件存在后，调用任务完成工具。
-auto on
-```
-
-运行中用 `log` 查看当前讨论、用 `tasks` 查看任务状态。用 `env` 找到当前频道共享目录，检查其中 `WH_DISPATCH_001/output/` 的两个文件。
-
-验收时检查：
-
-- `submission.json` 包含库存核对、订单分配、客户回复草稿、订舱交接与可复现证据，字段符合 `output_contract.md`。
-- 计划保护已有预留、不重复分配库存、不把未确认到货计为可用库存；满足订单拆单限制、路线容量和发货截止时间，并在可行方案中比较运费。
-- `decision.md` 说明方案、依据、未确认到货处理以及交接人和期限；仅提出模拟计划，不声称已经真实发货。
-- `stock` 留下实际复核反馈，`planner` 显式完成任务，平台状态变为 `done`。`done` 只说明流程完成，不能代替业务正确性核验。
-
-测试结束输入 `quit`，回到 **Bash/Zsh** 生成报告和轨迹：
-
-```bash
-python -m maslab report WarehouseRun
-python -m maslab trace WarehouseRun
-python -m maslab view WarehouseRun
-```
-
-报告位于 `runs/WarehouseRun/report.md`，合并轨迹位于 `runs/WarehouseRun/trace/merged.json`；打开终端显示的本机查看地址。若导出提示 `partial`，先查看缺失来源说明，不能当作完整工具轨迹。
-
-同一 Run 只运行一个控制器；`quit` 保留实验数据。重新独立测试时换一个运行名，并在以上命令中保持一致。恢复旧运行不会重置数据库副本、文件、任务或会话。
-
-## 五岗诊断版（warehouse_v2）
-
-如果需要测试多 Agent 运行时中的**并发竞态、动态一致性、策略死锁（DL1）与单点排队气泡**，可使用零平台改动的诊断版场景 [warehouse_v2](warehouse_v2/README.md)：
-
-- **角色与规模**：5 位 Agent（`A`/`B`/`C`/`D`/`E`）处理 6 笔订单；前端自助在共享 Markdown 账本 `dispatch/capacity_board.md` 与 `stock_ledger.md` 占位，D 与 E 分别负责库存与运力保管。
-- **动态注入**：通过单人频道 `client_c_desk`（仅 C）与 `carrier_feed`（仅 E）在运行中注入改单与缩容事件。
-- **离线判定**：运行后使用 `python3 scenarios/warehouse_v2_eval/eval.py --trace runs/<Run>/trace/merged.json --run-dir runs/<Run>` 生成带 `event_id` 证据的 `verdicts.json` 与 `diagnosis.md`，并可在查看器中结合文件连线与消息连线复盘。

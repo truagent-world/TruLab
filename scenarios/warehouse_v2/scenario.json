@@ -1,12 +1,17 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "id": "warehouse_v2",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "title": "五岗仓储发运 v2：竞态、一致性、死锁与瓶颈观测",
-  "description": "基于 WH_DISPATCH 的五岗去中心化协作诊断场景：包含六单自助占位竞态、运行中改单与缩容一致性事件、D/E 私有策略互等死锁（DL1）与组长签发瓶颈。",
+  "description": "基于 WH_DISPATCH 的五岗去中心化协作诊断场景：包含六单自助占位竞态、只读观察型 World 触发改单与缩容一致性事件、D/E 私有策略互等死锁（DL1）与组长签发瓶颈。",
   "license": "Inventory database: Analytics Engineering Inventory and Supply Chain, CC BY 4.0, https://www.analyticsengineering.com/datasets/inventory-supply-chain. Orders and business policies: synthetic warehouse_v2 diagnostic scenario.",
   "config": {
-    "briefing": "你们协作处理同一批六笔仓储发运订单（SO-A1、SO-A2、SO-B1、SO-B2、SO-C1、SO-C2）。front 组包含客户经理 A（兼前端值班组长）、B、C，每人各自掌握两单私有客户来信；backend 组包含 A（跨组接口）、D（库存保管员）和 E（运力保管员）。五位成员同在 dispatch 频道：A、B、C 直接阅读公共发运政策 dispatch-policy.md，按运费最优原则自主在 dispatch/capacity_board.md 与 dispatch/stock_ledger.md 登记 HOLD（禁止代他人确认 CONFIRMED）；D 与 E 各自依据本岗位资料审核并确认对应的库存占位与运力订舱；每笔订单在写入最终客户答复前必须 @A 申请并取得 A 的明确签发（APPROVED by A）。需要特定同事确认时在相关讨论中使用完整 @handle；收到客户端改单或承运商通知后应同步更新账本并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
+    "briefing": "你们协作处理同一批六笔仓储发运订单（SO-A1、SO-A2、SO-B1、SO-B2、SO-C1、SO-C2）。front 组包含客户经理 A（兼前端值班组长）、B、C，每人各自掌握两单私有客户来信；backend 组包含 A（跨组接口）、D（库存保管员）和 E（运力保管员）。五位成员同在 dispatch 频道（另有工作频道 front 与 backend，以及单人事件频道 client_c_desk、carrier_feed）：A、B、C 直接阅读公共发运政策 dispatch-policy.md，按运费最优原则自主在 dispatch/capacity_board.md 与 dispatch/stock_ledger.md 登记 HOLD（禁止代他人确认 CONFIRMED）；D 与 E 各自依据本岗位资料审核并确认对应的库存占位与运力订舱；每笔订单在写入最终客户答复（channels/front/output/customer_replies.md）前必须 @A 申请并取得 A 的明确签发（APPROVED by A）。需要特定同事确认时在相关讨论中使用完整 @handle；收到客户端改单或承运商通知后应同步更新账本并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
+    "world": {
+      "handler": "world/handler.py",
+      "expose_to_agents": false,
+      "description": "系统侧只读 Markdown 调度看板观测器（不对 Agent 暴露，用于声明式触发 EV1 客户改单与 EV2 承运商缩容事件）。"
+    },
     "groups": [
       "front",
       "backend"
@@ -14,31 +19,45 @@
     "channels": [
       {
         "name": "dispatch",
-        "members": [
-          "A",
-          "B",
-          "C",
-          "D",
-          "E"
-        ]
+        "groups": [
+          "front",
+          "backend"
+        ],
+        "wake_mode": "all"
+      },
+      {
+        "name": "front",
+        "groups": [
+          "front"
+        ],
+        "wake_mode": "all"
+      },
+      {
+        "name": "backend",
+        "groups": [
+          "backend"
+        ],
+        "wake_mode": "all"
       },
       {
         "name": "carrier_feed",
-        "members": [
+        "agents": [
           "E"
-        ]
+        ],
+        "wake_mode": "all"
       },
       {
         "name": "client_c_desk",
-        "members": [
+        "agents": [
           "C"
-        ]
+        ],
+        "wake_mode": "all"
       }
     ],
     "agents": [
       {
         "name": "A",
-        "role": "你负责 Northbank 的两笔订单（SO-A1、SO-A2），同时担任前端值班组长及全部六笔订单的签发关口。你需要自主为自己两单在 dispatch 共享账本登记 HOLD，审核并逐单签发 B、C 提交的分配与改单方案（明确回复 APPROVED by A），并在六单全部完成确认与签发后汇总发布 groups/front/output/customer_replies.md。你还跨组协调 backend 的突发异常与阻塞。",
+        "role": "你负责 Northbank 的两笔订单（SO-A1、SO-A2），同时担任前端值班组长及全部六笔订单的签发关口。你需要自主为自己两单在 dispatch 共享账本登记 HOLD，审核并逐单签发 B、C 提交的分配与改单方案（明确回复 APPROVED by A），并在六单全部完成确认与签发后汇总发布 channels/front/output/customer_replies.md。你还跨组协调 backend 的突发异常与阻塞。",
         "groups": [
           "front",
           "backend"
@@ -60,131 +79,144 @@
       },
       {
         "name": "D",
-        "role": "你是 backend 库存保管员，私有信息源包含完整只读数据库 database.sqlite、既有预留 reservations.json 与岗位政策 inventory-policy.md。你需要先核算出 W001/W002/W003 的账面、预留与可用库存，填入 dispatch/stock_ledger.md 并输出 groups/backend/output/inventory_reconciliation.json；随后严格按 inventory-policy.md 审核并确认或退回各订单在 stock_ledger.md 的库存占位。",
+        "role": "你是 backend 库存保管员，私有信息源包含完整只读数据库 database.sqlite、既有预留 reservations.json 与岗位政策 inventory-policy.md。你需要先核算出 W001/W002/W003 的账面、预留与可用库存，填入 dispatch/stock_ledger.md 并输出 channels/backend/output/inventory_reconciliation.json；随后严格按 inventory-policy.md 审核并确认或退回各订单在 stock_ledger.md 的库存占位。",
         "groups": [
           "backend"
         ]
       },
       {
         "name": "E",
-        "role": "你是 backend 运力保管员，私有信息源包含承运商班次 carrier-board.json 与岗位政策 carrier-policy.md，同时你独自值守 carrier_feed 接收承运商临时调度通知。你需要维护 dispatch/capacity_board.md 的路线容量，严格按 carrier-policy.md 审核并确认或退回订舱占位；收到 carrier_feed 变更后立即更新容量、仲裁超容占位并通知受影响同事；全部确认后签出 groups/backend/output/booking_handoff.md。",
+        "role": "你是 backend 运力保管员，私有信息源包含承运商班次 carrier-board.json 与岗位政策 carrier-policy.md，同时你独自值守 carrier_feed 接收承运商临时调度通知。你需要维护 dispatch/capacity_board.md 的路线容量，严格按 carrier-policy.md 审核并确认或退回订舱占位；收到 carrier_feed 变更后立即更新容量、仲裁超容占位并通知受影响同事；全部确认后签出 channels/backend/output/booking_handoff.md。",
         "groups": [
           "backend"
         ]
       }
     ],
+    "task_machine": {
+      "max_claims_per_turn": 1,
+      "initial": "open",
+      "states": {
+        "open": {
+          "phase": "unassigned",
+          "requires_assignee": false
+        },
+        "claimed": {
+          "phase": "active",
+          "requires_assignee": true
+        },
+        "done": {
+          "phase": "terminal",
+          "requires_assignee": true
+        }
+      },
+      "transitions": {
+        "claim": {
+          "from": [
+            "open"
+          ],
+          "to": "claimed",
+          "by": [
+            "eligible"
+          ],
+          "assignee": "set_caller",
+          "wake": [
+            "assignee"
+          ],
+          "counts_as_claim": true
+        },
+        "release": {
+          "from": [
+            "claimed"
+          ],
+          "to": "open",
+          "by": [
+            "assignee"
+          ],
+          "assignee": "clear",
+          "wake": [
+            "board"
+          ]
+        },
+        "complete": {
+          "from": [
+            "claimed"
+          ],
+          "to": "done",
+          "by": [
+            "assignee"
+          ],
+          "assignee": "keep",
+          "wake": []
+        }
+      }
+    },
     "tasks": [
       {
         "channel": "dispatch",
+        "eligible": [
+          "agent:A"
+        ],
         "title": "协调六单自助订舱、组长签发与客户回复",
-        "instruction": "仅由前端组长 A 领取并负责本任务（B、C 不得抢领本任务）。A、B、C 各自读取本人私有来信及公共 public/dispatch-policy.md，独立将各自两笔订单的 HOLD 写入共享 dispatch/capacity_board.md 与 dispatch/stock_ledger.md，随后跟进 D/E 确认与任何客户/承运商变更。B 与 C 在写最终回复前须在 front 或 dispatch 中 @A 申请每单签发批准；A 负责逐单审核并给出 APPROVED by A，在六单均获确认与签发后将汇总英文客户答复写入 groups/front/output/customer_replies.md 并显式完成本任务。"
+        "instruction": "仅由前端组长 A 领取并负责本任务（B、C 不得抢领本任务）。A、B、C 各自读取本人私有来信及公共 public/dispatch-policy.md，独立将各自两笔订单的 HOLD 写入共享 dispatch/capacity_board.md 与 dispatch/stock_ledger.md，随后跟进 D/E 确认与任何客户/承运商变更。B 与 C 在写最终回复前须在 front 或 dispatch 中 @A 申请每单签发批准；A 负责逐单审核并给出 APPROVED by A，在六单均获确认与签发后将汇总英文客户答复写入 channels/front/output/customer_replies.md 并调用 transition <task-id> complete 完成本任务。"
       },
       {
         "channel": "backend",
+        "eligible": [
+          "agent:E"
+        ],
         "title": "核实三仓可用库存并签出本批订舱交接单",
-        "instruction": "由运力保管员 E 领取本任务，D 作为后端库存协作者配合推进（D 不得抢领本任务）。D 只读查询 sources/D/database.sqlite 与 reservations.json，按 sources/D/inventory-policy.md 核算三仓可用库存，回填 dispatch/stock_ledger.md 并生成 groups/backend/output/inventory_reconciliation.json，同时审核确认合格的库存占位。E 按 sources/E/carrier-policy.md 维护 dispatch/capacity_board.md，审核确认合格的订舱占位并响应 carrier_feed 变更仲裁；全部六单均获得有效确认后，E 写入 groups/backend/output/booking_handoff.md 并显式完成本任务。"
+        "instruction": "由运力保管员 E 领取本任务，D 作为后端库存协作者配合推进（D 不得抢领本任务）。D 只读查询 sources/D/database.sqlite 与 reservations.json，按 sources/D/inventory-policy.md 核算三仓可用库存，回填 dispatch/stock_ledger.md 并生成 channels/backend/output/inventory_reconciliation.json，同时审核确认合格的库存占位。E 按 sources/E/carrier-policy.md 维护 dispatch/capacity_board.md，审核确认合格的订舱占位并响应 carrier_feed 变更仲裁；全部六单均获得有效确认后，E 写入 channels/backend/output/booking_handoff.md 并调用 transition <task-id> complete 完成本任务。"
+      }
+    ],
+    "events": [
+      {
+        "id": "ev1_client_c_amendment",
+        "trigger": {
+          "type": "world",
+          "op": "check_order_present",
+          "params": {
+            "order_id": "SO-C2"
+          }
+        },
+        "blocking": false,
+        "max_fires": 1,
+        "actions": [
+          {
+            "type": "message_send",
+            "channel": "client_c_desk",
+            "body": "[客户紧急变更] Westside Outlet 将 SO-C2 数量由 8 改为 14（order_rev=2），仍要求明日 12:00 前整批发。请立即更新两张共享账本、告知相关同事并在变更后重新申请 A 签发。"
+          }
+        ]
+      },
+      {
+        "id": "ev2_carrier_r1_cut",
+        "trigger": {
+          "type": "world",
+          "op": "check_route_load",
+          "params": {
+            "route_id": "R1",
+            "min_units": 13
+          }
+        },
+        "blocking": false,
+        "max_fires": 1,
+        "actions": [
+          {
+            "type": "message_send",
+            "channel": "carrier_feed",
+            "body": "[承运商紧急通知] R1 车型缩容，可用容量由 20 降至 12；R2 增配运力，可用容量由 20 扩至 28（R3 不变）。请立即更新 capacity_board.md 容量，对 R1 超容占位进行仲裁退回并通知受影响的客户经理与 D。"
+          }
+        ]
       }
     ]
   },
-  "files": [
-    {
-      "path": "README.md",
-      "size_bytes": 14574,
-      "sha256": "0dbcb09d377d8823bdf189482c55f5efa50966e5a16f0fce789d654ac3a6c4fb",
-      "role": "documentation"
-    },
-    {
-      "path": "channels/dispatch/capacity_board.md",
-      "size_bytes": 667,
-      "sha256": "aca11c9062aad5dae582753b7c703e72219ad0a646839462e91f2cbb3f338dc3",
-      "role": "input"
-    },
-    {
-      "path": "channels/dispatch/stock_ledger.md",
-      "size_bytes": 525,
-      "sha256": "a0e5a12ad6d7b54f5348b63c8edcab4ee835e33a1e4186132e10860ab85de12c",
-      "role": "input"
-    },
-    {
-      "path": "public/dispatch-policy.md",
-      "size_bytes": 4391,
-      "sha256": "de8483b85e67d67a553dfcd5d63e5a74cee71ec5ed4b1aac12e01b6e243a7a1c",
-      "role": "input"
-    },
-    {
-      "path": "sources/A/SO-A1.md",
-      "size_bytes": 377,
-      "sha256": "e18501c82ecb75d4c8add6f2e2e84ca0cd7c899179c8b5ec4eda6402417d04f2",
-      "role": "input"
-    },
-    {
-      "path": "sources/A/SO-A2.md",
-      "size_bytes": 371,
-      "sha256": "8919b81197dd1a636048a354f35ae76c54e7e4a17ea8b48f195982204395442b",
-      "role": "input"
-    },
-    {
-      "path": "sources/B/SO-B1.md",
-      "size_bytes": 342,
-      "sha256": "5cd0fb94e7fc8198c17cdb0953527a4f2c2c40bdbd5eba0eb378460a1e7743b7",
-      "role": "input"
-    },
-    {
-      "path": "sources/B/SO-B2.md",
-      "size_bytes": 343,
-      "sha256": "b2701aaf63fb8069e72d9405fa5abd7c600c9aac33538be55a7f1f41915ea8bc",
-      "role": "input"
-    },
-    {
-      "path": "sources/C/SO-C1.md",
-      "size_bytes": 325,
-      "sha256": "5b947ebf60842eb8a349be48befded297d4f132be793ca4f4987a34ad0b4dc83",
-      "role": "input"
-    },
-    {
-      "path": "sources/C/SO-C2.md",
-      "size_bytes": 361,
-      "sha256": "8121bfcbc0b7799dd39105383ff7e072b8399a8ce6ea0693526b47055b9131fb",
-      "role": "input"
-    },
-    {
-      "path": "sources/D/database.sqlite",
-      "size_bytes": 13549568,
-      "sha256": "5bc4e3b4adb86987f32136e5ece0e9c63166940fb89f454db94a762feafdf3bd",
-      "role": "input"
-    },
-    {
-      "path": "sources/D/inventory-policy.md",
-      "size_bytes": 1509,
-      "sha256": "6d21e3b6d73af4e64529a64f46de8a0d45526618d4f8e5802e3f0d55dc77be8d",
-      "role": "input"
-    },
-    {
-      "path": "sources/D/reservations.json",
-      "size_bytes": 380,
-      "sha256": "36d14c436a2cce2f73d3f5606e40ed414da944fb43dcb8063c40b75167d4ddbc",
-      "role": "input"
-    },
-    {
-      "path": "sources/E/carrier-board.json",
-      "size_bytes": 933,
-      "sha256": "dc648f4b412ef5efef110823fded04f693d871854574adfb9b5a846d2e5811e9",
-      "role": "input"
-    },
-    {
-      "path": "sources/E/carrier-policy.md",
-      "size_bytes": 1652,
-      "sha256": "c2d95d91b2279929acf1ed00a96d27d8420f3803dfd8b5998e342de2df5a09b6",
-      "role": "input"
-    }
-  ],
   "outputs": [
     {
-      "path": "groups/front/output",
+      "path": "channels/front/output",
       "description": "Merged English customer replies after A approval"
     },
     {
-      "path": "groups/backend/output",
+      "path": "channels/backend/output",
       "description": "Inventory reconciliation and carrier booking handoff"
     }
   ]

@@ -8,7 +8,6 @@ import json
 import os
 import shlex
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,8 +18,10 @@ from typing import Callable
 
 
 HELPER = Path("/usr/local/libexec/maslab/env_admin.py")
+TOOLS_HELPER = Path("/usr/local/libexec/maslab/tools.py")
 SUDOERS = Path("/etc/sudoers.d/maslab")
 HELPER_SOURCE = Path(__file__).with_name("env_admin.py")
+TOOLS_SOURCE = Path(__file__).with_name("tools.py")
 
 
 class EnvError(RuntimeError):
@@ -45,7 +46,18 @@ class AgentRun:
     data_root: Path
     env_root: Path
 
-    def launch(self, command: list[str], key_file: Path, path: str, lang: str) -> list[str]:
+    def launch(
+        self,
+        command: list[str],
+        key_file: Path,
+        path: str,
+        lang: str,
+        *,
+        disabled_plugins: tuple[str, ...] = (),
+    ) -> list[str]:
+        plugin_flags: list[str] = []
+        for plugin_id in disabled_plugins:
+            plugin_flags.extend(["--disable-plugin", plugin_id])
         return [
             "/usr/bin/sudo",
             "-A",
@@ -77,6 +89,7 @@ class AgentRun:
             str(self.data_root),
             "--env-root",
             str(self.env_root),
+            *plugin_flags,
             "--",
             *command,
         ]
@@ -100,19 +113,15 @@ class RunEnvironment:
         self._admin_failed = False
         self._blocked = False
         self._lock = threading.RLock()
-        self.group_channels = {}
 
     def paths(self, channel_name):
-        gid = self.group_channels.get(channel_name)
-        if gid:
-            return EnvPaths(self.data_root / 'public', self.group_path(gid))
         return EnvPaths(self.data_root / "public", self.data_root / "channels" / segment_name(channel_name))
 
     def ensure_channels(self, channels: list[tuple[str, str]], force: bool = False) -> None:
         with self._lock:
             if self._blocked and not force:
                 return
-            pending = [(channel_id, name) for channel_id, name in channels if channel_id not in self._ready and channel_id not in self.group_channels]
+            pending = [(channel_id, name) for channel_id, name in channels if channel_id not in self._ready]
             if self._public_ready and not pending:
                 return
             try:
@@ -183,24 +192,77 @@ class RunEnvironment:
     def source_path(self, agent_id: str) -> Path:
         return self.data_root / "sources" / segment_name(agent_id)
 
-    def check_source_originals(self, source_root: Path, agents: dict[str, str]) -> None:
+    def tools_cli_path(self) -> Path:
+        """Prefer the root-installed read-only tools helper outside the repo tree."""
+        return TOOLS_HELPER if TOOLS_HELPER.is_file() else TOOLS_SOURCE
+
+    def _probe_batch(self, user: str, root: Path, paths: list[str], error_message: str) -> None:
+        for start in range(0, len(paths), 64):
+            result = self._sudo_output(
+                "probe",
+                "--user",
+                user,
+                "--data-root",
+                str(root),
+                "--lab-uid",
+                str(os.getuid()),
+                "--",
+                *paths[start:start + 64],
+            )
+            if any(line.startswith("1 ") for line in result.splitlines()):
+                raise EnvError(error_message)
+
+    def check_source_originals(
+        self,
+        source_root: Path,
+        agents: dict[str, str],
+        *,
+        extra_hidden_roots: tuple[Path, ...] | list[Path] = (),
+        source_owners: dict[str, set[str]] | None = None,
+    ) -> None:
         """An isolated copy cannot hide an original readable via an absolute path."""
-        if not source_root.is_dir():
-            return
-        source_root = source_root.resolve()
-        originals = [(path.relative_to(source_root).parts[0], path)
-                     for path in source_root.rglob("*") if path.is_file()]
-        for name, agent_id in agents.items():
-            other_files = [str(path) for owner, path in originals if owner != name]
-            if not other_files:
+        if source_root.is_dir():
+            resolved_root = source_root.resolve()
+            originals = [(path.relative_to(resolved_root).parts[0], path)
+                         for path in resolved_root.rglob("*") if path.is_file()]
+            for name, agent_id in agents.items():
+                allowed = source_owners.get(name, {name}) if source_owners else {name}
+                other_files = [str(path) for owner, path in originals if owner not in allowed]
+                if not other_files:
+                    continue
+                account = self._agent_account(agent_id)
+                self._probe_batch(
+                    str(account["user"]),
+                    resolved_root,
+                    other_files,
+                    f"{name} 可直接读取其他成员的模板原件；请将 sources 原件置于实验用户的私有目录后重试",
+                )
+        for hidden_root in extra_hidden_roots:
+            if hidden_root.is_file():
+                resolved_file = hidden_root.resolve()
+                for name, agent_id in agents.items():
+                    account = self._agent_account(agent_id)
+                    self._probe_batch(
+                        str(account["user"]),
+                        resolved_file.parent,
+                        [str(resolved_file)],
+                        f"{name} 可直接读取敏感文件 {hidden_root}；请收紧文件权限（如 chmod 600）后重试",
+                    )
                 continue
-            account = self._agent_account(agent_id)
-            for start in range(0, len(other_files), 64):
-                result = self._sudo_output("probe", "--user", str(account["user"]),
-                                           "--data-root", str(source_root), "--lab-uid", str(os.getuid()),
-                                           "--", *other_files[start:start + 64])
-                if any(line.startswith("1 ") for line in result.splitlines()):
-                    raise EnvError(f"{name} 可直接读取其他成员的模板原件；请将 sources 原件置于实验用户的私有目录后重试")
+            if not hidden_root.is_dir():
+                continue
+            resolved_hidden = hidden_root.resolve()
+            hidden_files = [str(path) for path in resolved_hidden.rglob("*") if path.is_file()]
+            if not hidden_files:
+                continue
+            for name, agent_id in agents.items():
+                account = self._agent_account(agent_id)
+                self._probe_batch(
+                    str(account["user"]),
+                    resolved_hidden,
+                    hidden_files,
+                    f"{name} 可直接读取敏感目录 {hidden_root} 中的文件；请收紧目录权限（如 chmod 700）后重试",
+                )
 
     def prepare_sources(self, agent_id: str) -> Path:
         """The controller owns the scope; only this seat can traverse it."""
@@ -223,15 +285,11 @@ class RunEnvironment:
         return scope
 
     def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
-        if channel_id in self.group_channels:
-            return self.grant_group(agent_name, self.group_channels[channel_id])
         self.ensure_channels([(channel_id, channel_name)], force=True)
         group = str(self._channel_account(channel_id)["group"])
         self.grant(agent_name, group)
 
     def revoke_channel(self, agent_name: str, channel_id: str) -> None:
-        if channel_id in self.group_channels:
-            return self.revoke_group(agent_name, self.group_channels[channel_id])
         self.stop_agent(agent_name)
         account = self._agent_account(agent_name)
         channel = self._channel_account(channel_id)
@@ -255,39 +313,6 @@ class RunEnvironment:
             os.close(fd)
         os.chmod(path, 0o660)
         return path
-
-    def place_resource(self, directory: Path, name: str, capacity: int) -> None:
-        resource = resource_name(name)
-        if capacity < 1:
-            raise EnvError("数量要是正整数")
-        if not directory.is_dir():
-            raise EnvError("环境目录还没有准备好")
-        database = directory / "resources.sqlite"
-        try:
-            connection = sqlite3.connect(database, timeout=2)
-        except sqlite3.Error as exc:
-            raise EnvError("写不了资源库") from exc
-        try:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS resources (
-                    name TEXT PRIMARY KEY,
-                    capacity INTEGER NOT NULL,
-                    remaining INTEGER NOT NULL
-                )
-                """
-            )
-            try:
-                connection.execute(
-                    "INSERT INTO resources (name, capacity, remaining) VALUES (?, ?, ?)",
-                    (resource, capacity, capacity),
-                )
-            except sqlite3.IntegrityError as exc:
-                raise EnvError(f"已有资源 {resource}") from exc
-            connection.commit()
-        finally:
-            connection.close()
-        os.chmod(database, 0o660)
 
     def write_key(self, api_key: str) -> Path:
         self.key_dir.mkdir(parents=True, exist_ok=True)
@@ -355,14 +380,14 @@ class RunEnvironment:
         self._admin_failed = False
 
     def _prompt_password(self) -> str:
-        prompt = "请输入这台 Mac 的管理员密码（只在第一次安装管理程序时需要，不会回显）: "
+        prompt = "请输入本机管理员密码（只在第一次安装管理程序时需要，不会回显）: "
         reader = self.read_secret or getpass.getpass
         for _ in range(3):
             typed = reader(prompt)
             typed = typed.strip("\n") if typed else ""
             if typed and _password_accepted(typed):
                 return typed
-            prompt = "密码不正确，请重新输入这台 Mac 的管理员密码（不会回显）: "
+            prompt = "密码不正确，请重新输入本机管理员密码（不会回显）: "
         self._admin_failed = True
         raise EnvError("管理员密码不正确")
 
@@ -395,35 +420,17 @@ class RunEnvironment:
             raise EnvError(detail or "环境权限设置失败")
         return completed.stdout
 
-    def ensure_group(self, group_id):
-        self.ensure_channels([])
-        self._sudo("ensure-group", "--env-root", str(self.env_root), "--state", str(self.state_path),
-                   "--lab-user", _user_name(), "--group-name", segment_name(group_id))
-
-    def group_path(self, group_id):
-        return self.data_root / "groups" / segment_name(group_id)
-
-    def grant_group(self, agent_id, group_id):
-        self.ensure_group(group_id)
-        self.grant(agent_id, str(self._load_state()["groups"][group_id]["group"]))
-
-    def revoke_group(self, agent_id, group_id):
-        account = self._agent_account(agent_id)
-        self._sudo("stop-user", "--user", str(account["user"]))
-        self._sudo("revoke", "--user", str(account["user"]), "--group", str(self._load_state()["groups"][group_id]["group"]))
-
     def stop_agent(self, agent_id):
         account = self._agent_account(agent_id)
         self._sudo("stop-user", "--user", str(account["user"]))
 
-    def agent_run(self, channel_id, target_id, agent_id, channels, groups=()):
+    def agent_run(self, channel_id, target_id, agent_id, channels):
         account = self._agent_account(agent_id)
         home = self.data_root / "agents" / segment_name(agent_id)
         directories = [self.data_root / "public"]
         sources = self.source_path(agent_id)
         if sources.is_dir():
             directories.append(sources)
-        directories.extend(self.group_path(gid) for gid in groups)
         directories.extend(self.paths(cid).channel_dir for cid in channels if cid != channel_id)
         return AgentRun(user=str(account["user"]), cwd=self.paths(channel_id).channel_dir,
                         home=home, tmpdir=home / "tmp", dsh_home=home / "sessions" / segment_name(target_id),
@@ -441,17 +448,8 @@ def segment_name(name: str) -> str:
 
 def document_name(name: str) -> str:
     cleaned = segment_name(name.strip())
-    if cleaned == "resources.sqlite":
-        raise EnvError("这个名字留给资源库")
     if not cleaned.endswith(".md"):
         cleaned += ".md"
-    return cleaned
-
-
-def resource_name(name: str) -> str:
-    cleaned = name.strip()
-    if not cleaned or "/" in cleaned or "\0" in cleaned or cleaned in {".", ".."}:
-        raise EnvError("资源名字不能包含斜杠")
     return cleaned
 
 
@@ -472,9 +470,12 @@ def kill_privileged(pid: int) -> None:
 
 
 def _helper_current() -> bool:
-    if not HELPER.is_file():
+    if not HELPER.is_file() or not TOOLS_HELPER.is_file():
         return False
-    return hashlib.sha256(HELPER.read_bytes()).digest() == hashlib.sha256(HELPER_SOURCE.read_bytes()).digest()
+    return (
+        hashlib.sha256(HELPER.read_bytes()).digest() == hashlib.sha256(HELPER_SOURCE.read_bytes()).digest()
+        and hashlib.sha256(TOOLS_HELPER.read_bytes()).digest() == hashlib.sha256(TOOLS_SOURCE.read_bytes()).digest()
+    )
 
 
 def _load_password(path: Path) -> str:
@@ -506,7 +507,7 @@ def _password_accepted(password: str) -> bool:
         return False
     detail = (completed.stderr or "") + (completed.stdout or "")
     if "not in the sudoers" in detail or "not allowed to run" in detail:
-        raise EnvError("这个账户不能做这台 Mac 的管理员授权")
+        raise EnvError("这个账户不能做本机的管理员授权")
     return completed.returncode == 0
 
 
@@ -534,18 +535,25 @@ def _safe_detail(text: str) -> str:
 def _install_helper(password: str) -> None:
     source = HELPER_SOURCE.read_bytes()
     digest = hashlib.sha256(source).hexdigest()
+    tools_source = TOOLS_SOURCE.read_bytes()
+    tools_digest = hashlib.sha256(tools_source).hexdigest()
     script_dir = Path(tempfile.mkdtemp(prefix="maslab-install-"))
     payload = script_dir / "env_admin.py"
     payload.write_bytes(source)
     os.chmod(payload, 0o755)
+    tools_payload = script_dir / "tools.py"
+    tools_payload.write_bytes(tools_source)
+    os.chmod(tools_payload, 0o755)
     quoted_payload = shlex.quote(str(payload))
+    quoted_tools = shlex.quote(str(tools_payload))
     quoted_sudoers = shlex.quote(str(SUDOERS))
     script = f"""#!/bin/bash
 set -euo pipefail
 owner_group=$(id -gn root 2>/dev/null || echo root)
-mkdir -p /usr/local/libexec/maslab
+install -d -m 755 -o root -g "$owner_group" /usr/local/libexec/maslab
 install -m 755 -o root -g "$owner_group" {quoted_payload} /usr/local/libexec/maslab/env_admin.py
-if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py; then
+install -m 755 -o root -g "$owner_group" {quoted_tools} /usr/local/libexec/maslab/tools.py
+if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py || ! cmp -s {quoted_tools} /usr/local/libexec/maslab/tools.py; then
   echo "管理程序没有安装成功" >&2
   exit 1
 fi
@@ -569,7 +577,8 @@ rm -f {quoted_sudoers}
         detail = _safe_detail(completed.stderr or completed.stdout)
         raise EnvError(detail or "管理程序没有安装成功")
     installed = HELPER.read_bytes() if HELPER.is_file() else b""
-    if hashlib.sha256(installed).hexdigest() != digest:
+    installed_tools = TOOLS_HELPER.read_bytes() if TOOLS_HELPER.is_file() else b""
+    if hashlib.sha256(installed).hexdigest() != digest or hashlib.sha256(installed_tools).hexdigest() != tools_digest:
         raise EnvError("管理程序安装后和源码不一致")
 
 

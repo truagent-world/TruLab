@@ -556,7 +556,7 @@ def _detect_injected_events(
             continue
         sender = str(data.get("sender") or "")
         sender_type = str(data.get("sender_type") or "")
-        if not (sender == "human" or (ev.get("agent_id") is None and sender_type in {"human", "user"})):
+        if not (sender in {"human", "scheduled_event"} or (ev.get("agent_id") is None and sender_type in {"human", "user", "scheduled_event"})):
             continue
         mid = _message_id(ev)
         dedup_key = f"{ev.get('channel_id')}:{mid}" if mid else str(ev.get("event_id") or idx)
@@ -1099,9 +1099,12 @@ def _check_deadlock(
             has_run_ended = True
         elif etype == "task.state_changed":
             tid = str(ev.get("platform_task_id") or data.get("platform_task_id") or data.get("task_id") or ev.get("task_id") or f"task-{idx}")
+            status = str(data.get("to_status") or data.get("status") or "unknown")
+            phase = str(data.get("to_phase") or ("terminal" if status == "done" else "active"))
             task_states[tid] = {
                 "task_id": tid,
-                "status": str(data.get("to_status") or data.get("status") or "unknown"),
+                "status": status,
+                "phase": phase,
                 "event_id": str(ev.get("event_id") or f"task-{idx}"),
                 "ts": ts,
             }
@@ -1176,7 +1179,7 @@ def _check_deadlock(
         max_streak = len(current_streak)
         streak_msgs = list(current_streak)
 
-    unfinished = [t for t in task_states.values() if t["status"] != "done"]
+    unfinished = [t for t in task_states.values() if t["phase"] != "terminal"]
     if not task_states and not de_wait_msgs:
         return {
             "check_id": "I-D1-deadlock",

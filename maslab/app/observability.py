@@ -84,8 +84,6 @@ class Observer:
             self.trace.scenario_id=manifest['id'];self.trace.scenario_version=manifest['version']
         else:
             self.trace.scenario_id=name
-        path=folder/'business.json'
-        if path.is_file():self.trace.task_id=json.loads(path.read_text())['business_task_id']
         return state
 
     def snapshot(self):
@@ -210,7 +208,10 @@ class Observer:
         try:yield
         except Exception as exc:
             if CURRENT.get():CURRENT.get()['outcome']='publication_failed'
-            self.trace.emit('message.submit_failed',**meta,data={'result_id':pending['id'],'error_type':type(exc).__name__})
+            fail_data={'result_id':pending['id'],'error_type':type(exc).__name__}
+            if getattr(exc,'code',None):fail_data['error_code']=exc.code
+            if getattr(exc,'status',None) is not None:fail_data['http_status']=exc.status
+            self.trace.emit('message.submit_failed',**meta,data=fail_data)
             raise
 
     def delivered(self,aid,target,pending,receipt):
@@ -237,6 +238,26 @@ class Observer:
     def human_message(self,target,body,receipt):
         self.trace.emit('message.sent',channel_id=target['id'],data={'sender':'human','content':body,'receipt':receipt,
             'parent_channel_id':target.get('parentChannelId') or target['id']})
+        self.request_export()
+
+    def event_message(self,channel_id,body,receipt,**metadata):
+        self.trace.emit('message.sent',channel_id=channel_id,data={'sender':'scheduled_event','sender_type':'scheduled_event',
+            'content':body,'receipt':receipt,'parent_channel_id':channel_id,**metadata})
+        self.request_export()
+
+    def event_fired(self,detail):
+        self.trace.emit('scenario.event_fired',channel_id=detail.get('channel_id'),
+            platform_task_id=detail.get('task_id'),data=detail)
+        self.request_export()
+
+    def world_tool_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None):
+        scope=CURRENT.get()
+        meta=self.meta() if scope and scope['started'] and (aid is None or scope.get('agent_id')==aid) else {'agent_id':aid}
+        data={'op':op,'ok':bool(ok),'mutated':bool(mutated),'target_keys':list(target_keys)}
+        if error_code:data['error_code']=error_code
+        if error:data['error']=str(error)[:400]
+        if details:data['details']=details
+        self.trace.emit('world.tool_called',**meta,data=data)
         self.request_export()
 
     def request_export(self):self._requested.set()

@@ -10,7 +10,7 @@ import struct
 import sys
 import threading
 
-LIMIT = 65536
+LIMIT = 262144
 
 
 class TaskServer(socketserver.ThreadingUnixStreamServer):
@@ -58,13 +58,25 @@ class Handler(socketserver.StreamRequestHandler):
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
                 raise ValueError("请求过长或不完整")
             request = json.loads(raw)
-            if not isinstance(request, dict) or set(request) - {"action", "task", "channel", "title", "instruction", "request_id", "target", "body", "after", "limit", "reply_to", "assignee"}:
+            allowed = {
+                "action", "task", "transition", "note", "eligible", "channel", "title", "instruction",
+                "request_id", "target", "body", "after", "limit", "reply_to", "assignee",
+                "op", "params",
+            }
+            if not isinstance(request, dict) or set(request) - allowed:
                 raise ValueError("不支持的请求字段（身份由进程 UID 决定）")
             result = self.server.dispatch(agent_id, request)
             response = {"ok": True, "result": result}
         except Exception as exc:
             response = {"ok": False, "error": str(exc)}
-        self.wfile.write((json.dumps(response, ensure_ascii=False) + "\n").encode())
+            if getattr(exc, "code", None):
+                response["code"] = exc.code
+            if getattr(exc, "details", None):
+                response["details"] = exc.details
+        try:
+            self.wfile.write((json.dumps(response, ensure_ascii=False) + "\n").encode())
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
 
 def request(path, payload):
@@ -76,34 +88,79 @@ def request(path, payload):
             return json.loads(reader.readline(LIMIT + 1))
 
 
-def main():
+def _read_text_arg(inline: str | None, file_path: str | None, label: str, parser) -> str | None:
+    if inline is not None and file_path is not None:
+        parser.error(f"cannot combine --{label} and --{label}-file")
+    if file_path is None:
+        return inline
+    if file_path == "-":
+        return sys.stdin.read()
+    return Path(file_path).read_text(encoding="utf-8")
+
+
+def main(argv=None):
     import argparse
-    parser = argparse.ArgumentParser(description="Run collaboration tools (identity from process UID)")
+    parser = argparse.ArgumentParser(description="Run collaboration and world tools (identity from process UID)")
     parser.add_argument("socket")
-    parser.add_argument("action", choices=["channels", "read", "send", "list", "claim", "release", "complete", "create"])
-    parser.add_argument("target", nargs="?", help="Channel name/ID, Thread ID for read/send, Task ID for task changes")
+    parser.add_argument("action", choices=["channels", "read", "send", "list", "create", "transition", "task-schema", "world"])
+    parser.add_argument("target", nargs="?", help="Channel name/ID, Thread ID, Task ID, or world op name")
+    parser.add_argument("verb", nargs="?", help="Task transition action name (for `transition <task-id> <verb>`)")
     parser.add_argument("--title")
     parser.add_argument("--instruction")
+    parser.add_argument("--instruction-file", dest="instruction_file")
     parser.add_argument("--request-id")
     parser.add_argument("--message", dest="body")
+    parser.add_argument("--message-file", dest="body_file")
+    parser.add_argument("--params", dest="params")
+    parser.add_argument("--params-file", dest="params_file")
     parser.add_argument("--after", type=int, default=0)
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--reply-to")
     parser.add_argument("--assignee")
-    args = parser.parse_args()
-    if args.action != "channels" and not args.target:
+    parser.add_argument("--note")
+    parser.add_argument("--eligible", action="append", default=[])
+    args = parser.parse_args(argv)
+    if args.action not in {"channels", "task-schema"} and not args.target:
         parser.error("this action requires a target")
-    field = "target" if args.action in {"read", "send"} else "channel" if args.action in {"list", "create"} else "task"
-    payload = {"action": args.action}
-    if args.action != "channels":
-        payload[field] = args.target
-    if args.action == "create":
-        payload.update(title=args.title, instruction=args.instruction, request_id=args.request_id,
-                       reply_to=args.reply_to, assignee=args.assignee)
-    elif args.action == "read":
-        payload.update(after=args.after, limit=args.limit)
-    elif args.action == "send":
-        payload.update(body=args.body, request_id=args.request_id)
+    if args.action == "world":
+        raw_params = _read_text_arg(args.params, args.params_file, "params", parser)
+        if raw_params is None or not raw_params.strip():
+            parsed_params = {}
+        else:
+            try:
+                parsed_params = json.loads(raw_params)
+            except ValueError as exc:
+                parser.error(f"invalid JSON for --params/--params-file: {exc}")
+            if not isinstance(parsed_params, dict):
+                parser.error("--params/--params-file must decode to a JSON object")
+        payload = {"action": "world", "op": args.target, "params": parsed_params}
+    elif args.action == "task-schema":
+        payload = {"action": "task-schema"}
+    elif args.action == "transition":
+        if not args.verb:
+            parser.error("transition requires <task-id> <action>")
+        payload = {
+            "action": "transition",
+            "task": args.target,
+            "transition": args.verb,
+            "assignee": args.assignee,
+            "note": args.note,
+        }
+    else:
+        field = "target" if args.action in {"read", "send"} else "channel" if args.action in {"list", "create"} else "task"
+        payload = {"action": args.action}
+        if args.action != "channels":
+            payload[field] = args.target
+        if args.action == "create":
+            instruction = _read_text_arg(args.instruction, args.instruction_file, "instruction", parser)
+            eligible = [item.strip() for raw in (args.eligible or []) for item in raw.split(",") if item.strip()]
+            payload.update(title=args.title, instruction=instruction, request_id=args.request_id,
+                           reply_to=args.reply_to, assignee=args.assignee, eligible=eligible or None)
+        elif args.action == "read":
+            payload.update(after=args.after, limit=args.limit)
+        elif args.action == "send":
+            body = _read_text_arg(args.body, args.body_file, "message", parser)
+            payload.update(body=body, request_id=args.request_id)
     response = request(args.socket, payload)
     print(json.dumps(response, ensure_ascii=False))
     return 0 if response["ok"] else 1

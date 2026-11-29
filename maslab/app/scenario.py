@@ -1,4 +1,4 @@
-"""Validate trusted local scenario templates before creating external entities."""
+"""Validate and initialize declarative v2 scenario templates."""
 from __future__ import annotations
 
 from hashlib import sha256
@@ -9,141 +9,217 @@ import re
 import shutil
 import tempfile
 
+from maslab.app.events import stage_events, validate_events
 from maslab.app.registry import RegistryError
+from maslab.app.runtime_config import RuntimeConfig
+from maslab.app.scenario_package import validate_package
+from maslab.app.task_machine import validate_selectors, validate_task_machine
+from maslab.app.world_tools import WorldGateway, stage_world, validate_world_config
 
 
-def scenario_path(name, root=Path('scenarios')):
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
-        raise RegistryError('场景名只允许字母、数字、下划线和短横线')
+ALLOWED_CONFIG_KEYS = {
+    "briefing",
+    "groups",
+    "agents",
+    "channels",
+    "tasks",
+    "task_machine",
+    "events",
+    "world",
+}
+WAKE_MODES = {"all", "mention_only", "none"}
+
+
+def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+        raise RegistryError("场景名只允许字母、数字、下划线和短横线")
     path = root / name
-    if path.is_symlink() or not path.is_dir() or not ((path/'scenario.py').is_file() or (path/'scenario.json').is_file()):
-        raise RegistryError(f'找不到场景: {name}')
+    if path.is_symlink() or not path.is_dir() or not (path / "scenario.json").is_file():
+        raise RegistryError(f"找不到 v2 场景: {name}")
     if not path.resolve().is_relative_to(root.resolve()):
-        raise RegistryError('场景必须位于 scenarios 内')
+        raise RegistryError("场景必须位于 scenarios 内")
     return path
 
 
-def load_scenario(template, *, allow_python=True):
-    config, fingerprint, _ = load_template(template, allow_python=allow_python)
+def _validate_names(values: list, label: str) -> set[str]:
+    if any(not isinstance(n, str) or not n.strip() or n in (".", "..") or "/" in n or "\\" in n or "\0" in n for n in values):
+        raise RegistryError(f"{label} 名称不合法")
+    if len(set(values)) != len(values):
+        raise RegistryError(f"{label} 名称重复")
+    return set(values)
+
+
+def _expand_agents(raw_agents: list[dict], groups: set[str]) -> tuple[list[dict], set[str], set[str]]:
+    expanded: list[dict] = []
+    raw_names: set[str] = set()
+    for item in raw_agents:
+        if not isinstance(item, dict) or set(item) - {"name", "role", "groups", "count"}:
+            raise RegistryError("Agent 字段不合法")
+        base_name = item.get("name")
+        if not isinstance(base_name, str) or not base_name.strip():
+            raise RegistryError("Agent 名称不能为空")
+        if base_name in raw_names:
+            raise RegistryError(f"Agent 名称重复: {base_name}")
+        raw_names.add(base_name)
+        memberships = item.get("groups", [])
+        role = item.get("role", "")
+        if not isinstance(role, str) or not isinstance(memberships, list):
+            raise RegistryError("Agent role/groups 类型错误")
+        if not _validate_names(memberships, "Agent groups") <= groups:
+            raise RegistryError("Agent 引用了不存在的 Group")
+        count = item.get("count")
+        if count is None:
+            expanded.append(
+                {
+                    "name": base_name,
+                    "base_name": base_name,
+                    "role": role,
+                    "groups": list(memberships),
+                }
+            )
+        else:
+            if type(count) is not int or count < 1 or count > 50:
+                raise RegistryError("Agent count 必须是 1–50 的正整数")
+            for idx in range(1, count + 1):
+                inst = f"{base_name}_{idx}"
+                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", inst):
+                    raise RegistryError(f"展开后的 Agent 名称过长或不合法: {inst}")
+                expanded.append(
+                    {
+                        "name": inst,
+                        "base_name": base_name,
+                        "role": role,
+                        "groups": list(memberships),
+                    }
+                )
+    if len(expanded) > 50:
+        raise RegistryError("展开后的 Agent 总数不能超过 50")
+    agent_names = _validate_names([a["name"] for a in expanded], "Agent")
+    return expanded, agent_names, raw_names
+
+
+def load_scenario(template: Path) -> tuple[dict, str]:
+    config, fingerprint, _ = load_template(template)
     return config, fingerprint
 
 
-def load_template(template, *, allow_python=True):
-    """Load and validate once; also return the manifest for JSON packages."""
-    manifest = None
-    for entry in [template, *template.rglob('*')]:
+def load_template(template: Path) -> tuple[dict, str, dict]:
+    """Load and validate a v2 declarative scenario package."""
+    template = Path(template)
+    for entry in [template, *template.rglob("*")]:
         if entry.is_symlink():
-            raise RegistryError(f'场景模板不允许符号链接: {entry.name}')
-    if (template/'scenario.json').is_file():
-        from maslab.app.scenario_package import validate_package
-        manifest=validate_package(template)
-        config=manifest['config']
-    elif allow_python:
-        namespace = {'__file__': str(template / 'scenario.py')}
-        exec(compile((template / 'scenario.py').read_bytes(), str(template / 'scenario.py'), 'exec'), namespace)
-        config = namespace.get('SCENARIO')
-    else:
-        raise RegistryError('公开上传只接受 JSON 场景包，不执行 scenario.py')
-    if not isinstance(config, dict) or set(config) - {'groups', 'agents', 'channels', 'tasks', 'default_channels', 'briefing'}:
-        raise RegistryError('SCENARIO 字段不合法')
-    if 'briefing' in config and not isinstance(config['briefing'], str):
-        raise RegistryError('briefing 必须是字符串')
-    if config.get('default_channels', []) != []:
-        raise RegistryError('Group 已是一种 Channel，不再自动创建默认子频道；请使用 groups 中的名称')
-    for key in ('groups', 'agents', 'channels', 'tasks'):
+            raise RegistryError(f"场景模板不允许符号链接: {entry.name}")
+    manifest = validate_package(template)
+    config = manifest["config"]
+    if not isinstance(config, dict) or set(config) - ALLOWED_CONFIG_KEYS:
+        raise RegistryError("SCENARIO 字段不合法")
+    if "briefing" in config and not isinstance(config["briefing"], str):
+        raise RegistryError("briefing 必须是字符串")
+    for key in ("groups", "agents", "channels", "tasks", "events"):
         if not isinstance(config.get(key, []), list):
-            raise RegistryError(f'{key} 必须是列表')
-    def names(values, label):
-        if any(not isinstance(n, str) or not n.strip() or n in ('.', '..') or '/' in n or '\\' in n or '\0' in n for n in values):
-            raise RegistryError(f'{label} 名称不合法')
-        if len(set(values)) != len(values):
-            raise RegistryError(f'{label} 名称重复')
-        return set(values)
-    groups = names(config.get('groups', []), 'Group')
-    agents = config.get('agents', [])
-    channels = config.get('channels', [])
-    tasks = config.get('tasks', [])
-    for key, items, allowed in [('Agent', agents, {'name', 'role', 'groups'}),
-                                 ('Channel', channels, {'name', 'group', 'members'}),
-                                 ('Task', tasks, {'channel', 'title', 'instruction'})]:
-        if any(not isinstance(i, dict) or set(i) - allowed for i in items):
-            raise RegistryError(f'{key} 字段不合法')
-    agent_names = names([a.get('name') for a in agents], 'Agent')
-    channel_names = names([c.get('name') for c in channels], 'Channel')
-    if groups & channel_names:
-        raise RegistryError('Group 与普通 Channel 名称冲突')
-    for agent in agents:
-        memberships = agent.get('groups', [])
-        if not isinstance(agent.get('role', ''), str) or not isinstance(memberships, list):
-            raise RegistryError('Agent role/groups 类型错误')
-        if not names(memberships, 'Agent groups') <= groups:
-            raise RegistryError('Agent 引用了不存在的 Group')
-    for channel in channels:
-        owner = channel.get('group')
-        if owner is not None and (not isinstance(owner, str) or owner not in groups):
-            raise RegistryError('Channel 引用了不存在的 Group')
-        members = channel.get('members', [])
-        if not isinstance(members, list) or not names(members, 'Channel members') <= agent_names:
-            raise RegistryError('Channel 引用了不存在的 Agent')
-        if owner and any(owner not in a.get('groups', []) for a in agents if a['name'] in members):
-            raise RegistryError('内部频道成员必须属于对应 Group')
-    for task in tasks:
-        if not isinstance(task.get('channel'), str) or task['channel'] not in groups | channel_names:
-            raise RegistryError('Task 引用了不存在的 Channel/Group')
-        if any(not isinstance(task.get(k), str) or not task[k].strip() for k in ('title', 'instruction')):
-            raise RegistryError('Task 标题与说明不能为空')
-    for bucket, allowed in [('groups', groups), ('channels', channel_names), ('sources', agent_names)]:
+            raise RegistryError(f"{key} 必须是列表")
+
+    groups = _validate_names(config.get("groups", []), "Group")
+    expanded_agents, agent_names, raw_agent_names = _expand_agents(config.get("agents", []), groups)
+    validate_world_config(config.get("world"), template, groups=groups, agent_names=agent_names)
+
+    channels = config.get("channels", [])
+    for ch in channels:
+        if not isinstance(ch, dict) or set(ch) - {"name", "groups", "agents", "wake_mode"}:
+            raise RegistryError("Channel 字段不合法")
+    channel_names = _validate_names([c.get("name") for c in channels], "Channel")
+    for ch in channels:
+        ch_groups = ch.get("groups", [])
+        ch_agents = ch.get("agents", [])
+        wake_mode = ch.get("wake_mode", "all")
+        if not isinstance(ch_groups, list) or not _validate_names(ch_groups, "Channel groups") <= groups:
+            raise RegistryError("Channel 引用了不存在的 Group")
+        if not isinstance(ch_agents, list) or not _validate_names(ch_agents, "Channel agents") <= agent_names:
+            raise RegistryError("Channel 引用了不存在的 Agent")
+        if wake_mode not in WAKE_MODES:
+            raise RegistryError(f"Channel wake_mode 仅支持 {sorted(WAKE_MODES)}")
+
+    norm_tm = validate_task_machine(
+        config.get("task_machine"),
+        groups=groups,
+        agent_names=agent_names,
+        has_world=bool(config.get("world")),
+    )
+
+    for task in config.get("tasks", []):
+        if not isinstance(task, dict) or set(task) - {"channel", "title", "instruction", "eligible"}:
+            raise RegistryError("Task 字段不合法")
+        if not isinstance(task.get("channel"), str) or task["channel"] not in channel_names:
+            raise RegistryError("Task 引用了不存在的 Channel")
+        if any(not isinstance(task.get(k), str) or not task[k].strip() for k in ("title", "instruction")):
+            raise RegistryError("Task 标题与说明不能为空")
+        validate_selectors(task.get("eligible"), groups=groups, agent_names=agent_names, label="Task eligible")
+
+    if (template / "groups").exists():
+        raise RegistryError("v2 场景已移除 groups/ 目录，请将共享文件放入 channels/<name>/")
+    for bucket, allowed in [("channels", channel_names), ("sources", agent_names | raw_agent_names)]:
         folder = template / bucket
         if folder.exists():
             if not folder.is_dir():
-                raise RegistryError(f'{bucket} 必须是目录')
+                raise RegistryError(f"{bucket} 必须是目录")
             for entry in folder.iterdir():
                 if not entry.is_dir() or entry.name not in allowed:
-                    raise RegistryError(f'未知的资料范围目录: {bucket}/{entry.name}')
-    if (template / 'public').exists() and not (template / 'public').is_dir():
-        raise RegistryError('public 必须是目录')
-    business_path=template/'business.json'
-    business=json.loads(business_path.read_text()) if business_path.exists() else None
-    expected=None
-    if business:
-        task=business.get('business_task_id','')
-        if not re.fullmatch(r'[A-Za-z0-9_-]+',task):raise RegistryError('业务任务编号不合法')
-        expected=template/'channels/workroom'/task/'database.sqlite'
-        if not expected.is_file():raise RegistryError('缺少业务数据库，请先从 Data 准备 database.sqlite，再初始化 Run')
+                    raise RegistryError(f"未知的资料范围目录: {bucket}/{entry.name}")
+    if (template / "public").exists() and not (template / "public").is_dir():
+        raise RegistryError("public 必须是目录")
+    if (template / "events").exists() and not (template / "events").is_dir():
+        raise RegistryError("events 必须是目录")
+
+    validate_events(
+        config.get("events", []),
+        template,
+        groups=groups,
+        channel_names=channel_names,
+        agent_names=agent_names,
+        task_states=set(norm_tm["states"]),
+        package_limits=True,
+        has_world=bool(config.get("world")),
+        message_max_bytes=RuntimeConfig().message_max_bytes,
+    )
+
     fingerprint = sha256(json.dumps(config, ensure_ascii=False, sort_keys=True).encode())
-    for file in sorted(template.rglob('*')):
-        if file.is_file() and '__pycache__' not in file.parts:
+    for file in sorted(template.rglob("*")):
+        if file.is_file() and "__pycache__" not in file.parts and file.suffix != ".pyc" and file.name != ".DS_Store":
             fingerprint.update(str(file.relative_to(template)).encode())
-            database_hash=sha256() if file==expected else None
-            with file.open('rb') as reader:
-                for block in iter(lambda:reader.read(1024*1024),b''):
+            with file.open("rb") as reader:
+                for block in iter(lambda: reader.read(1024 * 1024), b""):
                     fingerprint.update(block)
-                    if database_hash is not None:database_hash.update(block)
-            if database_hash is not None and database_hash.hexdigest()!=business['database_sha256']:
-                raise RegistryError('业务数据库校验不一致；拒绝在错误版本上初始化')
-    return config, fingerprint.hexdigest(), manifest
+
+    normalized_config = {
+        **config,
+        "expanded_agents": expanded_agents,
+        "task_machine": norm_tm,
+    }
+    return normalized_config, fingerprint.hexdigest(), manifest
 
 
-def check_binding(state, name):
-    if state.get('scenario') not in (None, name):
-        raise RegistryError('Run 已绑定其他场景，拒绝恢复或覆盖')
+def check_binding(state: dict, name: str) -> None:
+    if state.get("scenario") not in (None, name):
+        raise RegistryError("Run 已绑定其他场景，拒绝恢复或覆盖")
 
 
-def _copy_tree(source, destination, run_root, *, personal=False):
+def _copy_tree(source: Path, destination: Path, run_root: Path, *, personal: bool = False) -> None:
     if not source.exists():
         return
     run_root = run_root.resolve()
-    def check(path):
+
+    def check(path: Path) -> None:
         if not path.resolve().is_relative_to(run_root):
-            raise RegistryError('模板目标越出 Run 目录')
+            raise RegistryError("模板目标越出 Run 目录")
         for part in [path, *path.parents]:
             if part == run_root:
                 break
             if part.is_symlink():
-                raise RegistryError('模板目标不允许符号链接')
-    for file in sorted(source.rglob('*')):
+                raise RegistryError("模板目标不允许符号链接")
+
+    for file in sorted(source.rglob("*")):
         if file.is_symlink():
-            raise RegistryError('模板源不允许符号链接')
+            raise RegistryError("模板源不允许符号链接")
         target = destination / file.relative_to(source)
         check(target)
         if file.is_dir():
@@ -153,14 +229,13 @@ def _copy_tree(source, destination, run_root, *, personal=False):
         elif file.is_file() and not target.exists():
             check(target.parent)
             target.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(prefix='.seed-', dir=target.parent)
+            fd, temporary = tempfile.mkstemp(prefix=".seed-", dir=target.parent)
             try:
-                with os.fdopen(fd, 'wb') as output, file.open('rb') as input_file:
+                with os.fdopen(fd, "wb") as output, file.open("rb") as input_file:
                     shutil.copyfileobj(input_file, output)
                     output.flush()
                     os.fsync(output.fileno())
                     os.fchmod(output.fileno(), 0o644 if personal else 0o660)
-                # Publish a complete file without replacing an Agent's work.
                 try:
                     os.link(temporary, target)
                 except FileExistsError:
@@ -169,52 +244,133 @@ def _copy_tree(source, destination, run_root, *, personal=False):
                 Path(temporary).unlink(missing_ok=True)
 
 
-def initialize(controller, template: Path, api_key=None, *, prepared=None):
+def initialize(controller, template: Path, api_key=None, *, prepared=None) -> None:
+    template = Path(template)
     state = controller.registry.read()
     check_binding(state, template.name)
-    if state.get('scenario_initialized'):
+    if state.get("scenario_initialized"):
         return
-    if not state.get('scenario') and (state['agents'] or state['channels'] or state['groups']):
-        raise RegistryError('只能给空 Run 初始化场景')
+    if not state.get("scenario") and (state["agents"] or state["channels"] or state["groups"]):
+        raise RegistryError("只能给空 Run 初始化场景")
     config, fingerprint = prepared or load_scenario(template)
-    if state.get('scenario_fingerprint') not in (None, fingerprint):
-        raise RegistryError('未完成初始化的场景模板已改变，拒绝混合配置；请恢复模板或使用新 Run')
-    if state.get('scenario') and not state.get('scenario_fingerprint'):
-        raise RegistryError('旧的未完成初始化没有配置指纹；请保留它并用新 Run 初始化')
+    if state.get("scenario_fingerprint") not in (None, fingerprint):
+        raise RegistryError("未完成初始化的场景模板已改变，拒绝混合配置；请恢复模板或使用新 Run")
+    if state.get("scenario") and not state.get("scenario_fingerprint"):
+        raise RegistryError("旧的未完成初始化没有配置指纹；请保留它并用新 Run 初始化")
+
     with controller.registry.transaction() as data:
-        data['scenario'] = template.name
-        data['scenario_fingerprint'] = fingerprint
-        data['config']['default_channels'] = []
-        data['config']['briefing'] = config.get('briefing', '')
-    agents, groups, channels = {}, {}, {}
-    for name in config.get('groups', []):
+        data["scenario"] = template.name
+        data["scenario_fingerprint"] = fingerprint
+        data["config"]["briefing"] = config.get("briefing", "")
+        data["config"]["task_machine"] = config["task_machine"]
+
+    groups: dict[str, str] = {}
+    for name in config.get("groups", []):
         groups[name] = controller.create_group(name)
-        channels[name] = controller.registry.read()['groups'][groups[name]]['channel_id']
-    for item in config.get('agents', []):
-        aid = next((aid for aid, a in controller.registry.read()['agents'].items() if a['name'] == item['name']), None)
-        agents[item['name']] = aid or controller.create_agent(item['name'], item.get('role', ''), api_key=api_key)
-        for group in item.get('groups', []):
-            controller.join_group(agents[item['name']], groups[group])
-    for item in config.get('channels', []):
-        cid = next((cid for cid, c in controller.registry.read()['channels'].items() if c['name'] == item['name']), None)
-        channels[item['name']] = cid or controller.create_channel(item['name'], groups.get(item.get('group')))
-        for name in item.get('members', []):
-            controller.set_member(agents[name], channels[item['name']], True)
-    directories = {'public': controller.env.data_root / 'public'}
-    directories.update({f'groups/{name}': controller.env.group_path(gid) for name, gid in groups.items()})
-    directories.update({f"channels/{item['name']}": controller.env.paths(channels[item['name']]).channel_dir for item in config.get('channels', [])})
+
+    agents: dict[str, str] = {}
+    source_owners: dict[str, set[str]] = {}
+    expanded_agents = config.get("expanded_agents") or config.get("agents", [])
+    for item in expanded_agents:
+        aname = item["name"]
+        base_name = item.get("base_name", aname)
+        source_owners[aname] = {aname, base_name}
+        aid = next((aid for aid, a in controller.registry.read()["agents"].items() if a["name"] == aname), None)
+        agents[aname] = aid or controller.create_agent(aname, item.get("role", ""), api_key=api_key)
+        for group in item.get("groups", []):
+            controller.join_group(agents[aname], groups[group])
+
+    channels: dict[str, str] = {}
+    for item in config.get("channels", []):
+        cid = next((cid for cid, c in controller.registry.read()["channels"].items() if c["name"] == item["name"]), None)
+        ch_gids = [groups[g] for g in item.get("groups", [])]
+        channels[item["name"]] = cid or controller.create_channel(
+            item["name"],
+            groups=ch_gids,
+            wake_mode=item.get("wake_mode", "all"),
+        )
+        for aname in item.get("agents", []):
+            controller.set_member(agents[aname], channels[item["name"]], True)
+
+    directories = {"public": controller.env.data_root / "public"}
+    directories.update(
+        {f"channels/{item['name']}": controller.env.paths(channels[item["name"]]).channel_dir for item in config.get("channels", [])}
+    )
     for source, destination in directories.items():
         _copy_tree(template / source, destination, controller.registry.directory)
-    if (template / 'sources').is_dir():
-        controller.env.check_source_originals(template / 'sources', agents)
-    for name, aid in agents.items():
-        source = template / 'sources' / name
+
+    resolved_template = template.resolve()
+    allowed_top = {"public", "channels", "sources"}
+    hidden_roots = [
+        entry
+        for entry in sorted(resolved_template.iterdir())
+        if entry.name not in allowed_top
+        and entry.name not in {"__pycache__", ".DS_Store"}
+        and not entry.name.startswith(".")
+        and (entry.is_dir() or entry.name == "scenario.json")
+    ]
+    if (template / "sources").is_dir() or hidden_roots:
+        controller.env.check_source_originals(
+            template / "sources",
+            agents,
+            extra_hidden_roots=hidden_roots,
+            source_owners=source_owners,
+        )
+
+    for item in expanded_agents:
+        aname = item["name"]
+        base_name = item.get("base_name", aname)
+        aid = agents[aname]
+        src_specific = template / "sources" / aname
+        src_base = template / "sources" / base_name
+        source = src_specific if src_specific.is_dir() else src_base
         if source.is_dir():
             destination = controller.env.prepare_sources(aid)
             _copy_tree(source, destination, controller.registry.directory, personal=True)
-    for index, task in enumerate(config.get('tasks', [])):
-        controller.tasks.create(channels[task['channel']], task['title'], task['instruction'],
-                                request_id=f'scenario-{controller.registry.directory.name}-{index}')
+
+    staged_world = None
+    if config.get("world"):
+        reg_state = controller.registry.read()
+        groups_set = {g["name"] for g in reg_state["groups"].values()}
+        agents_set = {a["name"] for a in reg_state["agents"].values()}
+        staged_world = stage_world(
+            template,
+            controller.registry.directory,
+            config["world"],
+            groups=groups_set,
+            agent_names=agents_set,
+        )
+        gateway = WorldGateway.from_run(
+            controller.registry.directory,
+            staged_world,
+            runtime=getattr(controller, "runtime", None),
+        )
+        gateway.initialize()
+        controller.world = gateway
+
+    staged_events = stage_events(
+        template,
+        controller.registry.directory,
+        config.get("events", []),
+        channels=channels,
+        agents=agents,
+    )
     with controller.registry.transaction() as data:
-        data['scenario_initialized'] = True
+        if staged_world is not None:
+            data["config"]["world"] = staged_world
+        if staged_events:
+            data["config"]["events"] = staged_events
+            data.setdefault("schedule", {"elapsed_seconds": 0.0, "fired": {}})
+
+    for index, task in enumerate(config.get("tasks", [])):
+        controller.tasks.create(
+            channels[task["channel"]],
+            task["title"],
+            task["instruction"],
+            request_id=f"scenario-{controller.registry.directory.name}-{index}",
+            eligible=task.get("eligible"),
+        )
+
+    with controller.registry.transaction() as data:
+        data["scenario_initialized"] = True
     controller.current = next(iter(channels.values()), None)

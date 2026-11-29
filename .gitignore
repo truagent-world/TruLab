@@ -23,7 +23,7 @@ workspaces/
 /runs/
 /docs/viewer/trace.json
 
-# Publish core tests; keep machine-specific tests local.
+# Publish core platform tests; keep machine-specific tests local.
 !/tests/
 /tests/*
 !/tests/test_run.py
@@ -33,15 +33,19 @@ workspaces/
 !/tests/test_migration.py
 !/tests/test_observability.py
 !/tests/test_scenario_package.py
-!/tests/test_warehouse_v2.py
-!/tests/test_dual_resource_template.py
-# Local business databases and SQLite sidecar files.
+!/tests/test_events.py
+!/tests/test_world_tools.py
+
+# Local business databases and SQLite sidecar files (allow scenario data under /scenarios/).
 *.sqlite
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
 *.db
 *.db-*
+!/scenarios/**/*.sqlite
+!/scenarios/**/*.sqlite3
+!/scenarios/**/*.db
 
 # Local datasets and generated experiment outputs.
 /data/
@@ -53,7 +57,9 @@ workspaces/
 /artifacts/
 /backups/
 /scenarios/**/work/
-/scenarios/**/output/
+/scenarios/**/output/*
+!/scenarios/**/output/README.md
 
-# Local execution logs.
+# Local execution logs (allow scenario log data under /scenarios/).
 *.log
+!/scenarios/**/*.log
