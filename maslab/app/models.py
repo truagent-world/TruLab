@@ -1,6 +1,20 @@
-"""Compatibility import for maslab.protocol.models."""
-import sys
+from __future__ import annotations
 
-from maslab.protocol import models as _module
+from dataclasses import dataclass
 
-sys.modules[__name__] = _module
+
+@dataclass(frozen=True)
+class Message:
+    id: str
+    channel: str
+    sender: str
+    body: str
+    seq: int
+
+
+@dataclass(frozen=True)
+class HarnessResult:
+    text: str
+    raw: str
+    session_id: str | None = None
+    steps: tuple[str, ...] = ()

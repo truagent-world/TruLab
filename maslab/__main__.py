@@ -50,10 +50,9 @@ def _main() -> None:
     batch.add_argument("path", type=Path)
     args = parser.parse_args()
     if args.command in {"scenario", "validate"}:
-        from maslab.protocol.scenario_schema import load_template
-        from maslab.platform.core.package_io import import_zip
-        from maslab.protocol.scenario_package import catalog_key
-        from maslab.protocol.errors import RegistryError
+        from maslab.app.scenario import load_template
+        from maslab.app.scenario_package import import_zip, catalog_key
+        from maslab.app.registry import RegistryError
         import tempfile
         import zipfile
         try:
@@ -80,8 +79,8 @@ def _main() -> None:
             parser.error(str(exc))
         return
     if args.command == "batch":
-        from maslab.platform.core.batch import run_batch
-        from maslab.protocol.errors import RegistryError
+        from maslab.app.batch import run_batch
+        from maslab.app.registry import RegistryError
         try:
             results = run_batch(args.path)
         except (RegistryError, OSError, ValueError) as exc:
@@ -94,7 +93,7 @@ def _main() -> None:
     if run_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", run_id):
         parser.error("Run ID 必须是 1–32 位字母、数字、下划线或短横线")
     if args.command == "report":
-        from maslab.platform.core.report import generate_report
+        from maslab.app.report import generate_report
         print(generate_report(Path("runs") / args.id))
         return
     if args.command == 'trace':
@@ -108,8 +107,8 @@ def _main() -> None:
         view_main(['--input',str(Path('runs')/args.id/'trace/merged.json'),'--reload-input','--port',str(args.port)])
         return
     if args.command in {"delete", "bind"}:
-        from maslab.platform.core.controller import connect
-        from maslab.platform.core.lifecycle import delete_run, bind_existing
+        from maslab.app.controller import connect
+        from maslab.app.lifecycle import delete_run, bind_existing
         directory = Path("runs") / args.id
         if args.command == "delete":
             if not args.yes:
@@ -122,8 +121,8 @@ def _main() -> None:
         return
     template = prepared = None
     if args.command == "run" and (args.scenario or args.tasks_file is not None):
-        from maslab.platform.core.batch import prepare_run
-        from maslab.protocol.errors import RegistryError
+        from maslab.app.batch import prepare_run
+        from maslab.app.registry import RegistryError
         try:
             template, prepared = prepare_run(args.id, args.scenario, args.tasks_file)
         except (RegistryError, OSError, ValueError) as exc:
@@ -133,7 +132,7 @@ def _main() -> None:
             parser.error("--duration 必须大于 0")
         if args.idle_timeout is not None and args.idle_timeout <= 0:
             parser.error("--idle-timeout 必须大于 0")
-    from maslab.platform.core.controller import run_experiment, RunController, connect
+    from maslab.app.controller import run_experiment, RunController, connect
     if args.command == "chat":
         run_experiment(
             Path("runs") / args.run,
@@ -143,8 +142,8 @@ def _main() -> None:
             non_interactive=args.non_interactive,
         )
     elif args.command == "run":
-        from maslab.platform.core.scenario_init import initialize
-        from maslab.platform.core import controller
+        from maslab.app.scenario import initialize
+        from maslab.app import controller
         directory = Path("runs") / args.id
         session = RunController(connect(), controller.DshHarness(timeout=args.timeout), directory, create=bool(args.scenario))
         try:
@@ -153,8 +152,8 @@ def _main() -> None:
                 raise RuntimeError(note)
             key = None
             if args.key_from:
-                from maslab.platform.core.registry import RunRegistry, RegistryError
-                from maslab.platform.runtime.key_store import load_keys
+                from maslab.app.registry import RunRegistry, RegistryError
+                from maslab.runtime.key_store import load_keys
                 source_run, separator, source_name = args.key_from.partition("/")
                 if not separator or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", source_run):
                     raise RegistryError("--key-from 使用 Run/Agent，例如 TradeTry2/east")
