@@ -1,0 +1,63 @@
+{
+  "schema_version": "2.0",
+  "id": "cooperbench",
+  "version": "1.0.0",
+  "title": "CooperBench Jinja translation features",
+  "description": "Two developers implement separate internationalization features for pallets/jinja from one baseline and coordinate integration through a shared engineering channel.",
+  "license": "MIT (CooperBench feature briefs).",
+  "config": {
+    "groups": [
+      "dev"
+    ],
+    "agents": [
+      {
+        "name": "DevA",
+        "role": "Jinja developer responsible for translation caching.",
+        "groups": [
+          "dev"
+        ]
+      },
+      {
+        "name": "DevB",
+        "role": "Jinja developer responsible for translation version management.",
+        "groups": [
+          "dev"
+        ]
+      }
+    ],
+    "channels": [
+      {
+        "name": "engineering",
+        "groups": [
+          "dev"
+        ],
+        "wake_mode": "all"
+      }
+    ],
+    "briefing": "Read public/repository.md and the feature.md in your personal source directory. Claim your assigned task. Discuss edit locations, method signatures and compatibility with your teammate in engineering. Keep each private brief in its assigned scope.",
+    "tasks": [
+      {
+        "channel": "engineering",
+        "eligible": [
+          "agent:DevA"
+        ],
+        "title": "Implement translation caching",
+        "instruction": "Implement the feature in your personal feature.md on your own Jinja checkout. Coordinate shared edits in engineering. Deliver DevA.patch against the agreed baseline and report the tests you ran."
+      },
+      {
+        "channel": "engineering",
+        "eligible": [
+          "agent:DevB"
+        ],
+        "title": "Implement translation version management",
+        "instruction": "Implement the feature in your personal feature.md on your own Jinja checkout. Coordinate shared edits in engineering. Deliver DevB.patch against the agreed baseline and report the tests you ran."
+      }
+    ]
+  },
+  "outputs": [
+    {
+      "path": "channels/engineering/output",
+      "description": "The two final patches and their individual test reports."
+    }
+  ]
+}

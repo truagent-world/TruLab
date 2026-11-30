@@ -35,6 +35,7 @@ workspaces/
 !/tests/test_scenario_package.py
 !/tests/test_events.py
 !/tests/test_world_tools.py
+!/tests/test_cooperbench.py
 
 # Local business databases and SQLite sidecar files (allow scenario data under /scenarios/).
 *.sqlite

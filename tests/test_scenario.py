@@ -212,7 +212,18 @@ class ScenarioTests(unittest.TestCase):
                 run = env.agent_run("C", target, aid, [])
                 self.assertEqual(set(run.add_dirs), {env.data_root / "public", sources})
                 self.assertFalse(sources.is_relative_to(run.dsh_home))
-        self.assertEqual(env._sudo_output.call_count, 2)
+        probes = set()
+        for call in env._sudo_output.call_args_list:
+            args = call.args
+            self.assertEqual(args[0], "probe")
+            user = args[args.index("--user") + 1]
+            probes.update((user, Path(path)) for path in args[args.index("--") + 1:])
+        self.assertEqual(probes, {
+            (aid, path)
+            for aid, agent in agents.items()
+            for path in (self.template / "scenario.json",
+                         self.template / "sources" / ("bob" if agent["name"] == "alice" else "alice") / "inbox/order.txt")
+        })
         alice_copy = env.source_path("A0") / "inbox/order.txt"
         alice_copy.write_text("kept across restart")
         initialize(self.c, self.template)
