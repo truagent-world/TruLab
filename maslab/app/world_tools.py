@@ -12,11 +12,11 @@ from uuid import uuid4
 from maslab.app.registry import RegistryError
 from maslab.app.runtime_config import RuntimeConfig
 from maslab.app.task_machine import actor_matches_selector
-from maslab.app.world_mounts import WorldError, build_mount, validate_mounts_config
+from maslab.app.world_mounts import WorldError, _validate_allowed_by, build_mount, validate_mounts_config
 
 
 WORLD_DIR = "world"
-ALLOWED_WORLD_KEYS = {"handler", "db", "description", "settings", "expose_to_agents", "mounts"}
+ALLOWED_WORLD_KEYS = {"handler", "db", "database", "description", "settings", "expose_to_agents", "mounts"}
 
 
 def _safe_world_rel(value, label: str) -> PurePosixPath:
@@ -34,14 +34,65 @@ def _safe_world_rel(value, label: str) -> PurePosixPath:
 
 
 def _check_under(path: Path, root: Path) -> None:
-    root = root.resolve()
-    if not path.resolve().is_relative_to(root):
-        raise RegistryError("世界文件路径越出授权目录")
+    root = root.absolute()
+    path = path.absolute()
+    if root.is_symlink() or not path.is_relative_to(root):
+        raise RegistryError("世界文件路径越出授权目录或使用符号链接")
     for part in [path, *path.parents]:
         if part == root:
             break
         if part.is_symlink():
             raise RegistryError("世界文件路径不允许符号链接")
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise RegistryError("世界文件路径越出授权目录")
+
+
+def _database_config(raw, template: Path, *, groups=None, agent_names=None) -> dict:
+    if not isinstance(raw, dict) or set(raw) - {"engine", "seed_sql", "db", "tables"}:
+        raise RegistryError("world.database 字段不合法")
+    if raw.get("engine", "sqlite") != "sqlite":
+        raise RegistryError("world.database.engine 仅支持 sqlite")
+    sources = raw.keys() & {"seed_sql", "db"}
+    if len(sources) != 1:
+        raise RegistryError("world.database 需要指定 seed_sql 或 db 其中之一")
+    source = next(iter(sources))
+    rel = _safe_world_rel(raw[source], f"world.database.{source}")
+    path = template / rel
+    _check_under(path, template / WORLD_DIR)
+    suffix = ".sql" if source == "seed_sql" else ".sqlite"
+    if rel.suffix.lower() != suffix or not path.is_file():
+        raise RegistryError(f"world.database.{source} 需要已有的 {suffix} 文件")
+
+    tables = raw.get("tables")
+    if not isinstance(tables, dict) or not tables:
+        raise RegistryError("world.database.tables 必须是非空对象")
+    normalized = {}
+    seen = set()
+    for name, table in tables.items():
+        if not isinstance(name, str) or not name or "\x00" in name:
+            raise RegistryError("world.database.tables 表名不合法")
+        folded = name.casefold()
+        if folded.startswith("sqlite_") or folded in seen:
+            raise RegistryError(f"world.database.tables 表名保留或重复: {name!r}")
+        seen.add(folded)
+        if not isinstance(table, dict) or set(table) - {"read_by", "write_by", "version_column"}:
+            raise RegistryError(f"world.database.tables.{name} 字段不合法")
+        entry = {}
+        for key in ("read_by", "write_by"):
+            selectors = table.get(key, [])
+            label = f"world.database.tables.{name}.{key}"
+            if not isinstance(selectors, list):
+                raise RegistryError(f"{label} 必须是选择器列表")
+            entry[key] = _validate_allowed_by(
+                selectors, groups=groups, agent_names=agent_names, label=label,
+            ) if selectors else []
+        if "version_column" in table:
+            col = table["version_column"]
+            if not isinstance(col, str) or not col or "\x00" in col:
+                raise RegistryError(f"world.database.tables.{name}.version_column 列名不合法")
+            entry["version_column"] = col
+        normalized[name] = entry
+    return {"engine": "sqlite", source: rel.as_posix(), "tables": normalized}
 
 
 def validate_world_config(
@@ -61,7 +112,8 @@ def validate_world_config(
     if world_cfg.get("handler") is not None:
         handler_rel = _safe_world_rel(world_cfg.get("handler"), "world.handler")
         handler_file = template / handler_rel
-        if handler_file.is_symlink() or not handler_file.is_file():
+        _check_under(handler_file, template / WORLD_DIR)
+        if not handler_file.is_file():
             raise RegistryError(f"world.handler 文件不存在: {handler_rel}")
 
     db_rel = None
@@ -70,12 +122,18 @@ def validate_world_config(
             raise RegistryError("声明 world.db 时必须同时声明 world.handler")
         db_rel = _safe_world_rel(world_cfg.get("db"), "world.db")
         db_file = template / db_rel
-        if db_file.is_symlink() or not db_file.is_file():
+        _check_under(db_file, template / WORLD_DIR)
+        if not db_file.is_file():
             raise RegistryError(f"world.db 文件不存在: {db_rel}")
 
     mounts = validate_mounts_config(world_cfg.get("mounts"), groups=groups, agent_names=agent_names)
-    if handler_rel is None and not mounts:
-        raise RegistryError("config.world 至少需要声明 handler 或 mounts")
+    database = None
+    if "database" in world_cfg:
+        if handler_rel is not None or db_rel is not None or "db" in mounts:
+            raise RegistryError("world.database 不能与手写 handler、顶层 db 或名为 db 的挂载同时使用")
+        database = _database_config(world_cfg["database"], template, groups=groups, agent_names=agent_names)
+    if handler_rel is None and database is None and not mounts:
+        raise RegistryError("config.world 至少需要声明 handler、database 或 mounts")
 
     description = world_cfg.get("description", "")
     if not isinstance(description, str):
@@ -94,6 +152,8 @@ def validate_world_config(
         "settings": settings,
         "expose_to_agents": expose_to_agents,
     }
+    if database is not None:
+        result["database"] = database
     if mounts:
         result["mounts"] = mounts
     return result
@@ -112,7 +172,7 @@ def stage_world(
     assert normalized is not None
     run_root = run_root.resolve()
     source_root = template / WORLD_DIR
-    needs_dir = bool(normalized.get("handler") or normalized.get("db"))
+    needs_dir = bool(normalized.get("handler") or normalized.get("database"))
     if not needs_dir and not source_root.exists():
         return normalized
     if source_root.is_symlink() or not source_root.is_dir():
@@ -184,16 +244,21 @@ class WorldGateway:
         world_root = run_dir / WORLD_DIR
         handler = None
 
-        if config.get("handler"):
+        if "database" in config:
+            from maslab.app.generic_db import GenericSqliteHandler
+
+            config = validate_world_config(config, run_dir)
+            handler = GenericSqliteHandler(run_dir, config["database"])
+        elif config.get("handler"):
             handler_rel = _safe_world_rel(config.get("handler"), "world.handler")
-            handler_path = (run_dir / handler_rel).resolve()
+            handler_path = run_dir / handler_rel
             _check_under(handler_path, world_root)
             if not handler_path.is_file():
                 raise RegistryError(f"Run 缺少已暂存的 world handler: {handler_rel}")
             db_path = None
             if config.get("db"):
                 db_rel = _safe_world_rel(config["db"], "world.db")
-                db_path = (run_dir / db_rel).resolve()
+                db_path = run_dir / db_rel
                 _check_under(db_path, world_root)
             mod_name = f"_maslab_world_{uuid4().hex}"
             spec = importlib.util.spec_from_file_location(mod_name, handler_path)
@@ -301,6 +366,8 @@ class WorldGateway:
         if not isinstance(payload, dict):
             raise WorldError("BAD_REQUEST", "world 参数必须是 JSON 对象")
 
+        if "database" in self.config and op_name in {"db.insert", "db.update", "db.delete"}:
+            raise WorldError("FORBIDDEN", "只读世界检查不能修改数据库")
         mount_target = self._resolve_mount(op_name)
         if mount_target is not None:
             mount_name, mount, sub_op = mount_target

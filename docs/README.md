@@ -12,3 +12,40 @@
 - `viewer/`：静态轨迹查看器（不附带实验记录）。打开 `viewer/` 点击“导入 Trace”选择本地 `merged.json` 即可在浏览器离线解析。
 
 日常查看运行轨迹请使用 `python -m maslab view <Run>`（默认 `http://localhost:8771`，可用 `--port` 指定端口）。原始数据保留在 `runs/<Run>/`，不加入 Git。如需导出脱敏后的公开静态示例，使用 `tools/build_public_viewer.py`；界面源文件位于 `trace_viewer/`。
+
+## 声明式 SQLite 世界
+
+将以下对象写入场景清单的 `config.world`。示例假设 `DevA` 属于场景的 `dev` 组，且场景已声明一项任务。
+
+```json
+{
+  "database": {
+    "seed_sql": "world/seed.sql",
+    "tables": {
+      "tickets": {
+        "read_by": ["group:dev"],
+        "write_by": ["agent:DevA"],
+        "version_column": "rev"
+      }
+    }
+  }
+}
+```
+
+在 `world/seed.sql` 中写入 `CREATE TABLE tickets (id INTEGER PRIMARY KEY, title TEXT NOT NULL, rev INTEGER NOT NULL);`。控制器在 Run 的私有 `world/` 中首次建库，恢复时继续使用已有数据。也可把 `seed_sql` 替换成 `"db": "world/tickets.sqlite"` 来复制独立的数据库文件。`engine` 默认为 `sqlite`。表级权限缺省或为空时，该类操作对 Agent 关闭。
+
+在 Agent 的工具环境中调用 `world help` 可发现本人的表和操作。以下示例在 Agent 环境中执行。将 `run_socket` 设为控制器提示中给出的本 Run 的 `tools.sock` 绝对路径。
+
+```bash
+world() { python3 /usr/local/libexec/maslab/tools.py "$run_socket" world "$@"; }
+world help
+world db.schema --params '{"table":"tickets"}'
+world db.insert --params '{"table":"tickets","values":{"title":"Review patch"}}'
+world db.query --params '{"table":"tickets","where":{"id":1},"limit":10}'
+world db.update --params '{"table":"tickets","key":{"id":1},"values":{"title":"Accepted"},"expected_rev":1}'
+world db.delete --params '{"table":"tickets","key":{"id":1},"expected_rev":2}'
+```
+
+`db.schema` 和 `db.query` 要求读权限。查询按列值相等过滤，返回 `rows` 和 `matched`。其余三项操作要求写权限，每次修改一行。更新和删除使用完整主键。没有显式主键的普通表使用 SQLite 的行标识；`db.schema` 返回所用键名。BLOB 值使用 `{"$blob":"<base64>"}` 传输。
+
+可选的版本列必须是可写的整型非主键列。新行从版本 1 开始，成功更新将版本加 1。缺少或过期的 `expected_rev` 返回 `VERSION_CONFLICT`，调用方可重新查询后再决定如何修改。普通调用经 `tools.sock` 验证身份、在 `events.jsonl` 记录结果；任务和事件的只读条件可以调用 `db.query` 检查是否匹配。
