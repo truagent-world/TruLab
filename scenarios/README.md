@@ -8,6 +8,8 @@
 
 ## 场景总览
 
+首次构建场景可从 SQLite 业务、双人 Git 协作或 REST 服务示例开始。三个完整场景包和校验命令见[用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
+
 | 分类 | 场景 | 角色规模 | 数据底座 | 核心特点 | 详细文档 |
 | --- | --- | :---: | --- | --- | --- |
 | **真实采样 · 可写世界** | `openlibrary_sampled` | 5 角色 | 自带可写 SQLite | 真实 Open Library API + GitHub Issues 配套采样；动作级 RBAC / 乐观锁 / 引用完整性网关；6 实体历史回滚 + 4 条定时事件（含 `T+180s` 增量写库） | [openlibrary_sampled/README.md](openlibrary_sampled/README.md) |

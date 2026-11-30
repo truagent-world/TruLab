@@ -28,6 +28,7 @@ workspaces/
 /tests/*
 !/tests/test_run.py
 !/tests/test_scenario.py
+!/tests/test_task_cli.py
 !/tests/test_report.py
 !/tests/test_lifecycle.py
 !/tests/test_migration.py

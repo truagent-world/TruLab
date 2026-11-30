@@ -331,3 +331,137 @@ class ScenarioTests(unittest.TestCase):
         state = self.c.registry.read()
         self.assertEqual(state["channels"], {})
         self.assertEqual(state["groups"][gid], {"name": "operations"})
+
+    def test_static_and_event_task_templates_create_assigned_tasks(self):
+        from maslab.app.events import tick_events
+        spec = {"channel": "operations", "eligible": ["group:operations"],
+                "title": "检查 {item}", "instruction": "{what} {item}: {n}"}
+        instance = {"template": "inspect", "params": {"what": "Read", "item": "A", "n": 2},
+                    "assignee": "alice"}
+        self.config.update(task_templates={"inspect": spec}, tasks=[instance], events=[
+            {"id": "later", "trigger": {"type": "at", "seconds": 0},
+             "actions": [{"type": "task_create", **instance, "channel": "office",
+                          "eligible": ["agent:alice"], "params": {"what": "Check", "item": "B", "n": True}}]}])
+        self.write_config(self.config)
+        config, _ = load_scenario(self.template)
+        self.assertEqual(config["tasks"][0]["instruction"], "Read A: 2")
+        self.assertEqual(config["events"][0]["actions"][0]["instruction"], "Check B: true")
+        initialize(self.c, self.template)
+        self.c.api_keys = dict.fromkeys(self.c.registry.read()["agents"], "offline")
+        tick_events(self.c, now=1)
+        tick_events(self.c, now=2)
+        state = self.c.registry.read()
+        aid = next(iter(state["agents"]))
+        by_title = {t["title"]: t for t in state["tasks"].values()}
+        self.assertEqual(set(by_title), {"检查 A", "检查 B"})
+        for title, channel, elig in (("检查 A", "operations", ["group:operations"]),
+                                     ("检查 B", "office", ["agent:alice"])):
+            task = by_title[title]
+            self.assertEqual((task["assignee_agent_id"], task["phase"]), (aid, "active"))
+            self.assertEqual(state["channels"][task["channel_id"]]["name"], channel)
+            self.assertEqual(task["eligible"], elig)
+        task = by_title["检查 A"]
+        self.c.tasks.transition(task["id"], aid, "release")
+        self.c.tasks.assign_created_task("scenario-R-0", task, aid)
+        self.assertIsNone(self.c.registry.read()["tasks"][task["id"]]["assignee_agent_id"])
+
+    def test_task_template_placeholders_and_byte_limits(self):
+        spec = {"title": "Review {id}", "instruction": "{note}", "channel": "operations"}
+        instance = {"template": "review", "params": {"id": 12, "note": "OK"}}
+        invalid = [
+            ({"title": "{"}, {}), ({"title": "{a.b}"}, {}), ({"title": "{a[0]}"}, {}),
+            ({"title": "{a!r}"}, {}), ({"title": "{a:>20}"}, {}), ({"title": "{0}"}, {}),
+            ({"title": "{{literal}}"}, {}), ({"channel": "unknown"}, {}),
+            ({"eligible": ["group:unknown"]}, {}), ({}, {"template": "missing"}),
+            ({}, {"params": {"id": 1}}), ({}, {"params": {"id": 1, "note": "n", "extra": 0}}),
+            ({}, {"params": {"id": "中" * 84, "note": "n"}}),
+            ({}, {"params": {"id": 1, "note": "中" * 21846}}),
+            ({}, {"params": {"id": [], "note": "n"}}),
+            ({}, {"params": {"id": 1, "note": "{missing}"}}),
+            ({"title": "{id}{note}"}, {"params": {"id": "{", "note": "missing}"}}),
+            ({}, {"assignee": "ghost"}), ({}, {"title": "override"}),
+        ]
+        for definition, update in invalid:
+            with self.subTest(definition=definition, update=str(update)[:80]):
+                self.write_config({**self.config, "task_templates": {"review": {**spec, **definition}},
+                                   "tasks": [{**instance, **update}]})
+                with self.assertRaises(RegistryError):
+                    load_scenario(self.template)
+        self.write_config({**self.config, "tasks": [{**self.config["tasks"][0],
+            "instruction": 'Use {"n": 4} or {a.b} literally.'}]})
+        cfg, _ = load_scenario(self.template)
+        self.assertIn("{a.b}", cfg["tasks"][0]["instruction"])
+
+    def test_task_template_assignee_must_be_member_and_eligible(self):
+        cfg = deepcopy(self.config)
+        cfg["agents"].append({"name": "bob"})
+        cfg["task_templates"] = {"review": {"title": "Review", "instruction": "Check.",
+            "channel": "operations", "eligible": ["group:operations"]}}
+        cfg["tasks"] = [{"template": "review", "assignee": "bob"}]
+        self.write_config(cfg)
+        with self.assertRaisesRegex(RegistryError, "Channel"):
+            load_scenario(self.template)
+        cfg["channels"][0]["agents"] = ["bob"]
+        self.write_config(cfg)
+        with self.assertRaisesRegex(RegistryError, "eligible"):
+            load_scenario(self.template)
+
+    def test_external_orchestration_append_replace_and_resume_fingerprint(self):
+        cfg = deepcopy(self.config)
+        cfg["task_templates"] = {"review": {"title": "Review {kind}", "instruction": "Check.",
+                                            "channel": "office"}}
+        cfg["events"] = [{"id": "notify", "trigger": {"type": "at", "seconds": 0},
+                          "actions": [{"type": "message_send", "channel": "office", "body": "OK"}]}]
+        self.write_config(cfg)
+        original = (self.template / "scenario.json").read_bytes()
+        overlay = self.base / "tasks.json"
+        tasks = [{"template": "review", "params": {"kind": "report"}}]
+        overlay.write_text(json.dumps({"tasks": tasks}))
+        prepared = load_scenario(self.template, tasks_file=overlay)
+        self.assertEqual(len(prepared[0]["tasks"]), 2)
+        overlay.write_text(json.dumps({"mode": "replace", "tasks": tasks}, indent=4))
+        replacement = load_scenario(self.template, tasks_file=overlay)
+        self.assertNotEqual(prepared[1], replacement[1])
+        self.assertEqual(len(replacement[0]["tasks"]), 1)
+        self.assertEqual(replacement[0]["events"], cfg["events"])
+        with patch("maslab.app.scenario.under_operator_home", return_value=True):
+            initialize(self.c, self.template, prepared=replacement)
+        hidden = self.c.env.check_source_originals.call_args.kwargs["extra_hidden_roots"]
+        self.assertIn(overlay, hidden)
+        with self.assertRaisesRegex(RegistryError, "指纹"):
+            initialize(self.c, self.template, prepared=prepared)
+        self.assertEqual((self.template / "scenario.json").read_bytes(), original)
+        for change in ({"world": {}}, {"mode": "other", "tasks": []}, {"tasks": "wrong"},
+                       {"events": [{"id": "invalid"}]}, {"tasks": [{"template": "review"}]},
+                       {"events": cfg["events"]}, {"tasks": cfg["tasks"] * 256}):
+            with self.subTest(change=str(change)[:70]), self.assertRaises(RegistryError):
+                overlay.write_text(json.dumps(change))
+                load_scenario(self.template, tasks_file=overlay)
+        link = self.base / "alias"
+        link.symlink_to(overlay)
+        with self.assertRaises(RegistryError):
+            load_scenario(self.template, tasks_file=link)
+
+    def test_reusable_task_templates_without_static_tasks(self):
+        definition = {"title": "Inspect {file}", "instruction": "Read.", "channel": "operations"}
+        cfg = {**self.config, "tasks": [], "task_templates": {"inspect": definition}}
+        self.write_config(cfg)
+        self.assertEqual(load_scenario(self.template)[0]["tasks"], [])
+        self.write_config({**cfg, "task_templates": {"inspect": {**definition, "instruction": "{a.x}"}}})
+        with self.assertRaises(RegistryError):
+            load_scenario(self.template)
+
+    def test_external_task_original_outside_home_must_be_private(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            shared = Path(folder)
+            shared.chmod(0o755)
+            path = shared / "tasks.json"
+            path.write_text(json.dumps({"tasks": self.config["tasks"]}))
+            path.chmod(0o644)
+            with self.assertRaisesRegex(RegistryError, "原件"):
+                load_scenario(self.template, tasks_file=path)
+            path.chmod(0o600)
+            self.assertEqual(len(load_scenario(self.template, tasks_file=path)[0]["tasks"]), 2)
+            path.chmod(0o644)
+            shared.chmod(0o700)
+            self.assertEqual(len(load_scenario(self.template, tasks_file=path)[0]["tasks"]), 2)

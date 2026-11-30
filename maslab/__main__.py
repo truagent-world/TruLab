@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 
@@ -17,6 +18,7 @@ def _main() -> None:
     experiment = sub.add_parser("run", help="Create/resume an isolated experiment")
     experiment.add_argument("id")
     experiment.add_argument("--scenario", help="scenarios/<name>/scenario.json")
+    experiment.add_argument("--tasks-file", type=Path, help="Apply an external tasks/events JSON to this Run")
     experiment.add_argument("--timeout", type=float, default=None)
     experiment.add_argument("--init-only", action="store_true")
     experiment.add_argument("--key-from", help="Reuse a local key from Run/Agent, for example TauRetailRun/Support_1")
@@ -42,19 +44,51 @@ def _main() -> None:
     check=package_actions.add_parser('validate');check.add_argument('path',type=Path)
     upload=package_actions.add_parser('import');upload.add_argument('path',type=Path)
     upload.add_argument('--destination',type=Path,default=Path('scenarios'))
+    validate = sub.add_parser("validate", help="Validate a scenario directory or ZIP offline")
+    validate.add_argument("path", type=Path)
+    batch = sub.add_parser("batch", help="Execute a manifest of isolated Runs in parallel")
+    batch.add_argument("path", type=Path)
     args = parser.parse_args()
-    if args.command=='scenario':
+    if args.command in {"scenario", "validate"}:
         from maslab.app.scenario import load_template
-        from maslab.app.scenario_package import import_zip,catalog_key
+        from maslab.app.scenario_package import import_zip, catalog_key
         from maslab.app.registry import RegistryError
+        import tempfile
         import zipfile
         try:
-            if args.scenario_action=='validate':
-                _, fingerprint, manifest = load_template(args.path)
-                print('VALID '+catalog_key(manifest)+'; fingerprint='+fingerprint)
+            if args.command == "scenario" and args.scenario_action == "import":
+                print("IMPORTED " + str(import_zip(args.path, args.destination)))
+                return
+            path = args.path
+            if any(part.is_symlink() for part in (path, *path.absolute().parents)):
+                raise RegistryError("场景包路径不能是符号链接")
+            if path.is_file():
+                with tempfile.TemporaryDirectory(prefix="maslab-validate-") as temp:
+                    config, fingerprint, manifest = load_template(import_zip(path, Path(temp)))
             else:
-                print('IMPORTED '+str(import_zip(args.path,args.destination)))
-        except (RegistryError,OSError,ValueError,zipfile.BadZipFile) as exc:parser.error(str(exc))
+                config, fingerprint, manifest = load_template(path)
+            print(f"VALID {catalog_key(manifest)}; fingerprint={fingerprint}")
+            if args.command == "validate":
+                world = config.get("world") or {}
+                services = sorted({s["type"] for s in (world.get("services") or {}).values()})
+                print(f"groups={len(config.get('groups', []))} agents={len(config['expanded_agents'])} "
+                      f"channels={len(config.get('channels', []))} tasks={len(config.get('tasks', []))} "
+                      f"task_templates={len(config.get('task_templates', {}))} events={len(config.get('events', []))}")
+                print(f"database={int(world.get('database') is not None)} handler={int(bool(world.get('handler')))} "
+                      f"services={','.join(services) or '-'} mounts={len(world.get('mounts') or {})}")
+        except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
+            parser.error(str(exc))
+        return
+    if args.command == "batch":
+        from maslab.app.batch import run_batch
+        from maslab.app.registry import RegistryError
+        try:
+            results = run_batch(args.path)
+        except (RegistryError, OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps({"runs": results}, ensure_ascii=False))
+        if any(run["exit_code"] != 0 for run in results):
+            raise SystemExit(1)
         return
     run_id = args.run if args.command == "chat" else args.id
     if run_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", run_id):
@@ -86,16 +120,14 @@ def _main() -> None:
             bind_existing(directory, connect(), args.server)
             print(f"Run {args.id} 已绑定现有 server {args.server}")
         return
-    prepared = None
-    if args.command == "run" and args.scenario:
-        from maslab.app.scenario import scenario_path, load_scenario, check_binding
-        from maslab.app.registry import RunRegistry
-        template = scenario_path(args.scenario)
-        directory = Path("runs") / args.id
-        state = RunRegistry(directory).read() if directory.exists() else {}
-        check_binding(state, args.scenario)
-        if not state.get("scenario_initialized"):
-            prepared = load_scenario(template)
+    template = prepared = None
+    if args.command == "run" and (args.scenario or args.tasks_file is not None):
+        from maslab.app.batch import prepare_run
+        from maslab.app.registry import RegistryError
+        try:
+            template, prepared = prepare_run(args.id, args.scenario, args.tasks_file)
+        except (RegistryError, OSError, ValueError) as exc:
+            parser.error(str(exc))
     if args.command in {"chat", "run"}:
         if args.duration is not None and args.duration <= 0:
             parser.error("--duration 必须大于 0")
@@ -132,7 +164,7 @@ def _main() -> None:
                 if len(matches) != 1 or matches[0] not in original_keys:
                     raise RegistryError("指定 Agent 没有本机绑定的模型 key")
                 key = original_keys[matches[0]]
-            if args.scenario:
+            if template is not None:
                 initialize(session, template, key, prepared=prepared)
             if key:
                 for aid in session.registry.read()["agents"]:

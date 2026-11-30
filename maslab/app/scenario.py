@@ -12,8 +12,9 @@ import tempfile
 from maslab.app.events import stage_events, validate_events
 from maslab.app.registry import RegistryError
 from maslab.app.runtime_config import RuntimeConfig
-from maslab.app.scenario_package import validate_package
-from maslab.app.task_machine import validate_selectors, validate_task_machine
+from maslab.app.scenario_package import read_input_json, under_operator_home, validate_package
+from maslab.app.task_machine import TaskStateMachine, validate_selectors, validate_task_machine
+from maslab.app.task_templates import assignment_action, expand_task, validate_task
 from maslab.app.world_tools import WorldGateway, stage_world, validate_world_config
 
 
@@ -23,6 +24,7 @@ ALLOWED_CONFIG_KEYS = {
     "agents",
     "channels",
     "tasks",
+    "task_templates",
     "task_machine",
     "events",
     "world",
@@ -98,12 +100,30 @@ def _expand_agents(raw_agents: list[dict], groups: set[str]) -> tuple[list[dict]
     return expanded, agent_names, raw_names
 
 
-def load_scenario(template: Path) -> tuple[dict, str]:
-    config, fingerprint, _ = load_template(template)
+def _with_tasks_file(config: dict, source: Path) -> dict:
+    overlay = read_input_json(source, "tasks-file", private_outside_home=True)
+    if not isinstance(overlay, dict) or overlay.keys() - {"mode", "tasks", "events"}:
+        raise RegistryError("tasks-file 仅支持 mode、tasks、events")
+    mode = overlay.get("mode", "append")
+    if mode not in ("append", "replace") or not overlay.keys() & {"tasks", "events"}:
+        raise RegistryError("tasks-file 需要 tasks 或 events，mode 仅支持 append 或 replace")
+    result = dict(config)
+    for key in ("tasks", "events"):
+        if key in overlay:
+            if not isinstance(overlay[key], list):
+                raise RegistryError(f"tasks-file {key} 必须是列表")
+            result[key] = overlay[key] if mode == "replace" else config.get(key, []) + overlay[key]
+    if len(result.get("tasks", [])) > 256:
+        raise RegistryError("本次 Run 的初始任务超过 256 项")
+    return result
+
+
+def load_scenario(template: Path, *, tasks_file: Path | None = None) -> tuple[dict, str]:
+    config, fingerprint, _ = load_template(template, tasks_file=tasks_file)
     return config, fingerprint
 
 
-def load_template(template: Path) -> tuple[dict, str, dict]:
+def load_template(template: Path, *, tasks_file: Path | None = None) -> tuple[dict, str, dict]:
     """Load and validate a v2 declarative scenario package."""
     template = Path(template)
     for entry in [template, *template.rglob("*")]:
@@ -111,6 +131,9 @@ def load_template(template: Path) -> tuple[dict, str, dict]:
             raise RegistryError(f"场景模板不允许符号链接: {entry.name}")
     manifest = validate_package(template)
     config = manifest["config"]
+    if tasks_file is not None:
+        tasks_file = Path(tasks_file)
+        config = _with_tasks_file(config, tasks_file)
     if not isinstance(config, dict) or set(config) - ALLOWED_CONFIG_KEYS:
         raise RegistryError("SCENARIO 字段不合法")
     if "briefing" in config and not isinstance(config["briefing"], str):
@@ -146,14 +169,17 @@ def load_template(template: Path) -> tuple[dict, str, dict]:
         has_world=bool(config.get("world")),
     )
 
-    for task in config.get("tasks", []):
-        if not isinstance(task, dict) or set(task) - {"channel", "title", "instruction", "eligible"}:
-            raise RegistryError("Task 字段不合法")
-        if not isinstance(task.get("channel"), str) or task["channel"] not in channel_names:
-            raise RegistryError("Task 引用了不存在的 Channel")
-        if any(not isinstance(task.get(k), str) or not task[k].strip() for k in ("title", "instruction")):
-            raise RegistryError("Task 标题与说明不能为空")
-        validate_selectors(task.get("eligible"), groups=groups, agent_names=agent_names, label="Task eligible")
+    templates = config.get("task_templates", {})
+    for name, definition in templates.items():
+        if "channel" in definition:
+            channel = definition["channel"]
+            if not isinstance(channel, str) or channel not in channel_names:
+                raise RegistryError(f"Task 模板 {name} 引用了未知 Channel")
+        validate_selectors(definition.get("eligible"), groups=groups,
+                           agent_names=agent_names, label=f"Task 模板 {name} eligible")
+    tasks = [expand_task(task, templates) for task in config.get("tasks", [])]
+    for task in tasks:
+        validate_task(task, groups=groups, channel_names=channel_names, agent_names=agent_names)
 
     if (template / "groups").exists():
         raise RegistryError("v2 场景已移除 groups/ 目录，请将共享文件放入 channels/<name>/")
@@ -170,7 +196,7 @@ def load_template(template: Path) -> tuple[dict, str, dict]:
     if (template / "events").exists() and not (template / "events").is_dir():
         raise RegistryError("events 必须是目录")
 
-    validate_events(
+    events = validate_events(
         config.get("events", []),
         template,
         groups=groups,
@@ -180,7 +206,20 @@ def load_template(template: Path) -> tuple[dict, str, dict]:
         package_limits=True,
         has_world=bool(config.get("world")),
         message_max_bytes=RuntimeConfig().message_max_bytes,
+        task_templates=templates,
     )
+    channel_specs = {channel["name"]: channel for channel in channels}
+    actors = {agent["name"]: {"name": agent["name"], "group_names": agent["groups"]} for agent in expanded_agents}
+    fsm = TaskStateMachine(norm_tm)
+    event_tasks = [a for event in events for a in event["actions"] if a["type"] == "task_create"]
+    for task in [*tasks, *event_tasks]:
+        if task.get("assignee") is not None:
+            actor = actors[task["assignee"]]
+            channel = channel_specs[task["channel"]]
+            via_group = set(actor["group_names"]).intersection(channel.get("groups", []))
+            if actor["name"] not in channel.get("agents", []) and not via_group:
+                raise RegistryError("Task assignee 必须是目标 Channel 的成员")
+            assignment_action(fsm, actor, {**task, "status": fsm.initial})
 
     fingerprint = sha256(json.dumps(config, ensure_ascii=False, sort_keys=True).encode())
     for file in sorted(template.rglob("*")):
@@ -192,9 +231,14 @@ def load_template(template: Path) -> tuple[dict, str, dict]:
 
     normalized_config = {
         **config,
+        "tasks": tasks,
+        "events": events,
         "expanded_agents": expanded_agents,
         "task_machine": norm_tm,
     }
+    if tasks_file is not None:
+        # Protect the external original under the same OS-UID check as hidden package files.
+        normalized_config["_tasks_file_path"] = str(tasks_file.absolute())
     return normalized_config, fingerprint.hexdigest(), manifest
 
 
@@ -249,6 +293,8 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
     state = controller.registry.read()
     check_binding(state, template.name)
     if state.get("scenario_initialized"):
+        if prepared is not None and state.get("scenario_fingerprint") != prepared[1]:
+            raise RegistryError("已初始化 Run 的任务编排或场景指纹不匹配")
         return
     if not state.get("scenario") and (state["agents"] or state["channels"] or state["groups"]):
         raise RegistryError("只能给空 Run 初始化场景")
@@ -309,6 +355,9 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
         and not entry.name.startswith(".")
         and (entry.is_dir() or entry.name == "scenario.json")
     ]
+    external = config.get("_tasks_file_path")
+    if external and under_operator_home(Path(external)):
+        hidden_roots.append(Path(external))
     if (template / "sources").is_dir() or hidden_roots:
         controller.env.check_source_originals(
             template / "sources",
@@ -367,13 +416,16 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
             data.setdefault("schedule", {"elapsed_seconds": 0.0, "fired": {}})
 
     for index, task in enumerate(config.get("tasks", [])):
-        controller.tasks.create(
+        request_id = f"scenario-{controller.registry.directory.name}-{index}"
+        created = controller.tasks.create(
             channels[task["channel"]],
             task["title"],
             task["instruction"],
-            request_id=f"scenario-{controller.registry.directory.name}-{index}",
+            request_id=request_id,
             eligible=task.get("eligible"),
         )
+        if task.get("assignee"):
+            controller.tasks.assign_created_task(request_id, created, agents[task["assignee"]])
 
     with controller.registry.transaction() as data:
         data["scenario_initialized"] = True

@@ -10,7 +10,8 @@ import time
 from typing import Any
 
 from maslab.app.registry import RegistryError
-from maslab.app.task_machine import PHASES, validate_selectors
+from maslab.app.task_machine import PHASES
+from maslab.app.task_templates import expand_task, validate_task
 
 
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -156,7 +157,8 @@ def _validate_action(
     has_world: bool,
     package_limits: bool,
     message_max_bytes: int,
-) -> None:
+    task_templates: dict,
+) -> dict | None:
     if not isinstance(action, dict):
         raise RegistryError(f"Event {eid} actions[{idx}] 必须是对象")
     atype = action.get("type")
@@ -207,23 +209,11 @@ def _validate_action(
             raise RegistryError(f"Event {eid} actions[{idx}] body 超过 {message_max_bytes} 字节")
         return
     if atype == "task_create":
-        if set(action) - {"type", "channel", "title", "instruction", "eligible", "assignee"}:
-            raise RegistryError(f"Event {eid} actions[{idx}] task_create 包含未知字段")
-        channel = action.get("channel")
-        if not isinstance(channel, str) or channel not in channel_names:
-            raise RegistryError(f"Event {eid} actions[{idx}] 引用了不存在的 Channel")
-        title, instruction = action.get("title"), action.get("instruction")
-        if not isinstance(title, str) or not title.strip() or not isinstance(instruction, str) or not instruction.strip():
-            raise RegistryError(f"Event {eid} actions[{idx}] task_create title/instruction 不能为空")
-        if package_limits and len(title.encode("utf-8")) > 256:
-            raise RegistryError(f"Event {eid} actions[{idx}] title 不能超过 256 字节")
-        if package_limits and len(instruction.encode("utf-8")) > 64 * 1024:
-            raise RegistryError(f"Event {eid} actions[{idx}] instruction 不能超过 64 KiB")
-        if action.get("eligible") is not None:
-            validate_selectors(action["eligible"], groups=groups, agent_names=agent_names, label=f"Event {eid} eligible")
-        if action.get("assignee") is not None and action["assignee"] not in agent_names:
-            raise RegistryError(f"Event {eid} actions[{idx}] assignee 引用了未知 Agent")
-        return
+        spec = {key: value for key, value in action.items() if key != "type"}
+        task = expand_task(spec, task_templates)
+        validate_task(task, groups=groups, channel_names=channel_names, agent_names=agent_names,
+                      package_limits=package_limits)
+        return {"type": "task_create", **task}
     raise RegistryError(f"Event {eid} actions[{idx}] 不支持的动作类型: {atype!r}")
 
 
@@ -238,12 +228,14 @@ def validate_events(
     package_limits: bool = True,
     has_world: bool = False,
     message_max_bytes: int = 32_000,
-) -> None:
+    task_templates: dict | None = None,
+) -> list[dict]:
     if not isinstance(events, list):
         raise RegistryError("events 必须是列表")
     if package_limits and len(events) > MAX_EVENTS:
         raise RegistryError(f"场景事件规则数量超过上限 ({MAX_EVENTS})")
     seen_ids: set[str] = set()
+    normalized = []
     for event in events:
         if not isinstance(event, dict) or set(event) - ALLOWED_EVENT_KEYS:
             raise RegistryError("Event 字段不合法")
@@ -275,8 +267,9 @@ def validate_events(
         actions = event.get("actions")
         if not isinstance(actions, list) or not actions:
             raise RegistryError(f"Event {eid} 的 actions 必须是非空列表")
+        normalized_actions = []
         for idx, action in enumerate(actions):
-            _validate_action(
+            resolved = _validate_action(
                 eid,
                 idx,
                 action,
@@ -287,7 +280,11 @@ def validate_events(
                 has_world=has_world,
                 package_limits=package_limits,
                 message_max_bytes=message_max_bytes,
+                task_templates=task_templates or {},
             )
+            normalized_actions.append(resolved if resolved is not None else action)
+        normalized.append({**event, "actions": normalized_actions})
+    return normalized
 
 
 def stage_events(
@@ -495,14 +492,7 @@ def _exec_task_create(controller, event: dict, fire_no: int, step_idx: int, acti
         eligible=action.get("eligible"),
     )
     if action.get("assignee_agent_id"):
-        # Pre-assign via default claim/transition if requested.
-        fsm = controller.tasks.machine()
-        claim_action = next(
-            (name for name, tr in fsm.transitions.items() if tr["assignee"] == "set_caller" and fsm.phase_of(tr["to"]) == "active"),
-            None,
-        )
-        if claim_action:
-            controller.tasks.transition(task["id"], action["assignee_agent_id"], claim_action)
+        controller.tasks.assign_created_task(request_id, task, action["assignee_agent_id"])
     return {
         "type": "task_create",
         "channel_id": action["channel_id"],

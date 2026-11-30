@@ -1,0 +1,30 @@
+{
+  "schema_version": "2.0",
+  "id": "catalog_api",
+  "version": "1.0.0",
+  "title": "编目系统查询",
+  "description": "使用角色凭据查询本机部署的 REST 服务，按模板生成书目核查任务。",
+  "license": "CC0-1.0",
+  "config": {
+    "groups": ["catalogers"],
+    "agents": [{"name": "Reader", "groups": ["catalogers"]}],
+    "channels": [{"name": "catalog", "groups": ["catalogers"]}],
+    "world": {
+      "services": {
+        "library": {
+          "type": "http_api", "base_url": "http://127.0.0.1:9080",
+          "ops": [{"name": "book", "method": "GET", "path_template": "/books/{id}",
+                   "mutating": false, "allowed_by": ["group:catalogers"]}],
+          "role_credentials": {"agent:Reader": {"Authorization": "key:library_reader"}}
+        }
+      }
+    },
+    "task_templates": {
+      "lookup": {"channel": "catalog", "eligible": ["group:catalogers"],
+                 "title": "核查书目 {book_id}",
+                 "instruction": "调用 library.book，传入路径参数 id 为 {book_id}。将书目标题记录在频道的 output/book-{book_id}.md。"}
+    },
+    "tasks": [{"template": "lookup", "params": {"book_id": "42"}}]
+  },
+  "outputs": [{"path": "channels/catalog/output", "description": "每本书的核查记录"}]
+}

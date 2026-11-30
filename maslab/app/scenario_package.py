@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import pwd
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -9,11 +11,53 @@ import tempfile
 import zipfile
 
 from maslab.app.registry import RegistryError
+from maslab.app.task_templates import TEXT_LIMITS, expand_task, validate_template_definitions
 
 
 MAX_FILES = 2000
 MAX_BYTES = 2 * 1024**3
 FORBIDDEN_NAMES = {".env", "credentials.json", "agent-keys.json", "state.json", "tools.sock"}
+
+
+def under_operator_home(path: Path) -> bool:
+    return path.is_relative_to(Path(pwd.getpwuid(os.getuid()).pw_dir).resolve())
+
+
+def read_input_json(source: Path, label: str, *, private_outside_home=False):
+    """Read a bounded JSON file, opening every path component without following links."""
+    path = Path(source).absolute()
+    if ".." in path.parts or not path.name:
+        raise RegistryError(f"{label} 不允许路径穿越")
+    limit = 1024 * 1024
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+    try:
+        parent = os.open(path.anchor, flags)
+        try:
+            private_parent = False
+            for part in path.parts[1:-1]:
+                child = os.open(part, flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+                info = os.fstat(parent)
+                if info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                    private_parent = True
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                    raise RegistryError(f"{label} 必须是最多 1 MiB 的普通文件")
+                if private_outside_home and not under_operator_home(path):
+                    private_file = info.st_uid == os.getuid() and not info.st_mode & 0o077
+                    if not (private_file or (private_parent and info.st_nlink == 1)):
+                        raise RegistryError(f"{label} 位于家目录外时，原件须仅操作者可读")
+                raw = stream.read(limit + 1)
+        finally:
+            os.close(parent)
+        if len(raw) > limit:
+            raise RegistryError(f"{label} 不能超过 1 MiB")
+        return json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise RegistryError(f"{label} 无法读取或不是有效 UTF-8 JSON") from exc
 
 
 def safe_path(value: str) -> PurePosixPath:
@@ -57,7 +101,7 @@ def load_manifest(template: Path) -> dict:
     for key in ("agents", "groups", "channels", "tasks", "events"):
         if not isinstance(manifest["config"].get(key, []), list):
             raise RegistryError(f"config.{key} 必须是列表")
-    for key in ("world", "task_machine"):
+    for key in ("world", "task_machine", "task_templates"):
         if key in manifest["config"] and not isinstance(manifest["config"][key], dict):
             raise RegistryError(f"config.{key} 必须是对象")
     outputs = manifest.get("outputs")
@@ -105,8 +149,10 @@ def validate_package(template: Path) -> dict:
             raise RegistryError("产物路径不是目录")
 
     config = manifest["config"]
-    if not config.get("agents") or not config.get("tasks"):
-        raise RegistryError("任务型场景包至少需要一个 Agent 和一个 Task")
+    templates = config.get("task_templates", {})
+    validate_template_definitions(templates)
+    if not config.get("agents"):
+        raise RegistryError("场景包至少需要一个 Agent")
     if len(config.get("groups", [])) > 32 or len(config.get("channels", [])) > 64 or len(config.get("tasks", [])) > 256:
         raise RegistryError("场景超过 v2 Group/Channel/Task 数量限制")
     values = list(config.get("groups", [])) + [
@@ -117,11 +163,12 @@ def validate_package(template: Path) -> dict:
     for agent in config.get("agents", []):
         if isinstance(agent, dict) and isinstance(agent.get("role", ""), str) and len(agent.get("role", "").encode()) > 4096:
             raise RegistryError("单个 Agent 角色说明不能超过 4 KiB")
-    for task in config.get("tasks", []):
-        if isinstance(task, dict) and isinstance(task.get("title"), str) and len(task["title"].encode()) > 256:
-            raise RegistryError("Task 标题不能超过 256 字节")
-        if isinstance(task, dict) and isinstance(task.get("instruction"), str) and len(task["instruction"].encode()) > 64 * 1024:
-            raise RegistryError("单个任务说明不能超过 64 KiB")
+    for declaration in config.get("tasks", []):
+        task = expand_task(declaration, templates)
+        for field, limit in TEXT_LIMITS.items():
+            value = task.get(field)
+            if isinstance(value, str) and len(value.encode()) > limit:
+                raise RegistryError(f"Task {field} 不能超过 {limit} 字节")
     return manifest
 
 

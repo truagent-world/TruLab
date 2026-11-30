@@ -1,0 +1,41 @@
+{
+  "schema_version": "2.0",
+  "id": "cooperbench_git",
+  "version": "1.0.0",
+  "title": "Jinja 双分支联合测试",
+  "description": "在 CooperBench 的 Jinja 基线上练习两名开发者独立提交和共享 Git 集成。",
+  "license": "CC0-1.0 (scenario instructions)",
+  "config": {
+    "groups": ["dev"],
+    "agents": [{"name": "DevA", "groups": ["dev"]}, {"name": "DevB", "groups": ["dev"]}],
+    "channels": [{"name": "engineering", "groups": ["dev"]}],
+    "briefing": "在各自绑定的 Jinja 工作区执行 Git 与 pytest。检出基线应为 896a62135bcc151f2997e028c5125bec2cb2431f。在 engineering 频道约定测试文件名并交换提交哈希。",
+    "world": {
+      "services": {
+        "repository": {
+          "type": "docker_exec", "image": "jinja-dev:task1559", "workdir": "/workspace/repo",
+          "network": "none", "shared_git_remote": true,
+          "role_bindings": {
+            "agent:DevA": {"workdir": "/workspaces/dev-a", "branch": "render"},
+            "agent:DevB": {"workdir": "/workspaces/dev-b", "branch": "filters"}
+          }
+        }
+      },
+      "mounts": {
+        "docs": {
+          "preset": "web_readonly", "allowed_by": ["group:dev"],
+          "allowed_domains": ["jinja.palletsprojects.com"],
+          "blocked_domains": ["github.com", "githubusercontent.com"],
+          "description": "查询 Jinja 文档，屏蔽公开代码和题解托管站。"
+        }
+      }
+    },
+    "tasks": [
+      {"channel": "engineering", "eligible": ["agent:DevA"], "title": "测试变量渲染",
+       "instruction": "添加并运行变量替换的回归测试，在 render 分支提交并推送至 origin，将测试文件名和提交哈希告知 DevB。"},
+      {"channel": "engineering", "eligible": ["agent:DevB"], "title": "测试过滤器并集成",
+       "instruction": "为 upper 过滤器添加独立测试并在 filters 分支提交。取得 DevA 的提交哈希后 fetch、合并并运行双方测试，在频道 output/report.md 记录两个提交、集成提交和 pytest 结果。"}
+    ]
+  },
+  "outputs": [{"path": "channels/engineering/output", "description": "集成提交与联合测试报告"}]
+}

@@ -2,6 +2,7 @@
 
 本目录包含平台级文档、架构与场景矢量图以及静态轨迹查看器：
 
+- [用户输入契约](USER_INPUT_CONTRACT.md)说明群组、数据、工具和任务如何交给平台，附上可直接校验的场景包。
 - [abstraction-observations.md](abstraction-observations.md)：真实场景实跑下的平台抽象观察与工程基线演进记录。
 - `assets/`：由 [tools/render_docs_diagrams.py](../tools/render_docs_diagrams.py) 自动生成的平台与场景矢量图（运行 `python3 tools/render_docs_diagrams.py` 可一键重新生成）：
   - [platform-architecture.svg](assets/platform-architecture.svg)：平台架构（逻辑抽象层 · 控制平面 · 运行实现层）

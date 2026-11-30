@@ -51,6 +51,17 @@ class PackageTests(unittest.TestCase):
                 extra(z)
         return archive
 
+    def test_import_world_without_tasks_then_inject_standalone_plan(self):
+        self.manifest["config"].pop("tasks")
+        self.write()
+        folder = import_zip(self.zip(), self.root / "catalog")
+        base, _ = load_scenario(folder)
+        self.assertEqual(base["tasks"], [])
+        task = {"channel": "room", "title": "Review", "instruction": "Review public/data.csv"}
+        plan = self.root / "tasks.json"
+        plan.write_text(json.dumps({"tasks": [task]}))
+        self.assertEqual(load_scenario(folder, tasks_file=plan)[0]["tasks"], [task])
+
     def test_json_template_and_immutable_version_import(self):
         config, _ = load_scenario(self.package)
         self.assertEqual(config["tasks"][0]["channel"], "room")

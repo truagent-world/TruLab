@@ -1,0 +1,26 @@
+{
+  "schema_version": "2.0",
+  "id": "library_db",
+  "version": "1.0.0",
+  "title": "书目校订",
+  "description": "编目员通过受控 SQLite 表校订一条书目。",
+  "license": "CC0-1.0",
+  "config": {
+    "groups": ["catalogers"],
+    "agents": [{"name": "Editor", "groups": ["catalogers"]}],
+    "channels": [{"name": "catalog", "groups": ["catalogers"]}],
+    "world": {
+      "database": {
+        "seed_sql": "world/seed.sql",
+        "tables": {"books": {
+          "read_by": ["group:catalogers"], "write_by": ["agent:Editor"], "version_column": "rev"
+        }}
+      }
+    },
+    "tasks": [{
+      "channel": "catalog", "title": "校订书名", "eligible": ["agent:Editor"],
+      "instruction": "查询编号 1 的书目，将书名校订为《春日书目》。使用当前 rev 更新并复查，将新书名和修订号记录在频道的 output/result.md。"
+    }]
+  },
+  "outputs": [{"path": "channels/catalog/output", "description": "校订后的书名和修订号"}]
+}

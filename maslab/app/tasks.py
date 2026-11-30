@@ -240,6 +240,19 @@ class Tasks:
             self.require_member(agent_id, channel_id)
         return [t for t in self.registry.read()["tasks"].values() if t["channel_id"] == channel_id]
 
+    def assign_created_task(self, request_id, task, assignee):
+        """Apply a declared assignment once, using the task's regular transition rules."""
+        from maslab.app.task_templates import assignment_action
+
+        state = self.registry.read()
+        if state["operations"][request_id].get("assignment_applied"):
+            return
+        actor = self._actor(state, assignee)
+        fsm = self.machine(state)
+        name, system = assignment_action(fsm, actor, {**task, "status": fsm.initial})
+        self.transition(task["id"], None if system else assignee, name, is_system=system,
+                        target_assignee=assignee if system else None, creation_request_id=request_id)
+
     def transition(
         self,
         task_id: str,
@@ -249,6 +262,7 @@ class Tasks:
         target_assignee: str | None = None,
         note: str | None = None,
         is_system: bool = False,
+        creation_request_id: str | None = None,
     ) -> dict:
         task, changed_event = self._transition(
             task_id,
@@ -257,6 +271,7 @@ class Tasks:
             target_assignee=target_assignee,
             note=note,
             is_system=is_system,
+            creation_request_id=creation_request_id,
         )
         if changed_event is not None:
             self.sync_native(task_id)
@@ -273,11 +288,20 @@ class Tasks:
         target_assignee: str | None = None,
         note: str | None = None,
         is_system: bool = False,
+        creation_request_id: str | None = None,
     ) -> tuple[dict, dict | None]:
         with self.registry.transaction() as state:
             task = state["tasks"].get(task_id)
             if task is None:
                 raise RegistryError("没有这个 Task")
+            if creation_request_id is not None:
+                receipt = state["operations"].get(creation_request_id)
+                if not receipt or receipt.get("kind") != "create_task" or receipt.get("id") != task_id:
+                    raise RegistryError("初始分配请求与 Task 不匹配")
+                if receipt.get("assignment_applied"):
+                    return deepcopy(task), None
+                # This marker commits only if the transition transaction succeeds.
+                receipt["assignment_applied"] = True
             fsm = self.machine(state)
             validate(task, fsm)
             if not is_system:
