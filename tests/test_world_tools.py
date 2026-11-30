@@ -638,6 +638,37 @@ for line in sys.stdin:
         self.assertEqual(results["slow"]["text"], "ok")
 
 
+    def test_static_endpoint_validation_matches_offline_transport_host_policy(self):
+        from maslab.platform.tools.world_mounts import validate_url_target
+        from maslab.protocol.world_schema import validate_mounts_config
+
+        urls = (
+            "https://docs.example.org/trail?q=a#b", " HTTPS://Docs.Example.Org. ",
+            "http://user:pass@host@docs.example.org:00000080/",
+            "http://docs.example.org:service/", "http://docs.example.org:99999/",
+            "\x00htt\tps://docs.exa\r\nmple.org/mcp", "https://space here.example.org",
+            "https://[2606:4700:4700::1111]:443/", "http://[v1.future]:8080/",
+            "http://[::1]", "http://[::ffff:127.0.0.1]", "http://[fe80::1%eth0]",
+            "http://localhost", "http://host.local", "http://user@blocked.example.org",
+            "http://[127.0.0.1]", "http://[not-ip]", "http://[::1]junk",
+            "https://[::1", "https://[x]@docs.example.org", "https://u：ser@docs.example.org",
+            "https:///missing", "ftp://docs.example.org/",
+        )
+        for allow_private in (False, True):
+            for allowed in ([], ["example.org"]):
+                policy = {"allowed_domains": allowed, "blocked_domains": ["blocked.example.org"],
+                          "allow_private_network": allow_private}
+                for url in urls:
+                    with self.subTest(url=url, policy=policy):
+                        cfg = {"ref": {"type": "mcp", "transport": "http", "url": url, **policy}}
+                        try:
+                            expected = validate_url_target(url, **policy, check_dns=False)
+                        except (WorldError, ValueError):
+                            with self.assertRaises(RegistryError):
+                                validate_mounts_config(cfg)
+                        else:
+                            self.assertEqual(validate_mounts_config(cfg)["ref"]["url"], expected)
+
     def test_web_readonly_preset_normalizes_to_explicit_web_config(self):
         from maslab.app.world_mounts import validate_mounts_config
 

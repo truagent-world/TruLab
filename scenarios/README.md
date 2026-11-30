@@ -42,25 +42,9 @@ scenarios/<name>/
 
 在 `config.world.mounts` 下声明 `{"docs": {"preset": "web_readonly", "allowed_by": ["group:dev"], "blocked_domains": ["github.com"]}}`，即可通过 `world docs.fetch` 读取公开网页。预设禁止私网访问，超时为 15 秒，单次响应上限为 64,000 字节。场景可覆写 `description`、`allowed_by`、`allowed_domains` 和 `blocked_domains`。
 
-### 通过角色访问容器与业务 API
+### 接入专用世界
 
-在 `config.world.services` 下为每个外部系统命名。Agent 通过 `world help` 查看本角色可用的操作，通过 `world <服务名>.<操作>` 调用。代码仓的镜像、分支与本地共享 Git remote 配置见 [CooperBench 场景](cooperbench/README.md)。
-
-例如，在 `services` 下加入以下对象，`dev` 组即可用 `world library.book --params '{"path":{"id":"42"}}'` 查询本机映射端口。启动控制器前，为 `LIBRARY_AUTH` 设置完整的 Authorization 请求头值。
-
-```json
-{
-  "library": {
-    "type": "http_api",
-    "base_url": "http://127.0.0.1:9080",
-    "ops": [{"name": "book", "method": "GET", "path_template": "/books/{id}",
-             "mutating": false, "allowed_by": ["group:dev"]}],
-    "role_credentials": {"group:dev": {"Authorization": "env:LIBRARY_AUTH"}}
-  }
-}
-```
-
-也可用 `key:library_reader` 引用控制器账号的 `~/.config/maslab/service-secrets/library_reader`（目录 0700、文件 0600）。凭证头支持 `Authorization`、`Cookie` 与 `X-API-Key`。路径占位符仅接收单段值。可选的 `query` 接收键值对象，写操作还可传 JSON `body`。读检查只允许声明为只读的操作。
+实验侧负责启动和管理外部业务系统。`config.world.handler` 指定受信任的场景处理器，由处理器根据网关传入的 Agent 身份授权具体操作，并返回审计信息。可参考 [Open Library 处理器](openlibrary_sampled/world/handler.py) 和 [用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
 
 ## 真实场景采样方法论
 

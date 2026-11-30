@@ -29,6 +29,8 @@ workspaces/
 !/tests/test_run.py
 !/tests/test_scenario.py
 !/tests/test_task_cli.py
+!/tests/test_layer_boundaries.py
+!/tests/test_tools_socket.py
 !/tests/test_report.py
 !/tests/test_lifecycle.py
 !/tests/test_migration.py
