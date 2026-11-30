@@ -23,6 +23,7 @@ from maslab.app.task_machine import validate_selectors
 
 
 MOUNT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+WEB_PRESET_OVERRIDES = {"description", "allowed_by", "allowed_domains", "blocked_domains"}
 WEB_MOUNT_KEYS = {
     "type",
     "description",
@@ -238,6 +239,15 @@ def validate_mounts_config(
             raise RegistryError(f"world.mounts 名称不合法: {name!r}")
         if not isinstance(cfg, dict):
             raise RegistryError(f"world.mounts.{name} 必须是对象")
+        if "preset" in cfg:
+            if cfg["preset"] != "web_readonly":
+                raise RegistryError(f"world.mounts.{name} 使用了未知 preset")
+            overrides = {key: value for key, value in cfg.items() if key != "preset"}
+            if overrides.keys() - WEB_PRESET_OVERRIDES:
+                raise RegistryError(f"world.mounts.{name}.web_readonly 含不支持的覆写字段")
+            cfg = {"type": "web", "allow_private_network": False,
+                   "timeout_seconds": RuntimeConfig.world_io_timeout_seconds,
+                   "max_response_bytes": RuntimeConfig.world_response_max_bytes, **overrides}
         mtype = cfg.get("type")
         if mtype not in {"web", "mcp"}:
             raise RegistryError(f"world.mounts.{name}.type 仅支持 web 或 mcp")
@@ -847,6 +857,8 @@ MOUNT_BUILDERS = {
 
 def build_mount(name: str, cfg: dict[str, Any], *, run_dir: Path, runtime: RuntimeConfig):
     """Instantiate a read-only external mount by config.type."""
+    if "preset" in cfg:
+        cfg = validate_mounts_config({name: cfg})[name]
     mtype = cfg.get("type")
     if mtype == "web":
         return ReadOnlyWebMount(name, cfg, runtime=runtime)

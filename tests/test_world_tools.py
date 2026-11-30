@@ -637,6 +637,77 @@ for line in sys.stdin:
             gw.close()
         self.assertEqual(results["slow"]["text"], "ok")
 
+
+    def test_web_readonly_preset_normalizes_to_explicit_web_config(self):
+        from maslab.app.world_mounts import validate_mounts_config
+
+        preset = {"preset": "web_readonly"}
+        explicit = {"type": "web", "timeout_seconds": 15, "max_response_bytes": 64000,
+                    "allow_private_network": False}
+        overrides = {"allowed_by": ["group:team"], "description": "Public API docs",
+                     "allowed_domains": ["Docs.EXAMPLE.org."], "blocked_domains": ["GitHub.com"]}
+        mcp = {"type": "mcp", "transport": "stdio", "command": ["mcp-reader"]}
+        for fields in ({}, overrides):
+            with self.subTest(fields=fields):
+                mounts = validate_mounts_config({"docs": {**preset, **fields},
+                                                 "explicit": {**explicit, **fields}, "legacy": mcp},
+                                                groups={"team"}, agent_names={"alice"})
+                self.assertEqual(mounts["docs"], mounts["explicit"])
+                self.assertEqual(mounts["legacy"], validate_mounts_config({"legacy": mcp})["legacy"])
+                self.assertEqual(mounts["docs"]["type"], "web")
+                self.assertFalse(mounts["docs"]["allow_private_network"])
+                self.assertEqual(mounts["docs"]["timeout_seconds"], 15)
+                self.assertEqual(mounts["docs"]["max_response_bytes"], 64000)
+                self.assertNotIn("preset", mounts["docs"])
+
+    def test_web_readonly_preset_enforces_domain_and_role_restrictions_at_gateway(self):
+        from maslab.app.world_tools import WorldGateway, stage_world
+
+        cfg = stage_world(self.template, self.root, {"mounts": {"docs": {
+            "preset": "web_readonly", "allowed_by": ["agent:alice"], "description": "Reference",
+            "allowed_domains": ["example.org"], "blocked_domains": ["github.com"],
+        }}}, groups={"team"}, agent_names={"alice", "bob"})
+        gateway = WorldGateway.from_run(self.root, cfg)
+        self.addCleanup(gateway.close)
+        gateway.initialize()
+        allowed = {"name": "alice", "group_names": ["team"]}
+        guest = {"name": "bob", "group_names": ["team"]}
+        self.assertEqual(gateway.call(allowed, "help")[0]["mounts"]["docs"]["description"], "Reference")
+        self.assertNotIn("docs", gateway.call(guest, "help")[0]["mounts"])
+        url = "https://example.org/manual"
+        reply = io.BytesIO(b"User guide")
+        reply.status, reply.headers, reply.geturl = 200, {}, lambda: url
+        opener = Mock()
+        opener.open.return_value = reply
+        resolver = Mock(return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))])
+        mount = gateway.mounts["docs"]
+        with patch.object(mount, "resolver", resolver), patch.object(mount, "_opener_factory", return_value=opener):
+            for actor, denied_url, expected in (
+                (guest, url, "FORBIDDEN"),
+                (allowed, "https://api.github.com/repos", "DOMAIN_BLOCKED"),
+                (allowed, "http://127.0.0.1/", "PRIVATE_NETWORK_BLOCKED"),
+                (allowed, "https://other.example.net/", "DOMAIN_NOT_ALLOWED"),
+            ):
+                with self.subTest(url=denied_url), self.assertRaises(WorldError) as caught:
+                    gateway.call(actor, "docs.fetch", {"url": denied_url})
+                self.assertEqual(caught.exception.code, expected)
+            opener.open.assert_not_called()
+            resolver.assert_not_called()
+            result, audit = gateway.call(allowed, "docs.fetch", {"url": url})
+        self.assertEqual(result["text"], "User guide")
+        self.assertFalse(audit["mutated"])
+        self.assertEqual(opener.open.call_args.kwargs["timeout"], 15)
+
+    def test_web_readonly_preset_rejects_conflicting_or_unknown_fields(self):
+        from maslab.app.world_mounts import validate_mounts_config
+
+        for override in ({"type": "web"}, {"type": "mcp"}, {"timeout_seconds": 15},
+                         {"max_response_bytes": 64000}, {"allow_private_network": False},
+                         {"allow_private_network": True}, {"unknown": True},
+                         {"preset": "unregistered"}, {"preset": None}):
+            with self.subTest(override=override), self.assertRaises(RegistryError):
+                validate_mounts_config({"docs": {"preset": "web_readonly", **override}})
+
     def test_mount_only_world_without_handler_and_invalid_mount_configs(self):
         mount_tpl = self.root / "mount_only_tpl"
         (mount_tpl / "channels/room").mkdir(parents=True)

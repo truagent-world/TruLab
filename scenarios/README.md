@@ -36,6 +36,10 @@ scenarios/<name>/
 
 ---
 
+### 只读 Web 挂载
+
+在 `config.world.mounts` 下声明 `{"docs": {"preset": "web_readonly", "allowed_by": ["group:dev"], "blocked_domains": ["github.com"]}}`，即可通过 `world docs.fetch` 读取公开网页。预设禁止私网访问，超时为 15 秒，单次响应上限为 64,000 字节。场景可覆写 `description`、`allowed_by`、`allowed_domains` 和 `blocked_domains`。
+
 ### 通过角色访问容器与业务 API
 
 在 `config.world.services` 下为每个外部系统命名。Agent 通过 `world help` 查看本角色可用的操作，通过 `world <服务名>.<操作>` 调用。代码仓的镜像、分支与本地共享 Git remote 配置见 [CooperBench 场景](cooperbench/README.md)。
