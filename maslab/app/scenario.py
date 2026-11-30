@@ -328,7 +328,6 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
             destination = controller.env.prepare_sources(aid)
             _copy_tree(source, destination, controller.registry.directory, personal=True)
 
-    staged_world = None
     if config.get("world"):
         reg_state = controller.registry.read()
         groups_set = {g["name"] for g in reg_state["groups"].values()}
@@ -340,12 +339,19 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
             groups=groups_set,
             agent_names=agents_set,
         )
+        # Persist the teardown plan before any external resource can be created.
+        with controller.registry.transaction() as data:
+            data["config"]["world"] = staged_world
         gateway = WorldGateway.from_run(
             controller.registry.directory,
             staged_world,
             runtime=getattr(controller, "runtime", None),
         )
-        gateway.initialize()
+        try:
+            gateway.initialize()
+        except BaseException:
+            gateway.close()
+            raise
         controller.world = gateway
 
     staged_events = stage_events(
@@ -355,10 +361,8 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
         channels=channels,
         agents=agents,
     )
-    with controller.registry.transaction() as data:
-        if staged_world is not None:
-            data["config"]["world"] = staged_world
-        if staged_events:
+    if staged_events:
+        with controller.registry.transaction() as data:
             data["config"]["events"] = staged_events
             data.setdefault("schedule", {"elapsed_seconds": 0.0, "fired": {}})
 

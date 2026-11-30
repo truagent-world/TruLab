@@ -35,6 +35,7 @@ workspaces/
 !/tests/test_scenario_package.py
 !/tests/test_events.py
 !/tests/test_world_tools.py
+!/tests/test_world_drivers.py
 !/tests/test_cooperbench.py
 !/tests/test_generic_db.py
 

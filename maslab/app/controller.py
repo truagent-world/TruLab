@@ -1546,19 +1546,20 @@ class RunController:
             context += "\n".join(f"- {t['id']}: {t['title']}" for t in opened) + "\n"
         tools_path = self.env.tools_cli_path() if isinstance(self.env, RunEnvironment) else (Path(__file__).resolve().parents[1] / "runtime/tools.py")
         world_gateway = self._ensure_world_loaded(state)
+        actor = self._actor_for(aid, state)
         world_exposed = world_gateway is not None and world_gateway.expose_to_agents
         has_mounts = bool(world_gateway is not None and world_gateway.has_external_mounts)
         briefing = state.get("config", {}).get("briefing") or ""
         boundary_note = (
-            "运行边界：本环境包含受控世界网关（含受控可写世界与/或只读外部挂载，须经下方 world 工具按角色权限与黑白名单访问），严禁直接访问外网或外部代理；"
-            if world_exposed and has_mounts else
+            "运行边界：本环境包含受控世界网关（使用下方 world 工具访问角色获准的操作），严禁直接访问外网或外部代理；"
+            if world_exposed and (has_mounts or world_gateway.services) else
             "运行边界：本环境包含受控可写世界数据库（所有世界读写须经下方 world 工具，具备角色权限、乐观锁版本校验与实时审计流），严禁访问外网或外部代理；"
             if world_exposed else
             "运行边界：本环境为封闭离线快照，仅依据授权目录内的本地资料工作，严禁访问外网或外部代理；"
         )
         world_prompt = ""
         if world_exposed:
-            summary_txt = world_gateway.prompt_summary()
+            summary_txt = world_gateway.prompt_summary(actor)
             mount_note = "；通过 `<挂载名>.<操作>` 调用的外部 Web/MCP 挂载固定为只读并受黑白名单限制" if has_mounts else ""
             world_prompt = (
                 f"世界工具（受控领域网关，按进程身份强制校验角色权限与隔离边界{mount_note}）："
@@ -1566,7 +1567,6 @@ class RunController:
                 "world <op> [--params '{\"...\"}' | --params-file -]；先执行 `world help` 查看所有可用操作与权限说明。\n"
                 + (f"{summary_txt}\n" if summary_txt else "")
             )
-        actor = self._actor_for(aid, state)
         actor_groups_text = ", ".join(actor["group_names"]) or "无"
         active_tasks = [
             t for t in state["tasks"].values()

@@ -11,6 +11,8 @@ import sys
 import threading
 
 LIMIT = 262144
+# Escaped JSON can use six bytes per byte of driver output.
+WORLD_REPLY_LIMIT = 2 * 1024 * 1024
 
 
 class TaskServer(socketserver.ThreadingUnixStreamServer):
@@ -84,8 +86,16 @@ def request(path, payload):
         client.settimeout(60)
         client.connect(str(path))
         client.sendall((json.dumps(payload) + "\n").encode())
+        limit = LIMIT
+        if isinstance(payload, dict) and payload.get("action") == "world":
+            # A container command may legitimately take up to 30 minutes, plus startup.
+            client.settimeout(40 * 60)
+            limit = WORLD_REPLY_LIMIT
         with client.makefile("rb") as reader:
-            return json.loads(reader.readline(LIMIT + 1))
+            raw = reader.readline(limit + 1)
+            if len(raw) > limit or not raw.endswith(b"\n"):
+                raise ValueError("响应过长或不完整")
+            return json.loads(raw)
 
 
 def _read_text_arg(inline: str | None, file_path: str | None, label: str, parser) -> str | None:

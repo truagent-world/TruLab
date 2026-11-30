@@ -96,6 +96,16 @@ class GenericDatabaseTests(unittest.TestCase):
                 with self.assertRaises(RegistryError):
                     self.load()
 
+    def test_null_database_and_role_scoped_prompt_summary(self):
+        cfg = stage_world(self.template, self.run, {"database": None, "mounts": {"docs": {"type": "web"}}})
+        self.assertNotIn("database", cfg)
+        self.assertIsNone(WorldGateway.from_run(self.run, {**cfg, "database": None}).handler)
+        gateway = self.start()
+        self.assertIn("ledger", gateway.handler.prompt_summary())
+        self.assertIn("books", gateway.prompt_summary(READER))
+        self.assertNotIn("ledger", gateway.prompt_summary(READER))
+        self.assertNotIn("books", gateway.prompt_summary(OPS))
+
     def test_init_reopen_and_existing_database(self):
         source = self.template / "world/library.sqlite"
         self.database.pop("seed_sql")

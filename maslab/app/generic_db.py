@@ -227,6 +227,11 @@ class GenericSqliteHandler:
             ops.extend(("db.insert", "db.update", "db.delete"))
         return ops
 
+    def prompt_summary(self, actor=None):
+        # The controller supplies the same actor used for tool permissions when building a prompt.
+        tables = [name for name in self.database["tables"] if actor is None or self._operations(actor, name)]
+        return "可用数据表: " + ", ".join(sorted(tables)) if tables else ""
+
     def help(self, actor):
         tables = {}
         for name in self.database["tables"]:
