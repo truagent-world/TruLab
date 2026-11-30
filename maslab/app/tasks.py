@@ -5,8 +5,8 @@ from copy import deepcopy
 from threading import Lock
 from uuid import uuid4
 
-from maslab.app.registry import RegistryError
-from maslab.app.task_machine import TaskStateMachine, actor_matches_selector
+from maslab.protocol.errors import RegistryError
+from maslab.protocol.task_machine import TaskStateMachine, actor_matches_selector
 from maslab.raft.client import RaftError
 
 FIELDS = {"id", "channel_id", "thread_id", "title", "status", "phase", "assignee_agent_id", "eligible"}
@@ -242,7 +242,7 @@ class Tasks:
 
     def assign_created_task(self, request_id, task, assignee):
         """Apply a declared assignment once, using the task's regular transition rules."""
-        from maslab.app.task_templates import assignment_action
+        from maslab.protocol.task_templates import assignment_action
 
         state = self.registry.read()
         if state["operations"][request_id].get("assignment_applied"):

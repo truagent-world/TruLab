@@ -28,7 +28,7 @@
 - **v1 近似失真与实跑证据（`OLRun1`）**：
   - 早期 `maslab/app/tasks.py` 仅硬编码 `open / claimed / done` 三态。`OLRun1` Task #1 由 `LIT` 认领起草时，同频道 `SuperLib` 未等提案进入“待审”即抢先签发 `redirects.jsonl` 与 `catalog_changelog.md`。
 - **v2 内核落地（2026-11-28）**：
-  - 引入“**3 Kernel Phase（`unassigned` / `active` / `terminal`）× 场景自定义 `config.task_machine`**”正交状态机（[maslab/app/task_machine.py](../maslab/app/task_machine.py)），统一使用 `tools.py transition <task> <verb>` 与 `tools.py task-schema`，并在 `openlibrary_sampled` 落地 `open → claimed → in_review → done`（含 `super_librarians` 专属 `approve/reopen` 审签边）及 `max_claims_per_turn` 场景策略；同步保留原生 Raft 看板三阶段同步。
+  - 引入“**3 Kernel Phase（`unassigned` / `active` / `terminal`）× 场景自定义 `config.task_machine`**”正交状态机（[maslab/protocol/task_machine.py](../maslab/protocol/task_machine.py)），统一使用 `tools.py transition <task> <verb>` 与 `tools.py task-schema`，并在 `openlibrary_sampled` 落地 `open → claimed → in_review → done`（含 `super_librarians` 专属 `approve/reopen` 审签边）及 `max_claims_per_turn` 场景策略；同步保留原生 Raft 看板三阶段同步。
 
 ---
 

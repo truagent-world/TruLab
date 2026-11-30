@@ -9,10 +9,10 @@ from pathlib import Path
 import tempfile
 import threading
 
-STATE_VERSION = 2
+from maslab.protocol.errors import RegistryError
 
-class RegistryError(RuntimeError):
-    pass
+
+STATE_VERSION = 2
 
 
 class RunRegistry:

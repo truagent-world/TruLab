@@ -9,9 +9,9 @@ import tempfile
 import threading
 from uuid import uuid4
 
-from maslab.app.registry import RegistryError
+from maslab.protocol.errors import RegistryError
 from maslab.app.runtime_config import RuntimeConfig
-from maslab.app.task_machine import actor_matches_selector
+from maslab.protocol.task_machine import actor_matches_selector
 from maslab.app.world_mounts import WorldError, _validate_allowed_by, build_mount, validate_mounts_config
 
 

@@ -52,7 +52,7 @@ def _main() -> None:
     if args.command in {"scenario", "validate"}:
         from maslab.app.scenario import load_template
         from maslab.app.scenario_package import import_zip, catalog_key
-        from maslab.app.registry import RegistryError
+        from maslab.protocol.errors import RegistryError
         import tempfile
         import zipfile
         try:
@@ -80,7 +80,7 @@ def _main() -> None:
         return
     if args.command == "batch":
         from maslab.app.batch import run_batch
-        from maslab.app.registry import RegistryError
+        from maslab.protocol.errors import RegistryError
         try:
             results = run_batch(args.path)
         except (RegistryError, OSError, ValueError) as exc:
@@ -122,7 +122,7 @@ def _main() -> None:
     template = prepared = None
     if args.command == "run" and (args.scenario or args.tasks_file is not None):
         from maslab.app.batch import prepare_run
-        from maslab.app.registry import RegistryError
+        from maslab.protocol.errors import RegistryError
         try:
             template, prepared = prepare_run(args.id, args.scenario, args.tasks_file)
         except (RegistryError, OSError, ValueError) as exc:

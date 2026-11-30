@@ -22,6 +22,8 @@ TOOLS_HELPER = Path("/usr/local/libexec/maslab/tools.py")
 SUDOERS = Path("/etc/sudoers.d/maslab")
 HELPER_SOURCE = Path(__file__).with_name("env_admin.py")
 TOOLS_SOURCE = Path(__file__).with_name("tools.py")
+PROTOCOL_SOURCE = Path(__file__).resolve().parents[1] / "protocol/tool_protocol.py"
+PROTOCOL_HELPER = TOOLS_HELPER.with_name("tool_protocol.py")
 
 
 class EnvError(RuntimeError):
@@ -470,12 +472,9 @@ def kill_privileged(pid: int) -> None:
 
 
 def _helper_current() -> bool:
-    if not HELPER.is_file() or not TOOLS_HELPER.is_file():
-        return False
-    return (
-        hashlib.sha256(HELPER.read_bytes()).digest() == hashlib.sha256(HELPER_SOURCE.read_bytes()).digest()
-        and hashlib.sha256(TOOLS_HELPER.read_bytes()).digest() == hashlib.sha256(TOOLS_SOURCE.read_bytes()).digest()
-    )
+    pairs = ((HELPER, HELPER_SOURCE), (TOOLS_HELPER, TOOLS_SOURCE), (PROTOCOL_HELPER, PROTOCOL_SOURCE))
+    return all(installed.is_file() and installed.read_bytes() == source.read_bytes()
+               for installed, source in pairs)
 
 
 def _load_password(path: Path) -> str:
@@ -537,6 +536,7 @@ def _install_helper(password: str) -> None:
     digest = hashlib.sha256(source).hexdigest()
     tools_source = TOOLS_SOURCE.read_bytes()
     tools_digest = hashlib.sha256(tools_source).hexdigest()
+    protocol_source = PROTOCOL_SOURCE.read_bytes()
     script_dir = Path(tempfile.mkdtemp(prefix="maslab-install-"))
     payload = script_dir / "env_admin.py"
     payload.write_bytes(source)
@@ -544,6 +544,9 @@ def _install_helper(password: str) -> None:
     tools_payload = script_dir / "tools.py"
     tools_payload.write_bytes(tools_source)
     os.chmod(tools_payload, 0o755)
+    protocol_payload = script_dir / "tool_protocol.py"
+    protocol_payload.write_bytes(protocol_source)
+    quoted_protocol = shlex.quote(str(protocol_payload))
     quoted_payload = shlex.quote(str(payload))
     quoted_tools = shlex.quote(str(tools_payload))
     quoted_sudoers = shlex.quote(str(SUDOERS))
@@ -552,6 +555,7 @@ set -euo pipefail
 owner_group=$(id -gn root 2>/dev/null || echo root)
 install -d -m 755 -o root -g "$owner_group" /usr/local/libexec/maslab
 install -m 755 -o root -g "$owner_group" {quoted_payload} /usr/local/libexec/maslab/env_admin.py
+install -m 644 -o root -g "$owner_group" {quoted_protocol} /usr/local/libexec/maslab/tool_protocol.py
 install -m 755 -o root -g "$owner_group" {quoted_tools} /usr/local/libexec/maslab/tools.py
 if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py || ! cmp -s {quoted_tools} /usr/local/libexec/maslab/tools.py; then
   echo "管理程序没有安装成功" >&2
@@ -578,7 +582,8 @@ rm -f {quoted_sudoers}
         raise EnvError(detail or "管理程序没有安装成功")
     installed = HELPER.read_bytes() if HELPER.is_file() else b""
     installed_tools = TOOLS_HELPER.read_bytes() if TOOLS_HELPER.is_file() else b""
-    if hashlib.sha256(installed).hexdigest() != digest or hashlib.sha256(installed_tools).hexdigest() != tools_digest:
+    if (hashlib.sha256(installed).hexdigest() != digest or hashlib.sha256(installed_tools).hexdigest() != tools_digest
+            or not PROTOCOL_HELPER.is_file() or PROTOCOL_HELPER.read_bytes() != protocol_source):
         raise EnvError("管理程序安装后和源码不一致")
 
 

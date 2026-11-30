@@ -11,10 +11,9 @@ import sqlite3
 import stat
 import tempfile
 
-from maslab.app.registry import RegistryError
-from maslab.app.task_machine import actor_matches_selector
-from maslab.app.world_mounts import WorldError
-from maslab.runtime.tools import LIMIT as TOOL_MESSAGE_LIMIT
+from maslab.protocol.errors import RegistryError, WorldError
+from maslab.protocol.task_machine import actor_matches_selector
+from maslab.protocol.tool_protocol import LIMIT as TOOL_MESSAGE_LIMIT
 
 
 _PARAMETERS = {

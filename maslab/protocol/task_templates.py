@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import re
 
-from maslab.app.registry import RegistryError
-from maslab.app.task_machine import validate_selectors
+from maslab.protocol.errors import RegistryError
+from maslab.protocol.task_machine import validate_selectors
 
 
 TEXT_LIMITS = {"title": 256, "instruction": 64 * 1024}

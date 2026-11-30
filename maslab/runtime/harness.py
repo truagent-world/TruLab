@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from maslab.runtime.environment import AgentRun, kill_privileged
-from maslab.app.models import HarnessResult
+from maslab.protocol.models import HarnessResult
 from maslab.app.runtime_config import DEFAULT_DISABLED_PLUGINS, RuntimeConfig
 
 DSH_BIN = (

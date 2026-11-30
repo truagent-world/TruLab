@@ -2,16 +2,18 @@
 
 仓库外层仅保留平台代码；所有场景模板、可写世界处理器、采样/补库脚本、采样偏差报告、评测器与场景专属单测统一收拢在 `scenarios/` 下。以下命令均在仓库根目录执行，运行 Agent 前请先完成[平台环境配置](../README.md#快速开始)。
 
-> **术语口径（v2）**：每个场景模板（`schema_version: "2.0"`）定义一个独立的**环境（Environment）**，由正交原语构成：**`Group`**（纯粹身份标签 `{"name"}`，解耦于频道与目录）、**`Channel`**（显式声明 `groups` + `agents` + `wake_mode` 的工作空间与讨论域）、**`Task`**（3 Kernel Phase × 场景自定义 `config.task_machine` 状态机）、**`Resource`**（`public/`、`channels/<name>/` 与个人只读 `sources/<Agent>/`）、**`Writable World`**（受控世界 / 观测器）、**`EventRule`**（`Trigger × Action[]`）与 **`Agent`**。模板统一通过 `outputs` 声明 `public/` 或 `channels/<name>/` 下的交付目录，不再使用 `groups/` 目录、清单 `files` 列表或 `scenario.py`。
+> **术语口径（v2）**：每个场景模板（`schema_version: "2.0"`）定义一个独立的**环境（Environment）**，由正交原语构成：**`Group`**（身份标签，在 `config.groups` 中列出组名，解耦于频道与目录）、**`Channel`**（显式声明 `groups` + `agents` + `wake_mode` 的工作空间与讨论域）、**`Task`**（3 Kernel Phase × 场景自定义 `config.task_machine` 状态机）、**`Resource`**（`public/`、`channels/<name>/` 与个人只读 `sources/<Agent>/`）、**`Writable World`**（受控世界 / 观测器）、**`EventRule`**（`Trigger × Action[]`）与 **`Agent`**。模板统一通过 `outputs` 声明 `public/` 或 `channels/<name>/` 下的交付目录，不再使用 `groups/` 目录、清单 `files` 列表或 `scenario.py`。
 
 ---
 
 ## 场景总览
 
-首次构建场景可从 SQLite 业务、双人 Git 协作或 REST 服务示例开始。三个完整场景包和校验命令见[用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
+首次构建场景可从 SQLite 业务、双人 Git 协作或使用专用处理器的 Open Library 采样场景开始。三个完整场景包和校验命令见[用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
 
 | 分类 | 场景 | 角色规模 | 数据底座 | 核心特点 | 详细文档 |
 | --- | --- | :---: | --- | --- | --- |
+| **通用数据库** | `library_db` | 1 角色 | SQL 初始化脚本 | 声明书目表的读写权限和版本列 | [场景清单](library_db/scenario.json) |
+| **代码协作** | `cooperbench` | 2 角色 | 两份私有题面与公共仓库约定 | 两名开发者通过共享频道协调 Jinja 补丁 | [实验说明](cooperbench/README.md) |
 | **真实采样 · 可写世界** | `openlibrary_sampled` | 5 角色 | 自带可写 SQLite | 真实 Open Library API + GitHub Issues 配套采样；动作级 RBAC / 乐观锁 / 引用完整性网关；6 实体历史回滚 + 4 条定时事件（含 `T+180s` 增量写库） | [openlibrary_sampled/README.md](openlibrary_sampled/README.md) |
 | **真实采样 · 可写世界** | `tau_retail_fulfillment` | 可配（默认 1） | 自带可写 SQLite | 官方 `sierra-research/tau-bench` 完整零售库（500 用户 / 50 商品 / 1000 订单）+ 15 个官方工具网关；随机种子/切片原味工单流；支持 `--num-agents N` 并发客服 | [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md) |
 | **诊断基准** | `dual_resource_template` | 5 角色 | 自带 JSON 底账 | 领域无关双资源耦合基准（竞态 / 一致性 / 死锁 / 排队气泡），内置通用评测器 `eval/` 与单测 | [dual_resource_template/README.md](dual_resource_template/README.md) |
@@ -40,27 +42,11 @@ scenarios/<name>/
 
 ### 只读 Web 挂载
 
-在 `config.world.mounts` 下声明 `{"docs": {"preset": "web_readonly", "allowed_by": ["group:dev"], "blocked_domains": ["github.com"]}}`，即可通过 `world docs.fetch` 读取公开网页。预设禁止私网访问，超时为 15 秒，单次响应上限为 64,000 字节。场景可覆写 `description`、`allowed_by`、`allowed_domains` 和 `blocked_domains`。
+在 `config.world.mounts` 下声明名为 `docs` 的挂载并选择 `web_readonly` 预设，即可通过 `world docs.fetch` 读取公开网页。预设禁止私网访问，超时为 15 秒，单次响应上限为 64,000 字节。场景可覆写 `description`、`allowed_by`、`allowed_domains` 和 `blocked_domains`。带角色限制和域名规则的可校验清单见[用户输入契约](../docs/USER_INPUT_CONTRACT.md#独立任务与批跑)。
 
-### 通过角色访问容器与业务 API
+### 接入专用世界
 
-在 `config.world.services` 下为每个外部系统命名。Agent 通过 `world help` 查看本角色可用的操作，通过 `world <服务名>.<操作>` 调用。代码仓的镜像、分支与本地共享 Git remote 配置见 [CooperBench 场景](cooperbench/README.md)。
-
-例如，在 `services` 下加入以下对象，`dev` 组即可用 `world library.book --params '{"path":{"id":"42"}}'` 查询本机映射端口。启动控制器前，为 `LIBRARY_AUTH` 设置完整的 Authorization 请求头值。
-
-```json
-{
-  "library": {
-    "type": "http_api",
-    "base_url": "http://127.0.0.1:9080",
-    "ops": [{"name": "book", "method": "GET", "path_template": "/books/{id}",
-             "mutating": false, "allowed_by": ["group:dev"]}],
-    "role_credentials": {"group:dev": {"Authorization": "env:LIBRARY_AUTH"}}
-  }
-}
-```
-
-也可用 `key:library_reader` 引用控制器账号的 `~/.config/maslab/service-secrets/library_reader`（目录 0700、文件 0600）。凭证头支持 `Authorization`、`Cookie` 与 `X-API-Key`。路径占位符仅接收单段值。可选的 `query` 接收键值对象，写操作还可传 JSON `body`。读检查只允许声明为只读的操作。
+实验侧负责启动外部业务系统、管理凭据并在实验结束后清理资源。`config.world.handler` 指定受信任的场景处理器，由处理器根据 `tools.sock` 鉴权后网关传入的 Agent 身份授权具体操作，并通过 `_audit` 返回变更标记和受影响对象。可参考 [Open Library 处理器](openlibrary_sampled/world/handler.py) 和 [用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
 
 ## 真实场景采样方法论
 
@@ -69,10 +55,10 @@ scenarios/<name>/
 | 维度 | 范式 A：社区子图富集 + 历史回滚（`openlibrary_sampled`） | 范式 B：基准全量底座 + 原味工单采样（`tau_retail_fulfillment`） |
 | --- | --- | --- |
 | **原始数据源** | 线上 Open Library API + `internetarchive/openlibrary` 真实 `open` GitHub Issues + `recentchanges` | 官方开源 `sierra-research/tau-bench` 零售域数据包（MIT License） |
-| **数据底座构建** | 围绕目标 Issues / `merge-authors` Changeset 做 1-hop 关联展开并混入正常背景池（`T=0` 共 76 实体，0 悬空引用），`T+180s` 经 `world_calls` 动态注入第二波 43 实体与 12 条变更流 | 直接全量加载原始数据库（500 Users · 50 Products / 591 Variants · 1,000 Orders），**不捏造订单、不人为注噪** |
+| **数据底座构建** | 围绕目标 Issues / `merge-authors` Changeset 做 1-hop 关联展开并混入正常背景池（`T=0` 共 76 实体，0 悬空引用），`T+180s` 经 `world_call` 动作动态注入第二波 43 实体与 12 条变更流 | 直接全量加载原始数据库（500 Users · 50 Products / 591 Variants · 1,000 Orders），**不捏造订单、不人为注噪** |
 | **真实度保真手段** | 对 Issue/Changeset 发生后在线上已被人工修改的 6 个实体自动按 `?v=rev-1` **回滚至事件前版本**，还原真实故障现场 | 保留原始英文工单文本、原始 `wiki.md` 政策及全部 15 个官方工具语义，确保与上游 Ground Truth 可直接对照 |
 | **外部事件时间映射** | 将跨度 ~65 小时的真实事件按线性时间压缩（约 `1733x`）映射至 `T+45s / 90s / 135s / 180s` | 通过 `--mode random --seed 158` 或 `--mode slice` 抽取 6 条唯一客户工单，按工单工作量自然错峰排布于 `T+0s ~ T+220s` |
-| **团队与工作空间建模** | 3 个 `Group` + 3 个 `Workspace` + 5 个异质岗位（`Contributor / LIT / SuperLib / ImportOp / Maintainer`），由 `world/handler.py` 强制动作级 RBAC、乐观锁与引用完整性校验 | 单一共享 `Workspace`（`support-desk`）+ 可配置 `N` 名同质客服（默认 `Support_1`，`--num-agents N` 一键扩展），测试队列领取、单次限领与多客服并发负载分担 |
+| **团队与工作空间建模** | 5 个群组、6 个频道、5 个岗位（`Contributor / LIT / SuperLib / ImportOp / Maintainer`），由 `world/handler.py` 强制动作级 RBAC、乐观锁与引用完整性校验 | 一个共享频道（`support-desk`）+ 可配置 `N` 名同质客服（默认 `Support_1`，`--num-agents N` 一键扩展），测试队列领取、单次限领与多客服并发负载分担 |
 | **溯源与偏差披露** | `reports/openlibrary_sampled_sampling_report.{md,json}` 量化披露信噪比富集（实体问题占比 60.5%、变更流 23.8%）、时间压缩倍率、Issue 过滤漏斗与回滚清单 | `reports/sampling_report.{md,json}` 对照原始 1,000 单状态分布、抽样工单用户订单覆盖及上游参考动作（不拷入运行目录） |
 
 > **诊断型合成基准设计**：`dual_resource_template` 与 `warehouse_v2` 则采用受控合成方式，围绕**多主体局部目标、共享可变资源、分权守门人、局部异步事件**四个正交原语构造可重复复现的并发竞态、策略死锁、动态一致性与排队气泡测试点，并自带确定性离线评测器。

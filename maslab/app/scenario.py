@@ -10,11 +10,11 @@ import shutil
 import tempfile
 
 from maslab.app.events import stage_events, validate_events
-from maslab.app.registry import RegistryError
+from maslab.protocol.errors import RegistryError
 from maslab.app.runtime_config import RuntimeConfig
 from maslab.app.scenario_package import read_input_json, under_operator_home, validate_package
-from maslab.app.task_machine import TaskStateMachine, validate_selectors, validate_task_machine
-from maslab.app.task_templates import assignment_action, expand_task, validate_task
+from maslab.protocol.task_machine import TaskStateMachine, validate_selectors, validate_task_machine
+from maslab.protocol.task_templates import assignment_action, expand_task, validate_task
 from maslab.app.world_tools import WorldGateway, stage_world, validate_world_config
 
 

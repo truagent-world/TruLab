@@ -376,6 +376,21 @@ class ScenarioTests(unittest.TestCase):
                 self.assertEqual(config["tasks"][0]["instruction"], snippet)
                 self.assertEqual(config["tasks"][0]["title"], snippet)
 
+    def test_event_task_preserves_a_parameter_that_names_another_parameter(self):
+        snippet = '/books/{id} f"{id}" {{id}} {id[0]}'
+        self.config["task_templates"] = {"fetch": {
+            "channel": "operations", "title": "Fetch {id}",
+            "instruction": "{snippet} for {id}; repeat {snippet}",
+        }}
+        self.config["events"] = [{"id": "fetch", "trigger": {"type": "at", "seconds": 0},
+                                  "actions": [{"type": "task_create", "template": "fetch",
+                                               "params": {"id": 42, "snippet": snippet}}]}]
+        self.write_config(self.config)
+        config, _ = load_scenario(self.template)
+        task = config["events"][0]["actions"][0]
+        self.assertEqual(task["title"], "Fetch 42")
+        self.assertEqual(task["instruction"], f"{snippet} for 42; repeat {snippet}")
+
     def test_task_template_placeholders_and_byte_limits(self):
         spec = {"title": "Review {id}", "instruction": "{note}", "channel": "operations"}
         instance = {"template": "review", "params": {"id": 12, "note": "OK"}}

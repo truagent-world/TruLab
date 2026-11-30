@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from maslab.app.models import Message
+from maslab.protocol.models import Message
 import hashlib
 
 

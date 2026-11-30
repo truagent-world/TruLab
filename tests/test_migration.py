@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import test_run
 from maslab.app.observability import Observer
-from maslab.app.policy import ContextPolicy
+from maslab.protocol.policy import ContextPolicy
 from maslab.app.scenario import load_scenario
 from maslab.analysis.export import export_snapshot
 from maslab.analysis.format import load

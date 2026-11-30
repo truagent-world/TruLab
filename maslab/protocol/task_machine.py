@@ -5,7 +5,7 @@ from copy import deepcopy
 import re
 from typing import Any
 
-from maslab.app.registry import RegistryError
+from maslab.protocol.errors import RegistryError
 
 
 PHASES = ("unassigned", "active", "terminal")

@@ -10,8 +10,8 @@ import stat
 import tempfile
 import zipfile
 
-from maslab.app.registry import RegistryError
-from maslab.app.task_templates import TEXT_LIMITS, expand_task, validate_template_definitions
+from maslab.protocol.errors import RegistryError
+from maslab.protocol.task_templates import TEXT_LIMITS, expand_task, validate_template_definitions
 
 
 MAX_FILES = 2000

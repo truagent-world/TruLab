@@ -10,48 +10,15 @@ DevA 为 Jinja 翻译结果增加 LRU 缓存（feature6），DevB 为翻译消�
 
 ```bash
 chmod 700 -- "$(git rev-parse --path-format=absolute --git-common-dir)" scenarios/cooperbench
-python3 -m maslab scenario validate scenarios/cooperbench
+python3 -m maslab validate scenarios/cooperbench
 python3 -m maslab run JinjaPair01 --scenario cooperbench --init-only
 ```
 
 上述命令建立两名开发者、一条共享频道及两项任务。默认配置由操作者准备开发工作树。每次实验均使用新的 Run 名称。
 
-## 使用容器工作区和共享 Git 仓库
+## 准备开发工作区
 
-要让控制器托管开发工作区，在场景的私有副本中把下列对象设为 `scenario.json` 的 `config.world`。示例中的 `jinja-dev:task1559` 是本地开发镜像标签。准备镜像时，使用含 POSIX shell、GNU coreutils 的 timeout 工具及 Git daemon 的 Linux 环境，将 Jinja 的 Git 仓库放入 `/workspace/repo`，检出基线 `896a62135bcc151f2997e028c5125bec2cb2431f`，安装 Git、Python 及测试依赖。官方评测材料由操作者在容器外保存。
-
-```json
-{
-  "services": {
-    "repository": {
-      "type": "docker_exec",
-      "image": "jinja-dev:task1559",
-      "workdir": "/workspace/repo",
-      "network": "none",
-      "shared_git_remote": true,
-      "timeout_seconds": 60,
-      "max_output_bytes": 65536,
-      "role_bindings": {
-        "agent:DevA": {"workdir": "/workspaces/dev-a", "branch": "cache"},
-        "agent:DevB": {"workdir": "/workspaces/dev-b", "branch": "versions"}
-      }
-    }
-  }
-}
-```
-
-在这份副本上执行上节的场景校验与初始化命令。两个 Agent 经自己的 `tools.sock` 身份进入同一 Run 容器，在各自的 Agent 工具环境中，将 `run_socket` 设为控制器提示里本 Run 的 `tools.sock` 绝对路径，再运行下列命令确认初始提交与本人分支。
-
-```bash
-world() { python3 /usr/local/libexec/maslab/tools.py "$run_socket" world "$@"; }
-world help
-world repository.exec --params '{"argv":["git","rev-parse","HEAD"]}'
-world repository.exec --params '{"argv":["git","branch","--show-current"]}'
-```
-
-开发者在 `engineering` 中约定共享接口及提交顺序，各自提交修改。DevA 可以执行 `world repository.exec --params '{"argv":["git","push","origin","cache"]}'`，DevB 随后执行 `git fetch origin` 并按双方约定将自己的提交变基到 `origin/cache`。这些 Git 操作都经 `repository.exec` 调用；`origin` 是本次 Run 容器内的共享裸库，断网时也可推拉。
-
-请先各自记录提交哈希并交付原始补丁，再开始集成。新增文件需先 `git add`，然后用 `world repository.diff` 导出相对初始基线的差异。若返回 `truncated: true`，在各自的 Agent 环境分文件导出并核对补丁完整性，再提交到频道的 `output/`。集成分支可用于联合调试，原始提交供下节的官方验收复核。
+实验操作者为两名开发者分别准备基于下述提交的工作树和测试依赖。若使用外部容器或共享 Git 远端，其启动、席位隔离及清理由实验侧负责。需要让 Agent 经平台操作该系统时，在场景的私有副本中用 `world.handler` 注册专用处理器，按 `tools.sock` 对端 UID 所映射的 Agent 身份授权工作区和操作，再返回审计标记。双方在频道协调改动，各自交付原始补丁到频道输出目录，再由操作者独立评测。[世界工具接入契约](../../docs/USER_INPUT_CONTRACT.md)
 
 ## 复核两份原始补丁
 

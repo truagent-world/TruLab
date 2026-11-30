@@ -15,12 +15,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from maslab.app.events import format_events, has_pending_blocking_events, persist_clock, tick_events
-from maslab.app.models import Message
+from maslab.protocol.models import Message
 from maslab.app.observability import Observer, observed_reply
-from maslab.app.policy import ContextPolicy, collaboration_context
+from maslab.protocol.policy import ContextPolicy, collaboration_context
 from maslab.app.registry import RunRegistry, RegistryError
 from maslab.app.runtime_config import RuntimeConfig
-from maslab.app.task_machine import validate_selectors
+from maslab.protocol.task_machine import validate_selectors
 from maslab.app.tasks import Tasks
 from maslab.app.trace import Trace
 from maslab.app.world_tools import WorldGateway

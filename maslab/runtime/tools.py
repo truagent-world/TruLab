@@ -10,9 +10,22 @@ import struct
 import sys
 import threading
 
-LIMIT = 262144
-# Escaped JSON can use six bytes per byte of driver output.
-WORLD_REPLY_LIMIT = 2 * 1024 * 1024
+if __package__:
+    from maslab.protocol import tool_protocol
+else:
+    # Isolated Python cannot import the checkout. Load only the exact companion file.
+    from runpy import run_path
+    from types import SimpleNamespace
+
+    directory = Path(__file__).resolve().parent
+    if directory.parts[-2:] == ("maslab", "runtime"):
+        contract = directory.parent / "protocol/tool_protocol.py"
+    else:
+        contract = directory / "tool_protocol.py"
+    tool_protocol = SimpleNamespace(**run_path(str(contract)))
+
+LIMIT = tool_protocol.LIMIT
+WORLD_REPLY_LIMIT = tool_protocol.WORLD_REPLY_LIMIT
 
 
 class TaskServer(socketserver.ThreadingUnixStreamServer):
@@ -60,12 +73,7 @@ class Handler(socketserver.StreamRequestHandler):
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
                 raise ValueError("请求过长或不完整")
             request = json.loads(raw)
-            allowed = {
-                "action", "task", "transition", "note", "eligible", "channel", "title", "instruction",
-                "request_id", "target", "body", "after", "limit", "reply_to", "assignee",
-                "op", "params",
-            }
-            if not isinstance(request, dict) or set(request) - allowed:
+            if not isinstance(request, dict) or set(request) - tool_protocol.REQUEST_FIELDS:
                 raise ValueError("不支持的请求字段（身份由进程 UID 决定）")
             result = self.server.dispatch(agent_id, request)
             response = {"ok": True, "result": result}
@@ -112,7 +120,7 @@ def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description="Run collaboration and world tools (identity from process UID)")
     parser.add_argument("socket")
-    parser.add_argument("action", choices=["channels", "read", "send", "list", "create", "transition", "task-schema", "world"])
+    parser.add_argument("action", choices=tool_protocol.ACTIONS)
     parser.add_argument("target", nargs="?", help="Channel name/ID, Thread ID, Task ID, or world op name")
     parser.add_argument("verb", nargs="?", help="Task transition action name (for `transition <task-id> <verb>`)")
     parser.add_argument("--title")

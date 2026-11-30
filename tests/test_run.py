@@ -13,7 +13,7 @@ from maslab.app.tasks import Tasks, FIELDS
 from maslab.app.controller import RunController
 from maslab.raft.client import RaftClient, RaftError
 from maslab.runtime.harness import HarnessError
-from maslab.app.models import HarnessResult
+from maslab.protocol.models import HarnessResult
 
 
 class FakeTaskBoard:
@@ -294,8 +294,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual(RunRegistry(self.root).progress('A','T')['id'],'S1')
 
     def test_context_budget_consumes_earliest_unread_batch_without_skipping(self):
-        from maslab.app.policy import ContextPolicy
-        from maslab.app.models import Message
+        from maslab.protocol.policy import ContextPolicy
+        from maslab.protocol.models import Message
         policy = ContextPolicy(max_bytes=100)
         messages = [Message(str(i), 'T', 'human', 'x'*40, i) for i in range(1, 5)]
         batch = policy.pending_batch(messages)
@@ -325,7 +325,7 @@ class RunTests(unittest.TestCase):
         self.assertFalse(c._eligible('A',target,self.store.read()))
 
     def test_oversized_unread_is_not_consumed_or_sent_to_model(self):
-        from maslab.app.policy import ContextPolicy
+        from maslab.protocol.policy import ContextPolicy
         c = self.controller(); c.policy = ContextPolicy(100)
         self.client.rows['T'] = [{'id':'large','seq':4,'content':'x'*101,'senderId':'human'}]
         with self.assertRaisesRegex(ValueError, '超过上下文预算'):
@@ -1139,7 +1139,7 @@ class RunTests(unittest.TestCase):
             handler.handle()  # Must not raise.
 
     def test_runtime_config_controls_max_held_rereviews_and_context_budget(self):
-        from maslab.app.policy import ContextPolicy
+        from maslab.protocol.policy import ContextPolicy
         from maslab.app.runtime_config import RuntimeConfig
 
         c = self.communication_controller()
@@ -1165,7 +1165,7 @@ class RunTests(unittest.TestCase):
             self.assertEqual(pending['held_needs_review'], expected_count <= 1)
 
     def test_custom_task_machine_four_state_review_flow_and_task_schema_tool(self):
-        from maslab.app.task_machine import validate_task_machine
+        from maslab.protocol.task_machine import validate_task_machine
 
         machine = validate_task_machine(
             {
@@ -1274,7 +1274,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(claimed['assignee_agent_id'], 'B')
 
     def test_max_claims_per_turn_configurable_and_unlimited(self):
-        from maslab.app.task_machine import validate_task_machine
+        from maslab.protocol.task_machine import validate_task_machine
 
         self._enable_multi_task_raft()
         c = self.controller()

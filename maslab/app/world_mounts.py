@@ -17,9 +17,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from maslab.app.registry import RegistryError
+from maslab.protocol.errors import RegistryError, WorldError
 from maslab.app.runtime_config import RuntimeConfig
-from maslab.app.task_machine import validate_selectors
+from maslab.protocol.task_machine import validate_selectors
 
 
 MOUNT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -53,15 +53,6 @@ MCP_MOUNT_KEYS = {
     "allow_private_network",
 }
 MAX_REDIRECTS = 5
-
-
-class WorldError(RuntimeError):
-    """Structured domain error surfaced to Agents with machine-readable code."""
-
-    def __init__(self, code: str, message: str, *, details: dict | None = None) -> None:
-        super().__init__(message)
-        self.code = str(code)
-        self.details = dict(details) if isinstance(details, dict) else {}
 
 
 def normalize_domain_list(raw: Any, label: str) -> list[str]:

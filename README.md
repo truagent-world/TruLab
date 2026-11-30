@@ -157,9 +157,9 @@ python -m maslab run OLSampledRun --scenario openlibrary_sampled \
 | 源码模块 | 职责 |
 | --- | --- |
 | `maslab/__main__.py` · `maslab/app/controller.py` · `runtime_config.py` | CLI 入口、主循环、`RuntimeConfig` 工程阈值、自然收敛、`CLAIM_CHECK` 限额调度与回写 |
-| `maslab/app/tasks.py` · `task_machine.py` · `registry.py` · `lifecycle.py` | 3-Phase × 自定义状态机与同空间重检、原子状态存储、Run 与 server 生命周期 |
+| `maslab/app/tasks.py` · `registry.py` · `lifecycle.py` · `maslab/protocol/task_machine.py` | 3-Phase × 自定义状态机与同空间重检、原子状态存储、Run 与 server 生命周期 |
 | `maslab/app/world_tools.py` · `world_mounts.py` · `events.py` | 通用受控世界网关、只读 Web/MCP 多后端挂载、`Trigger × Action[]` 事件驱动引擎与活跃时钟 |
-| `maslab/app/scenario.py` · `scenario_package.py` · `policy.py` | v2 场景校验/初始化/反向白名单探针与上下文切片策略 |
+| `maslab/app/scenario.py` · `scenario_package.py` · `maslab/protocol/policy.py` | v2 场景校验/初始化/反向白名单探针与上下文切片策略 |
 | `maslab/app/observability.py` · `report.py` · `maslab/analysis/export.py` | 规范事件流、离线快照报告与原生 `dsh` 轨迹合并 |
 | `maslab/runtime/harness.py` · `tools.py` · `environment.py` · `env_admin.py` | `dsh` 调用与插件禁用、`tools.sock` 协议、OS 账号与 ACL 隔离 |
 | `maslab/raft/client.py` · `trace_viewer/` | Raft HTTP 客户端与本地/静态轨迹查看器 |

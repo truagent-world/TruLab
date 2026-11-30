@@ -9,9 +9,9 @@ import tempfile
 import time
 from typing import Any
 
-from maslab.app.registry import RegistryError
-from maslab.app.task_machine import PHASES
-from maslab.app.task_templates import expand_task, validate_task
+from maslab.protocol.errors import RegistryError
+from maslab.protocol.task_machine import PHASES
+from maslab.protocol.task_templates import expand_task, validate_task
 
 
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
