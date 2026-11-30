@@ -81,8 +81,6 @@ def expand_task(spec, templates):
     required = set()
     for field in TEXT_LIMITS:
         task[field] = _render(task.get(field), values, required, field)
-        if any(token.group(1) for token in _FIELD.finditer(task[field])):
-            raise RegistryError("Task 展开后仍含未替换占位符")
         if not task[field].strip():
             raise RegistryError(f"Task {field} 展开后不能为空")
     if values.keys() != required:

@@ -365,6 +365,17 @@ class ScenarioTests(unittest.TestCase):
         self.c.tasks.assign_created_task("scenario-R-0", task, aid)
         self.assertIsNone(self.c.registry.read()["tasks"][task["id"]]["assignee_agent_id"])
 
+    def test_task_template_preserves_braces_in_parameter_values(self):
+        template = {"channel": "operations", "title": "{left}{right}", "instruction": "{snippet}"}
+        for left, right in (("/books/", "{id}"), ("f", '"{key}"'), ("{{name}}", ""), ("{", "snippet}")):
+            snippet = left + right
+            with self.subTest(snippet=snippet):
+                task = {"template": "review", "params": {"left": left, "right": right, "snippet": snippet}}
+                self.write_config({**self.config, "task_templates": {"review": template}, "tasks": [task]})
+                config, _ = load_scenario(self.template)
+                self.assertEqual(config["tasks"][0]["instruction"], snippet)
+                self.assertEqual(config["tasks"][0]["title"], snippet)
+
     def test_task_template_placeholders_and_byte_limits(self):
         spec = {"title": "Review {id}", "instruction": "{note}", "channel": "operations"}
         instance = {"template": "review", "params": {"id": 12, "note": "OK"}}
@@ -377,8 +388,6 @@ class ScenarioTests(unittest.TestCase):
             ({}, {"params": {"id": "中" * 84, "note": "n"}}),
             ({}, {"params": {"id": 1, "note": "中" * 21846}}),
             ({}, {"params": {"id": [], "note": "n"}}),
-            ({}, {"params": {"id": 1, "note": "{missing}"}}),
-            ({"title": "{id}{note}"}, {"params": {"id": "{", "note": "missing}"}}),
             ({}, {"assignee": "ghost"}), ({}, {"title": "override"}),
         ]
         for definition, update in invalid:
