@@ -470,6 +470,29 @@ class WorldServiceTests(unittest.TestCase):
         self.assertIn("kill", cleanup[-1])
         self.assertEqual(cleanup[cleanup.index("--user") + 1], command_uid)
 
+    def test_timeout_cleanup_accepts_its_own_sigkill(self):
+        docker = FakeDocker()
+        docker.exec_result = {"exit_code": 124, "timed_out": False, "truncated": False,
+                              "stdout": "partial output", "stderr": ""}
+        cleanup = {"exit_code": 137, "timed_out": False}
+
+        def runner(argv, **limits):
+            result = docker(argv, **limits)
+            if argv[-1] == "kill -KILL -1 2>/dev/null || true":
+                result.update(cleanup)
+            return result
+
+        _, gateway = self.start({"repository": DOCKER}, runner=runner)
+        result, audit = gateway.call(DEVA, "repository.exec", {"argv": ["pytest"]})
+        self.assertEqual(result, {**docker.exec_result, "timed_out": True})
+        self.assertTrue(audit["mutated"])
+        for code, timed_out in ((125, False), (137, True)):
+            with self.subTest(code=code, timed_out=timed_out):
+                cleanup.update(exit_code=code, timed_out=timed_out)
+                with self.assertRaises(WorldError) as caught:
+                    gateway.call(DEVA, "repository.exec", {"argv": ["pytest"]})
+                self.assertEqual(caught.exception.code, "SERVICE_UNAVAILABLE")
+
     def test_delete_does_not_remove_foreign_container(self):
         docker = FakeDocker()
         cfg, gateway = self.start({"repository": DOCKER}, runner=docker)

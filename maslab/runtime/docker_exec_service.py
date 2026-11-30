@@ -485,9 +485,12 @@ class DockerExecService:
                 # this seat's numeric UID: it has no CAP_KILL, and cannot signal any peer.
                 # A diff runs a fixed, guest-time-limited Git process with no user helpers.
                 if mutating:
-                    self._admin("exec", "--user", uid + ":" + uid, "--workdir", "/", cid,
-                                "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "/bin/sh", "-c",
-                                "kill -KILL -1 2>/dev/null || true")
+                    cleanup = self._docker("exec", "--user", uid + ":" + uid, "--workdir", "/", cid,
+                                           "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "/bin/sh", "-c",
+                                           "kill -KILL -1 2>/dev/null || true")
+                    # The cleanup shell can itself receive SIGKILL (128 + 9).
+                    if cleanup["timed_out"] or cleanup["exit_code"] not in (0, 137):
+                        raise WorldError("SERVICE_UNAVAILABLE", f"Docker timeout cleanup failed for {self.name}")
                 result = dict(result, timed_out=True)
         return result, {"mutated": mutating, "target_keys": [wd]}
 
