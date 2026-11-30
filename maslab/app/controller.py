@@ -1552,7 +1552,7 @@ class RunController:
         briefing = state.get("config", {}).get("briefing") or ""
         boundary_note = (
             "运行边界：本环境包含受控世界网关（使用下方 world 工具访问角色获准的操作），严禁直接访问外网或外部代理；"
-            if world_exposed and (has_mounts or world_gateway.services) else
+            if world_exposed and has_mounts else
             "运行边界：本环境包含受控可写世界数据库（所有世界读写须经下方 world 工具，具备角色权限、乐观锁版本校验与实时审计流），严禁访问外网或外部代理；"
             if world_exposed else
             "运行边界：本环境为封闭离线快照，仅依据授权目录内的本地资料工作，严禁访问外网或外部代理；"

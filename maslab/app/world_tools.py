@@ -1,4 +1,4 @@
-"""Domain-agnostic gateway for local handlers, read-only mounts and managed services."""
+"""Domain-agnostic gateway for local handlers and read-only mounts."""
 from __future__ import annotations
 
 import importlib.util
@@ -13,11 +13,10 @@ from maslab.app.registry import RegistryError
 from maslab.app.runtime_config import RuntimeConfig
 from maslab.app.task_machine import actor_matches_selector
 from maslab.app.world_mounts import WorldError, _validate_allowed_by, build_mount, validate_mounts_config
-from maslab.runtime.world_drivers import build_service, validate_services_config
 
 
 WORLD_DIR = "world"
-ALLOWED_WORLD_KEYS = {"handler", "db", "database", "description", "settings", "expose_to_agents", "mounts", "services"}
+ALLOWED_WORLD_KEYS = {"handler", "db", "database", "description", "settings", "expose_to_agents", "mounts"}
 
 
 def _safe_world_rel(value, label: str) -> PurePosixPath:
@@ -128,14 +127,13 @@ def validate_world_config(
             raise RegistryError(f"world.db 文件不存在: {db_rel}")
 
     mounts = validate_mounts_config(world_cfg.get("mounts"), groups=groups, agent_names=agent_names)
-    services = validate_services_config(world_cfg.get("services"), mounts=mounts, groups=groups, agent_names=agent_names)
     database = None
     if world_cfg.get("database") is not None:
         if handler_rel is not None or db_rel is not None or "db" in mounts:
             raise RegistryError("world.database 不能与手写 handler、顶层 db 或名为 db 的挂载同时使用")
         database = _database_config(world_cfg["database"], template, groups=groups, agent_names=agent_names)
-    if handler_rel is None and database is None and not mounts and not services:
-        raise RegistryError("config.world 至少需要声明 handler、database、mounts 或 services")
+    if handler_rel is None and database is None and not mounts:
+        raise RegistryError("config.world 至少需要声明 handler、database 或 mounts")
 
     description = world_cfg.get("description", "")
     if not isinstance(description, str):
@@ -158,8 +156,6 @@ def validate_world_config(
         result["database"] = database
     if mounts:
         result["mounts"] = mounts
-    if services:
-        result["services"] = services
     return result
 
 
@@ -174,14 +170,12 @@ def stage_world(
     """Copy template ``world/`` (when needed) into controller-owned ``runs/<Run>/world/`` (0700)."""
     normalized = validate_world_config(world_cfg, template, groups=groups, agent_names=agent_names)
     assert normalized is not None
-    if normalized.get("services") and run_root.absolute() != run_root.resolve():
-        raise RegistryError("服务 Run 路径不允许符号链接或路径穿越")
     run_root = run_root.resolve()
     source_root = template / WORLD_DIR
     needs_dir = bool(normalized.get("handler") or normalized.get("database"))
     if source_root.is_symlink() or ((needs_dir or source_root.exists()) and not source_root.is_dir()):
         raise RegistryError("场景缺少 world/ 目录")
-    if not source_root.exists() and not normalized.get("services"):
+    if not source_root.exists():
         return normalized
     dest_root = run_root / WORLD_DIR
     if dest_root.is_symlink():
@@ -189,8 +183,6 @@ def stage_world(
     dest_root.mkdir(mode=0o700, exist_ok=True)
     os.chmod(dest_root, 0o700)
     for src in sorted(source_root.rglob("*")):
-        if normalized.get("services") and src.name.startswith(".service-"):
-            raise RegistryError("场景 world/ 不得包含服务运行元数据")
         if src.is_symlink():
             raise RegistryError(f"world/ 不允许符号链接: {src.name}")
         rel = src.relative_to(source_root)
@@ -235,33 +227,27 @@ class WorldGateway:
         handler=None,
         *,
         mounts: dict | None = None,
-        services: dict | None = None,
         runtime: RuntimeConfig | None = None,
     ) -> None:
         self.run_dir = Path(run_dir).resolve()
         self.config = dict(config)
         self.handler = handler
         self.mounts = dict(mounts or {})
-        self.services = dict(services or {})
         self.runtime = runtime or RuntimeConfig()
         self._local_lock = threading.RLock()
         self._lock = self._local_lock
 
     @classmethod
-    def from_run(cls, run_dir: Path, config: dict, *, runtime: RuntimeConfig | None = None,
-                 runner=None, opener=None, secret_resolver=None) -> "WorldGateway":
-        if config.get("services") and Path(run_dir).absolute() != Path(run_dir).resolve():
-            raise RegistryError("服务 Run 路径不允许符号链接或路径穿越")
+    def from_run(cls, run_dir: Path, config: dict, *, runtime: RuntimeConfig | None = None) -> "WorldGateway":
         run_dir = Path(run_dir).resolve()
         rt = runtime or RuntimeConfig()
         world_root = run_dir / WORLD_DIR
         handler = None
 
-        if config.get("database") is not None or config.get("services"):
-            config = validate_world_config(config, run_dir)
         if config.get("database") is not None:
             from maslab.app.generic_db import GenericSqliteHandler
 
+            config = validate_world_config(config, run_dir)
             handler = GenericSqliteHandler(run_dir, config["database"])
         elif config.get("handler"):
             handler_rel = _safe_world_rel(config.get("handler"), "world.handler")
@@ -288,11 +274,6 @@ class WorldGateway:
             else:
                 raise RegistryError("world handler 必须提供 create_handler(...) 或 WorldHandler 类")
 
-        services = {
-            name: build_service(name, scfg, run_dir=run_dir, runner=runner, opener=opener,
-                                secret_resolver=secret_resolver)
-            for name, scfg in (config.get("services") or {}).items()
-        }
         mounts: dict = {}
         try:
             for name, mcfg in (config.get("mounts") or {}).items():
@@ -305,15 +286,13 @@ class WorldGateway:
                     pass
             raise
 
-        return cls(run_dir, config, handler, mounts=mounts, services=services, runtime=rt)
+        return cls(run_dir, config, handler, mounts=mounts, runtime=rt)
 
     def initialize(self) -> None:
         hook = getattr(self.handler, "on_initialize", None) if self.handler is not None else None
         if callable(hook):
             with self._local_lock:
                 hook()
-        for service in self.services.values():
-            service.initialize()
 
     def close(self) -> None:
         if self.handler is not None:
@@ -326,7 +305,7 @@ class WorldGateway:
                     except Exception:
                         pass
                     break
-        for resource in (*self.mounts.values(), *self.services.values()):
+        for resource in self.mounts.values():
             try:
                 resource.close()
             except Exception:
@@ -355,9 +334,6 @@ class WorldGateway:
         if self.mounts:
             mount_summary = ", ".join(f"{name}({m.config['type']})" for name, m in self.mounts.items())
             parts.append(f"只读外部挂载: {mount_summary}")
-        services = [name for name, service in self.services.items() if service.help(actor or {}).get("ops")]
-        if services:
-            parts.append("可用服务: " + ", ".join(services))
         return " | ".join(parts)
 
     @staticmethod
@@ -391,22 +367,6 @@ class WorldGateway:
 
         if self.config.get("database") is not None and op_name in {"db.insert", "db.update", "db.delete"}:
             raise WorldError("FORBIDDEN", "只读世界检查不能修改数据库")
-        service_target = self._resolve(self.services, op_name)
-        if service_target:
-            _, service, sub_op = service_target
-            if service.is_mutating(sub_op):
-                raise WorldError("FORBIDDEN", "只读世界检查不能执行写操作")
-            result, _ = service.call(actor, sub_op, payload)
-            if result.get("truncated"):
-                return False
-            if "body" in result:
-                body = result["body"]
-                if isinstance(body, dict):
-                    for key in ("matched", "ok", "value"):
-                        if key in body:
-                            return bool(body[key])
-                return bool(body)
-            return result.get("exit_code") == 0
 
         mount_target = self._resolve(self.mounts, op_name)
         if mount_target is not None:
@@ -460,15 +420,7 @@ class WorldGateway:
             else:
                 result = {"actor": actor.get("name"), "description": self.prompt_summary(actor),
                           "ops": [], "mounts": mount_helps}
-            if self.services:
-                result["services"] = {name: info for name, service in self.services.items()
-                                      if (info := service.help(actor)).get("ops")}
             return result, {"mutated": False, "target_keys": []}
-
-        service_target = self._resolve(self.services, op_name)
-        if service_target:
-            _, service, sub_op = service_target
-            return service.call(actor, sub_op, payload)
 
         mount_target = self._resolve(self.mounts, op_name)
         if mount_target is not None:

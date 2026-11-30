@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 from maslab.app.registry import RegistryError, RunRegistry
 from maslab.raft.client import RaftError
 from maslab.runtime.environment import RunEnvironment
-from maslab.runtime.world_drivers import teardown_services
 
 
 def _exclusive(registry, server_id):
@@ -102,7 +101,7 @@ def bind_existing(directory, client, server_id):
         registry.close()
 
 
-def delete_run(directory, client, *, state_dir=Path("state"), runner=None):
+def delete_run(directory, client, *, state_dir=Path("state")):
     directory = Path(directory)
     if directory.absolute() != directory.resolve():
         raise RegistryError("拒绝通过符号链接或路径穿越删除 Run")
@@ -133,9 +132,6 @@ def delete_run(directory, client, *, state_dir=Path("state"), runner=None):
             current["deleting"] = True
             if sid:
                 current["server_id"] = sid
-        world_config = state.get("config", {}).get("world") or {}
-        if world_config.get("services"):
-            teardown_services(registry.directory, world_config, runner=runner)
         if sid and not state.get("server_deleted"):
             scoped.delete_server()
             with registry.transaction() as current:

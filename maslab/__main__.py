@@ -70,12 +70,11 @@ def _main() -> None:
             print(f"VALID {catalog_key(manifest)}; fingerprint={fingerprint}")
             if args.command == "validate":
                 world = config.get("world") or {}
-                services = sorted({s["type"] for s in (world.get("services") or {}).values()})
                 print(f"groups={len(config.get('groups', []))} agents={len(config['expanded_agents'])} "
                       f"channels={len(config.get('channels', []))} tasks={len(config.get('tasks', []))} "
                       f"task_templates={len(config.get('task_templates', {}))} events={len(config.get('events', []))}")
                 print(f"database={int(world.get('database') is not None)} handler={int(bool(world.get('handler')))} "
-                      f"services={','.join(services) or '-'} mounts={len(world.get('mounts') or {})}")
+                      f"mounts={len(world.get('mounts') or {})}")
         except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
             parser.error(str(exc))
         return

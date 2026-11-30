@@ -81,6 +81,12 @@ class TaskCliTests(unittest.TestCase):
             self.assertEqual(controller.call_count, 1)
             self.assertFalse(Path("runs/Bad").exists())
 
+    def test_external_template_parameters_preserve_literal_braces(self):
+        text = '/books/{id} f"{key}" {{var}}'
+        self.overlay.write_text(json.dumps({"tasks": [{"template": "review", "params": {"item": text}}]}))
+        config, _ = load_scenario(self.scenario, tasks_file=self.overlay)
+        self.assertEqual(config["tasks"][-1]["instruction"], "Read " + text)
+
     def test_resume_compares_explicit_overlay_against_saved_run(self):
         _, fingerprint = load_scenario(self.scenario, tasks_file=self.overlay)
         registry = RunRegistry(Path("runs/Existing"), create=True)
