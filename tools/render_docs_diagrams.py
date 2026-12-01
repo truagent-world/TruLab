@@ -253,7 +253,7 @@ def build_platform_kernel_architecture() -> str:
     # Tier 1 (y=62, h=92): 3 equal-width entry cards (316px each, 24px gap = 996px)
     _node_box(
         els, 32, 62, 316, 92, "scenario.json (v2.0)",
-        [("Groups · Channels · Tasks", True), ("Events · World", True)],
+        [("Groups · Channels · Tasks", True), ("Events · World (DB/Ops)", True)],
         stroke="#94a3b8", fill="#ffffff", center=True, title_size=16.5, line_size=14.2, line_gap=22, top_pad=28, title_gap=26,
     )
     _node_box(
@@ -263,8 +263,8 @@ def build_platform_kernel_architecture() -> str:
     )
     _node_box(
         els, 712, 62, 316, 92, "maslab CLI",
-        [("validate · run · chat", True), ("batch · report · view", True)],
-        stroke="#94a3b8", fill="#ffffff", center=True, title_size=16.5, line_size=14.2, line_gap=22, top_pad=28, title_gap=26,
+        [("validate/import (--db)", True), ("run · batch · trace · view", True)],
+        stroke="#94a3b8", fill="#ffffff", center=True, title_size=16.5, line_size=14.0, line_gap=22, top_pad=28, title_gap=26,
     )
 
     # Tier 2 (y=186, h=116): maslab/protocol/ (5 equal-width cards = 964px)
@@ -291,25 +291,25 @@ def build_platform_kernel_architecture() -> str:
     app_cards = [
         ("RunController", [("主循环 · 调度优先级", False), ("多维游标 · 自然收敛", False)]),
         ("TaskEngine", [("3-Phase × 自定义状态", False), ("max_claims_per_turn", True)]),
-        ("EventEngine", [("at / task / world 触发", False), (".events/ 动作执行", False)]),
-        ("WorldGateway", [("SQLite · Mounts · Handler", False), ("动作级 RBAC · 乐观锁", False)]),
+        ("EventEngine", [("at/task/file/observer/world", False), (".events/ 动作与观测", False)]),
+        ("WorldGateway", [("DB · Ops · Mounts · Handler", False), ("RBAC · 乐观锁 · 不变式 · 并发", False)]),
     ]
     aw, agap = 228, 17.3
     for idx, (atitle, alines) in enumerate(app_cards):
         ax = 48 + idx * (aw + agap)
         _node_box(
             els, ax, 382, aw, 80, atitle, alines,
-            stroke="#b45309", fill="#ffffff", center=True, title_size=16.5, line_size=14.2, line_gap=22, top_pad=26, title_gap=24,
+            stroke="#b45309", fill="#ffffff", center=True, title_size=16.5, line_size=13.0, line_gap=22, top_pad=26, title_gap=24,
         )
 
     # Tier 4 (y=514, h=136): maslab/runtime/ & Backing Stores (4 equal-width cards = 964px)
     els.append('  <rect x="32" y="514" width="996" height="136" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
     els.append(_text(48, 542, "maslab/runtime/ & Backing Stores · 运行时与存储", size=16.5, weight="700", fill="#334155"))
     rt_cards = [
-        ("tools.sock", [("UID → actor 映射", False), ("协作与世界统一入口", False)]),
+        ("tools.sock", [("UID → actor 映射", False), ("协作与服务资源入口", False)]),
         ("Agents (dsh)", [("独立 OS 账号", False), ("按 Agent×Target 续接", False)]),
         ("Raft 协作服务", [("独占 Server · 看板同步", False), ("Channel · Thread", True)]),
-        ("目录与世界存储", [("public · channels · sources", False), ("world/ · state.json", True)]),
+        ("Resource 统一存储", [("文件资源: public/channels/sources", False), ("服务资源: world/ · state.json", True)]),
     ]
     for idx, (rtitle, rlines) in enumerate(rt_cards):
         rx = 48 + idx * (aw + agap)
@@ -323,8 +323,8 @@ def build_platform_kernel_architecture() -> str:
     els.append(
         _text(
             530, 708,
-            "Observability：Observer → events.jsonl → maslab report / trace → trace_viewer/",
-            size=15.5, weight="600", fill="#4c1d95", anchor="middle",
+            "Observability：Observer → events.jsonl → maslab trace / report → trace_viewer/（含并发信号 concurrency_signals）",
+            size=15.0, weight="600", fill="#4c1d95", anchor="middle",
         )
     )
 
@@ -357,7 +357,7 @@ def build_kernel_objects_and_context() -> str:
     obj_cards = [
         ("Group（身份标签）", "#3b82f6", [("仅声明角色集合", False), ("无默认频道或 groups/", False), ("用于频道成员与 RBAC", False)]),
         ("Channel（工作空间）", "#3b82f6", [("显式 groups + agents", False), ("wake_mode 独立配置：", False), ("all / mention_only", True), ("/ none", True)]),
-        ("Resource（文件域）", "#0f766e", [("public/ · channels/", True), ("sources/<aid>/ 只读", True), ("outputs 白名单交付", False)]),
+        ("Resource（统一资源）", "#0f766e", [("文件: public · channels", False), ("只读: sources/<Agent>", False), ("服务: DB · Ops · Mounts", False), ("逃生: Handler · 可选 outputs", False)]),
         ("Task（任务子线程）", "#d97706", [("挂载于父 Channel", False), ("继承成员与文件权限", False), ("独立讨论流与看板同步", False)]),
     ]
     cw, cgap = 228, 17.3
@@ -365,7 +365,7 @@ def build_kernel_objects_and_context() -> str:
         ox = 48 + idx * (cw + cgap)
         _node_box(
             els, ox, 104, cw, 138, otitle, olines,
-            stroke=ostroke, fill="#ffffff", title_size=16.0, line_size=14.2, line_gap=24, top_pad=27, title_gap=26,
+            stroke=ostroke, fill="#ffffff", title_size=16.0, line_size=13.5, line_gap=24, top_pad=27, title_gap=26,
         )
 
     # Tier 2 (y=290, h=46): Full-width projection bus
@@ -448,7 +448,7 @@ def build_kernel_runtime_mechanics() -> str:
     _node_box(
         els, 712, 62, 316, 144, "EventEngine（事件驱动）",
         [
-            ("Trigger: at · task · world (.events/)", False),
+            ("at·task·file·observer·world", False),
             ("Action: file · world · send · task", False),
             ("at 阻塞收敛 · 条件触发非阻塞", False),
         ],
@@ -461,7 +461,7 @@ def build_kernel_runtime_mechanics() -> str:
     els.append(
         _text(
             530, 275,
-            "tools.sock   ·   UID → actor 身份映射   ·   统一承接协作看板与世界工具调用",
+            "tools.sock   ·   UID → actor 身份映射   ·   统一承接协作看板与服务型资源调用",
             size=15.5, weight="600", fill="#1e293b", anchor="middle",
         )
     )
@@ -503,31 +503,38 @@ def build_kernel_runtime_mechanics() -> str:
         stroke="#94a3b8", fill="#ffffff", center=True, title_size=15.5,
     )
 
-    # Right Half: WorldGateway + 3 equal-width backends
+    # Right Half: WorldGateway + 2x2 backend architecture
     els.append('  <rect x="542" y="334" width="486" height="308" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
-    els.append(_text(558, 362, "WorldGateway 与世界后端", size=16.5, weight="700", fill="#334155"))
+    els.append(_text(558, 362, "WorldGateway 与服务型资源后端", size=16.5, weight="700", fill="#334155"))
 
     _node_box(
-        els, 558, 384, 454, 92, "WorldGateway",
+        els, 558, 374, 454, 78, "WorldGateway",
         [
             ("help(actor) 自发现 · 动作级 RBAC", False),
-            ("dispatch 路由 · expose_to_agents 控制", False),
+            ("dispatch 路由 · ConcurrencyTracker", False),
         ],
-        stroke="#b45309", fill="#ffffff", center=True, title_size=16.5, line_size=14.2, line_gap=24, top_pad=28, title_gap=26,
+        stroke="#b45309", fill="#ffffff", center=True, title_size=16.0, line_size=13.8, line_gap=21, top_pad=24, title_gap=22,
     )
 
-    # 3 equal-width backend cards (140px each, 17px gap -> 140*3 + 34 = 454px)
+    # Center orthogonal bus feeding 2x2 grid cleanly
+    els.append('  <line x1="785.0" y1="452.0" x2="785.0" y2="594.0" stroke="#64748b" stroke-width="1.5"/>')
     backends = [
-        (558, "#0f766e", "world.database", [("SQLite · db.*", True), ("表权限 · 乐观锁", False)], False),
-        (715, "#2563eb", "world.mounts", [("Web / MCP", True), ("只读外部挂载", False)], False),
-        (872, "#64748b", "world.handler", [("专用适配代码", False), ("外部系统托管", False)], True),
+        (558, 470, "#0f766e", "arrow-teal", "world.database", [("SQLite (.sqlite/.db/.sql)", False), ("表权限 · 乐观锁 · Invariants", False)], False),
+        (800, 470, "#059669", "arrow-teal", "world.operations", [("无代码声明式 SQL 操作", False), ("RBAC · guards · EXPLAIN", False)], False),
+        (558, 556, "#2563eb", "arrow-blue", "world.mounts", [("Web / MCP 只读挂载", False), ("域名/工具白名单 · 防私网", False)], False),
+        (800, 556, "#64748b", "arrow-slate", "world.handler", [("专用适配代码（逃生舱）", False), ("同库共存 · 外部系统托管", False)], True),
     ]
-    for bx, bstroke, btitle, blines, bdash in backends:
+    bw_card, bh_card = 212, 76
+    for bx, by, bstroke, bmarker, btitle, blines, bdash in backends:
         _node_box(
-            els, bx, 516, 140, 108, btitle, blines,
-            stroke=bstroke, fill="#ffffff", dashed=bdash, center=True, title_size=15.0, line_size=13.5, line_gap=25, top_pad=28, title_gap=28,
+            els, bx, by, bw_card, bh_card, btitle, blines,
+            stroke=bstroke, fill="#ffffff", dashed=bdash, center=True, title_size=14.6, line_size=12.6, line_gap=20, top_pad=23, title_gap=21,
         )
-        _arrow(els, bx + 70, 476, bx + 70, 514, color=bstroke, marker="arrow-slate", dashed=bdash)
+        mid_y = by + bh_card / 2
+        if bx < 785:
+            _arrow(els, 785, mid_y, bx + bw_card + 2, mid_y, color=bstroke, marker=bmarker, dashed=bdash)
+        else:
+            _arrow(els, 785, mid_y, bx - 2, mid_y, color=bstroke, marker=bmarker, dashed=bdash)
 
     # Symmetric routing arrows from Tier 2 bus -> Tier 3 halves
     _arrow(els, 275, 292, 275, 332, color="#2563eb", marker="arrow-blue", label="协作 / transition", label_dx=72, label_dy=5)
@@ -538,8 +545,8 @@ def build_kernel_runtime_mechanics() -> str:
     els.append(
         _text(
             530, 705,
-            "events.jsonl  ←  统一记录状态迁移、事件触发与世界调用，供 maslab report / trace_viewer 回放",
-            size=15.0, weight="600", fill="#334155", anchor="middle",
+            "events.jsonl  ←  统一记录状态迁移、事件触发、世界调用与并发信号，供 maslab trace / trace_viewer 回放",
+            size=14.8, weight="600", fill="#334155", anchor="middle",
         )
     )
     _arrow(els, 275, 642, 275, 674, color="#94a3b8", marker="arrow-slate", dashed=True)
@@ -562,9 +569,9 @@ def build_scenario_migration_protocol() -> str:
         (
             62, "#f8fafc", "#cbd5e1", "一、场景构建者（Scenario Author）", "#3b82f6", "arrow-blue",
             [
-                ("1. 场景包（目录 / ZIP）", [("scenario.json (v2.0)", True), ("public · channels · sources", False), ("顶层 outputs 交付白名单", False)]),
-                ("2. 任务模板（templates）", [("{param_name} 单次替换", False), ("保留参数值中的字面花括号", False), ("静态 tasks 与动态创建共享", False)]),
-                ("3. 离线校验（validate）", [("maslab validate <dir|zip>", True), ("校验配置引用、资格与输出", False), ("输出资源摘要，失败非零退出", False)]),
+                ("1. 场景输入（包或双文件）", [("scenario.json (v2.0) + DB", True), ("目录 / ZIP / --db 散文件上传", False), ("outputs 可选（纯 DB 可省略）", False)]),
+                ("2. 无代码声明（World / Tasks）", [("db(.sqlite/.db/.sql) + ops", True), ("全局 invariants · task_templates", False), ("task_machine + events 规则", False)]),
+                ("3. 离线校验与入库", [("maslab validate <src> [--db]", True), ("EXPLAIN 校验 SQL 与权限引用", False), ("maslab scenario import 入库", True)]),
             ],
         ),
         (
@@ -578,9 +585,9 @@ def build_scenario_migration_protocol() -> str:
         (
             518, "#f8fafc", "#cbd5e1", "三、平台执行与产物（maslab Platform）", "#0f766e", "arrow-teal",
             [
-                ("7. 环境初始化", [("创建独占 Raft 与 OS 账号", False), ("暂存资源目录与受控世界库", False), ("支持 --init-only 分步启动", False)]),
+                ("7. 环境初始化", [("创建独占 Raft 与 OS 账号", False), ("暂存资源目录与受控世界库", False), ("outputs 自动建目录 · --init-only", False)]),
                 ("8. 并行隔离运行", [("多 Run 隔离于 runs/<ID>/", False), ("驱动状态机、事件与世界调用", False), ("按 idle_timeout / 时长收敛", False)]),
-                ("9. 产物导出与回放", [("outputs/ · state · events", True), ("report.md · merged.json", True), ("支持 trace_viewer 离线回放", False)]),
+                ("9. 轨迹导出与回放", [("outputs/ · state · events", True), ("merged.json · 并发信号", False), ("trace_viewer 离线/本机回放", False)]),
             ],
         ),
     ]
@@ -593,7 +600,7 @@ def build_scenario_migration_protocol() -> str:
             cx = 48 + idx * (cw + cgap)
             _node_box(
                 els, cx, ly + 42, cw, 126, ctitle, clines,
-                stroke=cstroke, fill="#ffffff", title_size=16.0, line_size=14.2, line_gap=25, top_pad=28, title_gap=29,
+                stroke=cstroke, fill="#ffffff", title_size=15.5, line_size=13.5, line_gap=25, top_pad=28, title_gap=29,
             )
             if idx < 2:
                 _arrow(els, cx + cw + 2, ly + 105, cx + cw + cgap - 2, ly + 105, color=cstroke, marker=amarker)
@@ -805,7 +812,7 @@ def build_scenario_openlibrary_env() -> str:
             "受控可写书目世界（Writable World）", "0700 单一真相源", "#059669",
             [
                 ("5 张真相表", "authors · works · editions · redirects · rc"),
-                ("并发校验", "expected_rev 乐观锁 · 拦截空标题与 2098 年"),
+                ("并发与守卫", "expected_rev + 2 条库级 invariants（防空/自环）"),
             ],
             [
                 ("数据规模", "T=0 共 76 实体 + T+180s 增量 43 实体"),
@@ -1020,7 +1027,7 @@ def build_scenario_tau_retail() -> str:
             ],
             [
                 ("结案台账", "channels/support-desk/output/ticket_log.md"),
-                ("执行载体", "每张工单独立 Raft Thread + 私有 Session"),
+                ("模板与载体", "support_ticket 模板 · 独立 Thread/Session"),
             ],
         ),
         (
@@ -1116,7 +1123,7 @@ def build_scenario_tau_retail() -> str:
             [
                 ("transfer_to_human_agents", ""),
                 ("写入 escalations + audit_log", ""),
-                ("递增 revision · expected_rev", ""),
+                ("乐观锁 + 3 条库级 invariants", ""),
                 ("严守 pending / delivered 前置", ""),
                 ("支付/礼品卡余额校验与差价", ""),
             ],

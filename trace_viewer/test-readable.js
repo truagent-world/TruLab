@@ -30,3 +30,30 @@ const systemProjection=M.decorate({items:[],events:[],stats:{}},{messages:[syste
 assert.equal(systemProjection.items[0].rowGroup,'system-message');
 assert.equal(systemProjection.items[0].preview,'@stock was added.');
 assert.equal(systemProjection.items[0].message.key,'system','context-connected system messages remain clickable graph endpoints');
+
+const serviceProj=M.decorate(M.project([
+ e('harness.started',0,{attempt_id:'s1'},{invocation_id:'inv-svc'}),
+ e('context.prepared',1,{cwd:'/shared'},{invocation_id:'inv-svc'}),
+ e('resource.service_called',2,{op:'db.query',ok:true,mutated:false,target_keys:[]},{event_id:'svc-query',invocation_id:'inv-svc'}),
+ e('resource.service_called',3,{op:'db.update',ok:false,mutated:false,error_code:'VERSION_CONFLICT'},{event_id:'svc-conflict',invocation_id:'inv-svc'}),
+ e('resource.service_called',4,{op:'db.update',ok:false,mutated:false,error_code:'FORBIDDEN'},{event_id:'svc-denied',invocation_id:null}),
+ e('resource.service_called',5,{op:'ingest',ok:true,mutated:true,target_keys:['k1']},{event_id:'svc-ingest',agent_id:null,invocation_id:null}),
+ e('scenario.event_fired',6,{event_id:'ev_file',trigger:'file',fire_no:1,fired_at_elapsed:12.3,actions:[{type:'message_send'}]},{event_id:'ev-file',agent_id:null,invocation_id:null}),
+ e('scenario.event_fired',7,{event_id:'ev_obs',trigger:'observer',fire_no:1,fired_at_elapsed:15.0,actions:[{type:'message_send'}]},{event_id:'ev-obs',agent_id:null,invocation_id:null}),
+ e('harness.ended',8,{attempt_id:'s1',outcome:'succeeded'},{invocation_id:'inv-svc'}),
+ e('invocation.ended',9,{outcome:'succeeded'},{invocation_id:'inv-svc'}),
+]));
+const svcExec=serviceProj.items.find(i=>i.track==='execution');
+assert.equal(svcExec.tools.length,2,'invocation includes only matching invocation service resource calls');
+const detachedCall=serviceProj.items.find(i=>i.e.event_id==='svc-denied');
+assert.equal(detachedCall.error,true);
+assert(detachedCall.statuses.some(s=>s.tone==='error'&&s.label.includes('FORBIDDEN')));
+const conflictCall=serviceProj.items.find(i=>i.e.event_id==='svc-conflict');
+assert(conflictCall.statuses.some(s=>s.tone==='warning'&&s.label.includes('VERSION_CONFLICT')));
+const sysIngest=serviceProj.items.find(i=>i.e.event_id==='svc-ingest');
+assert.equal(sysIngest.rowGroup,'system');assert.equal(sysIngest.label,'服务资源写入 · ingest');
+const fileEv=serviceProj.items.find(i=>i.e.event_id==='ev-file');
+assert.equal(fileEv.label,'事件触发 · ev_file');assert(fileEv.statuses.some(s=>s.label==='文件触发 #1'));
+const obsEv=serviceProj.items.find(i=>i.e.event_id==='ev-obs');
+assert.equal(obsEv.label,'事件触发 · ev_obs');assert(obsEv.statuses.some(s=>s.label==='观测器触发 #1'));
+console.log('PASS: resource.service_called and scenario.event_fired projection and statuses');

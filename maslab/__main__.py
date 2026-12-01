@@ -42,39 +42,66 @@ def _main() -> None:
     packages=sub.add_parser('scenario',help='Validate/import declarative public scenario packages')
     package_actions=packages.add_subparsers(dest='scenario_action',required=True)
     check=package_actions.add_parser('validate');check.add_argument('path',type=Path)
+    check.add_argument('--db',type=Path,default=None,help='Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json')
     upload=package_actions.add_parser('import');upload.add_argument('path',type=Path)
     upload.add_argument('--destination',type=Path,default=Path('scenarios'))
-    validate = sub.add_parser("validate", help="Validate a scenario directory or ZIP offline")
+    upload.add_argument('--db',type=Path,default=None,help='Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json')
+    validate = sub.add_parser("validate", help="Validate a scenario directory, ZIP, or scenario.json (+ --db) offline")
     validate.add_argument("path", type=Path)
+    validate.add_argument("--db", type=Path, default=None, help="Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json")
     batch = sub.add_parser("batch", help="Execute a manifest of isolated Runs in parallel")
     batch.add_argument("path", type=Path)
     args = parser.parse_args()
     if args.command in {"scenario", "validate"}:
         from maslab.app.scenario import load_template
-        from maslab.app.scenario_package import import_zip, catalog_key
+        from maslab.app.scenario_package import import_files, import_zip, catalog_key
         from maslab.protocol.errors import RegistryError
         import tempfile
         import zipfile
         try:
+            if args.db is not None and any(part.is_symlink() for part in (args.db, *args.db.absolute().parents)):
+                raise RegistryError("数据库文件路径不能是符号链接")
             if args.command == "scenario" and args.scenario_action == "import":
-                print("IMPORTED " + str(import_zip(args.path, args.destination)))
+                if not args.path.is_dir() and args.path.suffix.lower() == ".json":
+                    if any(part.is_symlink() for part in (args.path, *args.path.absolute().parents)):
+                        raise RegistryError("场景包路径不能是符号链接")
+                    print("IMPORTED " + str(import_files(args.path, args.destination, db_path=args.db)))
+                else:
+                    if args.db is not None:
+                        raise RegistryError("ZIP 场景包不支持与 --db 同用")
+                    print("IMPORTED " + str(import_zip(args.path, args.destination)))
                 return
             path = args.path
             if any(part.is_symlink() for part in (path, *path.absolute().parents)):
                 raise RegistryError("场景包路径不能是符号链接")
-            if path.is_file():
+            if not path.is_dir() and path.suffix.lower() == ".json":
+                with tempfile.TemporaryDirectory(prefix="maslab-validate-") as temp:
+                    config, fingerprint, manifest = load_template(import_files(path, Path(temp), db_path=args.db))
+            elif path.is_file():
+                if args.db is not None:
+                    raise RegistryError("ZIP 场景包不支持与 --db 同用")
                 with tempfile.TemporaryDirectory(prefix="maslab-validate-") as temp:
                     config, fingerprint, manifest = load_template(import_zip(path, Path(temp)))
             else:
+                if args.db is not None:
+                    raise RegistryError("目录场景包不支持与 --db 同用")
                 config, fingerprint, manifest = load_template(path)
             print(f"VALID {catalog_key(manifest)}; fingerprint={fingerprint}")
             if args.command == "validate":
                 world = config.get("world") or {}
+                observers = {
+                    ev["trigger"]["script"]
+                    for ev in config.get("events", [])
+                    if ev.get("trigger", {}).get("type") == "observer"
+                }
                 print(f"groups={len(config.get('groups', []))} agents={len(config['expanded_agents'])} "
                       f"channels={len(config.get('channels', []))} tasks={len(config.get('tasks', []))} "
                       f"task_templates={len(config.get('task_templates', {}))} events={len(config.get('events', []))}")
-                print(f"database={int(world.get('database') is not None)} handler={int(bool(world.get('handler')))} "
-                      f"mounts={len(world.get('mounts') or {})}")
+                print(f"database={int(world.get('database') is not None)} "
+                      f"ops={len(world.get('operations') or {})} "
+                      f"invariants={len((world.get('database') or {}).get('invariants') or [])} "
+                      f"handler={int(bool(world.get('handler')))} "
+                      f"mounts={len(world.get('mounts') or {})} event_observers={len(observers)}")
         except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
             parser.error(str(exc))
         return

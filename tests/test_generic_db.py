@@ -15,7 +15,7 @@ from maslab.app.registry import RegistryError, RunRegistry
 from maslab.app.scenario import load_template
 from maslab.app.trace import Trace
 from maslab.runtime.tools import TaskServer, request
-from maslab.app.world_tools import WorldError, WorldGateway, stage_world
+from maslab.app.world import WorldError, WorldGateway, stage_world
 
 
 SEED = """CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, rev INTEGER NOT NULL);
@@ -41,7 +41,11 @@ class GenericDatabaseTests(unittest.TestCase):
         self.database = {
             "seed_sql": "world/seed.sql",
             "tables": {
-                "books": {"read_by": ["group:dev"], "write_by": ["agent:Writer"], "version_column": "rev"},
+                "books": {
+                    "read_by": ["group:dev"],
+                    "write_by": ["agent:Writer"],
+                    "concurrency": {"mode": "optimistic", "version_column": "rev"},
+                },
                 "ledger": {"read_by": ["agent:Ops"], "write_by": ["agent:Ops"]},
             },
         }
@@ -99,9 +103,9 @@ class GenericDatabaseTests(unittest.TestCase):
     def test_null_database_and_role_scoped_prompt_summary(self):
         cfg = stage_world(self.template, self.run, {"database": None, "mounts": {"docs": {"type": "web"}}})
         self.assertNotIn("database", cfg)
-        self.assertIsNone(WorldGateway.from_run(self.run, {**cfg, "database": None}).handler)
+        self.assertIsNone(WorldGateway.from_run(self.run, {**cfg, "database": None}).store)
         gateway = self.start()
-        self.assertIn("ledger", gateway.handler.prompt_summary())
+        self.assertIn("ledger", gateway.prompt_summary())
         self.assertIn("books", gateway.prompt_summary(READER))
         self.assertNotIn("ledger", gateway.prompt_summary(READER))
         self.assertNotIn("books", gateway.prompt_summary(OPS))
@@ -131,9 +135,11 @@ class GenericDatabaseTests(unittest.TestCase):
         for actor, ops in ((READER, read_ops), (WRITER, write_ops)):
             with self.subTest(actor=actor["name"]):
                 help_result, audit = db.call(actor, "help")
-                self.assertEqual(set(help_result["tables"]), {"books"})
-                self.assertEqual(set(help_result["tables"]["books"]), ops)
-                self.assertEqual(set(help_result["ops"]), ops)
+                self.assertEqual(help_result["actor"]["name"], actor["name"])
+                db_help = help_result["providers"]["db"]
+                self.assertEqual(set(db_help["tables"]), {"books"})
+                self.assertEqual(set(db_help["tables"]["books"]), ops)
+                self.assertEqual(set(db_help["ops"]), ops)
                 self.assertFalse(audit["mutated"])
         self.assertEqual(db.call(WRITER, "db.schema", {})[0]["tables"], {})
         self.assertEqual(set(db.call(READER, "db.schema", {})[0]["tables"]), {"books"})
@@ -175,7 +181,7 @@ class GenericDatabaseTests(unittest.TestCase):
             for rev in ({}, {"expected_rev": 1}):
                 with self.subTest(op=op, rev=rev), self.assertRaises(WorldError) as caught:
                     db.call(WRITER, op, {**base, **rev})
-                self.assertEqual(caught.exception.code, "VERSION_CONFLICT")
+                self.assertEqual(caught.exception.code, "CONFLICT")
         current = db.call(READER, "db.query", {"table": "books", "where": {"id": 2}})[0]
         self.assertEqual(current["rows"], [{"id": 2, "title": "second edition", "rev": 2}])
         _, audit = db.call(WRITER, "db.delete", {"table": "books", "key": {"id": 2}, "expected_rev": 2})
@@ -202,7 +208,7 @@ class GenericDatabaseTests(unittest.TestCase):
     def test_invalid_version_columns_do_not_publish_a_database(self):
         for column in ("missing", "title"):
             with self.subTest(version_column=column):
-                self.database["tables"]["books"]["version_column"] = column
+                self.database["tables"]["books"]["concurrency"]["version_column"] = column
                 with self.assertRaises(RegistryError):
                     self.start()
                 self.assertCountEqual([p.name for p in (self.run / "world").iterdir()], ["seed.sql"])
@@ -253,7 +259,7 @@ class GenericDatabaseTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             requests = [pool.submit(update, gateway, title) for gateway, title in [(first, "A"), (second, "B")]]
-            self.assertCountEqual([req.result(timeout=10) for req in requests], ["updated", "VERSION_CONFLICT"])
+            self.assertCountEqual([req.result(timeout=10) for req in requests], ["updated", "CONFLICT"])
         row = first.call(READER, "db.query", {"table": "books", "where": {"id": 1}})[0]["rows"][0]
         self.assertIn(row["title"], {"A", "B"})
         self.assertEqual(row["rev"], 2)
@@ -289,7 +295,7 @@ class GenericDatabaseTests(unittest.TestCase):
         with self.assertRaises(WorldError):
             c.check_world("db.delete", {"table": "books", "key": {"id": 1}, "expected_rev": 2})
         logs = [json.loads(line) for line in c.trace.path.read_text().splitlines()]
-        self.assertEqual([r["op"] for r in logs], ["world_tool_call", "world_tool_call"])
+        self.assertEqual([r["op"] for r in logs], ["service_resource_call", "service_resource_call"])
         self.assertEqual((logs[0]["agent_id"], logs[0]["mutated"]), ("writer", True))
         self.assertTrue(logs[0]["target_keys"])
         self.assertEqual((logs[1]["agent_id"], logs[1]["error_code"], logs[1]["mutated"]), ("reader", "FORBIDDEN", False))
@@ -308,22 +314,170 @@ class GenericDatabaseTests(unittest.TestCase):
         server = TaskServer(socket, lambda uid: "reader" if uid == os.getuid() else None, controller.tool_dispatch)
         self.addCleanup(server.close)
         payload = {"action": "world", "op": "db.query", "params": {"table": "books"}}
-        self.assertTrue(request(socket, payload)["result"]["matched"])
-        self.assertFalse(request(socket, {**payload, "actor": SYSTEM})["ok"])
-        denied = request(socket, {"action": "world", "op": "db.delete", "params": {"table": "books"}})
+        try:
+            self.assertTrue(request(socket, payload)["result"]["matched"])
+            self.assertFalse(request(socket, {**payload, "actor": SYSTEM})["ok"])
+            denied = request(socket, {"action": "world", "op": "db.delete", "params": {"table": "books"}})
+        except PermissionError as exc:
+            self.skipTest(f"OS sandbox restricts AF_UNIX connect(): {exc}")
         self.assertEqual(denied["code"], "FORBIDDEN")
         events = [json.loads(line) for line in controller.trace.path.read_text().splitlines()]
         self.assertEqual([(e["agent_id"], e["ok"]) for e in events], [("reader", True), ("reader", False)])
 
-    def test_handwritten_handler_and_db_still_initialize(self):
-        self.manifest["config"]["world"] = self.world = {"handler": "world/handler.py", "db": "world/legacy.sqlite"}
+    def test_handwritten_handler_and_database_coexist_and_initialize(self):
         sqlite3.connect(self.template / "world/legacy.sqlite").close()
+        self.manifest["config"]["world"] = self.world = {
+            "handler": "world/handler.py",
+            "database": {"db": "world/legacy.sqlite"},
+        }
         (self.template / "world/handler.py").write_text(
             "class WorldHandler:\n"
-            "    def __init__(self, db_path, run_dir, config):\n"
-            "        self.db_path = db_path\n"
+            "    def __init__(self, store, run_dir, config):\n"
+            "        self.store = store\n"
             "    def dispatch(self, actor, op, params):\n"
-            "        return {'name': self.db_path.name}\n",
+            "        return {'name': self.store.path.name}\n",
             encoding="utf-8",
         )
         self.assertEqual(self.start().call(READER, "legacy.read")[0], {"name": "legacy.sqlite"})
+
+    def test_legacy_top_level_db_and_version_column_rejected(self):
+        sqlite3.connect(self.template / "world/library.sqlite").close()
+        (self.template / "world/handler.py").write_text(
+            "class WorldHandler:\n    def __init__(self, store, run_dir, config): pass\n",
+            encoding="utf-8",
+        )
+        # Top-level world.db is rejected with migration guidance
+        self.manifest["config"]["world"] = {"handler": "world/handler.py", "db": "world/library.sqlite"}
+        with self.assertRaisesRegex(RegistryError, "world.db 已移除"):
+            self.load()
+
+        # Legacy tables.<name>.version_column is rejected
+        bad_db = deepcopy(self.database)
+        bad_db["tables"]["books"] = {"read_by": ["group:dev"], "version_column": "rev"}
+        self.manifest["config"]["world"] = {"database": bad_db}
+        with self.assertRaisesRegex(RegistryError, "version_column 已移除"):
+            self.load()
+
+        # Optimistic mode without version_column is rejected
+        bad_opt = deepcopy(self.database)
+        bad_opt["tables"]["books"] = {"read_by": ["group:dev"], "concurrency": {"mode": "optimistic"}}
+        self.manifest["config"]["world"] = {"database": bad_opt}
+        with self.assertRaisesRegex(RegistryError, "version_column"):
+            self.load()
+
+        # Mount named 'db' cannot coexist with world.database
+        self.manifest["config"]["world"] = {
+            "database": deepcopy(self.database),
+            "mounts": {"db": {"type": "web"}},
+        }
+        with self.assertRaisesRegex(RegistryError, "'db'"):
+            self.load()
+
+    def test_db_query_emits_bounded_target_keys_for_read_tracking(self):
+        extra = "\n".join(f"INSERT INTO books VALUES ({i}, 'B{i}', 1);" for i in range(2, 125))
+        (self.template / "world/seed.sql").write_text(SEED + extra, encoding="utf-8")
+        db = self.start()
+        one, audit_one = db.call(READER, "db.query", {"table": "books", "where": {"id": 1}})
+        self.assertEqual(len(one["rows"]), 1)
+        self.assertEqual(audit_one["target_keys"], ['books:{"id":1}'])
+        many, audit_many = db.call(READER, "db.query", {"table": "books", "limit": 120})
+        self.assertEqual(len(many["rows"]), 120)
+        self.assertEqual(len(audit_many["target_keys"]), 100)
+
+    def test_database_and_handler_coexist_with_concurrency_only_tables(self):
+        handler_src = (
+            "from maslab.app.world.store import format_target_key\n"
+            "class WorldHandler:\n"
+            "    def __init__(self, store, run_dir, config):\n"
+            "        self.store = store\n"
+            "    def help(self, actor):\n"
+            "        return {'ops': ['write_note']}\n"
+            "    def dispatch(self, actor, op, params):\n"
+            "        if op == 'write_note':\n"
+            "            with self.store.write_tx() as conn:\n"
+            "                _, next_rev = self.store.guard_write(conn, 'ledger', {'id': params['id']}, params.get('expected_rev'))\n"
+            "                conn.execute('UPDATE ledger SET note = ? WHERE id = ?', (params['note'], params['id']))\n"
+            "                return {'note': params['note'], 'next_rev': next_rev, '_audit': {'mutated': True, 'target_keys': [format_target_key('ledger', {'id': params['id']})]}}\n"
+            "        raise RuntimeError(op)\n"
+        )
+        (self.template / "world/handler.py").write_text(handler_src, encoding="utf-8")
+        (self.template / "world/seed.sql").write_text(
+            SEED + "INSERT INTO ledger VALUES (1, 'v0');\n",
+            encoding="utf-8",
+        )
+        self.manifest["config"]["world"] = self.world = {
+            "handler": "world/handler.py",
+            "database": {
+                "seed_sql": "world/seed.sql",
+                "tables": {
+                    "books": {"read_by": ["group:dev"], "write_by": ["agent:Writer"], "concurrency": {"mode": "optimistic", "version_column": "rev"}},
+                    # ledger has no read_by/write_by -> omitted from GenericDbProvider (db.*), managed via handler + store.guard_write
+                    "ledger": {"concurrency": {"mode": "none"}},
+                },
+            },
+        }
+        gw = self.start()
+        help_res, _ = gw.call(READER, "help")
+        self.assertEqual(set(help_res["providers"]["db"]["tables"]), {"books"})
+        self.assertEqual(help_res["providers"]["handler"], {"ops": ["write_note"]})
+        with self.assertRaises(WorldError) as denied:
+            gw.call(OPS, "db.query", {"table": "ledger"})
+        self.assertEqual(denied.exception.code, "FORBIDDEN")
+        res, audit = gw.call(OPS, "write_note", {"id": 1, "note": "v1"})
+        self.assertEqual(res["note"], "v1")
+        self.assertTrue(audit["mutated"])
+
+    def test_db_and_sqlite3_extensions_supported(self):
+        for ext in (".db", ".sqlite3"):
+            with self.subTest(ext=ext):
+                rel = f"world/library{ext}"
+                src_db = self.template / rel
+                if src_db.exists():
+                    src_db.unlink()
+                with sqlite3.connect(src_db) as conn:
+                    conn.executescript(SEED)
+                db_cfg = deepcopy(self.database)
+                db_cfg.pop("seed_sql", None)
+                db_cfg["db"] = rel
+                db_cfg["invariants"] = [
+                    {
+                        "id": "non_blank_title",
+                        "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM books WHERE trim(title) = '')",
+                        "message": "Book title must not be blank",
+                    }
+                ]
+                self.manifest["config"]["world"] = {"database": db_cfg}
+                (self.template / "scenario.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+                loaded, _, _ = load_template(self.template)
+                self.assertEqual(loaded["world"]["database"]["db"], rel)
+
+                run_dir = self.run / ext.lstrip(".")
+                run_dir.mkdir(parents=True, exist_ok=True)
+                cfg = stage_world(
+                    self.template,
+                    run_dir,
+                    self.manifest["config"]["world"],
+                    groups={"dev"},
+                    agent_names={"Reader", "Writer", "Ops"},
+                )
+                gw = WorldGateway.from_run(run_dir, cfg)
+                self.addCleanup(gw.close)
+                gw.initialize()
+                self.assertEqual(stat.S_IMODE((run_dir / rel).stat().st_mode), 0o600)
+
+                rows, _ = gw.call(READER, "db.query", {"table": "books", "where": {"id": 1}})
+                self.assertEqual(rows["rows"][0]["title"], "First edition")
+                with self.assertRaises(WorldError) as inv_err:
+                    gw.call(WRITER, "db.update", {"table": "books", "key": {"id": 1}, "values": {"title": "   "}, "expected_rev": 1})
+                self.assertEqual(inv_err.exception.code, "INVARIANT_VIOLATION")
+                upd, _ = gw.call(WRITER, "db.update", {"table": "books", "key": {"id": 1}, "values": {"title": "Second"}, "expected_rev": 1})
+                self.assertEqual(upd["rev"], 2)
+
+        bad_rel = "world/library.txt"
+        (self.template / bad_rel).write_text("not sqlite", encoding="utf-8")
+        bad_cfg = deepcopy(self.database)
+        bad_cfg.pop("seed_sql", None)
+        bad_cfg["db"] = bad_rel
+        self.manifest["config"]["world"] = {"database": bad_cfg}
+        with self.assertRaises(RegistryError):
+            self.load()

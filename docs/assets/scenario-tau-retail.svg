@@ -41,7 +41,7 @@
   <circle cx="544.0" cy="201.0" r="3" fill="#4f46e5"/>
   <text x="555.0" y="206.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" fill="#475569"><tspan font-weight="600" fill="#0f172a">结案台账</tspan> channels/support-desk/output/ticket_log.md</text>
   <circle cx="544.0" cy="227.0" r="3" fill="#4f46e5"/>
-  <text x="555.0" y="232.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" fill="#475569"><tspan font-weight="600" fill="#0f172a">执行载体</tspan> 每张工单独立 Raft Thread + 私有 Session</text>
+  <text x="555.0" y="232.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" fill="#475569"><tspan font-weight="600" fill="#0f172a">模板与载体</tspan> support_ticket 模板 · 独立 Thread/Session</text>
   <rect x="48" y="254" width="964" height="94" rx="8" fill="#ffffff" stroke="#c7d2fe" filter="url(#card-shadow)"/>
   <rect x="48" y="254" width="964" height="4.5" rx="2.5" fill="#0284c7"/>
   <text x="64.0" y="284.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="700" fill="#1e1b4b" text-anchor="start">弹性同质客服池与队列调度</text>
@@ -119,7 +119,7 @@
   <circle cx="714.0" cy="811.0" r="3" fill="#4f46e5"/>
   <text x="725.0" y="816.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.8" font-weight="500" fill="#0f172a" text-anchor="start">写入 escalations + audit_log</text>
   <circle cx="714.0" cy="839.0" r="3" fill="#4f46e5"/>
-  <text x="725.0" y="844.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.8" font-weight="500" fill="#0f172a" text-anchor="start">递增 revision · expected_rev</text>
+  <text x="725.0" y="844.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.8" font-weight="500" fill="#0f172a" text-anchor="start">乐观锁 + 3 条库级 invariants</text>
   <circle cx="714.0" cy="867.0" r="3" fill="#4f46e5"/>
   <text x="725.0" y="872.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.8" font-weight="500" fill="#0f172a" text-anchor="start">严守 pending / delivered 前置</text>
   <circle cx="714.0" cy="895.0" r="3" fill="#4f46e5"/>

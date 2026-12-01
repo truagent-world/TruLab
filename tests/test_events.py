@@ -12,6 +12,7 @@ from test_scenario import World
 from maslab.app.controller import RunController
 from maslab.app.events import (
     STAGING_DIR,
+    close_event_observers,
     format_events,
     has_pending_blocking_events,
     persist_clock,
@@ -40,7 +41,7 @@ class EventProbeWorld:
             return {"ready": self.ready, "_audit": {"mutated": True, "target_keys": ["ready"]}}
         raise RuntimeError("unknown op")
 
-def create_handler(db_path=None, run_dir=None, config=None):
+def create_handler(store=None, run_dir=None, config=None):
     return EventProbeWorld(run_dir)
 '''
 
@@ -72,7 +73,6 @@ class EventsTests(unittest.TestCase):
             "config": {
                 "world": {
                     "handler": "world/handler.py",
-                    "expose_to_agents": False,
                     "description": "Event probe world",
                 },
                 "groups": ["librarians"],
@@ -292,12 +292,12 @@ class EventsTests(unittest.TestCase):
         # world & task triggers default to blocking=False
         self.assertFalse(has_pending_blocking_events(state))
 
-        # Silent polling of world trigger must NOT update _last_activity_at or emit world_tool_call
+        # Silent polling of world trigger must NOT update _last_activity_at or emit service_resource_call
         c._last_activity_at = 42.0
         self.assertEqual(tick_events(c, now=100.0), [])
         self.assertEqual(tick_events(c, now=110.0), [])
         self.assertEqual(c._last_activity_at, 42.0)
-        c.observer.world_tool_call.assert_not_called()
+        c.observer.service_resource_call.assert_not_called()
 
         # Simulate crash between step 0 (world_call) and step 1 (message_send) when task completes
         tid = next(iter(state["tasks"]))
@@ -317,13 +317,215 @@ class EventsTests(unittest.TestCase):
         self.assertEqual(op_entry["completed_steps"], 1)
 
         # Resume tick: finishes ev_task_done without re-running step 0, and triggers ev_world_cond!
-        c.observer.world_tool_call.reset_mock()
+        c.observer.service_resource_call.reset_mock()
         resumed = tick_events(c, now=116.0)
         self.assertEqual([e["event_id"] for e in resumed], ["ev_world_cond", "ev_task_done"])
-        # Only ev_task_done step 0 wasn't re-run, so world_tool_call stayed 0 during resume!
-        c.observer.world_tool_call.assert_not_called()
+        # Only ev_task_done step 0 wasn't re-run, so service_resource_call stayed 0 during resume!
+        c.observer.service_resource_call.assert_not_called()
         gen_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "general")
         self.assertTrue((c.env.paths(gen_cid).channel_dir / "patron.md").is_file())
+
+    def test_declarative_file_triggers_and_validation(self):
+        # 1. Validation rejects unsafe / invalid file trigger configurations
+        bad_triggers = [
+            {"type": "file", "path": "../secret.txt"},
+            {"type": "file", "path": "world/openlibrary.sqlite"},
+            {"type": "file", "path": "channels/ghost/file.md"},
+            {"type": "file", "path": "sources/ghost/file.md"},
+            {"type": "file", "path": "public/a.txt", "exists": "yes"},
+            {"type": "file", "path": "public/a.txt", "contains": ""},
+            {"type": "file", "path": "public/a.txt", "regex": "["},
+            {"type": "file", "path": "public/a.txt", "regex_flags": ["ignorecase"]},
+            {"type": "file", "path": "public/a.txt", "regex": "ok", "regex_flags": ["unknown"]},
+            {"type": "file", "path": "public/a.txt", "min_bytes": -1},
+            {"type": "file", "path": "public/a.txt", "count_gte": 2},
+            {"type": "file", "path": "public/a.txt", "exists": False, "contains": "abc"},
+        ]
+        for idx, trig in enumerate(bad_triggers):
+            with self.subTest(bad_trigger=idx):
+                m = deepcopy(self.manifest)
+                m["config"].pop("world")
+                m["config"]["events"] = [{
+                    "id": "ev_bad_file",
+                    "trigger": trig,
+                    "actions": [{"type": "message_send", "channel": "general", "body": "hi"}],
+                }]
+                (self.pkg / "scenario.json").write_text(json.dumps(m), encoding="utf-8")
+                with self.assertRaises(RegistryError):
+                    load_scenario(self.pkg)
+
+        # 2. Runtime checks across public/, channels/, and sources/ (no config.world)
+        m = deepcopy(self.manifest)
+        m["config"].pop("world")
+        m["config"]["events"] = [
+            {
+                "id": "ev_pub_exists",
+                "trigger": {"type": "file", "path": "public/ready.flag"},
+                "actions": [{"type": "message_send", "channel": "general", "body": "ready.flag created"}],
+            },
+            {
+                "id": "ev_ch_regex",
+                "trigger": {
+                    "type": "file",
+                    "path": "channels/general/board.md",
+                    "contains": "REQ-3B",
+                    "regex": r"status\s*:\s*hold",
+                    "regex_flags": ["ignorecase", "multiline"],
+                    "count_gte": 2,
+                    "min_bytes": 20,
+                },
+                "actions": [{"type": "message_send", "channel": "general", "body": "board matched"}],
+            },
+            {
+                "id": "ev_src_absent",
+                "trigger": {"type": "file", "path": "sources/alice/lock.txt", "exists": False},
+                "actions": [{"type": "message_send", "channel": "librarians", "body": "lock absent"}],
+            },
+        ]
+        (self.pkg / "scenario.json").write_text(json.dumps(m), encoding="utf-8")
+        c = self._make_controller("RunFileTrig")
+        # Use a separate source dir path that does NOT exist for alice initially to ensure polling is side-effect free
+        orig_prepare = c.env.prepare_sources
+        c.env.prepare_sources = Mock(side_effect=orig_prepare)
+        initialize(c, self.pkg)
+        c.env.prepare_sources.reset_mock()
+        state = c.registry.read()
+        aid = next(iter(state["agents"]))
+        gen_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "general")
+        c.api_keys[aid] = "sk-test"
+        self.assertFalse(has_pending_blocking_events(state))
+
+        # Remove lock.txt? It wasn't created; ev_src_absent fires immediately while others wait
+        c._last_activity_at = 99.0
+        fired_0 = tick_events(c, now=100.0)
+        self.assertEqual([e["event_id"] for e in fired_0], ["ev_src_absent"])
+        # Polling did not call prepare_sources for absent file checks and did not touch _last_activity_at
+        c.env.prepare_sources.assert_not_called()
+        self.assertEqual(c._last_activity_at, 99.0)
+
+        # Symlink target must be safely ignored (not followed)
+        secret_outside = self.root / "outside.txt"
+        secret_outside.write_text("secret", encoding="utf-8")
+        (c.registry.directory / "public/ready.flag").symlink_to(secret_outside)
+        self.assertEqual(tick_events(c, now=101.0), [])
+        (c.registry.directory / "public/ready.flag").unlink()
+
+        # Partial content (count_gte=1 < 2, or missing contains) does not fire ev_ch_regex
+        board = c.env.paths(gen_cid).channel_dir / "board.md"
+        board.write_text("REQ-3B status: HOLD\n", encoding="utf-8")
+        self.assertEqual(tick_events(c, now=102.0), [])
+
+        # Satisfy both ev_pub_exists and ev_ch_regex
+        (c.registry.directory / "public/ready.flag").write_text("ok", encoding="utf-8")
+        board.write_text("REQ-3B\nStatus: HOLD\nREQ-3B\nstatus: hold\n", encoding="utf-8")
+        fired_1 = tick_events(c, now=103.0)
+        self.assertEqual([e["event_id"] for e in fired_1], ["ev_pub_exists", "ev_ch_regex"])
+        summary = format_events(c)
+        self.assertIn("file(public/ready.flag)", summary)
+
+    def test_event_observer_script_without_world_and_lifecycle(self):
+        # Validation rejects invalid observer scripts
+        bad_scripts = [
+            "events/missing.py",
+            "events/notes.txt",
+            "public/recentchanges.jsonl",
+            "../outside.py",
+        ]
+        for idx, script in enumerate(bad_scripts):
+            with self.subTest(bad_script=idx):
+                m = deepcopy(self.manifest)
+                m["config"].pop("world")
+                m["config"]["events"] = [{
+                    "id": "ev_bad_obs",
+                    "trigger": {"type": "observer", "script": script, "op": "check_x"},
+                    "actions": [{"type": "message_send", "channel": "general", "body": "hi"}],
+                }]
+                (self.pkg / "scenario.json").write_text(json.dumps(m), encoding="utf-8")
+                with self.assertRaises(RegistryError):
+                    load_scenario(self.pkg)
+
+        # Test all 3 observer interfaces: create_observer, EventObserver class, and module-level check()
+        obs_factory = '''
+from pathlib import Path
+class _FactoryObs:
+    closed = False
+    def __init__(self, run_dir):
+        self.run_dir = Path(run_dir)
+    def check(self, op, params):
+        if op == "flag_ready":
+            return {"matched": (self.run_dir / "public" / params["name"]).is_file()}
+        return {"matched": False}
+    def close(self):
+        (self.run_dir / "public/obs_closed.txt").write_text("closed", encoding="utf-8")
+def create_observer(run_dir=None, config=None):
+    return _FactoryObs(run_dir)
+'''
+        obs_class = '''
+from pathlib import Path
+class EventObserver:
+    def __init__(self, run_dir=None, config=None):
+        self.run_dir = Path(run_dir)
+    def check(self, op, params):
+        return (self.run_dir / "public" / params["name"]).is_file()
+'''
+        obs_fn = '''
+from pathlib import Path
+def check(run_dir, op, params):
+    return {"ok": (Path(run_dir) / "public" / params["name"]).is_file()}
+'''
+        (self.pkg / "events/obs_factory.py").write_text(obs_factory, encoding="utf-8")
+        (self.pkg / "events/obs_class.py").write_text(obs_class, encoding="utf-8")
+        (self.pkg / "events/obs_fn.py").write_text(obs_fn, encoding="utf-8")
+
+        m = deepcopy(self.manifest)
+        m["config"].pop("world")
+        m["config"]["events"] = [
+            {
+                "id": "ev_factory",
+                "trigger": {"type": "observer", "script": "events/obs_factory.py", "op": "flag_ready", "params": {"name": "go.flag"}},
+                "actions": [{"type": "message_send", "channel": "general", "body": "factory matched"}],
+            },
+            {
+                "id": "ev_class",
+                "trigger": {"type": "observer", "script": "events/obs_class.py", "op": "check", "params": {"name": "go.flag"}},
+                "actions": [{"type": "message_send", "channel": "general", "body": "class matched"}],
+            },
+            {
+                "id": "ev_fn",
+                "trigger": {"type": "observer", "script": "events/obs_fn.py", "op": "check", "params": {"name": "go.flag"}},
+                "actions": [{"type": "message_send", "channel": "general", "body": "fn matched"}],
+            },
+        ]
+        (self.pkg / "scenario.json").write_text(json.dumps(m), encoding="utf-8")
+
+        c = self._make_controller("RunObs")
+        initialize(c, self.pkg)
+        state = c.registry.read()
+        aid = next(iter(state["agents"]))
+        c.api_keys[aid] = "sk-test"
+
+        # No world/ staged; observer scripts staged inside 0700 .events/ with 0600 mode
+        self.assertFalse((c.registry.directory / "world").exists())
+        staged_obs = c.registry.directory / STAGING_DIR / "obs_factory.py"
+        self.assertTrue(staged_obs.is_file())
+        self.assertEqual(staged_obs.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(has_pending_blocking_events(state))
+
+        # Silent polling before flag exists
+        c._last_activity_at = 77.0
+        self.assertEqual(tick_events(c, now=100.0), [])
+        self.assertEqual(c._last_activity_at, 77.0)
+        c.observer.service_resource_call.assert_not_called()
+
+        # Create trigger file -> all 3 observer types match
+        (c.registry.directory / "public/go.flag").write_text("1", encoding="utf-8")
+        fired = tick_events(c, now=105.0)
+        self.assertEqual([e["event_id"] for e in fired], ["ev_factory", "ev_class", "ev_fn"])
+        self.assertIn("observer(flag_ready)", format_events(c))
+
+        # Cleanup closes cached observers
+        close_event_observers(c)
+        self.assertEqual((c.registry.directory / "public/obs_closed.txt").read_text(), "closed")
 
 
 if __name__ == "__main__":

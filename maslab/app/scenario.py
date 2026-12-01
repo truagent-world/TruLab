@@ -4,7 +4,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import tempfile
@@ -12,10 +12,10 @@ import tempfile
 from maslab.app.events import stage_events, validate_events
 from maslab.protocol.errors import RegistryError
 from maslab.app.runtime_config import RuntimeConfig
-from maslab.app.scenario_package import read_input_json, under_operator_home, validate_package
+from maslab.app.scenario_package import load_manifest, read_input_json, under_operator_home, validate_package
 from maslab.protocol.task_machine import TaskStateMachine, validate_selectors, validate_task_machine
 from maslab.protocol.task_templates import assignment_action, expand_task, validate_task
-from maslab.app.world_tools import WorldGateway, stage_world, validate_world_config
+from maslab.app.world import WorldGateway, stage_world, validate_world_config
 
 
 ALLOWED_CONFIG_KEYS = {
@@ -144,7 +144,7 @@ def load_template(template: Path, *, tasks_file: Path | None = None) -> tuple[di
 
     groups = _validate_names(config.get("groups", []), "Group")
     expanded_agents, agent_names, raw_agent_names = _expand_agents(config.get("agents", []), groups)
-    validate_world_config(config.get("world"), template, groups=groups, agent_names=agent_names)
+    norm_world = validate_world_config(config.get("world"), template, groups=groups, agent_names=agent_names)
 
     channels = config.get("channels", [])
     for ch in channels:
@@ -236,6 +236,8 @@ def load_template(template: Path, *, tasks_file: Path | None = None) -> tuple[di
         "expanded_agents": expanded_agents,
         "task_machine": norm_tm,
     }
+    if norm_world is not None:
+        normalized_config["world"] = norm_world
     if tasks_file is not None:
         # Protect the external original under the same OS-UID check as hidden package files.
         normalized_config["_tasks_file_path"] = str(tasks_file.absolute())
@@ -286,6 +288,41 @@ def _copy_tree(source: Path, destination: Path, run_root: Path, *, personal: boo
                     pass
             finally:
                 Path(temporary).unlink(missing_ok=True)
+
+
+def _ensure_output_dirs(outputs: list[dict], env, channels: dict[str, str], run_root: Path) -> None:
+    """Create declared scenario ``outputs`` directories under ``public/`` or ``channels/<cid>/``."""
+    run_root = run_root.resolve()
+
+    def check(path: Path) -> None:
+        if not path.resolve().is_relative_to(run_root):
+            raise RegistryError("模板目标越出 Run 目录")
+        for part in [path, *path.parents]:
+            if part == run_root:
+                break
+            if part.is_symlink():
+                raise RegistryError("模板目标不允许符号链接")
+
+    for item in outputs:
+        parts = PurePosixPath(item["path"]).parts
+        if parts[0] == "public":
+            current = env.data_root / "public"
+            rel_parts = parts[1:]
+        elif parts[0] == "channels":
+            current = env.paths(channels[parts[1]]).channel_dir
+            rel_parts = parts[2:]
+        else:
+            continue
+        check(current)
+        if not current.exists():
+            current.mkdir(parents=True, exist_ok=True)
+            current.chmod(0o2770)
+        for seg in rel_parts:
+            current = current / seg
+            check(current)
+            if not current.exists():
+                current.mkdir()
+                current.chmod(0o2770)
 
 
 def initialize(controller, template: Path, api_key=None, *, prepared=None) -> None:
@@ -344,6 +381,7 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
     )
     for source, destination in directories.items():
         _copy_tree(template / source, destination, controller.registry.directory)
+    _ensure_output_dirs(load_manifest(template)["outputs"], controller.env, channels, controller.registry.directory)
 
     resolved_template = template.resolve()
     allowed_top = {"public", "channels", "sources"}

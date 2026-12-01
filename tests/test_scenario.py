@@ -489,3 +489,21 @@ class ScenarioTests(unittest.TestCase):
             path.chmod(0o644)
             shared.chmod(0o700)
             self.assertEqual(len(load_scenario(self.template, tasks_file=path)[0]["tasks"]), 2)
+
+    def test_initialize_auto_creates_declared_output_directories(self):
+        manifest = json.loads((self.template / "scenario.json").read_text(encoding="utf-8"))
+        manifest["outputs"] = [
+            {"path": "public/output/reports", "description": "public nested output"},
+            {"path": "channels/operations/output", "description": "operations output"},
+            {"path": "channels/office/deliverables/final", "description": "office nested output"},
+        ]
+        (self.template / "scenario.json").write_text(json.dumps(manifest), encoding="utf-8")
+        initialize(self.c, self.template)
+        state = self.c.registry.read()
+        by_name = {v["name"]: k for k, v in state["channels"].items()}
+        pub_out = self.root / "public/output/reports"
+        ops_out = self.c.env.paths(by_name["operations"]).channel_dir / "output"
+        off_out = self.c.env.paths(by_name["office"]).channel_dir / "deliverables/final"
+        for path in (pub_out, ops_out, off_out):
+            self.assertTrue(path.is_dir(), f"missing auto-created output dir: {path}")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o770)

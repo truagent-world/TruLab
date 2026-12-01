@@ -6,21 +6,129 @@
   "description": "编目员通过受控 SQLite 表校订一条书目。",
   "license": "CC0-1.0",
   "config": {
-    "groups": ["catalogers"],
-    "agents": [{"name": "Editor", "groups": ["catalogers"]}],
-    "channels": [{"name": "catalog", "groups": ["catalogers"]}],
-    "world": {
-      "database": {
-        "seed_sql": "world/seed.sql",
-        "tables": {"books": {
-          "read_by": ["group:catalogers"], "write_by": ["agent:Editor"], "version_column": "rev"
-        }}
+    "briefing": "本环境提供受控可写 SQLite 书目库（`books` 表），所有查询与修改必须通过 `tools.py <sock> world <op>` 完成（先执行 `world help` 查看权限、字段与版本号要求；`db.query` 读取、`db.update` 携带当前 `rev` 写入）。请使用 `tools.py <sock> transition <task-id> claim|complete` 认领与结案任务（`task-schema` 查看规则），并将最终结果写入提示上下文所列 `catalog` 频道授权目录（`cwd`）下的 `output/result.md`。",
+    "groups": [
+      "catalogers"
+    ],
+    "agents": [
+      {
+        "name": "Editor",
+        "role": "编目校订员：通过受控 SQLite 世界网关查询并校订书目记录（带乐观锁 rev 校验），在 catalog 频道 output/result.md 记录校订结果并完成任务。",
+        "groups": [
+          "catalogers"
+        ]
+      }
+    ],
+    "channels": [
+      {
+        "name": "catalog",
+        "groups": [
+          "catalogers"
+        ],
+        "wake_mode": "all"
+      }
+    ],
+    "task_machine": {
+      "max_claims_per_turn": 1,
+      "initial": "open",
+      "states": {
+        "open": {
+          "phase": "unassigned",
+          "requires_assignee": false
+        },
+        "claimed": {
+          "phase": "active",
+          "requires_assignee": true
+        },
+        "done": {
+          "phase": "terminal",
+          "requires_assignee": true
+        }
+      },
+      "transitions": {
+        "claim": {
+          "from": [
+            "open"
+          ],
+          "to": "claimed",
+          "by": [
+            "eligible"
+          ],
+          "assignee": "set_caller",
+          "wake": [
+            "assignee"
+          ],
+          "counts_as_claim": true
+        },
+        "release": {
+          "from": [
+            "claimed"
+          ],
+          "to": "open",
+          "by": [
+            "assignee"
+          ],
+          "assignee": "clear",
+          "wake": [
+            "board"
+          ]
+        },
+        "complete": {
+          "from": [
+            "claimed"
+          ],
+          "to": "done",
+          "by": [
+            "assignee"
+          ],
+          "assignee": "keep",
+          "wake": []
+        }
       }
     },
-    "tasks": [{
-      "channel": "catalog", "title": "校订书名", "eligible": ["agent:Editor"],
-      "instruction": "查询编号 1 的书目，将书名校订为《春日书目》。使用当前 rev 更新并复查，将新书名和修订号记录在频道的 output/result.md。"
-    }]
+    "world": {
+      "description": "受控 SQLite 书目库（books 表：支持按组只读查询 db.schema/db.query、按成员可写 db.update、rev 乐观锁与非空书名不变式校验）。",
+      "database": {
+        "seed_sql": "world/seed.sql",
+        "tables": {
+          "books": {
+            "read_by": [
+              "group:catalogers"
+            ],
+            "write_by": [
+              "agent:Editor"
+            ],
+            "concurrency": {
+              "mode": "optimistic",
+              "version_column": "rev"
+            }
+          }
+        },
+        "invariants": [
+          {
+            "id": "non_blank_book_title",
+            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM books WHERE trim(title) = '')",
+            "error_code": "INVARIANT_VIOLATION",
+            "message": "书名不能为空"
+          }
+        ]
+      }
+    },
+    "tasks": [
+      {
+        "channel": "catalog",
+        "title": "校订书名",
+        "eligible": [
+          "agent:Editor"
+        ],
+        "instruction": "先通过 `transition <task-id> claim` 认领本任务。使用 `tools.py <sock> world db.query` 查询编号 1 的书目，调用 `world db.update` 携带当前 `rev` 将书名校订为《春日书目》并再次查询复核；将新书名和修订号记录在 `catalog` 频道目录（`cwd`）下的 `output/result.md`，完成后调用 `transition <task-id> complete`。"
+      }
+    ]
   },
-  "outputs": [{"path": "channels/catalog/output", "description": "校订后的书名和修订号"}]
+  "outputs": [
+    {
+      "path": "channels/catalog/output",
+      "description": "校订后的书名和修订号"
+    }
+  ]
 }

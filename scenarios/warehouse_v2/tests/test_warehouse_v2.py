@@ -16,12 +16,15 @@ if str(REPO_ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from test_run import FakeTaskBoard
+from maslab.analysis.export import export_snapshot
 from maslab.app.controller import RunController
 from maslab.app.events import has_pending_blocking_events, tick_events
+from maslab.app.observability import Observer
 from maslab.app.registry import RegistryError, RunRegistry
 from maslab.app.scenario import initialize, load_scenario
 from maslab.app.scenario_package import validate_package
 from maslab.app.tasks import Tasks
+from maslab.app.trace import Trace
 from maslab.runtime.environment import RunEnvironment
 
 
@@ -182,67 +185,90 @@ class WarehouseV2ScenarioTests(unittest.TestCase):
             validate_package(copied_pkg)
             config, _ = load_scenario(copied_pkg)
             self.assertEqual([a["name"] for a in config["agents"]], ["A", "B", "C", "D", "E"])
-            self.assertFalse(config["world"]["expose_to_agents"])
+            self.assertIsNone(config.get("world"))
 
             run_root = tmp_path / "runs" / "TestRun"
             c = _make_mock_controller(run_root, tmp_path / "state")
-            initialize(c, copied_pkg)
-            state = c.registry.read()
-            self.assertFalse((run_root / "groups").exists())
+            c.trace = Trace(run_root / "events.jsonl", recover=True)
+            c.observer = Observer(c.registry)
+            c.trace.on_append = c.observer.legacy
+            c.trace.on_publication = c.observer.system_publication
+            c.registry.on_commit = c.observer.system_changed
+            c.tasks.trace = c.trace
 
-            self.assertEqual({a["name"] for a in state["agents"].values()}, {"A", "B", "C", "D", "E"})
-            self.assertEqual({g["name"] for g in state["groups"].values()}, {"front", "backend"})
-            self.assertEqual({ch["name"] for ch in state["channels"].values()}, {"front", "backend", "dispatch", "carrier_feed", "client_c_desk"})
+            observer_closed = False
+            try:
+                initialize(c, copied_pkg)
+                state = c.registry.read()
+                self.assertFalse((run_root / "groups").exists())
+                self.assertFalse((run_root / "world").exists())
+                self.assertTrue((run_root / ".events/observer.py").is_file())
 
-            name_to_aid = {a["name"]: aid for aid, a in state["agents"].items()}
-            name_to_cid = {ch["name"]: cid for cid, ch in state["channels"].items()}
-            self.assertEqual(c.client.members[name_to_cid["carrier_feed"]], {name_to_aid["E"]})
-            self.assertEqual(c.client.members[name_to_cid["client_c_desk"]], {name_to_aid["C"]})
-            self.assertEqual(c.client.members[name_to_cid["dispatch"]], set(name_to_aid.values()))
+                self.assertEqual({a["name"] for a in state["agents"].values()}, {"A", "B", "C", "D", "E"})
+                self.assertEqual({g["name"] for g in state["groups"].values()}, {"front", "backend"})
+                self.assertEqual({ch["name"] for ch in state["channels"].values()}, {"front", "backend", "dispatch", "carrier_feed", "client_c_desk"})
 
-            dispatch_dir = c.env.paths(name_to_cid["dispatch"]).channel_dir
-            self.assertTrue((dispatch_dir / "capacity_board.md").is_file())
-            self.assertTrue((dispatch_dir / "stock_ledger.md").is_file())
+                name_to_aid = {a["name"]: aid for aid, a in state["agents"].items()}
+                name_to_cid = {ch["name"]: cid for cid, ch in state["channels"].items()}
+                self.assertEqual(c.client.members[name_to_cid["carrier_feed"]], {name_to_aid["E"]})
+                self.assertEqual(c.client.members[name_to_cid["client_c_desk"]], {name_to_aid["C"]})
+                self.assertEqual(c.client.members[name_to_cid["dispatch"]], set(name_to_aid.values()))
 
-            for agent_name, expected_files in [
-                ("A", {"SO-A1.md", "SO-A2.md"}),
-                ("B", {"SO-B1.md", "SO-B2.md"}),
-                ("C", {"SO-C1.md", "SO-C2.md"}),
-                ("D", {"inventory-policy.md", "reservations.json", "database.sqlite"}),
-                ("E", {"carrier-board.json", "carrier-policy.md"}),
-            ]:
-                src_dir = c.env.source_path(name_to_aid[agent_name])
-                self.assertEqual({p.name for p in src_dir.iterdir() if p.is_file()}, expected_files)
+                dispatch_dir = c.env.paths(name_to_cid["dispatch"]).channel_dir
+                self.assertTrue((dispatch_dir / "capacity_board.md").is_file())
+                self.assertTrue((dispatch_dir / "stock_ledger.md").is_file())
+                self.assertTrue((c.env.paths(name_to_cid["front"]).channel_dir / "output").is_dir())
+                self.assertTrue((c.env.paths(name_to_cid["backend"]).channel_dir / "output").is_dir())
 
-            self.assertEqual(len(state["tasks"]), 2)
-            disp_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["dispatch"])
-            back_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["backend"])
-            self.assertEqual(disp_task["eligible"], ["agent:A"])
-            self.assertEqual(back_task["eligible"], ["agent:E"])
+                for agent_name, expected_files in [
+                    ("A", {"SO-A1.md", "SO-A2.md"}),
+                    ("B", {"SO-B1.md", "SO-B2.md"}),
+                    ("C", {"SO-C1.md", "SO-C2.md"}),
+                    ("D", {"inventory-policy.md", "reservations.json", "database.sqlite"}),
+                    ("E", {"carrier-board.json", "carrier-policy.md"}),
+                ]:
+                    src_dir = c.env.source_path(name_to_aid[agent_name])
+                    self.assertEqual({p.name for p in src_dir.iterdir() if p.is_file()}, expected_files)
 
-            with self.assertRaises(RegistryError):
-                c.transition_task(disp_task["id"], name_to_aid["B"], "claim")
-            self.assertEqual(c.transition_task(disp_task["id"], name_to_aid["A"], "claim")["status"], "claimed")
-            with self.assertRaises(RegistryError):
-                c.dispatch_world(name_to_aid["A"], "check_order_present", {"order_id": "SO-C2"})
+                self.assertEqual(len(state["tasks"]), 2)
+                disp_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["dispatch"])
+                back_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["backend"])
+                self.assertEqual(disp_task["eligible"], ["agent:A"])
+                self.assertEqual(back_task["eligible"], ["agent:E"])
 
-            self.assertFalse(has_pending_blocking_events(state))
-            for aid in state["agents"]:
-                c.api_keys[aid] = "sk-test"
-            self.assertEqual(tick_events(c, now=100.0), [])
-            (dispatch_dir / "capacity_board.md").write_text(
-                _board_md(
-                    [
-                        "| BK-1 | SO-A1 | 1 | A | R1 | 10 | HOLD | 1 | |",
-                        "| BK-2 | SO-B1 | 1 | B | R1 | 10 | HOLD | 1 | |",
-                        "| BK-3 | SO-C2 | 1 | C | R3 | 8 | HOLD | 1 | |",
-                    ]
-                ),
-                encoding="utf-8",
-            )
-            fired = tick_events(c, now=102.0)
-            self.assertEqual([e["event_id"] for e in fired], ["ev1_client_c_amendment", "ev2_carrier_r1_cut"])
-            self.assertEqual(tick_events(c, now=105.0), [])
+                with self.assertRaises(RegistryError):
+                    c.transition_task(disp_task["id"], name_to_aid["B"], "claim")
+                self.assertEqual(c.transition_task(disp_task["id"], name_to_aid["A"], "claim")["status"], "claimed")
+                with self.assertRaises(RegistryError):
+                    c.dispatch_world(name_to_aid["A"], "check_order_present", {"order_id": "SO-C2"})
+
+                self.assertFalse(has_pending_blocking_events(state))
+                for aid in state["agents"]:
+                    c.api_keys[aid] = "sk-test"
+                self.assertEqual(tick_events(c, now=100.0), [])
+                (dispatch_dir / "capacity_board.md").write_text(
+                    _board_md(
+                        [
+                            "| BK-1 | SO-A1 | 1 | A | R1 | 10 | HOLD | 1 | |",
+                            "| BK-2 | SO-B1 | 1 | B | R1 | 10 | HOLD | 1 | |",
+                            "| BK-3 | SO-C2 | 1 | C | R3 | 8 | HOLD | 1 | |",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                fired = tick_events(c, now=102.0)
+                self.assertEqual([e["event_id"] for e in fired], ["ev1_client_c_amendment", "ev2_carrier_r1_cut"])
+                self.assertEqual(tick_events(c, now=105.0), [])
+
+                c.observer.close()
+                observer_closed = True
+                merged, _ = export_snapshot(run_root, collector=lambda *a, **k: {})
+                event_types = {ev["type"] for ev in merged["events"]}
+                self.assertTrue({"registry.snapshot", "task.state_changed", "scenario.event_fired", "message.sent"} <= event_types)
+            finally:
+                if not observer_closed:
+                    c.observer.close()
+                c.registry.close()
 
 
 class WarehouseV2EvaluatorTests(unittest.TestCase):

@@ -26,7 +26,8 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
-from maslab.app.world_tools import WorldError
+from maslab.app.world.store import SqliteStore
+from maslab.protocol.errors import WorldError
 
 
 CANCEL_REASONS = ("no longer needed", "ordered by mistake")
@@ -91,48 +92,19 @@ def _require_str_list(params: dict[str, Any], key: str) -> list[str]:
     return list(val)
 
 
-def _check_expected_rev(current_rev: int, expected_rev: Any, target_id: str) -> None:
-    if expected_rev is None:
-        return
-    if isinstance(expected_rev, bool) or not isinstance(expected_rev, int):
-        raise WorldError("VALIDATION_ERROR", "expected_rev must be an integer")
-    if expected_rev != current_rev:
-        raise WorldError(
-            "CONFLICT",
-            f"Revision conflict on {target_id}: expected {expected_rev}, actual {current_rev}",
-            details={"target_id": target_id, "expected_rev": expected_rev, "actual_rev": current_rev},
-        )
-
-
 class RetailWorldHandler:
     """Writable SQLite handler faithfully implementing tau-bench retail tools."""
 
-    def __init__(self, db_path: Path | None, run_dir: Path, config: dict[str, Any]) -> None:
-        if db_path is None:
-            raise WorldError("CONFIG_ERROR", "RetailWorldHandler requires world.db")
-        self.db_path = Path(db_path).resolve()
+    def __init__(self, store: SqliteStore | None, run_dir: Path, config: dict[str, Any]) -> None:
+        if store is None:
+            raise WorldError("CONFIG_ERROR", "RetailWorldHandler requires world.database")
+        self.store = store
+        self.db_path = store.path
         self.run_dir = Path(run_dir).resolve()
         self.config = dict(config)
 
-    def _connect_rw(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 5000")
-        return conn
-
-    def _connect_ro(self) -> sqlite3.Connection:
-        uri = f"file:{self.db_path}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        return conn
-
     def on_initialize(self) -> None:
-        conn = self._connect_rw()
-        try:
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS audit_log (
@@ -158,13 +130,6 @@ class RetailWorldHandler:
                 )
                 """
             )
-            conn.execute("COMMIT")
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def prompt_summary(self) -> str:
         return (
@@ -178,7 +143,6 @@ class RetailWorldHandler:
 
     def help(self, actor: dict[str, Any]) -> dict[str, Any]:
         return {
-            "actor": {"name": actor.get("name"), "groups": actor.get("group_names", [])},
             "domain": "tau-retail",
             "operations": {
                 "find_user_id_by_email": {"required": ["email"], "mutates": False},
@@ -260,6 +224,31 @@ class RetailWorldHandler:
     # Internal SQLite helpers
     # ------------------------------------------------------------------
 
+    def _guard_order(self, conn: sqlite3.Connection, order_id: str, expected_rev: Any) -> tuple[dict[str, Any], int]:
+        if expected_rev is not None and (isinstance(expected_rev, bool) or not isinstance(expected_rev, int)):
+            raise WorldError("VALIDATION_ERROR", "expected_rev must be an integer")
+        try:
+            row, next_rev = self.store.guard_write(conn, "orders", {"order_id": order_id}, expected_rev, target_key=order_id)
+        except WorldError as exc:
+            if exc.code == "NOT_FOUND":
+                hint = " (order_id must include leading '#', e.g. '#W0000000')" if not order_id.startswith("#") else ""
+                raise WorldError("NOT_FOUND", f"Error: order not found: {order_id}{hint}") from exc
+            raise
+        current_rev = int(row["revision"])
+        return json.loads(row["raw_json"]), (next_rev if next_rev is not None else current_rev + 1)
+
+    def _guard_user(self, conn: sqlite3.Connection, user_id: str, expected_rev: Any) -> tuple[dict[str, Any], int]:
+        if expected_rev is not None and (isinstance(expected_rev, bool) or not isinstance(expected_rev, int)):
+            raise WorldError("VALIDATION_ERROR", "expected_rev must be an integer")
+        try:
+            row, next_rev = self.store.guard_write(conn, "users", {"user_id": user_id}, expected_rev, target_key=user_id)
+        except WorldError as exc:
+            if exc.code == "NOT_FOUND":
+                raise WorldError("NOT_FOUND", f"Error: user not found: {user_id}") from exc
+            raise
+        current_rev = int(row["revision"])
+        return json.loads(row["raw_json"]), (next_rev if next_rev is not None else current_rev + 1)
+
     def _load_order(self, conn: sqlite3.Connection, order_id: str) -> tuple[dict[str, Any], int]:
         row = conn.execute("SELECT raw_json, revision FROM orders WHERE order_id = ?", (order_id,)).fetchone()
         if row is None:
@@ -323,21 +312,17 @@ class RetailWorldHandler:
 
     def _find_user_id_by_email(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         email = _require_str(params, "email").strip().lower()
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             row = conn.execute("SELECT user_id FROM users WHERE email_lower = ?", (email,)).fetchone()
             if row is None:
                 raise WorldError("NOT_FOUND", "Error: user not found")
             return {"user_id": row["user_id"], "_audit": {"mutated": False, "target_keys": [row["user_id"]]}}
-        finally:
-            conn.close()
 
     def _find_user_id_by_name_zip(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         first_name = _require_str(params, "first_name").strip().lower()
         last_name = _require_str(params, "last_name").strip().lower()
         zip_code = _require_str(params, "zip").strip()
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             row = conn.execute(
                 "SELECT user_id FROM users WHERE first_name_lower = ? AND last_name_lower = ? AND zip = ?",
                 (first_name, last_name, zip_code),
@@ -345,49 +330,35 @@ class RetailWorldHandler:
             if row is None:
                 raise WorldError("NOT_FOUND", "Error: user not found")
             return {"user_id": row["user_id"], "_audit": {"mutated": False, "target_keys": [row["user_id"]]}}
-        finally:
-            conn.close()
 
     def _get_user_details(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         user_id = _require_str(params, "user_id").strip()
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             user, rev = self._load_user(conn, user_id)
             out = dict(user)
             out["user_id"] = user_id
             out["revision"] = rev
             return {"user": out, "_audit": {"mutated": False, "target_keys": [user_id]}}
-        finally:
-            conn.close()
 
     def _get_order_details(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         order_id = _require_str(params, "order_id").strip()
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             order, rev = self._load_order(conn, order_id)
             out = dict(order)
             out["revision"] = rev
             return {"order": out, "_audit": {"mutated": False, "target_keys": [order_id]}}
-        finally:
-            conn.close()
 
     def _get_product_details(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         product_id = _require_str(params, "product_id").strip()
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             product = self._load_product(conn, product_id)
             return {"product": product, "_audit": {"mutated": False, "target_keys": [product_id]}}
-        finally:
-            conn.close()
 
     def _list_all_product_types(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             rows = conn.execute("SELECT name, product_id FROM products ORDER BY name ASC").fetchall()
             mapping = {r["name"]: r["product_id"] for r in rows}
             return {"product_types": mapping, "count": len(mapping), "_audit": {"mutated": False, "target_keys": []}}
-        finally:
-            conn.close()
 
     def _calculate(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         expression = _require_str(params, "expression")
@@ -397,8 +368,7 @@ class RetailWorldHandler:
     def _list_audit_log(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         after_seq = int(params.get("after_seq", 0))
         limit = max(1, min(100, int(params.get("limit", 50))))
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             rows = conn.execute(
                 "SELECT seq, event_id, timestamp, actor, op, target_id, result_summary "
                 "FROM audit_log WHERE seq > ? ORDER BY seq ASC LIMIT ?",
@@ -406,8 +376,6 @@ class RetailWorldHandler:
             ).fetchall()
             items = [dict(r) for r in rows]
             return {"entries": items, "count": len(items), "_audit": {"mutated": False, "target_keys": []}}
-        finally:
-            conn.close()
 
     # ------------------------------------------------------------------
     # Write tools (1-to-1 semantics with official tau-bench retail)
@@ -420,11 +388,8 @@ class RetailWorldHandler:
             raise WorldError("VALIDATION_ERROR", f"Error: invalid reason (must be one of {list(CANCEL_REASONS)})")
         expected_rev = params.get("expected_rev")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            order, rev = self._load_order(conn, order_id)
-            _check_expected_rev(rev, expected_rev, order_id)
+        with self.store.write_tx() as conn:
+            order, new_rev = self._guard_order(conn, order_id, expected_rev)
             if order["status"] != "pending":
                 raise WorldError("INVALID_STATUS", "Error: non-pending order cannot be cancelled")
 
@@ -451,7 +416,6 @@ class RetailWorldHandler:
             order["cancel_reason"] = reason
             order["payment_history"].extend(refunds)
 
-            new_rev = rev + 1
             self._save_order(conn, order, new_rev)
             targets = [order_id]
             if user_mutated:
@@ -465,7 +429,6 @@ class RetailWorldHandler:
                 {"order_id": order_id, "reason": reason},
                 f"Cancelled {order_id} ({reason})",
             )
-            conn.execute("COMMIT")
             out = dict(order)
             out["revision"] = new_rev
             return {
@@ -473,12 +436,6 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": targets},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _modify_pending_order_address(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         order_id = _require_str(params, "order_id").strip()
@@ -492,15 +449,11 @@ class RetailWorldHandler:
         }
         expected_rev = params.get("expected_rev")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            order, rev = self._load_order(conn, order_id)
-            _check_expected_rev(rev, expected_rev, order_id)
+        with self.store.write_tx() as conn:
+            order, new_rev = self._guard_order(conn, order_id, expected_rev)
             if order["status"] != "pending":
                 raise WorldError("INVALID_STATUS", "Error: non-pending order cannot be modified")
             order["address"] = address
-            new_rev = rev + 1
             self._save_order(conn, order, new_rev)
             seq = self._append_audit(
                 conn,
@@ -510,7 +463,6 @@ class RetailWorldHandler:
                 {"order_id": order_id, **address},
                 f"Updated shipping address of {order_id} to {address['city']}, {address['state']} {address['zip']}",
             )
-            conn.execute("COMMIT")
             out = dict(order)
             out["revision"] = new_rev
             return {
@@ -518,12 +470,6 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [order_id]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _modify_pending_order_items(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         order_id = _require_str(params, "order_id").strip()
@@ -535,11 +481,8 @@ class RetailWorldHandler:
         if len(item_ids) != len(new_item_ids):
             raise WorldError("VALIDATION_ERROR", "Error: the number of items to be exchanged should match")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            order, rev = self._load_order(conn, order_id)
-            _check_expected_rev(rev, expected_rev, order_id)
+        with self.store.write_tx() as conn:
+            order, new_rev = self._guard_order(conn, order_id, expected_rev)
             if order["status"] != "pending":
                 raise WorldError("INVALID_STATUS", "Error: non-pending order cannot be modified")
 
@@ -600,7 +543,6 @@ class RetailWorldHandler:
                 item["options"] = dict(variant["options"])
 
             order["status"] = "pending (item modified)"
-            new_rev = rev + 1
             self._save_order(conn, order, new_rev)
             targets = [order_id]
             if user_mutated:
@@ -619,7 +561,6 @@ class RetailWorldHandler:
                 },
                 f"Modified {len(item_ids)} item(s) on {order_id}; diff_price={diff_price}",
             )
-            conn.execute("COMMIT")
             out = dict(order)
             out["revision"] = new_rev
             return {
@@ -628,23 +569,14 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": targets},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _modify_pending_order_payment(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         order_id = _require_str(params, "order_id").strip()
         payment_method_id = _require_str(params, "payment_method_id").strip()
         expected_rev = params.get("expected_rev")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            order, rev = self._load_order(conn, order_id)
-            _check_expected_rev(rev, expected_rev, order_id)
+        with self.store.write_tx() as conn:
+            order, new_rev = self._guard_order(conn, order_id, expected_rev)
             if order["status"] != "pending":
                 raise WorldError("INVALID_STATUS", "Error: non-pending order cannot be modified")
 
@@ -680,7 +612,6 @@ class RetailWorldHandler:
                 old_pm["balance"] = round(old_pm["balance"] + amount, 2)
                 user_mutated = True
 
-            new_rev = rev + 1
             self._save_order(conn, order, new_rev)
             targets = [order_id]
             if user_mutated:
@@ -694,7 +625,6 @@ class RetailWorldHandler:
                 {"order_id": order_id, "payment_method_id": payment_method_id},
                 f"Changed payment of {order_id} from {old_pm_id} to {payment_method_id}",
             )
-            conn.execute("COMMIT")
             out = dict(order)
             out["revision"] = new_rev
             return {
@@ -702,12 +632,6 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": targets},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _modify_user_address(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         user_id = _require_str(params, "user_id").strip()
@@ -721,13 +645,9 @@ class RetailWorldHandler:
         }
         expected_rev = params.get("expected_rev")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            user, rev = self._load_user(conn, user_id)
-            _check_expected_rev(rev, expected_rev, user_id)
+        with self.store.write_tx() as conn:
+            user, new_rev = self._guard_user(conn, user_id, expected_rev)
             user["address"] = address
-            new_rev = rev + 1
             self._save_user(conn, user_id, user, new_rev)
             seq = self._append_audit(
                 conn,
@@ -737,7 +657,6 @@ class RetailWorldHandler:
                 {"user_id": user_id, **address},
                 f"Updated default address of {user_id} to {address['city']}, {address['state']} {address['zip']}",
             )
-            conn.execute("COMMIT")
             out = dict(user)
             out["user_id"] = user_id
             out["revision"] = new_rev
@@ -746,12 +665,6 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [user_id]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _return_delivered_order_items(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         order_id = _require_str(params, "order_id").strip()
@@ -759,11 +672,8 @@ class RetailWorldHandler:
         payment_method_id = _require_str(params, "payment_method_id").strip()
         expected_rev = params.get("expected_rev")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            order, rev = self._load_order(conn, order_id)
-            _check_expected_rev(rev, expected_rev, order_id)
+        with self.store.write_tx() as conn:
+            order, new_rev = self._guard_order(conn, order_id, expected_rev)
             if order["status"] != "delivered":
                 raise WorldError("INVALID_STATUS", "Error: non-delivered order cannot be returned")
 
@@ -786,7 +696,6 @@ class RetailWorldHandler:
             order["return_items"] = sorted(item_ids)
             order["return_payment_method_id"] = payment_method_id
 
-            new_rev = rev + 1
             self._save_order(conn, order, new_rev)
             seq = self._append_audit(
                 conn,
@@ -796,7 +705,6 @@ class RetailWorldHandler:
                 {"order_id": order_id, "item_ids": item_ids, "payment_method_id": payment_method_id},
                 f"Return requested for {len(item_ids)} item(s) on {order_id} -> {payment_method_id}",
             )
-            conn.execute("COMMIT")
             out = dict(order)
             out["revision"] = new_rev
             return {
@@ -804,12 +712,6 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [order_id]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _exchange_delivered_order_items(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         order_id = _require_str(params, "order_id").strip()
@@ -821,11 +723,8 @@ class RetailWorldHandler:
         if len(item_ids) != len(new_item_ids):
             raise WorldError("VALIDATION_ERROR", "Error: the number of items to be exchanged should match")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            order, rev = self._load_order(conn, order_id)
-            _check_expected_rev(rev, expected_rev, order_id)
+        with self.store.write_tx() as conn:
+            order, new_rev = self._guard_order(conn, order_id, expected_rev)
             if order["status"] != "delivered":
                 raise WorldError("INVALID_STATUS", "Error: non-delivered order cannot be exchanged")
 
@@ -871,7 +770,6 @@ class RetailWorldHandler:
             order["exchange_payment_method_id"] = payment_method_id
             order["exchange_price_difference"] = diff_price
 
-            new_rev = rev + 1
             self._save_order(conn, order, new_rev)
             seq = self._append_audit(
                 conn,
@@ -886,7 +784,6 @@ class RetailWorldHandler:
                 },
                 f"Exchange requested for {len(item_ids)} item(s) on {order_id}; diff_price={diff_price}",
             )
-            conn.execute("COMMIT")
             out = dict(order)
             out["revision"] = new_rev
             return {
@@ -894,12 +791,6 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [order_id]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _transfer_to_human_agents(self, actor: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         summary = _require_str(params, "summary").strip()
@@ -907,9 +798,7 @@ class RetailWorldHandler:
         escalation_id = f"esc-{uuid4().hex[:10]}"
         ts = _now_iso()
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx() as conn:
             conn.execute(
                 "INSERT INTO escalations (escalation_id, timestamp, actor, summary) VALUES (?, ?, ?, ?)",
                 (escalation_id, ts, actor_name, summary),
@@ -922,7 +811,6 @@ class RetailWorldHandler:
                 {"summary": summary},
                 f"Transferred to human agents ({escalation_id}): {summary[:120]}",
             )
-            conn.execute("COMMIT")
             return {
                 "status": "Transfer successful",
                 "escalation_id": escalation_id,
@@ -930,13 +818,7 @@ class RetailWorldHandler:
                 "audit_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [escalation_id]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
 
-def create_handler(db_path: Path | None, run_dir: Path, config: dict[str, Any]) -> RetailWorldHandler:
-    return RetailWorldHandler(db_path=db_path, run_dir=run_dir, config=config)
+def create_handler(store: SqliteStore | None, run_dir: Path, config: dict[str, Any]) -> RetailWorldHandler:
+    return RetailWorldHandler(store=store, run_dir=run_dir, config=config)

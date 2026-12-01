@@ -271,7 +271,7 @@
   <circle cx="68.0" cy="1435.0" r="3" fill="#059669"/>
   <text x="79.0" y="1440.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" fill="#475569"><tspan font-weight="600" fill="#0f172a">5 张真相表</tspan> authors · works · editions · redirects · rc</text>
   <circle cx="68.0" cy="1459.0" r="3" fill="#059669"/>
-  <text x="79.0" y="1464.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" fill="#475569"><tspan font-weight="600" fill="#0f172a">并发校验</tspan> expected_rev 乐观锁 · 拦截空标题与 2098 年</text>
+  <text x="79.0" y="1464.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" fill="#475569"><tspan font-weight="600" fill="#0f172a">并发与守卫</tspan> expected_rev + 2 条库级 invariants（防空/自环）</text>
   <circle cx="540.0" cy="1435.0" r="3" fill="#059669"/>
   <text x="551.0" y="1440.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" fill="#475569"><tspan font-weight="600" fill="#0f172a">数据规模</tspan> T=0 共 76 实体 + T+180s 增量 43 实体</text>
   <circle cx="540.0" cy="1459.0" r="3" fill="#059669"/>

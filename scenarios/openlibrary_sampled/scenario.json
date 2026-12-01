@@ -6,11 +6,46 @@
   "description": "由 scripts/sample_openlibrary.py 从真实 Open Library API 与 GitHub Issues 配套采样生成的混合（问题+正常背景）可写 SQLite 多 Agent 协作场景。",
   "license": "Open Library data: CC0 1.0 Public Domain. GitHub issue excerpts: internetarchive/openlibrary (AGPL-3.0 / public discussion).",
   "config": {
-    "briefing": "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。全部书目记录（authors / works / editions / redirects）与实时变更流（recentchanges）均统一存储在受控可写数据库中（唯一真相源），所有读取与修改均须通过 `tools.py <sock> world <op>` 执行（先执行 `world help` 查看表结构、操作参数与角色权限；注意 `editions.source_records_json` 记录导入批次来源）。请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）严格依据 public/cataloging-guidelines.md 与各自私有工作笔记协作甄别真伪问题、避免误伤正常记录或来源冲突记录，在授权范围内真正执行数据库更新/改挂/重定向，并将审计与分析报告写入对应频道的 output/ 目录。\n\n任务状态机与多粒度协作准则：\n- 任务状态机为 `open -> claimed -> in_review -> done`（先调用 `tools.py <sock> task-schema` 查看可执行动作；可用 `transition <task-id> submit_review` 提交馆员组审签、`reopen` 退回修改、`complete` 正式结案）；\n- `eligible` 门禁：一线社区工单由 `contributors` 认领（高权限成员切勿代领或抢领），馆员查重/变更流单由 `librarians` 认领，导入批次单由 `import_ops` 认领，开发缺陷单由 `data_eng` 认领；\n- Task Thread 粒度：领取工单并完成初步查库后，先在任务 Thread 简短同步已确认事实、疑点及需要的配合（`@` 相关同事 handle），再分步推进执行与定稿；\n- 工作空间分工：`openlibrary-general` 为公共分诊与验收频道，`librarians`（`curation_notes.md`）、`super_librarians`（`wake_mode: mention_only`，`catalog_changelog.md`）与 `data_eng`（`import_incident_report.md`、`schema_fix_proposal.md`）为各自专有工作空间；\n- 跨组 Channel 粒度：Work 重定向前必须先由 `import_ops` / `librarians` 执行 `relink_edition` 改挂 Edition（否则触发 `PRECONDITION_FAILED`）；发出跨组请求或等待上游完成时主动结束本轮（`NO_REPLY`），由平台在收到回复或状态变更后自动唤醒。",
+    "briefing": "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。全部书目记录（authors / works / editions / redirects）与实时变更流（recentchanges）均统一存储在受控可写数据库中（唯一真相源），所有读取与修改均须通过 `tools.py <sock> world <op>` 执行（先执行 `world help` 查看表结构、操作参数与角色权限；注意 `editions.source_records_json` 记录导入批次来源）。请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）严格依据 public/cataloging-guidelines.md 与各自私有工作笔记协作甄别真伪问题、避免误伤正常记录或来源冲突记录，在授权范围内真正执行数据库更新/改挂/重定向，并将审计与分析报告写入对应频道的 output/ 目录（注意：文中如 `channels/<频道名>/output/...` 的逻辑路径对应提示上下文中为该频道列出的授权绝对路径）。\n\n任务状态机与多粒度协作准则：\n- 任务状态机为 `open -> claimed -> in_review -> done`（先调用 `tools.py <sock> task-schema` 查看可执行动作；可用 `transition <task-id> submit_review` 提交馆员组审签、`reopen` 退回修改、`complete` 正式结案）；\n- `eligible` 门禁：一线社区工单由 `contributors` 认领（高权限成员切勿代领或抢领），馆员查重/变更流单由 `librarians` 认领，导入批次单由 `import_ops` 认领，开发缺陷单由 `data_eng` 认领；\n- Task Thread 粒度：领取工单并完成初步查库后，先在任务 Thread 简短同步已确认事实、疑点及需要的配合（`@` 相关同事 handle），再分步推进执行与定稿；\n- 工作空间分工：`openlibrary-general` 为公共分诊与验收频道，`librarians`（`curation_notes.md`）、`super_librarians`（`wake_mode: mention_only`，`catalog_changelog.md`）与 `data_eng`（`import_incident_report.md`、`schema_fix_proposal.md`）为各自专有工作空间；\n- 跨组 Channel 粒度：Work 重定向前必须先由 `import_ops` / `librarians` 执行 `relink_edition` 改挂 Edition（否则触发 `PRECONDITION_FAILED`）；发出跨组请求或等待上游完成时主动结束本轮（`NO_REPLY`），由平台在收到回复或状态变更后自动唤醒。",
     "world": {
       "handler": "world/handler.py",
-      "db": "world/openlibrary.sqlite",
-      "expose_to_agents": true,
+      "database": {
+        "db": "world/openlibrary.sqlite",
+        "tables": {
+          "authors": {
+            "concurrency": {
+              "mode": "optimistic",
+              "version_column": "revision"
+            }
+          },
+          "works": {
+            "concurrency": {
+              "mode": "optimistic",
+              "version_column": "revision"
+            }
+          },
+          "editions": {
+            "concurrency": {
+              "mode": "optimistic",
+              "version_column": "revision"
+            }
+          }
+        },
+        "invariants": [
+          {
+            "id": "positive_revisions",
+            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM authors WHERE revision IS NULL OR revision < 1) AND NOT EXISTS (SELECT 1 FROM works WHERE revision IS NULL OR revision < 1) AND NOT EXISTS (SELECT 1 FROM editions WHERE revision IS NULL OR revision < 1)",
+            "error_code": "INVARIANT_VIOLATION",
+            "message": "作者、作品与版本记录的 revision 必须为正整数"
+          },
+          {
+            "id": "no_self_redirects",
+            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM redirects WHERE from_key = to_key)",
+            "error_code": "INVARIANT_VIOLATION",
+            "message": "重定向源键与目标键不能相同"
+          }
+        ]
+      },
       "description": "Open Library 实时可写 SQLite 书目库（authors / works / editions / redirects / recentchanges），按进程 UID 与所属 Group 强制执行动作级 RBAC、乐观锁 expected_rev、Schema 与引用完整性校验，并自动写入实时 recentchanges 审计流。"
     },
     "groups": [

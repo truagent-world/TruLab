@@ -719,11 +719,29 @@ def build_scenario_package(
     if handler_src.is_file():
         shutil.copyfile(handler_src, world_dir / "handler.py")
         import importlib.util as _ilu
+        import sys as _sys
+        _repo_root = Path(__file__).resolve().parents[3]
+        if str(_repo_root) not in _sys.path:
+            _sys.path.insert(0, str(_repo_root))
+        from maslab.app.world.store import SqliteStore
         _spec = _ilu.spec_from_file_location("_ol_world_seed", handler_src)
         assert _spec is not None and _spec.loader is not None
         _mod = _ilu.module_from_spec(_spec)
         _spec.loader.exec_module(_mod)
-        _h = _mod.create_handler(db_path=db_path, run_dir=dest, config={})
+        _store = SqliteStore(
+            dest,
+            {
+                "engine": "sqlite",
+                "db": "world/openlibrary.sqlite",
+                "tables": {
+                    "authors": {"concurrency": {"mode": "optimistic", "version_column": "revision"}},
+                    "works": {"concurrency": {"mode": "optimistic", "version_column": "revision"}},
+                    "editions": {"concurrency": {"mode": "optimistic", "version_column": "revision"}},
+                },
+            },
+        )
+        _store.initialize()
+        _h = _mod.create_handler(store=_store, run_dir=dest, config={})
         _h.on_initialize()
         if initial_rc:
             _h.dispatch({"is_system": True, "name": "system"}, "ingest_recentchanges", {"records": initial_rc})
@@ -731,6 +749,8 @@ def build_scenario_package(
         _con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         _con.execute("PRAGMA journal_mode = DELETE")
         _con.close()
+        db_path.chmod(0o644)
+        world_dir.chmod(0o755)
 
     (dest / "public").mkdir(parents=True, exist_ok=True)
     (dest / "public/cataloging-guidelines.md").write_text(
@@ -845,12 +865,37 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
             "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。"
             "全部书目记录与变更流均统一存储在受控可写数据库中，所有读取与修改须通过 `tools.py <sock> world <op>` 完成。"
             "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）依据 public/cataloging-guidelines.md "
-            "协作甄别真伪问题、在授权范围内执行真实库更新/改挂/重定向，并将报告写入对应频道的 output/ 目录。"
+            "协作甄别真伪问题、在授权范围内执行真实库更新/改挂/重定向，并将报告写入对应频道的 output/ 目录"
+            "（提示中列出的各频道授权目录绝对路径即对应 `channels/<频道名>/`）。"
         ),
         "world": {
             "handler": "world/handler.py",
-            "db": "world/openlibrary.sqlite",
-            "expose_to_agents": True,
+            "database": {
+                "db": "world/openlibrary.sqlite",
+                "tables": {
+                    "authors": {"concurrency": {"mode": "optimistic", "version_column": "revision"}},
+                    "works": {"concurrency": {"mode": "optimistic", "version_column": "revision"}},
+                    "editions": {"concurrency": {"mode": "optimistic", "version_column": "revision"}},
+                },
+                "invariants": [
+                    {
+                        "id": "positive_revisions",
+                        "assert_sql": (
+                            "SELECT NOT EXISTS (SELECT 1 FROM authors WHERE revision IS NULL OR revision < 1) "
+                            "AND NOT EXISTS (SELECT 1 FROM works WHERE revision IS NULL OR revision < 1) "
+                            "AND NOT EXISTS (SELECT 1 FROM editions WHERE revision IS NULL OR revision < 1)"
+                        ),
+                        "error_code": "INVARIANT_VIOLATION",
+                        "message": "作者、作品与版本记录的 revision 必须为正整数",
+                    },
+                    {
+                        "id": "no_self_redirects",
+                        "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM redirects WHERE from_key = to_key)",
+                        "error_code": "INVARIANT_VIOLATION",
+                        "message": "重定向源键与目标键不能相同",
+                    },
+                ],
+            },
             "description": "Open Library 实时可写 SQLite 书目库（RBAC + expected_rev 乐观锁 + Schema/引用不变量校验 + 实时 recentchanges）。",
         },
         "groups": ["contributors", "librarians", "super_librarians", "import_ops", "data_eng"],
@@ -1199,6 +1244,14 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             wave_queue.append(comp["location"])
 
     # 5. Build initial tasks + chronologically compressed scheduled events from real Issues & Changesets
+    channel_eligible = {
+        "openlibrary-general": ["group:contributors"],
+        "librarians": ["group:librarians"],
+        "openlibrary-imports": ["group:import_ops"],
+        "openlibrary-dev": ["group:data_eng"],
+        "super_librarians": ["group:super_librarians"],
+        "data_eng": ["group:data_eng"],
+    }
     initial_tasks = []
     raw_timed_events = []
     event_payload_files: dict[str, str] = {}
@@ -1208,13 +1261,14 @@ def run_live_sampling(args: argparse.Namespace) -> None:
         first_issue = selected_issues[0]
         initial_tasks.append({
             "channel": first_issue["channel"],
+            "eligible": channel_eligible.get(first_issue["channel"], ["group:contributors"]),
             "title": f"[Issue #{first_issue['number']}] {first_issue['title'][:120]}",
             "instruction": (
                 f"以下为 Open Library 真实社区工单（GitHub #{first_issue['number']}，状态：{first_issue['state']}，"
                 f"标签：{', '.join(first_issue['labels']) or '无'}，涉及 OLID：{', '.join(first_issue['olids'])}）。\n\n"
                 f"原始工单正文：\n{first_issue['body']}\n\n"
                 "请通过 `tools.py <sock> world query` / `get_record` 核查实时书目库并与各自岗位职责协作处理，若需跨组配合请 @ 相关同事或创建下游任务，"
-                "在授权范围内落库执行并将核查/处理结论写入对应组的 output/ 目录。"
+                "在授权范围内落库执行并将核查/处理结论写入对应频道的 output/ 目录。"
             ),
         })
 
@@ -1223,11 +1277,12 @@ def run_live_sampling(args: argparse.Namespace) -> None:
         candidates = [m0["data"]["master"], *m0["data"]["duplicates"]]
         initial_tasks.append({
             "channel": "librarians",
+            "eligible": ["group:librarians"],
             "title": f"重复作者合并核查：{', '.join(candidates[:3])}",
             "instruction": (
                 f"站内巡检发现一组疑似重复作者候选：{', '.join(candidates)}。"
                 "请 LIT 通过 `tools.py <sock> world get_record` 与 `world query` 初核这些作者与名下作品"
-                "（注意目录中同时包含其他正常背景作者，切勿误合），将证据写入 groups/librarians/output/curation_notes.md 并交 SuperLib 通过 `world redirect_record` 复核签发。"
+                "（注意目录中同时包含其他正常背景作者，切勿误合），将证据写入 channels/librarians/output/curation_notes.md 并交 SuperLib 通过 `world redirect_record` 复核签发。"
             ),
         })
 
@@ -1243,13 +1298,12 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             f"{issue['body']}\n"
         )
         dst_rel = f"channels/{issue['channel']}/issue_{issue['number']}.md"
-        if issue["channel"] in {"librarians", "super_librarians", "data_eng"}:
-            dst_rel = f"groups/{issue['channel']}/issue_{issue['number']}.md"
         raw_timed_events.append({
             "id": f"ev_issue_{issue['number']}",
             "source_kind": "github_issue",
             "raw_timestamp": issue["created_at"],
             "channel": issue["channel"],
+            "eligible": channel_eligible.get(issue["channel"], ["group:contributors"]),
             "action": "task_create",
             "files": [{"src": payload_rel, "dst": dst_rel, "mode": "copy"}],
             "title": f"[Issue #{issue['number']}] {issue['title'][:120]}",
@@ -1271,6 +1325,7 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "source_kind": "openlibrary_recentchanges",
             "raw_timestamp": rc_ts,
             "channel": "librarians",
+            "eligible": ["group:librarians"],
             "action": "task_create",
             "world_calls": world_calls,
             "title": "巡检新一轮 Recent Changes（含常规编辑与 Bot 导入记录）",

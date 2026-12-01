@@ -250,14 +250,15 @@ class Observer:
             platform_task_id=detail.get('task_id'),data=detail)
         self.request_export()
 
-    def world_tool_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None):
+    def service_resource_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=()):
         scope=CURRENT.get()
         meta=self.meta() if scope and scope['started'] and (aid is None or scope.get('agent_id')==aid) else {'agent_id':aid}
         data={'op':op,'ok':bool(ok),'mutated':bool(mutated),'target_keys':list(target_keys)}
         if error_code:data['error_code']=error_code
         if error:data['error']=str(error)[:400]
         if details:data['details']=details
-        self.trace.emit('world.tool_called',**meta,data=data)
+        if concurrency_signals:data['concurrency_signals']=list(concurrency_signals)
+        self.trace.emit('resource.service_called',**meta,data=data)
         self.request_export()
 
     def request_export(self):self._requested.set()

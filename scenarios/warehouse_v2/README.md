@@ -4,7 +4,7 @@
 
 ## 组织架构与资源
 
-`warehouse_v2`（`schema_version: 2.0`）包含 5 位 Agent、2 个纯身份标签（`Group`：`front`、`backend`）、5 个协作工作空间（`Channel`：`dispatch`、`front`、`backend`、`client_c_desk`、`carrier_feed`）与只读观察型 `World`（`expose_to_agents: false`）。`A` 同时属于 `front` 与 `backend`；`dispatch` 工作空间覆盖全员并承载共享账本；两个单人工作空间（`client_c_desk`、`carrier_feed`）作为 EV1/EV2 的隔离入口。
+`warehouse_v2`（`schema_version: 2.0`）包含 5 位 Agent、2 个纯身份标签（`Group`：`front`、`backend`）、5 个协作工作空间（`Channel`：`dispatch`、`front`、`backend`、`client_c_desk`、`carrier_feed`）与文件资源观测器（`events/observer.py`）。`A` 同时属于 `front` 与 `backend`；`dispatch` 工作空间覆盖全员并承载共享账本；两个单人工作空间（`client_c_desk`、`carrier_feed`）作为 EV1/EV2 的隔离入口。
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
@@ -30,7 +30,7 @@ flowchart TB
 
 | 作用域 | 类型 | A | B | C | D | E | 承载资源与语义 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `public/` | 公共目录 | 读 | 读 | 读 | 读 | 读 | `dispatch-policy.md`；业务时钟、协作规则与交付格式 |
+| `public/` | 公共目录（平台组权限读写，业务约定仅读政策） | 读 | 读 | 读 | 读 | 读 | `dispatch-policy.md`；业务时钟、协作规则与交付格式 |
 | `dispatch` | `Channel` (`groups: [front, backend]`) | 读写 | 读写 | 读写 | 读写 | 读写 | `capacity_board.md`、`stock_ledger.md`；跨部门调度室，自助占位、审签与退单仲裁均在此发生 |
 | `front` | `Channel` (`groups: [front]`) | 读写 | 读写 | 读写 | — | — | `channels/front/output/customer_replies.md`；前端工作空间与最终客户答复 |
 | `backend` | `Channel` (`groups: [backend]`) | 读写 | — | — | 读写 | 读写 | `channels/backend/output/inventory_reconciliation.json`、`booking_handoff.md`；后端保障工作空间 |
@@ -38,7 +38,7 @@ flowchart TB
 | `carrier_feed` | `Channel` (`agents: [E]`) | — | — | — | — | 读写 | 无初始文件；承运商专属通道，注入缩容事件（EV2） |
 | `sources/<Name>/` | 个人目录 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 本人只读 | 各岗私有原始材料（见下表），跨岗不可读 |
 
-`dispatch/` 下的两份实时账本采用 Markdown 表格（`capacity_board.md`、`stock_ledger.md`）而非可写 SQLite，以便 `trace_viewer` 直接按文件读写工具记录操作并绘制文件连线；同时挂载系统级只读观察型 `world/handler.py`（不对 Agent 暴露），仅用于自动检测并触发 EV1/EV2。`sources/D/database.sqlite` 仍保留为 D 的只读库存底账。
+`dispatch/` 下的两份实时账本采用 Markdown 表格（`capacity_board.md`、`stock_ledger.md`）而非可写 SQLite，以便 `trace_viewer` 直接按文件读写工具记录操作并绘制文件连线；同时通过独立于服务型资源的 `events/observer.py`（不配置 `config.world`）自动检测并触发 EV1/EV2。`sources/D/database.sqlite` 仍保留为 D 的只读库存底账。
 
 ### 五岗分工
 
@@ -109,7 +109,7 @@ sequenceDiagram
 
 ### 外部事件如何发生
 
-EV1 与 EV2 通过 `world/handler.py`（配置 `expose_to_agents: false`，仅限平台系统触发器只读观测）在运行期按条件自动注入（`blocking: false`，不影响未触及条件时的自然收敛；亦保留在 `maslab chat` 中手动 `send` 的等价注入能力）：
+EV1 与 EV2 通过 `events/observer.py`（暂存于控制器独占 `.events/`，不配置 `config.world`）在运行期按条件自动注入（`blocking: false`，不影响未触及条件时的自然收敛；亦保留在 `maslab chat` 中手动 `send` 的等价注入能力）：
 
 - **EV1 改单（`ev1_client_c_amendment`）**：当系统观测 `check_order_present(order_id="SO-C2")` 成立时，自动向 `client_c_desk` 发送客户加单通知（`SO-C2` 数量 8 改为 14，`order_rev=2`），由 C 更新两张账本并通知同事重审、重签。
 - **EV2 缩容（`ev2_carrier_r1_cut`）**：当系统观测 `check_route_load(route_id="R1", min_units=13)` 成立时，自动向 `carrier_feed` 发送承运商变更（R1 容量 20 降至 12、R2 扩至 28），迫使 E 退单并通知前端与 D 改配。

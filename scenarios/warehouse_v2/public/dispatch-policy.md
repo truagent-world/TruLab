@@ -8,7 +8,7 @@ Use positive whole units. The units on a carrier route count across all customer
 
 ## Decentralized 5-agent workflow
 
-Use the Run's authorized directories shown in your context (`dispatch` channel directory, `front` group directory, and `backend` group directory).
+Use the Run's authorized channel directories shown in your context (`dispatch` channel directory, `front` channel directory, and `backend` channel directory, alongside `public/` and your personal read-only source directory).
 
 1. **Self-service HOLD registration (A, B, C)**:
    - Front account holders (`A`, `B`, `C`) independently select the lowest-cost feasible routes for their own orders and register each allocation directly in:

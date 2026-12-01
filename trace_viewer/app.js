@@ -590,6 +590,16 @@ function renderDetail(i,target){
   for(const [n,m]of(i.context||[]).entries())block(target,'已记录的模型输入 '+(n+1),M.messageText(m.data.message),true);
  }else if(i.e.type==='task.state_changed'){
   const d=i.e.data;fields(target,[['任务',d.task_id||i.e.platform_task_id],['操作',d.action],['原状态',d.from_status],['新状态',d.to_status]]);
+ }else if(i.e.type==='resource.service_called'){
+  const d=i.e.data||{};
+  fields(target,[['资源形态','服务型资源 (Service Resource)'],['操作',d.op],['结果',d.ok===false?'失败':'成功'],['是否变更状态',d.mutated?'是':'否'],['错误码',d.error_code],['目标对象',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
+  if(d.error)block(target,'错误信息',d.error);
+  if(d.details)block(target,'结构化详情',d.details,true);
+  if(Array.isArray(d.concurrency_signals)&&d.concurrency_signals.length)block(target,'并发信号',d.concurrency_signals,true);
+ }else if(i.e.type==='scenario.event_fired'){
+  const d=i.e.data||{},trigLabels={at:'定时 (at)',task:'任务状态 (task)',file:'文件条件 (file)',observer:'事件观测器 (observer)',world:'服务资源条件 (world)'};
+  fields(target,[['事件 ID',d.event_id],['触发类型',trigLabels[d.trigger]||d.trigger],['触发次数',d.fire_no],['实验活跃时钟',d.fired_at_elapsed!==undefined?'T+'+d.fired_at_elapsed+'s':null]]);
+  if(d.actions)block(target,'执行动作',d.actions);
  }else{fields(target,Object.entries(i.e.data||{}).filter(([,v])=>v===null||typeof v!=='object'));for(const[k,v]of Object.entries(i.e.data||{}))if(v&&typeof v==='object')block(target,k,v,true);}
  for(const note of i.notes||[])target.append(node('p',note,'note'));
  block(target,'原始 JSON · 保留原事件与 ID',i.events,true);

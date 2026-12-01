@@ -3,7 +3,7 @@
 本文档持续记录在真实业务与社区协作场景（`scenarios/openlibrary_sampled`、`scenarios/tau_retail_fulfillment` 等）中，使用 `Context-server`（`maslab`）现有**环境（Environment）**抽象运行实验时观察到的**语义缺口、近似失真与演进方向**。
 
 > 术语与演进原则（已更新至 **v2 正交内核**）：
-> - 在 **v2 内核** 中，`Group`（身份标签）、`Channel`（协作工作空间与 `wake_mode`）、`Task`（3 阶段 × 场景自定义状态机）、`EventRule`（`Trigger × Action[]`）、`Resource`（`public/`、`channels/<cid>/`、`sources/<aid>/`）与 `Writable World` 实现正交解耦；平台工程限制集中收拢至 `RuntimeConfig`。
+> - 在 **v2 内核** 中，`Group`（身份标签）、`Channel`（协作工作空间与 `wake_mode`）、`Task`（3 阶段 × 场景自定义状态机）、`EventRule`（`Trigger (at/task/file/observer/world) × Action[]`）与统一的 **`Resource`**（包含**文件型资源** `public/`、`channels/<cid>/`、`sources/<aid>/` 与**服务型资源** `config.world`）实现正交解耦；`world.expose_to_agents` 已移除，事件观测由 `events` 的 `file` / `observer` 触发器独立承担；平台工程限制集中收拢至 `RuntimeConfig`。
 > - 下文“实跑观察日志”保留 v1 历史实验原文；议题 2 / 4 的架构债已随 v2 内核重构落地解决。
 
 ---
@@ -16,8 +16,8 @@
   在 Open Library、零售客服等真实业务系统中，领域状态并非裸文件，而是一个带 Schema 校验、权限拦截与确定性副作用的受控服务（例如 `edit_work` 自动递增 `revision` 并写入 `recentchanges`、`merge_authors` 原子迁移作品并生成 `redirect`、普通用户调 `delete` 直接返回权限拒绝）。
 - **演进前失真与实跑证据（`OLRun1`）**：
   早期所有业务动作降维为 `dsh` 对裸文件的 Shell 读写，业务不变式依赖 Prompt 软约束；实跑中 Agent 会在共享目录遗留临时分析脚本（如 `inspect.py`），合并/删除只能事后补写清单文件。
-- **平台落地（2026-11-27）**：
-  已复用 `maslab/runtime/tools.py` 的 Unix Socket（`tools.sock`）+ `SO_PEERCRED` 进程 UID 鉴权机制，引入领域无关的可写世界网关 [maslab/app/world_tools.py](../maslab/app/world_tools.py)。场景通过 `config.world` 声明 `world/handler.py` 与 SQLite 数据库（暂存至 `0700` 控制器独占目录 `runs/<Run>/world/`），Agent 通过 `tools.py world <op>` 访问，定时事件通过 `world_calls` 写入，全链路结构化记入 `events.jsonl`、`world.tool_called`、`report.md` 与 `trace_viewer`。已在 `openlibrary_sampled` 与 `tau_retail_fulfillment` 两个真实采样场景完成实跑验证。
+- **平台落地（2026-11-27，并于 2026-12-01 收敛至子包）**：
+  已复用 `maslab/runtime/tools.py` 的 Unix Socket（`tools.sock`）+ `SO_PEERCRED` 进程 UID 鉴权机制，引入领域无关的可写世界网关 [maslab/app/world/](../maslab/app/world/gateway.py)。场景通过 `config.world` 声明 `world.database` 与可选 `world.handler`（暂存至 `0700` 控制器独占目录 `runs/<Run>/world/`），Agent 通过 `tools.py world <op>` 访问，定时事件通过 `world_call` 写入，全链路结构化记入 `events.jsonl`、`resource.service_called` 与 `report.md`。已在 `openlibrary_sampled` 与 `tau_retail_fulfillment` 两个真实采样场景完成实跑验证。
 
 ---
 
@@ -47,7 +47,7 @@
   `/recentchanges` 等系统审计流是只读追加源，并非多人聊天室；高噪声工作空间中，部分角色只在被 `@` 或满足业务条件时介入，而非每条普通发言都全员思考。
 - **v2 内核落地（2026-11-28）**：
   - 每个 `Channel` 显式配置 `groups`、`agents` 与 **`wake_mode`（`all` | `mention_only` | `none`）**（`openlibrary_sampled` 的 `super_librarians` 即为 `mention_only`）。
-  - 统一事件模型 `EventRule`（`Trigger (at/task/world) × Action[]`）支持 `world` 条件静默轮询（`blocking: false`，不刷活跃时钟）与 `task` 阶段条件触发，结合 `expose_to_agents: false` 只读观察器替换硬编码事件特例。
+  - 统一事件模型 `EventRule`（`Trigger (at/task/file/observer/world) × Action[]`）支持声明式 `file` 检查、`events/observer.py` 独立观测脚本、`world` 条件静默轮询（默认 `blocking: false`，不刷活跃时钟）与 `task` 阶段条件触发，彻底消除对 `world.expose_to_agents: false` 变通观测器的依赖。
 
 ---
 
@@ -75,6 +75,10 @@
 | 2026-11-27 | 任务队列积压重检、状态竞态与单次限领规则（`TauRetailRun1 → Run2`） | `Tasks._change` 在 `release/complete` 同步清零 Thread `wake`，并在 `complete` 后若同频道仍有 `open` 任务时仅递增完成者私有 `board_recheck_rev`（不广播扰动其他成员，队列清空即静默）；`_spawn_thinkers` 改为先拉取目标再读最新状态并优先调度活跃 Thread，消除陈旧快照误唤醒；平台规则层强制单次 `CLAIM_CHECK` 最多领取 1 个任务（两阶段原子占位拦截并发双领，竞争失败回滚、同任务幂等、`release` 释放）。 | 已修复 |
 | 2026-11-28 | **v2 正交内核重构落地（议题 2 / 4 解决）** | 彻底解耦 `Group`（纯主体标签 `{"name"}`，移除 `groups/` 目录与组频道）与 `Channel`（显式 `groups + agents + wake_mode`）；拆分平台 `RuntimeConfig` 与场景语义策略；引入统一 `EventRule`（`Trigger (at/task/world) × Action[]` 与 `blocking` 语义）及“3 Kernel Phase × 场景自定义 `config.task_machine`”状态机（统一 `tools.py transition / task-schema`、`max_claims_per_turn` 与 `eligible` 选择器）；4 个内置场景全部切换至 `schema_version: "2.0"`。 | 已完成 |
 | 2026-11-28 | **World 只读外部挂载扩展（`web` / `mcp`）** | 在 `maslab/app/world_mounts.py` 与 `WorldGateway` 引入 `config.world.mounts` 多后端只读挂载（`web` `GET` 与 `mcp` `stdio` / `http`）：默认禁写（MCP 默认仅放行 `readOnlyHint: true`，拦截 `destructiveHint` / `readOnlyHint: false`）、支持 `allowed_by` 角色过滤、域名/工具黑白名单及私有/回环网段拦截；外部 I/O 脱离本地世界锁，`RunController._halt_agents()` 负责关闭连接与回收子进程。 | 已完成 |
+| 2026-12-01 | **Resource 语义收敛与事件观测器剥离** | 概念与文档统一归口为 `Resource`（文件型资源 `public/`/`channels/`/`sources/` + 服务型资源 `config.world`）；移除 `world.expose_to_agents`，`events` 新增内置声明式 `file` 触发器与独立 `events/observer.py`（`trigger.type = "observer"`，暂存 `.events/` 0700/0600）；迁移 `dual_resource_template` / `warehouse_v2` 并移除其 `world/` 目录；轨迹与查看器同步升级为 `resource.service_called` / `service_resource_call` 与 `scenario.event_fired`（`trace_viewer/` 与 `docs/viewer/`）。 | 已完成 |
+| 2026-12-01 | **`maslab/app/world/` 子包收敛、逐表并发策略与运行期并发监测** | 将原 `world_tools.py`/`generic_db.py`/`world_mounts.py` 重构为 `maslab/app/world/` 子包（`store.py`/`concurrency.py`/`provider.py`/`generic_db.py`/`mounts.py`/`gateway.py`）；移除顶层 `world.db` 与 `version_column`，统一收口为 `world.database`（可与 `world.handler` 共存）及逐表 `concurrency: {"mode": "none" \| "optimistic", "version_column"?: ...}`；处理器工厂统一为 `(store, run_dir, config)`，`world help` 返回规范包络 `{actor, description, providers}`，冲突码统一为 `CONFLICT`；新增 `ConcurrencyTracker` 在运行期实时监测 `stale_overwrite` / `blind_write` / `optimistic_conflict`（含 `conflict_streak`）/ `post_conflict_overwrite` 并记入 `events.jsonl` 与 `resource.service_called`。 | 已完成 |
+| 2026-12-01 | **无代码声明式操作引擎与共享全局不变式（Phase 2）** | 新增 [maslab/app/world/ops.py](../maslab/app/world/ops.py)（`DeclarativeOpProvider`），支持在 `world.operations`（内联或 `world/*.json`）无代码声明具名 `read`/`write` 操作（动作级 RBAC、强类型参数契约、`guards` 并发守卫、跨表 `preconditions`、多步原子 `steps`、`supports_dry_run` 与 `returns_sql`），并在 `SqliteStore.write_tx()` 下沉全局 `world.database.invariants`（统一护航 `db.*` / `operations` / `handler` 三层写入）；`maslab validate` 通过词法分析与 SQLite `EXPLAIN` + authorizer 沙盒离线校验全部声明式 SQL。 | 已完成 |
+| 2026-12-02 | **纯 DB 双文件零代码接入、全场景 v2 对齐与轨迹可观测收口** | 允许纯数据库场景省略 `outputs`（默认 `[]`）并在 `initialize()` 中按需自动创建声明的产物目录（`02770`）；`world.database.db` 兼容 `.sqlite`/`.db`/`.sqlite3` 并修复相对数据库路径 URI 解析；新增 `import_files()` 与 `maslab validate / scenario import <scenario.json> --db <file>` 双文件直接校验入库入口；`trace_viewer` 补齐 `resource.service_called` 详情中的 `concurrency_signals` 展示；全部 6 个现有场景同步对齐至最新 v2 契约，并新增标准无代码参考模板 [scenarios/scenario_template/](../scenarios/scenario_template/README.md) 与双文件示例 `examples/minimal_db_scenario.json`。 | 已完成 |
 
 ---
 

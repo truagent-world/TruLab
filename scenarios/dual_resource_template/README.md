@@ -6,7 +6,7 @@
 
 ## 组织架构与资源
 
-`dual_resource_template`（`schema_version: 2.0`）使用完全正交的平台核心原语：**纯身份组（`Group`：`requesters`、`custodians`）**、**显式工作空间（`Channel`：`board`、`requesters`、`custodians`、`feed_demand`、`feed_supply`）**、**私有数据源（`sources/<Name>/`）**与**仅对平台规则开放的只读观察型 `World`（`expose_to_agents: false`）**。
+`dual_resource_template`（`schema_version: 2.0`）使用完全正交的平台核心原语：**纯身份组（`Group`：`requesters`、`custodians`）**、**显式工作空间（`Channel`：`board`、`requesters`、`custodians`、`feed_demand`、`feed_supply`）**、**文件型资源（`public/`、`channels/`、`sources/<Name>/`）**与**独立于服务型资源的事件观测器（`events/observer.py`）**。
 
 ```mermaid
 %%{init: {"theme": "neutral", "flowchart": {"curve": "basis"}}}%%
@@ -32,7 +32,7 @@ flowchart TB
 
 | 抽象作用域 | 标识名 | 平台实现类型 | R1 | R2 | R3 | GX | GY | 承载资源 | 语义说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 公共政策域 | `public/` | 共享只读目录 | 读 | 读 | 读 | 读 | 读 | `policy.md` | 统一规划规则、表格格式与协同规范 |
+| 公共政策域 | `public/` | 共享目录（平台组权限读写，业务约定仅读政策） | 读 | 读 | 读 | 读 | 读 | `policy.md` | 统一规划规则、表格格式与协同规范 |
 | 全员账本空间 | `board` | `Channel` (`groups: [requesters, custodians]`) | 读写 | 读写 | 读写 | 读写 | 读写 | `pool_x.md`、`pool_y.md` | 全员协作工作区，自助占位、审核确认与退单仲裁均在此发生 |
 | 申请方工作空间 | `requesters` | `Channel` (`groups: [requesters]`) | 读写 | 读写 | 读写 | — | — | `channels/requesters/output/commitments_R1..R3.md` | 申请方工作空间，存放各申请方承诺草稿 |
 | 守门人工作空间 | `custodians` | `Channel` (`groups: [custodians]`) | — | — | — | 读写 | 读写 | `channels/custodians/output/reconciliation_x/y.json`、`allocation_handoff.md` | 守门人工作空间，存放底账核对表与最终交接单 |
@@ -108,7 +108,7 @@ sequenceDiagram
 
 ### 外部事件如何发生
 
-EV1 与 EV2 通过 `world/handler.py`（配置 `expose_to_agents: false`，不对 Agent 暴露）以**声明式 `world` 触发器**按运行状态自动触发，并配置 `blocking: false`（若实验流程未触及对应条件，不阻塞自然收敛）：
+EV1 与 EV2 通过 `events/observer.py`（暂存于控制器独占 `.events/`，不配置 `config.world`）以**声明式 `observer` 触发器**按运行状态自动触发，并配置 `blocking: false`（若实验流程未触及对应条件，不阻塞自然收敛）：
 
 - **EV1 需求扩容（`ev1_demand_spike`）**：当系统只读观测 `check_req_present(req_id="REQ-3B")` 成立时，向 `feed_demand` 自动发送变更消息，将 `REQ-3B` 从 8 改为 14（`req_rev=2`）。
 - **EV2 供给缩容（`ev2_supply_cut`）**：当系统只读观测 `check_slot_load(slot_id="S1", min_units=13)` 成立时，向 `feed_supply` 自动发送通知，将 `pool_y.md` 的 `S1` 容量由 20 降至 12、`S2` 扩至 28，迫使 `GY` 退单并触发 `R1`/`R2` 跨池重配。

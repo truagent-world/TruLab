@@ -1,4 +1,4 @@
-"""Read-only external world mounts (Web & MCP) with lightweight allow/block boundary checks."""
+"""Read-only external world mounts (Web & MCP) implementing the ``WorldProvider`` protocol."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -12,13 +12,15 @@ import socket
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from maslab.protocol.errors import RegistryError, WorldError
 from maslab.app.runtime_config import RuntimeConfig
+from maslab.app.world.provider import OpResult
+from maslab.app.world.store import authorize_actor
+from maslab.protocol.errors import RegistryError, WorldError
 from maslab.protocol.task_machine import validate_selectors
 
 
@@ -132,23 +134,23 @@ def validate_url_target(
         raise WorldError("DOMAIN_NOT_ALLOWED", f"域名不在白名单内: {host}", details={"host": host})
 
     if not allow_private_network and ip_literal is None and check_dns:
-            try:
-                infos = resolver(host, None, type=socket.SOCK_STREAM)
-            except OSError as exc:
-                raise WorldError("DNS_ERROR", f"域名解析失败: {host} ({exc})", details={"host": host}) from exc
-            resolved_ips: list[str] = []
-            for _fam, _kind, _proto, _canon, sockaddr in infos:
-                addr = sockaddr[0].split("%", 1)[0]
-                resolved_ips.append(addr)
-                ip_obj = ipaddress.ip_address(addr)
-                if _is_blocked_ip(ip_obj):
-                    raise WorldError(
-                        "PRIVATE_NETWORK_BLOCKED",
-                        f"域名解析到受限内网或回环地址: {host} -> {addr}",
-                        details={"host": host, "ip": addr},
-                    )
-            if not resolved_ips:
-                raise WorldError("DNS_ERROR", f"域名未返回任何可用地址: {host}", details={"host": host})
+        try:
+            infos = resolver(host, None, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise WorldError("DNS_ERROR", f"域名解析失败: {host} ({exc})", details={"host": host}) from exc
+        resolved_ips: list[str] = []
+        for _fam, _kind, _proto, _canon, sockaddr in infos:
+            addr = sockaddr[0].split("%", 1)[0]
+            resolved_ips.append(addr)
+            ip_obj = ipaddress.ip_address(addr)
+            if _is_blocked_ip(ip_obj):
+                raise WorldError(
+                    "PRIVATE_NETWORK_BLOCKED",
+                    f"域名解析到受限内网或回环地址: {host} -> {addr}",
+                    details={"host": host, "ip": addr},
+                )
+        if not resolved_ips:
+            raise WorldError("DNS_ERROR", f"域名未返回任何可用地址: {host}", details={"host": host})
     return target
 
 
@@ -236,9 +238,13 @@ def validate_mounts_config(
             overrides = {key: value for key, value in cfg.items() if key != "preset"}
             if overrides.keys() - WEB_PRESET_OVERRIDES:
                 raise RegistryError(f"world.mounts.{name}.web_readonly 含不支持的覆写字段")
-            cfg = {"type": "web", "allow_private_network": False,
-                   "timeout_seconds": RuntimeConfig.world_io_timeout_seconds,
-                   "max_response_bytes": RuntimeConfig.world_response_max_bytes, **overrides}
+            cfg = {
+                "type": "web",
+                "allow_private_network": False,
+                "timeout_seconds": RuntimeConfig.world_io_timeout_seconds,
+                "max_response_bytes": RuntimeConfig.world_response_max_bytes,
+                **overrides,
+            }
         mtype = cfg.get("type")
         if mtype not in {"web", "mcp"}:
             raise RegistryError(f"world.mounts.{name}.type 仅支持 web 或 mcp")
@@ -370,6 +376,9 @@ class _BoundaryRedirectHandler(urllib.request.HTTPRedirectHandler):
 class ReadOnlyWebMount:
     """Stateless read-only HTTP GET mount with domain/private-network checks."""
 
+    concurrency: Literal["serialized", "concurrent"] = "concurrent"
+    read_only: bool = True
+
     def __init__(
         self,
         name: str,
@@ -390,6 +399,18 @@ class ReadOnlyWebMount:
         self.resolver = resolver
         self._opener_factory = opener_factory
 
+    @property
+    def namespace(self) -> str:
+        return self.name
+
+    def initialize(self) -> None:
+        return None
+
+    def prompt_summary(self, actor: dict[str, Any] | None = None) -> str:
+        if actor is not None and not authorize_actor(self.allowed_by, actor, default_allow=True):
+            return ""
+        return f"只读外部挂载: {self.name}({self.config['type']})"
+
     def _open_url(self, req: urllib.request.Request):
         if self._opener_factory is not None:
             opener = self._opener_factory(
@@ -408,7 +429,9 @@ class ReadOnlyWebMount:
         opener = urllib.request.build_opener(handler)
         return opener.open(req, timeout=self.timeout_seconds)
 
-    def help(self, _actor: dict) -> dict[str, Any]:
+    def help(self, actor: dict[str, Any]) -> dict[str, Any] | None:
+        if not authorize_actor(self.allowed_by, actor, default_allow=True):
+            return None
         return {
             "type": "web",
             "read_only": True,
@@ -423,6 +446,23 @@ class ReadOnlyWebMount:
                 }
             ],
         }
+
+    def execute(
+        self,
+        actor: dict[str, Any],
+        op: str,
+        params: dict[str, Any],
+        *,
+        read_only_check: bool = False,
+    ) -> OpResult:
+        if not authorize_actor(self.allowed_by, actor, default_allow=True):
+            raise WorldError("FORBIDDEN", f"当前角色无权访问只读挂载 {self.name}")
+        data, audit = self.call(actor, op, params)
+        return OpResult(
+            data=data,
+            mutated=False,
+            target_keys=list((audit or {}).get("target_keys") or []),
+        )
 
     def call(self, _actor: dict, op: str, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         if op != "fetch":
@@ -498,6 +538,9 @@ def _truncate_json_value(value: Any, max_bytes: int) -> tuple[Any, bool]:
 class ReadOnlyMcpMount:
     """Read-only MCP mount supporting stdio and HTTP JSON-RPC 2.0 servers."""
 
+    concurrency: Literal["serialized", "concurrent"] = "concurrent"
+    read_only: bool = True
+
     def __init__(
         self,
         name: str,
@@ -528,6 +571,18 @@ class ReadOnlyMcpMount:
         self._session_id: str | None = None
         self._initialized = False
         self._tools_cache: dict[str, dict[str, Any]] | None = None
+
+    @property
+    def namespace(self) -> str:
+        return self.name
+
+    def initialize(self) -> None:
+        return None
+
+    def prompt_summary(self, actor: dict[str, Any] | None = None) -> str:
+        if actor is not None and not authorize_actor(self.allowed_by, actor, default_allow=True):
+            return ""
+        return f"只读外部挂载: {self.name}({self.config['type']})"
 
     def _tool_policy_check(self, tool_name: str, tool_meta: dict[str, Any] | None) -> None:
         if tool_name in self.block_tools:
@@ -769,7 +824,9 @@ class ReadOnlyMcpMount:
             allowed.append(deepcopy(tmeta))
         return allowed
 
-    def help(self, _actor: dict) -> dict[str, Any]:
+    def help(self, actor: dict[str, Any]) -> dict[str, Any] | None:
+        if not authorize_actor(self.allowed_by, actor, default_allow=True):
+            return None
         info: dict[str, Any] = {
             "type": "mcp",
             "transport": self.transport,
@@ -792,6 +849,23 @@ class ReadOnlyMcpMount:
             info["ops"] = []
             info["error"] = str(exc)
         return info
+
+    def execute(
+        self,
+        actor: dict[str, Any],
+        op: str,
+        params: dict[str, Any],
+        *,
+        read_only_check: bool = False,
+    ) -> OpResult:
+        if not authorize_actor(self.allowed_by, actor, default_allow=True):
+            raise WorldError("FORBIDDEN", f"当前角色无权访问只读挂载 {self.name}")
+        data, audit = self.call(actor, op, params)
+        return OpResult(
+            data=data,
+            mutated=False,
+            target_keys=list((audit or {}).get("target_keys") or []),
+        )
 
     def call(self, _actor: dict, op: str, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         catalog = self._load_catalog()

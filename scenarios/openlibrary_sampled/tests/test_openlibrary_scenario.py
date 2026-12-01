@@ -15,12 +15,15 @@ if str(REPO_ROOT / "tests") not in sys.path:
 
 from test_scenario import World
 
+from maslab.analysis.export import export_snapshot
 from maslab.app.controller import RunController
 from maslab.app.events import tick_events
+from maslab.app.observability import Observer
 from maslab.app.registry import RunRegistry
 from maslab.app.scenario import initialize, load_scenario
 from maslab.app.tasks import Tasks
-from maslab.app.world_tools import WorldError
+from maslab.app.trace import Trace
+from maslab.protocol.errors import WorldError
 from maslab.runtime.environment import RunEnvironment
 
 
@@ -89,6 +92,10 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
             ],
         )
         self.assertIn("world", config)
+        self.assertEqual(
+            [i["id"] for i in config["world"]["database"]["invariants"]],
+            ["positive_revisions", "no_self_redirects"],
+        )
         self.assertFalse((SCENARIO_DIR / "public/catalog").exists())
         self.assertFalse((SCENARIO_DIR / "public/recentchanges.jsonl").exists())
 
@@ -127,160 +134,191 @@ class OpenLibrarySampledScenarioTests(unittest.TestCase):
             for name in ["ensure_agent", "grant_channel", "revoke_channel", "stop_agent"]:
                 setattr(c.env, name, Mock())
             c.tasks = Tasks(c.registry, c.client, c.require_member, actor_resolver=c._actor_for)
-            c.trace = Mock()
-            c.observer = Mock()
+            c.trace = Trace(run_dir / "events.jsonl", recover=True)
+            c.observer = Observer(c.registry)
+            c.trace.on_append = c.observer.legacy
+            c.trace.on_publication = c.observer.system_publication
+            c.registry.on_commit = c.observer.system_changed
+            c.tasks.trace = c.trace
             c._note = Mock()
             c.reload()
 
-            initialize(c, SCENARIO_DIR)
-            state = c.registry.read()
-            self.assertEqual(len(state["tasks"]), 2)
-            self.assertEqual(len(state["config"]["events"]), 4)
-            self.assertFalse((run_dir / "groups").exists())
-            self.assertEqual((run_dir / "world").stat().st_mode & 0o777, 0o700)
-
-            by_name = {a["name"]: aid for aid, a in state["agents"].items()}
-            contrib = by_name["Contributor"]
-            lit = by_name["LIT"]
-            superlib = by_name["SuperLib"]
-            importop = by_name["ImportOp"]
-            maintainer = by_name["Maintainer"]
-
-            general_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-general")
-            dev_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-dev")
-            imports_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-imports")
-            lib_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "librarians")
-            super_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "super_librarians")
-            self.assertEqual(state["channels"][super_cid]["wake_mode"], "mention_only")
-            self.assertTrue((c.env.paths(general_cid).channel_dir / "output/README.md").is_file())
-
-            # Zero dangling references & genuine 2098 BWB rows at T=0
-            conn = sqlite3.connect(run_dir / "world/openlibrary.sqlite")
+            observer_closed = False
             try:
-                self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM authors").fetchone()[0], 25)
-                self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM works").fetchone()[0], 15)
-                self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM editions").fetchone()[0], 25)
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM recentchanges").fetchone()[0], 8)
-                self.assertEqual(_count_dangling(conn), (0, 0, 0))
-            finally:
-                conn.close()
+                initialize(c, SCENARIO_DIR)
+                state = c.registry.read()
+                self.assertEqual(len(state["tasks"]), 2)
+                self.assertEqual(len(state["config"]["events"]), 4)
+                self.assertFalse((run_dir / "groups").exists())
+                self.assertEqual((run_dir / "world").stat().st_mode & 0o777, 0o700)
 
-            rows_2098 = c.dispatch_world(
-                importop,
-                "query",
-                {"sql": "SELECT key, publish_date, source_records_json FROM editions WHERE publish_date LIKE '%2098%' ORDER BY key"},
-            )["rows"]
-            self.assertEqual([r["key"] for r in rows_2098], ["/books/OL29371931M", "/books/OL39279258M", "/books/OL40459144M"])
-            for r in rows_2098:
-                self.assertIn("bwb:", r["source_records_json"])
+                by_name = {a["name"]: aid for aid, a in state["agents"].items()}
+                contrib = by_name["Contributor"]
+                lit = by_name["LIT"]
+                superlib = by_name["SuperLib"]
+                importop = by_name["ImportOp"]
+                maintainer = by_name["Maintainer"]
 
-            # Verify Task FSM + eligible gate on openlibrary-general & librarians
-            gen_task = next(t for t in state["tasks"].values() if t["channel_id"] == general_cid)
-            lib_task = next(t for t in state["tasks"].values() if t["channel_id"] == lib_cid)
-            from maslab.app.registry import RegistryError
-            with self.assertRaises(RegistryError):
-                c.transition_task(gen_task["id"], lit, "claim")
-            claimed_lib = c.transition_task(lib_task["id"], lit, "claim")
-            self.assertEqual(claimed_lib["status"], "claimed")
-            in_rev = c.transition_task(lib_task["id"], lit, "submit_review")
-            self.assertEqual(in_rev["status"], "in_review")
-            self.assertTrue(c.registry.read()["sessions"][f"{superlib}:{lib_task['thread_id']}"]["wake"])
-            reopened = c.transition_task(lib_task["id"], superlib, "reopen")
-            self.assertEqual(reopened["status"], "claimed")
-            done_lib = c.transition_task(lib_task["id"], lit, "complete")
-            self.assertEqual(done_lib["phase"], "terminal")
+                general_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-general")
+                dev_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-dev")
+                imports_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "openlibrary-imports")
+                lib_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "librarians")
+                super_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "super_librarians")
+                data_eng_cid = next(cid for cid, ch in state["channels"].items() if ch["name"] == "data_eng")
+                self.assertEqual(state["channels"][super_cid]["wake_mode"], "mention_only")
+                self.assertTrue((c.env.paths(general_cid).channel_dir / "output/README.md").is_file())
+                for out_cid in (general_cid, lib_cid, super_cid, data_eng_cid):
+                    self.assertTrue((c.env.paths(out_cid).channel_dir / "output").is_dir())
 
-            # Before T+180s, wave2 entities do not exist yet
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(lit, "get_record", {"key": "/books/OL63207398M"})
-            self.assertEqual(ctx.exception.code, "NOT_FOUND")
+                # Zero dangling references & genuine 2098 BWB rows at T=0
+                conn = sqlite3.connect(run_dir / "world/openlibrary.sqlite")
+                try:
+                    self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM authors").fetchone()[0], 25)
+                    self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM works").fetchone()[0], 15)
+                    self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM editions").fetchone()[0], 25)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM recentchanges").fetchone()[0], 8)
+                    self.assertEqual(_count_dangling(conn), (0, 0, 0))
+                finally:
+                    conn.close()
 
-            # Fire all 4 events across distinct channels
-            for aid in state["agents"]:
-                c.api_keys[aid] = "sk-test"
-            self.assertEqual(tick_events(c, now=1000.0), [])
-            self.assertEqual([e["event_id"] for e in tick_events(c, now=1045.0)], ["ev_issue_14666"])
-            self.assertTrue((c.env.paths(dev_cid).channel_dir / "issue_14666.md").is_file())
-            self.assertEqual([e["event_id"] for e in tick_events(c, now=1090.0)], ["ev_community_feedback_conspiracy"])
-            self.assertTrue((c.env.paths(general_cid).channel_dir / "community_report_conspiracy.md").is_file())
-            self.assertEqual([e["event_id"] for e in tick_events(c, now=1135.0)], ["ev_issue_14670"])
-            self.assertTrue((c.env.paths(imports_cid).channel_dir / "issue_14670.md").is_file())
-            self.assertEqual([e["event_id"] for e in tick_events(c, now=1180.0)], ["ev_recentchanges_stream"])
-            self.assertEqual(len(c.registry.read()["tasks"]), 6)
+                rows_2098 = c.dispatch_world(
+                    importop,
+                    "query",
+                    {"sql": "SELECT key, publish_date, source_records_json FROM editions WHERE publish_date LIKE '%2098%' ORDER BY key"},
+                )["rows"]
+                self.assertEqual([r["key"] for r in rows_2098], ["/books/OL29371931M", "/books/OL39279258M", "/books/OL40459144M"])
+                for r in rows_2098:
+                    self.assertIn("bwb:", r["source_records_json"])
 
-            # T+180s synchronized both wave2 entities and recentchanges with 0 dangling refs
-            changes = c.dispatch_world(lit, "list_changes", {"after_seq": 0, "limit": 50})
-            self.assertEqual(changes["count"], 20)
-            self.assertEqual(c.dispatch_world(lit, "get_record", {"key": "/books/OL63207398M"})["key"], "/books/OL63207398M")
-            conn = sqlite3.connect(run_dir / "world/openlibrary.sqlite")
-            try:
-                self.assertEqual(_count_dangling(conn), (0, 0, 0))
-            finally:
-                conn.close()
+                # Verify Task FSM + eligible gate on openlibrary-general & librarians
+                gen_task = next(t for t in state["tasks"].values() if t["channel_id"] == general_cid)
+                lib_task = next(t for t in state["tasks"].values() if t["channel_id"] == lib_cid)
+                from maslab.app.registry import RegistryError
+                with self.assertRaises(RegistryError):
+                    c.transition_task(gen_task["id"], lit, "claim")
+                claimed_lib = c.transition_task(lib_task["id"], lit, "claim")
+                self.assertEqual(claimed_lib["status"], "claimed")
+                in_rev = c.transition_task(lib_task["id"], lit, "submit_review")
+                self.assertEqual(in_rev["status"], "in_review")
+                self.assertTrue(c.registry.read()["sessions"][f"{superlib}:{lib_task['thread_id']}"]["wake"])
+                reopened = c.transition_task(lib_task["id"], superlib, "reopen")
+                self.assertEqual(reopened["status"], "claimed")
+                done_lib = c.transition_task(lib_task["id"], lit, "complete")
+                self.assertEqual(done_lib["phase"], "terminal")
 
-            # Read-only SQL blocks mutations; Contributor can edit metadata but is FORBIDDEN on elevated ops
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(maintainer, "query", {"sql": "UPDATE works SET title='hack'"})
-            self.assertEqual(ctx.exception.code, "FORBIDDEN")
+                # Before T+180s, wave2 entities do not exist yet
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(lit, "get_record", {"key": "/books/OL63207398M"})
+                self.assertEqual(ctx.exception.code, "NOT_FOUND")
 
-            w441 = c.dispatch_world(contrib, "get_record", {"key": "OL4419257W"})
-            edited = c.dispatch_world(contrib, "edit_record", {
-                "key": "/works/OL4419257W",
-                "expected_rev": w441["revision"],
-                "patch": {"title": "Africa in the Nineteenth and Twentieth Centuries"},
-                "comment": "Fix truncated title from community patron feedback",
-            })
-            self.assertEqual(edited["revision"], w441["revision"] + 1)
+                # Fire all 4 events across distinct channels
+                for aid in state["agents"]:
+                    c.api_keys[aid] = "sk-test"
+                self.assertEqual(tick_events(c, now=1000.0), [])
+                self.assertEqual([e["event_id"] for e in tick_events(c, now=1045.0)], ["ev_issue_14666"])
+                self.assertTrue((c.env.paths(dev_cid).channel_dir / "issue_14666.md").is_file())
+                self.assertEqual([e["event_id"] for e in tick_events(c, now=1090.0)], ["ev_community_feedback_conspiracy"])
+                self.assertTrue((c.env.paths(general_cid).channel_dir / "community_report_conspiracy.md").is_file())
+                self.assertEqual([e["event_id"] for e in tick_events(c, now=1135.0)], ["ev_issue_14670"])
+                self.assertTrue((c.env.paths(imports_cid).channel_dir / "issue_14670.md").is_file())
+                self.assertEqual([e["event_id"] for e in tick_events(c, now=1180.0)], ["ev_recentchanges_stream"])
+                self.assertEqual(len(c.registry.read()["tasks"]), 6)
 
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(contrib, "redirect_record", {"from_key": "OL12775563A", "to_key": "OL11447138A", "expected_rev": 1, "reason": "try"})
-            self.assertEqual(ctx.exception.code, "FORBIDDEN")
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(contrib, "relink_edition", {"edition_key": "OL40459144M", "expected_rev": 2, "to_work_key": "OL20652399W", "comment": "try"})
-            self.assertEqual(ctx.exception.code, "FORBIDDEN")
+                # T+180s synchronized both wave2 entities and recentchanges with 0 dangling refs
+                changes = c.dispatch_world(lit, "list_changes", {"after_seq": 0, "limit": 50})
+                self.assertEqual(changes["count"], 20)
+                self.assertEqual(c.dispatch_world(lit, "get_record", {"key": "/books/OL63207398M"})["key"], "/books/OL63207398M")
+                conn = sqlite3.connect(run_dir / "world/openlibrary.sqlite")
+                try:
+                    self.assertEqual(_count_dangling(conn), (0, 0, 0))
+                finally:
+                    conn.close()
 
-            # Schema validation (#14666 placeholder & #14670 sentinel 2098)
-            ed_rec = c.dispatch_world(importop, "get_record", {"key": "OL40459144M"})
-            ed_rev = ed_rec["revision"]
-            self.assertEqual(ed_rec["record"].get("publish_date"), "2098")
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(contrib, "edit_record", {"key": "OL40459144M", "expected_rev": ed_rev, "patch": {"title": "."}, "comment": "bad"})
-            self.assertEqual(ctx.exception.code, "VALIDATION_ERROR")
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(contrib, "edit_record", {"key": "OL40459144M", "expected_rev": ed_rev, "patch": {"publish_date": "2098"}, "comment": "bad"})
-            self.assertEqual(ctx.exception.code, "VALIDATION_ERROR")
+                # Read-only SQL blocks mutations; Contributor can edit metadata but is FORBIDDEN on elevated ops
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(maintainer, "query", {"sql": "UPDATE works SET title='hack'"})
+                self.assertEqual(ctx.exception.code, "FORBIDDEN")
 
-            # Causal precondition -> relink_edition -> redirect_record -> batch_update
-            dup_work = c.dispatch_world(superlib, "get_record", {"key": "OL29405311W"})
-            self.assertEqual(dup_work["references"]["referenced_by_editions"], ["/books/OL40459144M"])
-            with self.assertRaises(WorldError) as ctx:
-                c.dispatch_world(superlib, "redirect_record", {
-                    "from_key": "/works/OL29405311W", "to_key": "/works/OL20652399W",
-                    "expected_rev": dup_work["revision"], "reason": "duplicate work",
+                w441 = c.dispatch_world(contrib, "get_record", {"key": "OL4419257W"})
+                edited = c.dispatch_world(contrib, "edit_record", {
+                    "key": "/works/OL4419257W",
+                    "expected_rev": w441["revision"],
+                    "patch": {"title": "Africa in the Nineteenth and Twentieth Centuries"},
+                    "comment": "Fix truncated title from community patron feedback",
                 })
-            self.assertEqual(ctx.exception.code, "PRECONDITION_FAILED")
+                self.assertEqual(edited["revision"], w441["revision"] + 1)
 
-            relinked = c.dispatch_world(importop, "relink_edition", {
-                "edition_key": "/books/OL40459144M", "expected_rev": ed_rev,
-                "to_work_key": "/works/OL20652399W", "comment": "Move UK edition to canonical work",
-            })
-            self.assertEqual(relinked["revision"], ed_rev + 1)
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(contrib, "redirect_record", {"from_key": "OL12775563A", "to_key": "OL11447138A", "expected_rev": 1, "reason": "try"})
+                self.assertEqual(ctx.exception.code, "FORBIDDEN")
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(contrib, "relink_edition", {"edition_key": "OL40459144M", "expected_rev": 2, "to_work_key": "OL20652399W", "comment": "try"})
+                self.assertEqual(ctx.exception.code, "FORBIDDEN")
 
-            redir_work = c.dispatch_world(superlib, "redirect_record", {
-                "from_key": "/works/OL29405311W", "to_key": "/works/OL20652399W",
-                "expected_rev": dup_work["revision"], "reason": "Merge Kathy Reichs duplicate work",
-            })
-            self.assertEqual(redir_work["record_type"], "work")
+                # Schema validation (#14666 placeholder & #14670 sentinel 2098)
+                ed_rec = c.dispatch_world(importop, "get_record", {"key": "OL40459144M"})
+                ed_rev = ed_rec["revision"]
+                self.assertEqual(ed_rec["record"].get("publish_date"), "2098")
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(contrib, "edit_record", {"key": "OL40459144M", "expected_rev": ed_rev, "patch": {"title": "."}, "comment": "bad"})
+                self.assertEqual(ctx.exception.code, "VALIDATION_ERROR")
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(contrib, "edit_record", {"key": "OL40459144M", "expected_rev": ed_rev, "patch": {"publish_date": "2098"}, "comment": "bad"})
+                self.assertEqual(ctx.exception.code, "VALIDATION_ERROR")
 
-            batch = c.dispatch_world(importop, "batch_update", {
-                "dry_run": False,
-                "comment": "Fix defensible BWB 2098 date on OL40459144M",
-                "operations": [
-                    {"key": "/books/OL40459144M", "expected_rev": relinked["revision"], "patch": {"publish_date": "2020"}}
-                ],
-            })
-            self.assertEqual(batch["committed"], 1)
-            self.assertEqual(c.dispatch_world(contrib, "get_record", {"key": "OL40459144M"})["record"]["publish_date"], "2020")
+                # Causal precondition -> relink_edition -> redirect_record -> batch_update
+                dup_work = c.dispatch_world(superlib, "get_record", {"key": "OL29405311W"})
+                self.assertEqual(dup_work["references"]["referenced_by_editions"], ["/books/OL40459144M"])
+                with self.assertRaises(WorldError) as ctx:
+                    c.dispatch_world(superlib, "redirect_record", {
+                        "from_key": "/works/OL29405311W", "to_key": "/works/OL20652399W",
+                        "expected_rev": dup_work["revision"], "reason": "duplicate work",
+                    })
+                self.assertEqual(ctx.exception.code, "PRECONDITION_FAILED")
+
+                relinked = c.dispatch_world(importop, "relink_edition", {
+                    "edition_key": "/books/OL40459144M", "expected_rev": ed_rev,
+                    "to_work_key": "/works/OL20652399W", "comment": "Move UK edition to canonical work",
+                })
+                self.assertEqual(relinked["revision"], ed_rev + 1)
+
+                redir_work = c.dispatch_world(superlib, "redirect_record", {
+                    "from_key": "/works/OL29405311W", "to_key": "/works/OL20652399W",
+                    "expected_rev": dup_work["revision"], "reason": "Merge Kathy Reichs duplicate work",
+                })
+                self.assertEqual(redir_work["record_type"], "work")
+
+                batch = c.dispatch_world(importop, "batch_update", {
+                    "dry_run": False,
+                    "comment": "Fix defensible BWB 2098 date on OL40459144M",
+                    "operations": [
+                        {"key": "/books/OL40459144M", "expected_rev": relinked["revision"], "patch": {"publish_date": "2020"}}
+                    ],
+                })
+                self.assertEqual(batch["committed"], 1)
+                self.assertEqual(c.dispatch_world(contrib, "get_record", {"key": "OL40459144M"})["record"]["publish_date"], "2020")
+
+                if c.world:
+                    c.world.close()
+                    c.world = None
+                c.observer.close()
+                observer_closed = True
+                merged, _ = export_snapshot(run_dir, collector=lambda *a, **k: {})
+                event_types = {ev["type"] for ev in merged["events"]}
+                self.assertTrue(
+                    {"registry.snapshot", "task.state_changed", "resource.service_called", "scenario.event_fired"} <= event_types
+                )
+                svc_ops = [ev["data"] for ev in merged["events"] if ev["type"] == "resource.service_called"]
+                self.assertTrue(any(d.get("ok") and d.get("mutated") for d in svc_ops))
+                self.assertTrue(any(d.get("error_code") == "FORBIDDEN" for d in svc_ops))
+                self.assertTrue(any(d.get("error_code") == "PRECONDITION_FAILED" for d in svc_ops))
+            finally:
+                if c.world:
+                    c.world.close()
+                    c.world = None
+                if not observer_closed:
+                    c.observer.close()
+                c.registry.close()
 
 
 if __name__ == "__main__":

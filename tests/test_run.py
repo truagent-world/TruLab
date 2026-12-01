@@ -1209,7 +1209,7 @@ class RunTests(unittest.TestCase):
             st['groups']['Gsup'] = {'name': 'super'}
             st['agents']['B']['groups'] = ['Gsup']
             st['config']['task_machine'] = machine
-            st['config']['world'] = {'handler': 'world/handler.py', 'expose_to_agents': True}
+            st['config']['world'] = {'handler': 'world/handler.py'}
 
         threads = self._enable_multi_task_raft()
         c = self.controller()

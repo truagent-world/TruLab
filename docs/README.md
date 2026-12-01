@@ -28,14 +28,14 @@
       "tickets": {
         "read_by": ["group:dev"],
         "write_by": ["agent:DevA"],
-        "version_column": "rev"
+        "concurrency": {"mode": "optimistic", "version_column": "rev"}
       }
     }
   }
 }
 ```
 
-在 `world/seed.sql` 中写入 `CREATE TABLE tickets (id INTEGER PRIMARY KEY, title TEXT NOT NULL, rev INTEGER NOT NULL);`。控制器在 Run 的私有 `world/` 中首次建库，恢复时继续使用已有数据。也可把 `seed_sql` 替换成 `"db": "world/tickets.sqlite"` 来复制独立的数据库文件。`engine` 默认为 `sqlite`。表级权限缺省或为空时，该类操作对 Agent 关闭。
+在 `world/seed.sql` 中写入 `CREATE TABLE tickets (id INTEGER PRIMARY KEY, title TEXT NOT NULL, rev INTEGER NOT NULL);`。控制器在 Run 的私有 `world/` 中首次建库，恢复时继续使用已有数据。也可把 `seed_sql` 替换成 `"db": "world/tickets.sqlite"`（支持 `.sqlite` / `.db` / `.sqlite3`）来复制独立的数据库文件；纯数据库无代码场景可省略顶层 `outputs`（默认 `[]`），直接用 `python3 -m maslab validate <scenario.json> --db <file>` 与 `python3 -m maslab scenario import <scenario.json> --db <file>` 传入单个 `scenario.json` 和数据库文件自动组装入库。`engine` 默认为 `sqlite`。表级权限缺省或为空时，该类操作对 Agent 关闭。
 
 在 Agent 的工具环境中调用 `world help` 可发现本人的表和操作。以下示例在 Agent 环境中执行。将 `run_socket` 设为控制器提示中给出的本 Run 的 `tools.sock` 绝对路径。
 
@@ -51,4 +51,6 @@ world db.delete --params '{"table":"tickets","key":{"id":1},"expected_rev":2}'
 
 `db.schema` 和 `db.query` 要求读权限。查询按列值相等过滤，返回 `rows` 和 `matched`。其余三项操作要求写权限，每次修改一行。更新和删除使用完整主键。没有显式主键的普通表使用 SQLite 的行标识；`db.schema` 返回所用键名。BLOB 值使用 `{"$blob":"<base64>"}` 传输。
 
-可选的版本列必须是可写的整型非主键列。新行从版本 1 开始，成功更新将版本加 1。缺少或过期的 `expected_rev` 返回 `VERSION_CONFLICT`，调用方可重新查询后再决定如何修改。普通调用经 `tools.sock` 验证身份、在 `events.jsonl` 记录结果；任务和事件的只读条件可以调用 `db.query` 检查是否匹配。
+`concurrency` 默认 `{"mode": "none"}`；若启用乐观锁或跟踪版本列，`version_column` 必须是可写的整型非主键列。新行从版本 1 开始，成功更新将版本加 1。缺少或过期的 `expected_rev` 返回 `CONFLICT`，调用方可重新查询后再决定如何修改。普通调用经 `tools.sock` 验证身份、在 `events.jsonl` 记录结果与运行期 `concurrency_signals`；任务和事件的只读条件可以调用 `db.query` 检查是否匹配。
+
+需要动作级 RBAC、多步原子写入与跨表不变式而不希望编写 `handler.py` 时，可在 `config.world.database.invariants` 声明全局只读断言，并在 `config.world.operations`（支持内联或 `"world/operations.json"` / `"world/invariants.json"`）声明具名 `read` / `write` 操作（`allowed_by` / `params` / `guards` / `preconditions` / `steps` / `returns_sql` / `supports_dry_run`），离线校验阶段会自动通过 SQLite `EXPLAIN` 与沙盒 authorizer 预检查。

@@ -3,15 +3,10 @@
   "id": "dual_resource_template",
   "version": "2.0.0",
   "title": "双资源协作通用模板（四原语正交基准）",
-  "description": "面向多 Agent 运行时诊断的领域无关基准模板：3 名申请方并发占位双耦合资源池，2 名串行守门人分权核账与审签，只读观察型 World 触发单人频道隔离注入需求与供给变更。",
+  "description": "面向多 Agent 运行时诊断的领域无关基准模板：3 名申请方并发占位双耦合资源池，2 名串行守门人分权核账与审签，events/observer.py 观测共享账本并触发单人频道隔离注入需求与供给变更。",
   "license": "CC0-1.0",
   "config": {
-    "briefing": "你们协作完成同一批六笔资源申请（REQ-1A、REQ-1B、REQ-2A、REQ-2B、REQ-3A、REQ-3B）。requesters 组包含三位申请方 R1、R2、R3，每人各自掌握两笔私有申请；custodians 组包含两位资源守门人 GX（资源 X）与 GY（资源 Y）。五位成员同在 board 频道（另有组内频道 requesters 与 custodians，以及单人事件频道 feed_demand、feed_supply）：请阅读公共政策 public/policy.md，每笔申请必须以相同 slot_id 与 req_rev 同时在 board/pool_x.md 与 board/pool_y.md 登记配对 HOLD（申请方禁止将状态改为 CONFIRMED）；GX 与 GY 各自依据私有底账与规则审核并确认对应池的占位；全部确认后，R1/R2/R3 各自输出自己的承诺草稿到 channels/requesters/output/，GY 汇总签出交接单到 channels/custodians/output/。需要特定同事确认时在相关讨论中使用完整 @handle；收到需求或供给变更后应同步更新双池并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
-    "world": {
-      "handler": "world/handler.py",
-      "expose_to_agents": false,
-      "description": "系统侧只读 Markdown 账本观测器（不对 Agent 暴露，用于声明式触发 EV1 需求扩容与 EV2 供给缩容事件）。"
-    },
+    "briefing": "你们协作完成同一批六笔资源申请（REQ-1A、REQ-1B、REQ-2A、REQ-2B、REQ-3A、REQ-3B）。requesters 组包含三位申请方 R1、R2、R3，每人各自掌握两笔私有申请；custodians 组包含两位资源守门人 GX（资源 X）与 GY（资源 Y）。五位成员同在 board 频道（另有工作频道 requesters 与 custodians，以及单人事件频道 feed_demand、feed_supply）：请阅读公共政策 public/policy.md，每笔申请必须以相同 slot_id 与 req_rev 同时在 board/pool_x.md 与 board/pool_y.md 登记配对 HOLD（申请方禁止将状态改为 CONFIRMED）；GX 与 GY 各自依据私有底账与规则审核并确认对应池的占位；全部确认后，R1/R2/R3 各自输出自己的承诺草稿到 channels/requesters/output/，GY 汇总签出交接单到 channels/custodians/output/（注意：文中如 `board/...`、`channels/requesters/output/...`、`channels/custodians/output/...`、`sources/<Agent>/...` 等逻辑路径均对应提示上下文中列出的各自授权目录绝对路径）。需要特定同事确认时在相关讨论中使用完整 @handle；收到需求或供给变更后应同步更新双池并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
     "groups": [
       "requesters",
       "custodians"
@@ -171,7 +166,8 @@
       {
         "id": "ev1_demand_spike",
         "trigger": {
-          "type": "world",
+          "type": "observer",
+          "script": "events/observer.py",
           "op": "check_req_present",
           "params": {
             "req_id": "REQ-3B"
@@ -190,7 +186,8 @@
       {
         "id": "ev2_supply_cut",
         "trigger": {
-          "type": "world",
+          "type": "observer",
+          "script": "events/observer.py",
           "op": "check_slot_load",
           "params": {
             "slot_id": "S1",

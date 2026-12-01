@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from maslab.app.events import format_events, has_pending_blocking_events, persist_clock, tick_events
+from maslab.app.events import close_event_observers, format_events, has_pending_blocking_events, persist_clock, tick_events
 from maslab.protocol.models import Message
 from maslab.app.observability import Observer, observed_reply
 from maslab.protocol.policy import ContextPolicy, collaboration_context
@@ -23,7 +23,7 @@ from maslab.app.runtime_config import RuntimeConfig
 from maslab.protocol.task_machine import validate_selectors
 from maslab.app.tasks import Tasks
 from maslab.app.trace import Trace
-from maslab.app.world_tools import WorldGateway
+from maslab.app.world import WorldGateway
 from maslab.raft.client import RaftClient, RaftError, urllib_transport
 from maslab.runtime.environment import EnvError, RunEnvironment
 from maslab.runtime.harness import DshHarness, HarnessError
@@ -383,6 +383,8 @@ class RunController:
         self._key_lock = threading.Lock()
         self._world_lock = threading.RLock()
         self.world = None
+        self._event_observer_lock = threading.RLock()
+        self._event_observers = {}
         self._notes = queue.Queue()
         self._thinking_agents = set()
         self._retry_after = {}
@@ -474,9 +476,7 @@ class RunController:
     def dispatch_world(self, aid, op, params=None, *, is_system=False):
         gateway = self._ensure_world_loaded()
         if gateway is None:
-            raise RegistryError("当前场景未启用世界工具")
-        if not is_system and not gateway.expose_to_agents:
-            raise RegistryError("当前场景的 World 仅对平台规则开放，未对 Agent 暴露")
+            raise RegistryError("当前场景未启用服务型资源工具")
         self._last_activity_at = time.monotonic()
         actor = self._actor_for(aid, is_system=is_system)
         try:
@@ -484,9 +484,10 @@ class RunController:
         except Exception as exc:
             err_code = getattr(exc, "code", None) or type(exc).__name__
             err_details = getattr(exc, "details", None) or None
+            signals = list(getattr(exc, "_concurrency_signals", ()) or ())
             if getattr(self, "trace", None):
-                self.trace.append({
-                    "op": "world_tool_call",
+                rec = {
+                    "op": "service_resource_call",
                     "agent_id": aid,
                     "actor": actor["name"],
                     "world_op": op,
@@ -494,29 +495,40 @@ class RunController:
                     "mutated": False,
                     "error_code": err_code,
                     "error": str(exc)[:400],
-                })
+                }
+                if signals:
+                    rec["concurrency_signals"] = signals
+                self.trace.append(rec)
             observer = getattr(self, "observer", None)
-            if observer and hasattr(observer, "world_tool_call"):
-                observer.world_tool_call(
+            if observer and hasattr(observer, "service_resource_call"):
+                observer.service_resource_call(
                     aid, op, ok=False, mutated=False, error_code=err_code,
                     error=str(exc), details=err_details,
+                    **({"concurrency_signals": signals} if signals else {}),
                 )
             raise
         mutated = bool(audit.get("mutated"))
         target_keys = list(audit.get("target_keys") or [])
+        signals = list(audit.get("concurrency_signals") or [])
         if getattr(self, "trace", None):
-            self.trace.append({
-                "op": "world_tool_call",
+            rec = {
+                "op": "service_resource_call",
                 "agent_id": aid,
                 "actor": actor["name"],
                 "world_op": op,
                 "ok": True,
                 "mutated": mutated,
                 "target_keys": target_keys,
-            })
+            }
+            if signals:
+                rec["concurrency_signals"] = signals
+            self.trace.append(rec)
         observer = getattr(self, "observer", None)
-        if observer and hasattr(observer, "world_tool_call"):
-            observer.world_tool_call(aid, op, ok=True, mutated=mutated, target_keys=target_keys)
+        if observer and hasattr(observer, "service_resource_call"):
+            observer.service_resource_call(
+                aid, op, ok=True, mutated=mutated, target_keys=target_keys,
+                **({"concurrency_signals": signals} if signals else {}),
+            )
         return result
 
     def _prompt_secret(self, prompt):
@@ -1547,22 +1559,22 @@ class RunController:
         tools_path = self.env.tools_cli_path() if isinstance(self.env, RunEnvironment) else (Path(__file__).resolve().parents[1] / "runtime/tools.py")
         world_gateway = self._ensure_world_loaded(state)
         actor = self._actor_for(aid, state)
-        world_exposed = world_gateway is not None and world_gateway.expose_to_agents
+        world_exposed = world_gateway is not None
         has_mounts = bool(world_gateway is not None and world_gateway.has_external_mounts)
         briefing = state.get("config", {}).get("briefing") or ""
         boundary_note = (
-            "运行边界：本环境包含受控世界网关（使用下方 world 工具访问角色获准的操作），严禁直接访问外网或外部代理；"
+            "运行边界：本环境包含服务型资源网关（使用下方 world 工具访问角色获准的操作），严禁直接访问外网或外部代理；"
             if world_exposed and has_mounts else
-            "运行边界：本环境包含受控可写世界数据库（所有世界读写须经下方 world 工具，具备角色权限、乐观锁版本校验与实时审计流），严禁访问外网或外部代理；"
+            "运行边界：本环境包含受控服务型资源数据库（所有业务读写须经下方 world 工具，具备角色权限、乐观锁版本校验与实时审计流），严禁访问外网或外部代理；"
             if world_exposed else
-            "运行边界：本环境为封闭离线快照，仅依据授权目录内的本地资料工作，严禁访问外网或外部代理；"
+            "运行边界：本环境为封闭离线快照，仅依据授权目录内的本地文件资源工作，严禁访问外网或外部代理；"
         )
         world_prompt = ""
         if world_exposed:
             summary_txt = world_gateway.prompt_summary(actor)
             mount_note = "；通过 `<挂载名>.<操作>` 调用的外部 Web/MCP 挂载固定为只读并受黑白名单限制" if has_mounts else ""
             world_prompt = (
-                f"世界工具（受控领域网关，按进程身份强制校验角色权限与隔离边界{mount_note}）："
+                f"服务型资源工具（受控网关，按进程身份强制校验角色权限与隔离边界{mount_note}）："
                 f"/usr/bin/python3 {shlex.quote(str(tools_path))} {shlex.quote(str(self.registry.directory / 'tools.sock'))} "
                 "world <op> [--params '{\"...\"}' | --params-file -]；先执行 `world help` 查看所有可用操作与权限说明。\n"
                 + (f"{summary_txt}\n" if summary_txt else "")
@@ -1714,6 +1726,7 @@ class RunController:
             self.socket.close()
             self.socket = None
         if not self._thinking_agents:
+            close_event_observers(self)
             if getattr(self, "world", None) is not None:
                 try:
                     self.world.close()

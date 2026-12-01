@@ -20,77 +20,63 @@ from maslab.app.report import generate_report
 from maslab.app.scenario import initialize, load_scenario
 from maslab.app.tasks import Tasks
 from maslab.app.trace import Trace
-from maslab.app.world_tools import WorldError
+from maslab.app.world import CustomHandlerProvider, WorldGateway, stage_world
+from maslab.app.world.mounts import (
+    ReadOnlyMcpMount,
+    ReadOnlyWebMount,
+    _BoundaryRedirectHandler,
+    validate_mounts_config,
+)
+from maslab.protocol.errors import WorldError
 from maslab.runtime import tools as rt_tools
 from maslab.runtime.environment import RunEnvironment
 from maslab.runtime.tools import Handler, LIMIT, TaskServer, main as tools_main
 
 
 SAMPLE_HANDLER = '''
-import sqlite3
 from pathlib import Path
-from maslab.app.world_tools import WorldError
+from maslab.protocol.errors import WorldError
 
 class DemoWorld:
-    def __init__(self, db_path, run_dir, config):
-        self.db_path = Path(db_path)
+    def __init__(self, store, run_dir, config):
+        self.store = store
 
     def on_initialize(self):
-        con = sqlite3.connect(self.db_path)
-        try:
-            con.execute("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, val TEXT, rev INTEGER NOT NULL)")
-            con.execute("INSERT OR IGNORE INTO items (id, val, rev) VALUES ('k1', 'init', 1)")
-            con.commit()
-        finally:
-            con.close()
+        with self.store.write_tx() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, val TEXT, rev INTEGER NOT NULL)")
+            conn.execute("INSERT OR IGNORE INTO items (id, val, rev) VALUES ('k1', 'init', 1)")
 
     def prompt_summary(self):
         return "Demo SQLite world: ops get_item / update_item / ingest."
 
     def help(self, actor):
-        return {"actor": actor["name"], "ops": ["get_item", "update_item"]}
+        return {"ops": ["get_item", "update_item"]}
 
     def dispatch(self, actor, op, params):
         if op == "get_item":
-            con = sqlite3.connect(self.db_path)
-            try:
-                row = con.execute("SELECT id, val, rev FROM items WHERE id=?", (params["id"],)).fetchone()
-            finally:
-                con.close()
+            with self.store.read_tx() as conn:
+                row = conn.execute("SELECT id, val, rev FROM items WHERE id=?", (params["id"],)).fetchone()
             if not row:
                 raise WorldError("NOT_FOUND", "missing item")
             return {"id": row[0], "val": row[1], "rev": row[2], "_audit": {"mutated": False, "target_keys": [row[0]]}}
         if op == "update_item":
             if actor["name"] != "alice" and not actor.get("is_system"):
                 raise WorldError("FORBIDDEN", "only alice can update")
-            con = sqlite3.connect(self.db_path)
-            try:
-                row = con.execute("SELECT rev FROM items WHERE id=?", (params["id"],)).fetchone()
-                if not row:
-                    raise WorldError("NOT_FOUND", "missing item")
-                if row[0] != params.get("expected_rev"):
-                    raise WorldError("CONFLICT", "stale revision", details={"current_rev": row[0]})
-                new_rev = row[0] + 1
-                con.execute("UPDATE items SET val=?, rev=? WHERE id=?", (params["val"], new_rev, params["id"]))
-                con.commit()
-            finally:
-                con.close()
-            return {"id": params["id"], "val": params["val"], "rev": new_rev, "_audit": {"mutated": True, "target_keys": [params["id"]]}}
+            with self.store.write_tx() as conn:
+                _, next_rev = self.store.guard_write(conn, "items", {"id": params["id"]}, params.get("expected_rev"), target_key=params["id"])
+                conn.execute("UPDATE items SET val=?, rev=? WHERE id=?", (params["val"], next_rev, params["id"]))
+            return {"id": params["id"], "val": params["val"], "rev": next_rev, "_audit": {"mutated": True, "target_keys": [params["id"]]}}
         if op == "ingest":
             if not actor.get("is_system"):
                 raise WorldError("FORBIDDEN", "system only")
             text = Path(params["payload_path"]).read_text(encoding="utf-8").strip()
-            con = sqlite3.connect(self.db_path)
-            try:
-                con.execute("INSERT OR IGNORE INTO items (id, val, rev) VALUES ('ev1', ?, 1)", (text,))
-                con.commit()
-            finally:
-                con.close()
+            with self.store.write_tx() as conn:
+                conn.execute("INSERT OR IGNORE INTO items (id, val, rev) VALUES ('ev1', ?, 1)", (text,))
             return {"ingested": text, "_audit": {"mutated": True, "target_keys": ["ev1"]}}
         raise WorldError("BAD_REQUEST", f"unknown op {op}")
 
-def create_handler(db_path, run_dir, config):
-    return DemoWorld(db_path, run_dir, config)
+def create_handler(store, run_dir, config):
+    return DemoWorld(store, run_dir, config)
 '''
 
 
@@ -103,7 +89,9 @@ class WorldToolsTests(unittest.TestCase):
         (self.template / "world").mkdir(parents=True)
         (self.template / "events").mkdir(parents=True)
         (self.template / "world/handler.py").write_text(SAMPLE_HANDLER, encoding="utf-8")
-        sqlite3.connect(self.template / "world/demo.sqlite").close()
+        with sqlite3.connect(self.template / "world/demo.sqlite") as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, val TEXT, rev INTEGER NOT NULL)")
+            conn.execute("INSERT OR IGNORE INTO items (id, val, rev) VALUES ('k1', 'init', 1)")
         (self.template / "events/wave.txt").write_text("from-event", encoding="utf-8")
         self.manifest = {
             "schema_version": "2.0",
@@ -122,8 +110,12 @@ class WorldToolsTests(unittest.TestCase):
                 "tasks": [{"channel": "room", "title": "Work", "instruction": "Use world tool."}],
                 "world": {
                     "handler": "world/handler.py",
-                    "db": "world/demo.sqlite",
-                    "expose_to_agents": True,
+                    "database": {
+                        "db": "world/demo.sqlite",
+                        "tables": {
+                            "items": {"concurrency": {"mode": "optimistic", "version_column": "rev"}},
+                        },
+                    },
                     "description": "Demo SQLite",
                 },
                 "events": [
@@ -221,7 +213,8 @@ class WorldToolsTests(unittest.TestCase):
 
         rc, res = cli(["world", "help"])
         self.assertEqual(rc, 0)
-        self.assertEqual(res["result"]["actor"], "alice")
+        self.assertEqual(res["result"]["actor"]["name"], "alice")
+        self.assertEqual(res["result"]["providers"]["handler"], {"ops": ["get_item", "update_item"]})
 
         # Bob is rejected with structured FORBIDDEN code
         current_actor["aid"] = bob_id
@@ -256,18 +249,18 @@ class WorldToolsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(res["result"]["val"], "from-event")
 
-        # Report captures world_tool_call counts and error-code breakdown
+        # Report captures service_resource_call counts and error-code breakdown
         c.observer.close()
         rep = generate_report(run_dir).read_text(encoding="utf-8")
-        self.assertIn("世界工具调用总数", rep)
-        self.assertIn("世界状态写入成功", rep)
+        self.assertIn("服务型资源调用总数", rep)
+        self.assertIn("服务型资源写入成功", rep)
         self.assertIn("CONFLICT:1", rep)
         self.assertIn("FORBIDDEN:1", rep)
 
-        # Canonical trace recorded world.tool_called events
+        # Canonical trace recorded resource.service_called events
         canonical = [json.loads(ln) for ln in (run_dir / "trace/controller.events.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
-        world_evs = [e for e in canonical if e.get("type") == "world.tool_called"]
-        self.assertGreaterEqual(len(world_evs), 5)
+        service_evs = [e for e in canonical if e.get("type") == "resource.service_called"]
+        self.assertGreaterEqual(len(service_evs), 5)
 
     def test_invalid_world_config_and_world_calls_without_world_rejected(self):
         # Traversal in world.handler
@@ -284,31 +277,14 @@ class WorldToolsTests(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError, "未声明 config.world"):
             load_scenario(self.template)
 
-    def test_unexposed_observer_world_blocks_agents_and_allows_system_checks(self):
-        unexposed = json.loads(json.dumps(self.manifest))
-        unexposed["config"]["world"]["expose_to_agents"] = False
-        unexposed["config"]["world"].pop("db", None)
-        handler = '''
-class ObserverOnly:
-    def dispatch(self, actor, op, params):
-        if op == "is_ok":
-            return {"matched": True}
-        return {"ok": True}
-def create_handler(db_path=None, run_dir=None, config=None):
-    return ObserverOnly()
-'''
-        (self.template / "world/handler.py").write_text(handler, encoding="utf-8")
-        unexposed["config"]["events"] = []
-        (self.template / "scenario.json").write_text(json.dumps(unexposed), encoding="utf-8")
-        run_dir = self.root / "runs/UnexposedRun"
-        c = self._make_controller(run_dir)
-        initialize(c, self.template)
-        alice_id = next(aid for aid, a in c.registry.read()["agents"].items() if a["name"] == "alice")
-        with self.assertRaisesRegex(RegistryError, "未对 Agent 暴露"):
-            c.dispatch_world(alice_id, "is_ok")
-        self.assertTrue(c.check_world("is_ok"))
-        c.observer.close()
-        self.assertTrue(c.dispatch_world(None, "is_ok", is_system=True)["matched"])
+    def test_expose_to_agents_rejected(self):
+        for flag in (False, True):
+            with self.subTest(expose_to_agents=flag):
+                bad = json.loads(json.dumps(self.manifest))
+                bad["config"]["world"]["expose_to_agents"] = flag
+                (self.template / "scenario.json").write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaisesRegex(RegistryError, "expose_to_agents 已移除"):
+                    load_scenario(self.template)
 
     def test_task_server_unix_socket_roundtrip(self):
         run_dir = self.root / "runs/SockRun"
@@ -327,11 +303,10 @@ def create_handler(db_path=None, run_dir=None, config=None):
         self.assertEqual(rc, 0)
         res = json.loads(out.getvalue())
         self.assertTrue(res["ok"])
-        self.assertEqual(res["result"]["actor"], "alice")
+        self.assertEqual(res["result"]["actor"]["name"], "alice")
 
     def test_web_mount_allowlist_blocklist_private_ip_redirect_and_truncation(self):
         from maslab.app.runtime_config import RuntimeConfig
-        from maslab.app.world_mounts import ReadOnlyWebMount
 
         dns_table = {
             "api.example.com": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
@@ -366,8 +341,6 @@ def create_handler(db_path=None, run_dir=None, config=None):
                 return False
 
         def fake_opener_factory(**kwargs):
-            redirect_handler = None
-            from maslab.app.world_mounts import _BoundaryRedirectHandler
             redirect_handler = _BoundaryRedirectHandler(**kwargs)
 
             class FakeOpener:
@@ -417,7 +390,6 @@ def create_handler(db_path=None, run_dir=None, config=None):
 
     def test_mcp_stdio_mount_readonly_policy_rbac_help_and_close(self):
         import sys
-        from maslab.app.world_tools import WorldGateway
 
         fake_mcp = self.root / "fake_mcp.py"
         fake_mcp.write_text(
@@ -475,7 +447,7 @@ for line in sys.stdin:
         try:
             actor_sys = {"name": "system", "groups": [], "group_names": [], "is_system": True}
             help_res, _ = gw_strict.call(actor_sys, "help", {})
-            ops = [o["op"] for o in help_res["mounts"]["srv"]["ops"]]
+            ops = [o["op"] for o in help_res["providers"]["srv"]["ops"]]
             self.assertEqual(ops, ["srv.search_docs"])
             for blocked_op in ("srv.unannotated_tool", "srv.write_file", "srv.nuke_all"):
                 with self.assertRaises(WorldError) as ctx:
@@ -510,13 +482,13 @@ for line in sys.stdin:
             alice = {"name": "alice", "groups": ["G1"], "group_names": ["team"], "is_system": False}
             bob = {"name": "bob", "groups": ["G2"], "group_names": ["researchers"], "is_system": False}
             help_alice, _ = gw_rbac.call(alice, "help", {})
-            self.assertEqual(help_alice["mounts"], {})
+            self.assertNotIn("srv", help_alice["providers"])
             with self.assertRaises(WorldError) as ctx:
                 gw_rbac.call(alice, "srv.unannotated_tool", {})
             self.assertEqual(ctx.exception.code, "FORBIDDEN")
 
             help_bob, _ = gw_rbac.call(bob, "help", {})
-            self.assertEqual([o["op"] for o in help_bob["mounts"]["srv"]["ops"]], ["srv.unannotated_tool"])
+            self.assertEqual([o["op"] for o in help_bob["providers"]["srv"]["ops"]], ["srv.unannotated_tool"])
             out_bob, _ = gw_rbac.call(bob, "srv.unannotated_tool", {"x": 1})
             self.assertIn("called:unannotated_tool", str(out_bob["content"]))
             for denied in ("srv.write_file", "srv.nuke_all"):
@@ -528,7 +500,6 @@ for line in sys.stdin:
 
     def test_mcp_http_mount_headers_redacted_and_private_network_guard(self):
         from maslab.app.runtime_config import RuntimeConfig
-        from maslab.app.world_mounts import ReadOnlyMcpMount
 
         seen_headers = []
 
@@ -594,8 +565,6 @@ for line in sys.stdin:
     def test_mount_io_does_not_block_local_world_handler(self):
         import time
         from maslab.app.runtime_config import RuntimeConfig
-        from maslab.app.world_mounts import ReadOnlyWebMount
-        from maslab.app.world_tools import WorldGateway
 
         entered = threading.Event()
         release = threading.Event()
@@ -613,8 +582,10 @@ for line in sys.stdin:
         gw = WorldGateway(
             self.root,
             {"handler": "world/handler.py", "mounts": {"slow": {"type": "web"}}},
-            FastLocal(),
-            mounts={"slow": SlowMount("slow", {"type": "web"}, runtime=RuntimeConfig())},
+            providers=[
+                CustomHandlerProvider(FastLocal()),
+                SlowMount("slow", {"type": "web"}, runtime=RuntimeConfig()),
+            ],
         )
         actor = {"name": "alice", "groups": [], "group_names": [], "is_system": False}
         results = {}
@@ -639,8 +610,6 @@ for line in sys.stdin:
 
 
     def test_web_readonly_preset_normalizes_to_explicit_web_config(self):
-        from maslab.app.world_mounts import validate_mounts_config
-
         preset = {"preset": "web_readonly"}
         explicit = {"type": "web", "timeout_seconds": 15, "max_response_bytes": 64000,
                     "allow_private_network": False}
@@ -661,8 +630,6 @@ for line in sys.stdin:
                 self.assertNotIn("preset", mounts["docs"])
 
     def test_web_readonly_preset_enforces_domain_and_role_restrictions_at_gateway(self):
-        from maslab.app.world_tools import WorldGateway, stage_world
-
         cfg = stage_world(self.template, self.root, {"mounts": {"docs": {
             "preset": "web_readonly", "allowed_by": ["agent:alice"], "description": "Reference",
             "allowed_domains": ["example.org"], "blocked_domains": ["github.com"],
@@ -672,8 +639,8 @@ for line in sys.stdin:
         gateway.initialize()
         allowed = {"name": "alice", "group_names": ["team"]}
         guest = {"name": "bob", "group_names": ["team"]}
-        self.assertEqual(gateway.call(allowed, "help")[0]["mounts"]["docs"]["description"], "Reference")
-        self.assertNotIn("docs", gateway.call(guest, "help")[0]["mounts"])
+        self.assertEqual(gateway.call(allowed, "help")[0]["providers"]["docs"]["description"], "Reference")
+        self.assertNotIn("docs", gateway.call(guest, "help")[0]["providers"])
         url = "https://example.org/manual"
         reply = io.BytesIO(b"User guide")
         reply.status, reply.headers, reply.geturl = 200, {}, lambda: url
@@ -699,8 +666,6 @@ for line in sys.stdin:
         self.assertEqual(opener.open.call_args.kwargs["timeout"], 15)
 
     def test_web_readonly_preset_rejects_conflicting_or_unknown_fields(self):
-        from maslab.app.world_mounts import validate_mounts_config
-
         for override in ({"type": "web"}, {"type": "mcp"}, {"timeout_seconds": 15},
                          {"max_response_bytes": 64000}, {"allow_private_network": False},
                          {"allow_private_network": True}, {"unknown": True},
@@ -745,8 +710,9 @@ for line in sys.stdin:
         initialize(c, mount_tpl)
         alice_id = next(iter(c.registry.read()["agents"]))
         help_res = c.dispatch_world(alice_id, "help")
-        self.assertEqual(help_res["ops"], [])
-        self.assertIn("docs", help_res["mounts"])
+        self.assertNotIn("db", help_res["providers"])
+        self.assertNotIn("handler", help_res["providers"])
+        self.assertIn("docs", help_res["providers"])
         c.harness = Mock()
         c._thinking_agents = set()
         c.socket = None
@@ -757,8 +723,8 @@ for line in sys.stdin:
         bad_tpl = self.root / "bad_mount_tpl"
         bad_tpl.mkdir()
         cases = [
-            {},  # neither handler nor mounts
-            {"db": "world/demo.sqlite", "mounts": {"docs": {"type": "web"}}},  # db without handler
+            {},  # neither handler nor mounts nor db tables
+            {"db": "world/demo.sqlite", "mounts": {"docs": {"type": "web"}}},  # legacy top-level db
             {"mounts": {"bad": {"type": "ssh"}}},  # unsupported mount type
             {"mounts": {"docs": {"type": "web", "allowed_by": ["group:missing"]}}},  # unknown group
             {"mounts": {"mcp1": {"type": "mcp", "transport": "stdio"}}},  # missing command
@@ -770,6 +736,177 @@ for line in sys.stdin:
             (bad_tpl / "scenario.json").write_text(json.dumps(bad_manifest), encoding="utf-8")
             with self.subTest(case=idx), self.assertRaises(RegistryError):
                 load_scenario(bad_tpl)
+
+    def test_runtime_concurrency_monitoring_stale_blind_conflict_streak_and_trace_propagation(self):
+        tpl = self.root / "conc_tpl"
+        (tpl / "world").mkdir(parents=True)
+        (tpl / "world/seed.sql").write_text(
+            "CREATE TABLE items (id TEXT PRIMARY KEY, val TEXT, rev INTEGER NOT NULL);\n"
+            "INSERT INTO items VALUES ('k1', 'v0', 1);\n",
+            encoding="utf-8",
+        )
+        manifest = {
+            "schema_version": "2.0",
+            "id": "conc_demo",
+            "version": "2.0.0",
+            "title": "Concurrency Monitor Demo",
+            "description": "Tests lock-free and optimistic concurrency signal monitoring",
+            "license": "CC0-1.0",
+            "config": {
+                "groups": ["team"],
+                "agents": [
+                    {"name": "alice", "role": "editor", "groups": ["team"]},
+                    {"name": "bob", "role": "editor", "groups": ["team"]},
+                    {"name": "carol", "role": "editor", "groups": ["team"]},
+                ],
+                "channels": [{"name": "room", "groups": ["team"], "agents": ["alice", "bob", "carol"], "wake_mode": "all"}],
+                "tasks": [{"channel": "room", "title": "Work", "instruction": "Edit items."}],
+                "world": {
+                    "database": {
+                        "seed_sql": "world/seed.sql",
+                        "tables": {
+                            "items": {
+                                "read_by": ["group:team"],
+                                "write_by": ["group:team"],
+                                "concurrency": {"mode": "none", "version_column": "rev"},
+                            }
+                        },
+                    }
+                },
+            },
+            "outputs": [{"path": "channels/room/output", "description": "Outputs"}],
+        }
+        (tpl / "scenario.json").write_text(json.dumps(manifest), encoding="utf-8")
+        run_dir = self.root / "runs/ConcRun"
+        c = self._make_controller(run_dir)
+        self.addCleanup(c.observer.close)
+        initialize(c, tpl)
+
+        state = c.registry.read()
+        by_name = {a["name"]: aid for aid, a in state["agents"].items()}
+        alice_id, bob_id, carol_id = by_name["alice"], by_name["bob"], by_name["carol"]
+        k1 = 'items:{"id":"k1"}'
+
+        # 1) Clean read-then-write emits no signal; new insert emits no blind_write
+        c.dispatch_world(alice_id, "db.query", {"table": "items", "where": {"id": "k1"}})
+        c.dispatch_world(bob_id, "db.query", {"table": "items", "where": {"id": "k1"}})
+        c.dispatch_world(alice_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "a1"}})
+        c.dispatch_world(alice_id, "db.insert", {"table": "items", "values": {"id": "k_new", "val": "fresh"}})
+
+        # 2) Bob writes without re-reading after Alice wrote -> stale_overwrite
+        c.dispatch_world(bob_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "b1"}})
+
+        # 3) Carol writes without ever reading k1 -> blind_write
+        c.dispatch_world(carol_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "c1"}})
+
+        # 4) System write updates last_writer="system" silently, then Alice writes stale -> stale_overwrite against system
+        c.dispatch_world(None, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "sys"}}, is_system=True)
+        c.dispatch_world(alice_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "a2"}})
+
+        # 5) Optional expected_rev on mode="none" triggers CONFLICT -> optimistic_conflict streak 1,2 -> post_conflict_overwrite
+        for expected_streak in (1, 2):
+            with self.assertRaises(WorldError) as caught:
+                c.dispatch_world(bob_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "bad"}, "expected_rev": 1})
+            self.assertEqual(caught.exception.code, "CONFLICT")
+            self.assertEqual(caught.exception._concurrency_signals[0]["conflict_streak"], expected_streak)
+
+        c.dispatch_world(bob_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "forced"}})
+
+        # 6) Re-read clears conflict_streak/post_conflict baseline after write and avoids stale signal
+        c.dispatch_world(alice_id, "db.query", {"table": "items", "where": {"id": "k1"}})
+        c.dispatch_world(alice_id, "db.update", {"table": "items", "key": {"id": "k1"}, "values": {"val": "clean"}})
+
+        summary = c.world.concurrency_summary()
+        self.assertEqual(summary["totals"], {
+            "stale_overwrite": 2,
+            "blind_write": 1,
+            "optimistic_conflict": 2,
+            "post_conflict_overwrite": 1,
+        })
+        self.assertEqual(summary["by_key"][k1], summary["totals"])
+
+        # Verify events.jsonl & controller.events.jsonl recorded concurrency_signals end-to-end
+        trace_rows = [json.loads(ln) for ln in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        sig_rows = [r for r in trace_rows if r.get("op") == "service_resource_call" and r.get("concurrency_signals")]
+        observed_types = [s["type"] for r in sig_rows for s in r["concurrency_signals"]]
+        self.assertEqual(
+            observed_types,
+            ["stale_overwrite", "blind_write", "stale_overwrite", "optimistic_conflict", "optimistic_conflict", "post_conflict_overwrite"],
+        )
+        # Ensure clean final write emitted no concurrency_signals key
+        self.assertNotIn("concurrency_signals", trace_rows[-1])
+        # System write never emitted a signal of its own
+        self.assertFalse(any(r.get("actor") == "system" and r.get("concurrency_signals") for r in trace_rows))
+
+        c.observer.close()
+        canonical = [json.loads(ln) for ln in (run_dir / "trace/controller.events.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        canonical_sigs = [
+            s["type"]
+            for e in canonical
+            if e.get("type") == "resource.service_called"
+            for s in (e.get("data", {}).get("concurrency_signals") or [])
+        ]
+        self.assertEqual(canonical_sigs, observed_types)
+
+    def test_per_table_concurrency_mode_switch_between_optimistic_and_none(self):
+        tpl = self.root / "mode_switch_tpl"
+        (tpl / "world").mkdir(parents=True)
+        (tpl / "world/seed.sql").write_text(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, note TEXT, rev INTEGER NOT NULL);\n"
+            "INSERT INTO items VALUES (1, 'init', 1);\n",
+            encoding="utf-8",
+        )
+        for mode in ("optimistic", "none"):
+            with self.subTest(mode=mode):
+                manifest = {
+                    "schema_version": "2.0",
+                    "id": f"switch_{mode}",
+                    "version": "1.0.0",
+                    "title": "Mode Switch",
+                    "description": "Switch per-table concurrency policy",
+                    "license": "CC0-1.0",
+                    "config": {
+                        "groups": ["team"],
+                        "agents": [{"name": "alice", "groups": ["team"]}, {"name": "bob", "groups": ["team"]}],
+                        "channels": [{"name": "room", "groups": ["team"]}],
+                        "tasks": [{"channel": "room", "title": "T", "instruction": "Do work."}],
+                        "world": {
+                            "database": {
+                                "seed_sql": "world/seed.sql",
+                                "tables": {
+                                    "items": {
+                                        "read_by": ["group:team"],
+                                        "write_by": ["group:team"],
+                                        "concurrency": {"mode": mode, "version_column": "rev"},
+                                    }
+                                },
+                            }
+                        },
+                    },
+                    "outputs": [{"path": "channels/room/out", "description": "out"}],
+                }
+                (tpl / "scenario.json").write_text(json.dumps(manifest), encoding="utf-8")
+                run_dir = self.root / f"runs/Switch_{mode}"
+                run_dir.mkdir(parents=True, exist_ok=True)
+                cfg = stage_world(tpl, run_dir, manifest["config"]["world"], groups={"team"}, agent_names={"alice", "bob"})
+                gw = WorldGateway.from_run(run_dir, cfg)
+                gw.initialize()
+                try:
+                    alice = {"name": "alice", "group_names": ["team"]}
+                    bob = {"name": "bob", "group_names": ["team"]}
+                    gw.call(alice, "db.query", {"table": "items", "where": {"id": 1}})
+                    gw.call(bob, "db.query", {"table": "items", "where": {"id": 1}})
+                    gw.call(alice, "db.update", {"table": "items", "key": {"id": 1}, "values": {"note": "a"}, "expected_rev": 1})
+                    if mode == "optimistic":
+                        with self.assertRaises(WorldError) as err:
+                            gw.call(bob, "db.update", {"table": "items", "key": {"id": 1}, "values": {"note": "b"}})
+                        self.assertEqual(err.exception.code, "CONFLICT")
+                    else:
+                        res, audit = gw.call(bob, "db.update", {"table": "items", "key": {"id": 1}, "values": {"note": "b"}})
+                        self.assertEqual(res["rev"], 3)
+                        self.assertEqual(audit["concurrency_signals"][0]["type"], "stale_overwrite")
+                finally:
+                    gw.close()
 
 
 if __name__ == "__main__":

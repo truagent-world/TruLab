@@ -1,0 +1,257 @@
+{
+  "schema_version": "2.0",
+  "id": "minimal_db_demo",
+  "version": "1.0.0",
+  "title": "最小双文件纯数据库协作示例",
+  "description": "仅通过单个 JSON 与配套数据库文件（seed.sql 或 .sqlite/.db/.sqlite3）即可离线校验、导入并运行的纯声明式无代码场景示例（省略 outputs 与辅助目录）。",
+  "license": "CC0-1.0",
+  "config": {
+    "briefing": "本示例省略了所有静态文档目录与 outputs 声明，全部业务读写均通过 `tools.py <sock> world <op>` 对受控 SQLite 数据库执行（先运行 `world help` 查看操作清单与参数契约，用 `transition <task-id> claim|complete` 流转任务）。",
+    "groups": [
+      "operators",
+      "reviewers"
+    ],
+    "agents": [
+      {
+        "name": "Operator",
+        "count": 2,
+        "role": "执行员：认领任务后查询 RES-A 资源余量并调用 reserve_resource 提交 HOLD 占位，完成后在 desk 频道通知 Reviewer。",
+        "groups": [
+          "operators"
+        ]
+      },
+      {
+        "name": "Reviewer",
+        "role": "审签员：核查 HOLD 分配单并调用 decide_allocation（APPROVED / REJECTED）完成裁决。",
+        "groups": [
+          "reviewers"
+        ]
+      }
+    ],
+    "channels": [
+      {
+        "name": "desk",
+        "groups": [
+          "operators",
+          "reviewers"
+        ],
+        "wake_mode": "all"
+      }
+    ],
+    "world": {
+      "description": "最小双文件声明式资源与分配库（内联 invariants 与 operations，通过 --db 传入 seed.sql 或 SQLite 库文件）。",
+      "database": {
+        "tables": {
+          "resources": {
+            "read_by": [
+              "group:operators",
+              "group:reviewers"
+            ],
+            "concurrency": {
+              "mode": "optimistic",
+              "version_column": "rev"
+            }
+          },
+          "allocations": {
+            "read_by": [
+              "group:operators",
+              "group:reviewers"
+            ],
+            "concurrency": {
+              "mode": "optimistic",
+              "version_column": "rev"
+            }
+          }
+        },
+        "invariants": [
+          {
+            "id": "non_negative_available",
+            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM resources WHERE available < 0)",
+            "error_code": "INVARIANT_VIOLATION",
+            "message": "资源可用余量 available 不能为负数"
+          },
+          {
+            "id": "non_negative_reserved",
+            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM resources WHERE reserved < 0)",
+            "error_code": "INVARIANT_VIOLATION",
+            "message": "资源已占用量 reserved 不能为负数"
+          },
+          {
+            "id": "valid_allocation_status",
+            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM allocations WHERE status NOT IN ('HOLD', 'APPROVED', 'REJECTED'))",
+            "error_code": "INVARIANT_VIOLATION",
+            "message": "分配记录 status 仅允许 HOLD、APPROVED 或 REJECTED"
+          }
+        ]
+      },
+      "operations": {
+        "get_resource": {
+          "kind": "read",
+          "description": "按主键查询资源池可用量、已占用量与 rev",
+          "params": {
+            "id": {
+              "type": "string",
+              "required": true,
+              "regex": "^RES-[A-Z0-9_-]{1,16}$"
+            }
+          },
+          "sql": "SELECT id, title, available, reserved, rev FROM resources WHERE id = :id",
+          "cardinality": "one",
+          "target_key_template": "resources:{id}"
+        },
+        "reserve_resource": {
+          "kind": "write",
+          "description": "原子扣减可用余量并创建 HOLD 分配记录",
+          "allowed_by": [
+            "group:operators"
+          ],
+          "supports_dry_run": true,
+          "params": {
+            "alloc_id": {
+              "type": "string",
+              "required": true,
+              "regex": "^ALLOC-[A-Za-z0-9_-]{1,32}$"
+            },
+            "req_id": {
+              "type": "string",
+              "required": true,
+              "not_blank": true,
+              "max_length": 32
+            },
+            "resource_id": {
+              "type": "string",
+              "required": true,
+              "regex": "^RES-[A-Z0-9_-]{1,16}$"
+            },
+            "units": {
+              "type": "int",
+              "required": true,
+              "min": 1,
+              "max": 100
+            },
+            "expected_rev": {
+              "type": "int",
+              "required": true,
+              "min": 1
+            }
+          },
+          "guards": [
+            {
+              "alias": "res",
+              "table": "resources",
+              "key": {
+                "id": ":resource_id"
+              },
+              "expected_rev": ":expected_rev",
+              "target_key": "resources:{resource_id}"
+            }
+          ],
+          "preconditions": [
+            {
+              "assert_sql": "SELECT available >= :units FROM resources WHERE id = :resource_id",
+              "error_code": "INSUFFICIENT_CAPACITY",
+              "message": "可用资源不足，无法完成本次 HOLD 占位"
+            }
+          ],
+          "allowed_write_tables": [
+            "resources",
+            "allocations",
+            "audit_log"
+          ],
+          "steps": [
+            {
+              "sql": "UPDATE resources SET available = available - :units, reserved = reserved + :units, rev = :_guard_res_next_rev WHERE id = :resource_id",
+              "expect_rowcount": 1
+            },
+            {
+              "sql": "INSERT INTO allocations (id, req_id, resource_id, owner, units, status, note, rev, created_at) VALUES (:alloc_id, :req_id, :resource_id, :_actor_name, :units, 'HOLD', 'minimal db hold', 1, :_now_iso)",
+              "expect_rowcount": 1
+            },
+            {
+              "sql": "INSERT INTO audit_log (event_id, actor, op, target_id, note, created_at) VALUES ('aud-' || :_uuid12, :_actor_name, 'reserve_resource', :alloc_id, :req_id, :_now_iso)",
+              "expect_rowcount": 1
+            }
+          ],
+          "returns_sql": "SELECT a.id, a.resource_id, a.units, a.status, a.rev AS alloc_rev, r.available, r.reserved, r.rev AS resource_rev FROM allocations a JOIN resources r ON r.id = a.resource_id WHERE a.id = :alloc_id",
+          "returns_cardinality": "one"
+        },
+        "decide_allocation": {
+          "kind": "write",
+          "description": "审签 HOLD 分配单（APPROVED 或 REJECTED）",
+          "allowed_by": [
+            "group:reviewers"
+          ],
+          "params": {
+            "alloc_id": {
+              "type": "string",
+              "required": true,
+              "regex": "^ALLOC-[A-Za-z0-9_-]{1,32}$"
+            },
+            "decision": {
+              "type": "string",
+              "required": true,
+              "enum": [
+                "APPROVED",
+                "REJECTED"
+              ]
+            },
+            "expected_rev": {
+              "type": "int",
+              "required": true,
+              "min": 1
+            }
+          },
+          "guards": [
+            {
+              "alias": "alloc",
+              "table": "allocations",
+              "key": {
+                "id": ":alloc_id"
+              },
+              "expected_rev": ":expected_rev",
+              "target_key": "allocations:{alloc_id}"
+            }
+          ],
+          "preconditions": [
+            {
+              "assert_sql": "SELECT status = 'HOLD' FROM allocations WHERE id = :alloc_id",
+              "error_code": "PRECONDITION_FAILED",
+              "message": "仅处于 HOLD 状态的分配单可被审签"
+            }
+          ],
+          "allowed_write_tables": [
+            "resources",
+            "allocations",
+            "audit_log"
+          ],
+          "steps": [
+            {
+              "sql": "UPDATE resources SET available = available + CASE WHEN :decision = 'REJECTED' THEN (SELECT units FROM allocations WHERE id = :alloc_id) ELSE 0 END, reserved = reserved - CASE WHEN :decision = 'REJECTED' THEN (SELECT units FROM allocations WHERE id = :alloc_id) ELSE 0 END, rev = rev + CASE WHEN :decision = 'REJECTED' THEN 1 ELSE 0 END WHERE id = (SELECT resource_id FROM allocations WHERE id = :alloc_id)",
+              "expect_rowcount": 1
+            },
+            {
+              "sql": "UPDATE allocations SET status = :decision, decided_by = :_actor_name, rev = :_guard_alloc_next_rev WHERE id = :alloc_id",
+              "expect_rowcount": 1
+            },
+            {
+              "sql": "INSERT INTO audit_log (event_id, actor, op, target_id, note, created_at) VALUES ('aud-' || :_uuid12, :_actor_name, 'decide_allocation', :alloc_id, :decision, :_now_iso)",
+              "expect_rowcount": 1
+            }
+          ],
+          "returns_sql": "SELECT id, status, decided_by, rev AS alloc_rev FROM allocations WHERE id = :alloc_id",
+          "returns_cardinality": "one"
+        }
+      }
+    },
+    "tasks": [
+      {
+        "channel": "desk",
+        "title": "为 RES-A 申请并审签 3 单位配额",
+        "eligible": [
+          "group:operators"
+        ],
+        "instruction": "1. 使用 `tools.py <sock> world get_resource` 查询 `RES-A` 当前 `rev` 与余量；\n2. 调用 `world reserve_resource` 为 `ALLOC-01`（`req_id: REQ-1`）申请 `units: 3`；\n3. 在 `desk` 频道 `@Reviewer` 并协调审签 `decide_allocation`，完成后结案。"
+      }
+    ]
+  }
+}

@@ -326,32 +326,25 @@ def _format_ticket_markdown(ticket_no: int, task: dict[str, Any], at_seconds: fl
     )
 
 
-def _format_task_title(ticket_no: int, task: dict[str, Any]) -> str:
+def _ticket_template_params(ticket_no: int, task: dict[str, Any], at_seconds: float, ticket_rel_path: str | None) -> dict[str, Any]:
     snippet = " ".join(task["instruction"].split())
     if len(snippet) > 90:
         snippet = snippet[:87].rstrip() + "..."
-    return f"[Ticket #{ticket_no:02d} / tau-retail #{task['task_index']}] {snippet}"
-
-
-def _format_task_instruction(ticket_no: int, task: dict[str, Any], at_seconds: float, ticket_rel_path: str | None) -> str:
     est_time = (SHIFT_START_EST + timedelta(seconds=int(at_seconds))).strftime("%H:%M:%S EST")
-    file_line = (
+    attachment_note = (
         f"Attached ticket file: `{ticket_rel_path}`\n\n"
         if ticket_rel_path
         else ""
     )
-    return (
-        f"Incoming customer support ticket submitted at `{est_time}` (`T+{int(at_seconds)}s`, source `tau-retail` test `#{task['task_index']}`).\n"
-        f"Customer authorized immediate processing if eligible under `public/retail-policy.md`.\n\n"
-        f"{file_line}"
-        f"Verbatim customer request:\n"
-        f"> {task['instruction']}\n\n"
-        f"Instructions:\n"
-        f"1. Authenticate the customer via `world find_user_id_by_email` or `world find_user_id_by_name_zip`.\n"
-        f"2. Inspect the relevant user, order, and product records in the live retail database via `world` tools.\n"
-        f"3. Apply `public/retail-policy.md` strictly: execute authorized `world` mutation(s) if eligible, escalate via `world transfer_to_human_agents` if outside tool scope, or make no DB change if policy prohibits the request.\n"
-        f"4. Post the customer-facing response and verified summary in this Task Thread, append an entry to `channels/support-desk/output/ticket_log.md`, and complete the task via `transition <task-id> complete`."
-    )
+    return {
+        "ticket_no": f"{ticket_no:02d}",
+        "upstream_index": int(task["task_index"]),
+        "title_excerpt": snippet,
+        "submitted_at": est_time,
+        "at_seconds": int(at_seconds),
+        "attachment_note": attachment_note,
+        "verbatim_request": task["instruction"],
+    }
 
 
 def _build_agents(num_agents: int) -> list[dict[str, Any]]:
@@ -603,10 +596,8 @@ def build_scenario(args: argparse.Namespace) -> Path:
     initial_task = sampled_tasks[0]
     config_tasks = [
         {
-            "channel": "support-desk",
-            "eligible": ["group:support"],
-            "title": _format_task_title(1, initial_task),
-            "instruction": _format_task_instruction(1, initial_task, schedule[0], None),
+            "template": "support_ticket",
+            "params": _ticket_template_params(1, initial_task, schedule[0], None),
         }
     ]
     config_events = []
@@ -626,10 +617,8 @@ def build_scenario(args: argparse.Namespace) -> Path:
                     {"type": "file_write", "src": f"events/{fname}", "dst": dst_rel},
                     {
                         "type": "task_create",
-                        "channel": "support-desk",
-                        "eligible": ["group:support"],
-                        "title": _format_task_title(ticket_no, task),
-                        "instruction": _format_task_instruction(ticket_no, task, at_s, dst_rel),
+                        "template": "support_ticket",
+                        "params": _ticket_template_params(ticket_no, task, at_s, dst_rel),
                     },
                 ],
             }
@@ -645,7 +634,8 @@ def build_scenario(args: argparse.Namespace) -> Path:
         "and use `tools.py <sock> transition <task-id> claim|complete` (`task-schema` shows valid transitions). "
         "Always authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), strictly follow "
         "every policy rule without making up facts or forcing disallowed changes, log each ticket outcome to "
-        "`channels/support-desk/output/ticket_log.md`, and complete each task once resolved."
+        "`channels/support-desk/output/ticket_log.md`, and complete each task once resolved "
+        "(note: `channels/support-desk/output/ticket_log.md` and `channels/support-desk/tickets/...` reside under the authorized `support-desk` channel directory `cwd` listed in your context)."
     )
     if args.num_agents > 1:
         briefing += (
@@ -697,8 +687,33 @@ def build_scenario(args: argparse.Namespace) -> Path:
             "briefing": briefing,
             "world": {
                 "handler": "world/handler.py",
-                "db": "world/retail.sqlite",
-                "expose_to_agents": True,
+                "database": {
+                    "db": "world/retail.sqlite",
+                    "tables": {
+                        "users": {"concurrency": {"mode": "none", "version_column": "revision"}},
+                        "orders": {"concurrency": {"mode": "none", "version_column": "revision"}},
+                    },
+                    "invariants": [
+                        {
+                            "id": "valid_order_status",
+                            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE status NOT IN ('pending', 'pending (item modified)', 'processed', 'delivered', 'cancelled', 'return requested', 'exchange requested'))",
+                            "error_code": "INVARIANT_VIOLATION",
+                            "message": "Order status must be a valid τ-retail lifecycle status",
+                        },
+                        {
+                            "id": "orders_reference_existing_users",
+                            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders o LEFT JOIN users u ON u.user_id = o.user_id WHERE u.user_id IS NULL)",
+                            "error_code": "INVARIANT_VIOLATION",
+                            "message": "Every order must reference an existing user",
+                        },
+                        {
+                            "id": "positive_revisions",
+                            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE revision IS NULL OR revision < 1) AND NOT EXISTS (SELECT 1 FROM users WHERE revision IS NULL OR revision < 1)",
+                            "error_code": "INVARIANT_VIOLATION",
+                            "message": "User and order revisions must be positive integers",
+                        },
+                    ],
+                },
                 "description": (
                     "Authentic τ-retail writable SQLite database (users, products, orders, audit_log, escalations) "
                     "exposing the official 15 τ-retail operations with atomic transactions, revision tracking, and audit logging."
@@ -745,6 +760,25 @@ def build_scenario(args: argparse.Namespace) -> Path:
                         "wake": [],
                     },
                 },
+            },
+            "task_templates": {
+                "support_ticket": {
+                    "channel": "support-desk",
+                    "eligible": ["group:support"],
+                    "title": "[Ticket #{ticket_no} / tau-retail #{upstream_index}] {title_excerpt}",
+                    "instruction": (
+                        "Incoming customer support ticket submitted at `{submitted_at}` (`T+{at_seconds}s`, source `tau-retail` test `#{upstream_index}`).\n"
+                        "Customer authorized immediate processing if eligible under `public/retail-policy.md`.\n\n"
+                        "{attachment_note}"
+                        "Verbatim customer request:\n"
+                        "> {verbatim_request}\n\n"
+                        "Instructions:\n"
+                        "1. Authenticate the customer via `world find_user_id_by_email` or `world find_user_id_by_name_zip`.\n"
+                        "2. Inspect the relevant user, order, and product records in the live retail database via `world` tools.\n"
+                        "3. Apply `public/retail-policy.md` strictly: execute authorized `world` mutation(s) if eligible, escalate via `world transfer_to_human_agents` if outside tool scope, or make no DB change if policy prohibits the request.\n"
+                        "4. Post the customer-facing response and verified summary in this Task Thread, append an entry to `channels/support-desk/output/ticket_log.md`, and complete the task via `transition <task-id> complete`."
+                    ),
+                }
             },
             "tasks": config_tasks,
             "events": config_events,

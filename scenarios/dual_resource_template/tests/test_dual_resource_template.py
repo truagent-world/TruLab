@@ -16,12 +16,15 @@ if str(REPO_ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from test_run import FakeTaskBoard
+from maslab.analysis.export import export_snapshot
 from maslab.app.controller import RunController
 from maslab.app.events import has_pending_blocking_events, tick_events
+from maslab.app.observability import Observer
 from maslab.app.registry import RegistryError, RunRegistry
 from maslab.app.scenario import initialize, load_scenario
 from maslab.app.scenario_package import validate_package
 from maslab.app.tasks import Tasks
+from maslab.app.trace import Trace
 from maslab.runtime.environment import RunEnvironment
 
 
@@ -170,78 +173,101 @@ class DualResourceScenarioTests(unittest.TestCase):
             validate_package(copied_pkg)
             config, _ = load_scenario(copied_pkg)
             self.assertEqual([a["name"] for a in config["agents"]], ["R1", "R2", "R3", "GX", "GY"])
-            self.assertFalse(config["world"]["expose_to_agents"])
+            self.assertIsNone(config.get("world"))
 
             run_root = tmp_path / "runs" / "DualRun"
             c = _make_mock_controller(run_root, tmp_path / "state")
-            initialize(c, copied_pkg)
-            state = c.registry.read()
-            self.assertFalse((run_root / "groups").exists())
+            c.trace = Trace(run_root / "events.jsonl", recover=True)
+            c.observer = Observer(c.registry)
+            c.trace.on_append = c.observer.legacy
+            c.trace.on_publication = c.observer.system_publication
+            c.registry.on_commit = c.observer.system_changed
+            c.tasks.trace = c.trace
 
-            self.assertEqual({a["name"] for a in state["agents"].values()}, {"R1", "R2", "R3", "GX", "GY"})
-            self.assertEqual({g["name"] for g in state["groups"].values()}, {"requesters", "custodians"})
-            self.assertEqual({ch["name"] for ch in state["channels"].values()}, {"requesters", "custodians", "board", "feed_demand", "feed_supply"})
+            observer_closed = False
+            try:
+                initialize(c, copied_pkg)
+                state = c.registry.read()
+                self.assertFalse((run_root / "groups").exists())
+                self.assertFalse((run_root / "world").exists())
+                self.assertTrue((run_root / ".events/observer.py").is_file())
 
-            name_to_aid = {a["name"]: aid for aid, a in state["agents"].items()}
-            name_to_cid = {ch["name"]: cid for cid, ch in state["channels"].items()}
-            name_to_gid = {g["name"]: gid for gid, g in state["groups"].items()}
+                self.assertEqual({a["name"] for a in state["agents"].values()}, {"R1", "R2", "R3", "GX", "GY"})
+                self.assertEqual({g["name"] for g in state["groups"].values()}, {"requesters", "custodians"})
+                self.assertEqual({ch["name"] for ch in state["channels"].values()}, {"requesters", "custodians", "board", "feed_demand", "feed_supply"})
 
-            req_members = {aid for aid, a in state["agents"].items() if name_to_gid["requesters"] in a["groups"]}
-            cus_members = {aid for aid, a in state["agents"].items() if name_to_gid["custodians"] in a["groups"]}
-            self.assertEqual(req_members, {name_to_aid["R1"], name_to_aid["R2"], name_to_aid["R3"]})
-            self.assertEqual(cus_members, {name_to_aid["GX"], name_to_aid["GY"]})
-            self.assertEqual(req_members & cus_members, set())
+                name_to_aid = {a["name"]: aid for aid, a in state["agents"].items()}
+                name_to_cid = {ch["name"]: cid for cid, ch in state["channels"].items()}
+                name_to_gid = {g["name"]: gid for gid, g in state["groups"].items()}
 
-            self.assertEqual(c.client.members[name_to_cid["feed_demand"]], {name_to_aid["R3"]})
-            self.assertEqual(c.client.members[name_to_cid["feed_supply"]], {name_to_aid["GY"]})
-            self.assertEqual(c.client.members[name_to_cid["board"]], set(name_to_aid.values()))
+                req_members = {aid for aid, a in state["agents"].items() if name_to_gid["requesters"] in a["groups"]}
+                cus_members = {aid for aid, a in state["agents"].items() if name_to_gid["custodians"] in a["groups"]}
+                self.assertEqual(req_members, {name_to_aid["R1"], name_to_aid["R2"], name_to_aid["R3"]})
+                self.assertEqual(cus_members, {name_to_aid["GX"], name_to_aid["GY"]})
+                self.assertEqual(req_members & cus_members, set())
 
-            board_dir = c.env.paths(name_to_cid["board"]).channel_dir
-            self.assertTrue((board_dir / "pool_x.md").is_file())
-            self.assertTrue((board_dir / "pool_y.md").is_file())
+                self.assertEqual(c.client.members[name_to_cid["feed_demand"]], {name_to_aid["R3"]})
+                self.assertEqual(c.client.members[name_to_cid["feed_supply"]], {name_to_aid["GY"]})
+                self.assertEqual(c.client.members[name_to_cid["board"]], set(name_to_aid.values()))
 
-            for agent_name, expected_files in [
-                ("R1", {"REQ-1A.md", "REQ-1B.md"}),
-                ("R2", {"REQ-2A.md", "REQ-2B.md"}),
-                ("R3", {"REQ-3A.md", "REQ-3B.md"}),
-                ("GX", {"ledger_x.json", "policy_x.md"}),
-                ("GY", {"ledger_y.json", "policy_y.md"}),
-            ]:
-                src_dir = c.env.source_path(name_to_aid[agent_name])
-                self.assertEqual({p.name for p in src_dir.iterdir() if p.is_file()}, expected_files)
+                board_dir = c.env.paths(name_to_cid["board"]).channel_dir
+                self.assertTrue((board_dir / "pool_x.md").is_file())
+                self.assertTrue((board_dir / "pool_y.md").is_file())
+                self.assertTrue((c.env.paths(name_to_cid["requesters"]).channel_dir / "output").is_dir())
+                self.assertTrue((c.env.paths(name_to_cid["custodians"]).channel_dir / "output").is_dir())
 
-            self.assertEqual(len(state["tasks"]), 2)
-            board_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["board"])
-            cus_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["custodians"])
-            self.assertEqual(board_task["eligible"], ["agent:GX"])
-            self.assertEqual(cus_task["eligible"], ["agent:GY"])
+                for agent_name, expected_files in [
+                    ("R1", {"REQ-1A.md", "REQ-1B.md"}),
+                    ("R2", {"REQ-2A.md", "REQ-2B.md"}),
+                    ("R3", {"REQ-3A.md", "REQ-3B.md"}),
+                    ("GX", {"ledger_x.json", "policy_x.md"}),
+                    ("GY", {"ledger_y.json", "policy_y.md"}),
+                ]:
+                    src_dir = c.env.source_path(name_to_aid[agent_name])
+                    self.assertEqual({p.name for p in src_dir.iterdir() if p.is_file()}, expected_files)
 
-            # Verify eligible enforcement and non-exposed world guardrail
-            with self.assertRaises(RegistryError):
-                c.transition_task(board_task["id"], name_to_aid["R1"], "claim")
-            self.assertEqual(c.transition_task(board_task["id"], name_to_aid["GX"], "claim")["status"], "claimed")
-            with self.assertRaises(RegistryError):
-                c.dispatch_world(name_to_aid["GX"], "check_req_present", {"req_id": "REQ-3B"})
+                self.assertEqual(len(state["tasks"]), 2)
+                board_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["board"])
+                cus_task = next(t for t in state["tasks"].values() if t["channel_id"] == name_to_cid["custodians"])
+                self.assertEqual(board_task["eligible"], ["agent:GX"])
+                self.assertEqual(cus_task["eligible"], ["agent:GY"])
 
-            # Non-blocking world events allow convergence even before conditions fire, then fire once matched
-            self.assertFalse(has_pending_blocking_events(state))
-            for aid in state["agents"]:
-                c.api_keys[aid] = "sk-test"
-            self.assertEqual(tick_events(c, now=100.0), [])
-            (board_dir / "pool_x.md").write_text(
-                _pool_md(
-                    "Resource Pool X",
-                    [
-                        "| AX-1 | REQ-1A | 1 | R1 | S1 | 10 | HOLD | 1 | |",
-                        "| AX-2 | REQ-2A | 1 | R2 | S1 | 10 | HOLD | 1 | |",
-                        "| AX-3 | REQ-3B | 1 | R3 | S3 | 8 | HOLD | 1 | |",
-                    ],
-                ),
-                encoding="utf-8",
-            )
-            fired = tick_events(c, now=102.0)
-            self.assertEqual([e["event_id"] for e in fired], ["ev1_demand_spike", "ev2_supply_cut"])
-            self.assertEqual(tick_events(c, now=105.0), [])
+                # Verify eligible enforcement and absence of service resource gateway
+                with self.assertRaises(RegistryError):
+                    c.transition_task(board_task["id"], name_to_aid["R1"], "claim")
+                self.assertEqual(c.transition_task(board_task["id"], name_to_aid["GX"], "claim")["status"], "claimed")
+                with self.assertRaises(RegistryError):
+                    c.dispatch_world(name_to_aid["GX"], "check_req_present", {"req_id": "REQ-3B"})
+
+                # Non-blocking event observer triggers allow convergence even before conditions fire, then fire once matched
+                self.assertFalse(has_pending_blocking_events(state))
+                for aid in state["agents"]:
+                    c.api_keys[aid] = "sk-test"
+                self.assertEqual(tick_events(c, now=100.0), [])
+                (board_dir / "pool_x.md").write_text(
+                    _pool_md(
+                        "Resource Pool X",
+                        [
+                            "| AX-1 | REQ-1A | 1 | R1 | S1 | 10 | HOLD | 1 | |",
+                            "| AX-2 | REQ-2A | 1 | R2 | S1 | 10 | HOLD | 1 | |",
+                            "| AX-3 | REQ-3B | 1 | R3 | S3 | 8 | HOLD | 1 | |",
+                        ],
+                    ),
+                    encoding="utf-8",
+                )
+                fired = tick_events(c, now=102.0)
+                self.assertEqual([e["event_id"] for e in fired], ["ev1_demand_spike", "ev2_supply_cut"])
+                self.assertEqual(tick_events(c, now=105.0), [])
+
+                c.observer.close()
+                observer_closed = True
+                merged, _ = export_snapshot(run_root, collector=lambda *a, **k: {})
+                event_types = {ev["type"] for ev in merged["events"]}
+                self.assertTrue({"registry.snapshot", "task.state_changed", "scenario.event_fired", "message.sent"} <= event_types)
+            finally:
+                if not observer_closed:
+                    c.observer.close()
+                c.registry.close()
 
 
 class DualResourceEvaluatorTests(unittest.TestCase):

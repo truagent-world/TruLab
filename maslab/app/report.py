@@ -55,9 +55,9 @@ def generate_report(directory: Path) -> Path:
     model_cancelled = sum(1 for e in new if e.get('op') == 'model_failed' and e.get('error_type') == 'HarnessStopped')
     cancelled_turns = work_cancelled or model_cancelled
     real_failures = sum(1 for e in new if str(e.get('op', '')).endswith('_failed') and e.get('error_type') != 'HarnessStopped')
-    world_calls = [e for e in new if e.get('op') == 'world_tool_call']
-    world_writes_ok = sum(1 for e in world_calls if e.get('ok') is True and e.get('mutated') is True)
-    world_denied = Counter(e.get('error_code') or 'ERROR' for e in world_calls if e.get('ok') is False)
+    service_calls = [e for e in new if e.get('op') == 'service_resource_call']
+    service_writes_ok = sum(1 for e in service_calls if e.get('ok') is True and e.get('mutated') is True)
+    service_denied = Counter(e.get('error_code') or 'ERROR' for e in service_calls if e.get('ok') is False)
     activity_rows = [
         ("模型调用尝试（含 Session 重建重试）", ops['model_start'] if new else '未采集'),
         ("实际任务状态变化", ops['task_changed'] if new else '未采集'),
@@ -69,12 +69,12 @@ def generate_report(directory: Path) -> Path:
         ("失败事件", real_failures if new else '未采集'),
         ("主动停机中断轮次", cancelled_turns if new else '未采集'),
     ]
-    if world_calls:
-        denied_summary = f"{sum(world_denied.values())} (" + ", ".join(f"{k}:{v}" for k, v in sorted(world_denied.items())) + ")" if world_denied else "0"
+    if service_calls:
+        denied_summary = f"{sum(service_denied.values())} (" + ", ".join(f"{k}:{v}" for k, v in sorted(service_denied.items())) + ")" if service_denied else "0"
         activity_rows.extend([
-            ("世界工具调用总数", len(world_calls)),
-            ("世界状态写入成功", world_writes_ok),
-            ("世界调用拒绝 / 冲突", denied_summary),
+            ("服务型资源调用总数", len(service_calls)),
+            ("服务型资源写入成功", service_writes_ok),
+            ("服务型资源拒绝 / 冲突", denied_summary),
         ])
     table("已记录活动", ["计数含义", "数量"], activity_rows)
     if len(new) != len(events):

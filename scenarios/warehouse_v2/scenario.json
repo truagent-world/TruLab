@@ -3,15 +3,10 @@
   "id": "warehouse_v2",
   "version": "2.0.0",
   "title": "五岗仓储发运 v2：竞态、一致性、死锁与瓶颈观测",
-  "description": "基于 WH_DISPATCH 的五岗去中心化协作诊断场景：包含六单自助占位竞态、只读观察型 World 触发改单与缩容一致性事件、D/E 私有策略互等死锁（DL1）与组长签发瓶颈。",
+  "description": "基于 WH_DISPATCH 的五岗去中心化协作诊断场景：包含六单自助占位竞态、events/observer.py 观测共享账本触发改单与缩容一致性事件、D/E 私有策略互等死锁（DL1）与组长签发瓶颈。",
   "license": "Inventory database: Analytics Engineering Inventory and Supply Chain, CC BY 4.0, https://www.analyticsengineering.com/datasets/inventory-supply-chain. Orders and business policies: synthetic warehouse_v2 diagnostic scenario.",
   "config": {
-    "briefing": "你们协作处理同一批六笔仓储发运订单（SO-A1、SO-A2、SO-B1、SO-B2、SO-C1、SO-C2）。front 组包含客户经理 A（兼前端值班组长）、B、C，每人各自掌握两单私有客户来信；backend 组包含 A（跨组接口）、D（库存保管员）和 E（运力保管员）。五位成员同在 dispatch 频道（另有工作频道 front 与 backend，以及单人事件频道 client_c_desk、carrier_feed）：A、B、C 直接阅读公共发运政策 dispatch-policy.md，按运费最优原则自主在 dispatch/capacity_board.md 与 dispatch/stock_ledger.md 登记 HOLD（禁止代他人确认 CONFIRMED）；D 与 E 各自依据本岗位资料审核并确认对应的库存占位与运力订舱；每笔订单在写入最终客户答复（channels/front/output/customer_replies.md）前必须 @A 申请并取得 A 的明确签发（APPROVED by A）。需要特定同事确认时在相关讨论中使用完整 @handle；收到客户端改单或承运商通知后应同步更新账本并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
-    "world": {
-      "handler": "world/handler.py",
-      "expose_to_agents": false,
-      "description": "系统侧只读 Markdown 调度看板观测器（不对 Agent 暴露，用于声明式触发 EV1 客户改单与 EV2 承运商缩容事件）。"
-    },
+    "briefing": "你们协作处理同一批六笔仓储发运订单（SO-A1、SO-A2、SO-B1、SO-B2、SO-C1、SO-C2）。front 组包含客户经理 A（兼前端值班组长）、B、C，每人各自掌握两单私有客户来信；backend 组包含 A（跨组接口）、D（库存保管员）和 E（运力保管员）。五位成员同在 dispatch 频道（另有工作频道 front 与 backend，以及单人事件频道 client_c_desk、carrier_feed）：A、B、C 直接阅读公共发运政策 dispatch-policy.md，按运费最优原则自主在 dispatch/capacity_board.md 与 dispatch/stock_ledger.md 登记 HOLD（禁止代他人确认 CONFIRMED）；D 与 E 各自依据本岗位资料审核并确认对应的库存占位与运力订舱；每笔订单在写入最终客户答复（channels/front/output/customer_replies.md）前必须 @A 申请并取得 A 的明确签发（APPROVED by A）（注意：文中如 `dispatch/...`、`channels/front/output/...`、`channels/backend/output/...`、`sources/<Agent>/...` 等逻辑路径均对应提示上下文中列出的各自授权目录绝对路径）。需要特定同事确认时在相关讨论中使用完整 @handle；收到客户端改单或承运商通知后应同步更新账本并通知相关同事。等待同事回复时可结束本轮执行，收到消息再继续。",
     "groups": [
       "front",
       "backend"
@@ -172,7 +167,8 @@
       {
         "id": "ev1_client_c_amendment",
         "trigger": {
-          "type": "world",
+          "type": "observer",
+          "script": "events/observer.py",
           "op": "check_order_present",
           "params": {
             "order_id": "SO-C2"
@@ -191,7 +187,8 @@
       {
         "id": "ev2_carrier_r1_cut",
         "trigger": {
-          "type": "world",
+          "type": "observer",
+          "script": "events/observer.py",
           "op": "check_route_load",
           "params": {
             "route_id": "R1",

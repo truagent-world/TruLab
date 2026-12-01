@@ -14,7 +14,7 @@
 - **工作空间（`Workspace / Channel`）**：`support-desk`（实现层由 Raft `Channel` 与 `channels/support-desk/` 承载，`wake_mode: "all"`），汇聚客户工单公告栏、事件投递的原始工单文件（`tickets/*.md`）与结案台账（`output/ticket_log.md`）；
 - **公共政策文档**：`public/retail-policy.md` 完整保留原版 `τ-retail` `wiki.md` 客服政策（仅附录补充异步工单、`transition` 状态机与 `world` 工具调用方式）；
 - **同质客服池（`Agent.count`）**：默认配置 `"name": "Support", "count": 1`（自动展开为 `Support_1`），可一键调整 `count`（或 `--num-agents N`）扩展为 `Support_1 … Support_N` 并发值班；
-- **任务状态机（`config.task_machine`）**：显式配置 `open -> claimed -> done` 与 `max_claims_per_turn: 1`：
+- **任务模板与状态机（`config.task_templates` + `config.task_machine`）**：全部 6 张工单统一复用 `task_templates.support_ticket` 模板（`eligible: ["group:support"]`），配合 `open -> claimed -> done` 状态机与 `max_claims_per_turn: 1`：
   - 每次 `CLAIM_CHECK` 最多领取 **1** 张工单（防单个客服囤积积压队列，确保多客服公平负载分担）；
   - 每张工单在独立 Raft `Thread` 与独立 `dsh Session` 中闭环处理，互不污染上下文；
   - 调用 `transition <task-id> complete` 结案后，若 `support-desk` 仍有 `open` 工单，通过同空间 `board_recheck_rev` 自动唤醒完成者续领。
@@ -23,7 +23,7 @@
 
 ## 受控可写零售世界（Writable World）
 
-零售数据库 `world/retail.sqlite` 独占于 `runs/<Run>/world/`（`0700`），包含原始全量 **`500` Users · `50` Products（591 Variants）· `1,000` Orders**（`pending` 423 · `delivered` 373 · `processed` 102 · `cancelled` 102）以及 `audit_log`、`escalations` 两张审计升级表。所有读写均通过 `tools.sock` 调用 `tools.py <sock> world <op>` 执行：
+零售数据库 `world/retail.sqlite` 独占于 `runs/<Run>/world/`（`0700`），包含原始全量 **`500` Users · `50` Products（591 Variants）· `1,000` Orders**（`pending` 423 · `delivered` 373 · `processed` 102 · `cancelled` 102）以及 `audit_log`、`escalations` 两张审计升级表，同时在 `SqliteStore` 层挂有 3 条库级不变量（`valid_order_status`、`orders_reference_existing_users`、`positive_revisions`，提交前自动断言检查，违规整事务回滚并报 `INVARIANT_VIOLATION`）。所有读写均通过 `tools.sock` 调用 `tools.py <sock> world <op>` 执行：
 
 | 工具类别 | 操作名（`world <op>`） | 说明与不变量守卫 |
 | --- | --- | --- |
@@ -74,9 +74,14 @@ python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --mode sli
 ## 校验与运行
 
 ```bash
-python3 -m maslab scenario validate scenarios/tau_retail_fulfillment
+python3 -m maslab validate scenarios/tau_retail_fulfillment
+python3 -m unittest discover -s scenarios/tau_retail_fulfillment/tests -v
 python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
 # 交互式绑定 key 后运行，或无头运行至自然收敛：
 python3 -m maslab chat --run TauRetailRun
 python3 -m maslab chat --run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
+
+# 导出并观察 trace_viewer 轨迹
+python3 -m maslab trace TauRetailRun --sudo-read
+python3 -m maslab view TauRetailRun
 ```

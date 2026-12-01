@@ -1,13 +1,17 @@
 """Unified Trigger x Action[] event engine with active-clock and idempotent checkpoints."""
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import tempfile
+import threading
 import time
 from typing import Any
+from uuid import uuid4
 
 from maslab.protocol.errors import RegistryError
 from maslab.protocol.task_machine import PHASES
@@ -18,6 +22,23 @@ EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ALLOWED_EVENT_KEYS = {"id", "trigger", "actions", "max_fires", "blocking", "cooldown_seconds"}
 MAX_EVENTS = 256
 STAGING_DIR = ".events"
+FILE_TRIGGER_MAX_BYTES = 1024 * 1024
+REGEX_FLAGS = {
+    "ignorecase": re.IGNORECASE,
+    "multiline": re.MULTILINE,
+    "dotall": re.DOTALL,
+}
+ALLOWED_FILE_TRIGGER_KEYS = {
+    "type",
+    "path",
+    "exists",
+    "contains",
+    "regex",
+    "regex_flags",
+    "min_bytes",
+    "count_gte",
+}
+ALLOWED_OBSERVER_TRIGGER_KEYS = {"type", "script", "op", "params"}
 
 
 def _safe_rel_path(value: Any, label: str, *, package_limits: bool = False) -> PurePosixPath:
@@ -56,11 +77,13 @@ def _parse_dst_scope(dst: PurePosixPath, *, channel_names: set[str], agent_names
 
 
 def _check_under(path: Path, root: Path) -> None:
-    root = root.resolve()
-    if not path.resolve().is_relative_to(root):
+    resolved_root = root.resolve()
+    abs_root = root.absolute()
+    abs_path = path.absolute()
+    if not path.resolve().is_relative_to(resolved_root):
         raise RegistryError("事件文件路径越出授权目录")
-    for part in [path, *path.parents]:
-        if part == root:
+    for part in [abs_path, *abs_path.parents]:
+        if part == abs_root or part == resolved_root:
             break
         if part.is_symlink():
             raise RegistryError("事件文件路径不允许符号链接")
@@ -96,9 +119,12 @@ def _validate_trigger(
     eid: str,
     trigger: Any,
     *,
+    template: Path,
     channel_names: set[str],
+    agent_names: set[str],
     task_states: set[str] | None,
     has_world: bool,
+    package_limits: bool,
 ) -> bool:
     if not isinstance(trigger, dict):
         raise RegistryError(f"Event {eid} 的 trigger 必须是对象")
@@ -129,6 +155,79 @@ def _validate_trigger(
         count_gte = trigger.get("count_gte", 1)
         if type(count_gte) is not int or count_gte < 1:
             raise RegistryError(f"Event {eid} 的 count_gte 必须是正整数")
+        return False
+    if ttype == "file":
+        if set(trigger) - ALLOWED_FILE_TRIGGER_KEYS:
+            raise RegistryError(f"Event {eid} 的 file trigger 包含未知字段")
+        path = _safe_rel_path(trigger.get("path"), f"Event {eid} file trigger path", package_limits=package_limits)
+        _parse_dst_scope(path, channel_names=channel_names, agent_names=agent_names)
+        if "exists" in trigger and not isinstance(trigger["exists"], bool):
+            raise RegistryError(f"Event {eid} 的 file trigger exists 必须是布尔值")
+        if "contains" in trigger:
+            contains = trigger["contains"]
+            if not isinstance(contains, str) or not contains:
+                raise RegistryError(f"Event {eid} 的 file trigger contains 必须是非空字符串")
+            if len(contains.encode("utf-8")) > 4096:
+                raise RegistryError(f"Event {eid} 的 file trigger contains 不能超过 4096 字节")
+        if "regex" in trigger:
+            pattern = trigger["regex"]
+            if not isinstance(pattern, str) or not pattern:
+                raise RegistryError(f"Event {eid} 的 file trigger regex 必须是非空字符串")
+            if len(pattern) > 1024:
+                raise RegistryError(f"Event {eid} 的 file trigger regex 长度不能超过 1024")
+        if "regex_flags" in trigger:
+            if "regex" not in trigger:
+                raise RegistryError(f"Event {eid} 的 file trigger regex_flags 必须与 regex 同时使用")
+            raw_flags = trigger["regex_flags"]
+            if not isinstance(raw_flags, list):
+                raise RegistryError(f"Event {eid} 的 file trigger regex_flags 必须是列表")
+            seen_flags: set[str] = set()
+            flags = 0
+            for flag in raw_flags:
+                if not isinstance(flag, str) or flag not in REGEX_FLAGS:
+                    raise RegistryError(f"Event {eid} 的 file trigger regex_flags 不支持: {flag!r}")
+                if flag in seen_flags:
+                    raise RegistryError(f"Event {eid} 的 file trigger regex_flags 存在重复: {flag!r}")
+                seen_flags.add(flag)
+                flags |= REGEX_FLAGS[flag]
+        else:
+            flags = 0
+        if "regex" in trigger:
+            try:
+                re.compile(trigger["regex"], flags)
+            except re.error as exc:
+                raise RegistryError(f"Event {eid} 的 file trigger regex 无效: {exc}") from exc
+        if "min_bytes" in trigger:
+            min_bytes = trigger["min_bytes"]
+            if type(min_bytes) is not int or min_bytes < 0:
+                raise RegistryError(f"Event {eid} 的 file trigger min_bytes 必须是非负整数")
+        if "count_gte" in trigger:
+            if "contains" not in trigger and "regex" not in trigger:
+                raise RegistryError(f"Event {eid} 的 file trigger count_gte 必须配合 contains 或 regex 使用")
+            count_gte = trigger["count_gte"]
+            if type(count_gte) is not int or count_gte < 1:
+                raise RegistryError(f"Event {eid} 的 file trigger count_gte 必须是正整数")
+        if trigger.get("exists") is False and (set(trigger) & {"contains", "regex", "min_bytes", "count_gte"}):
+            raise RegistryError(f"Event {eid} 的 file trigger exists=false 不能与内容或大小条件同用")
+        return False
+    if ttype == "observer":
+        if set(trigger) - ALLOWED_OBSERVER_TRIGGER_KEYS:
+            raise RegistryError(f"Event {eid} 的 observer trigger 包含未知字段")
+        script = _safe_rel_path(trigger.get("script"), f"Event {eid} observer script", package_limits=package_limits)
+        if script.parts[0] != "events" or len(script.parts) < 2 or script.suffix != ".py":
+            raise RegistryError(f"Event {eid} observer script 必须是 events/ 目录内的 .py 文件: {script}")
+        script_file = template / script
+        if script_file.is_symlink():
+            raise RegistryError(f"Event {eid} observer script 不允许符号链接: {script}")
+        _check_under(script_file, template / "events")
+        if not script_file.is_file():
+            raise RegistryError(f"Event {eid} 引用的 observer script 不存在: {script}")
+        op_name = trigger.get("op")
+        if not isinstance(op_name, str) or not op_name.strip():
+            raise RegistryError(f"Event {eid} 的 observer trigger 缺少有效 op")
+        params = trigger.get("params", {})
+        if not isinstance(params, dict):
+            raise RegistryError(f"Event {eid} 的 observer trigger params 必须是对象")
         return False
     if ttype == "world":
         if set(trigger) - {"type", "op", "params"}:
@@ -248,9 +347,12 @@ def validate_events(
         default_blocking = _validate_trigger(
             eid,
             event.get("trigger"),
+            template=template,
             channel_names=channel_names,
+            agent_names=agent_names,
             task_states=task_states,
             has_world=has_world,
+            package_limits=package_limits,
         )
         ttype = event["trigger"]["type"]
         max_fires = event.get("max_fires", 1)
@@ -310,6 +412,32 @@ def stage_events(
         ttype = trigger["type"]
         if ttype == "task" and trigger.get("channel"):
             trigger["channel_id"] = channels[trigger["channel"]]
+        elif ttype == "file":
+            path_rel = PurePosixPath(trigger["path"])
+            scope, target_name, rel = _parse_dst_scope(
+                path_rel, channel_names=set(channels), agent_names=set(agents)
+            )
+            target_id = None if scope == "public" else channels[target_name] if scope == "channel" else agents[target_name]
+            trigger.update(
+                scope=scope,
+                target_id=target_id,
+                target_name=target_name,
+                rel=rel,
+                path=path_rel.as_posix(),
+            )
+            if not any(k in trigger for k in ("exists", "contains", "regex", "min_bytes")):
+                trigger["exists"] = True
+        elif ttype == "observer":
+            staged_script = _stage_payload_file(
+                template, staging, PurePosixPath(trigger["script"]), "观测器脚本"
+            )
+            trigger = {
+                "type": "observer",
+                "script": trigger["script"],
+                "staged_script": staged_script,
+                "op": trigger["op"].strip(),
+                "params": dict(trigger.get("params") or {}),
+            }
         default_blocking = ttype == "at"
         blocking = bool(event.get("blocking", default_blocking))
 
@@ -385,7 +513,7 @@ def stage_events(
     return resolved
 
 
-def _resolve_target_path(controller, file_spec: dict) -> tuple[Path, bool]:
+def _resolve_target_path(controller, file_spec: dict, *, create_source: bool = True) -> tuple[Path, bool]:
     scope = file_spec["scope"]
     rel = PurePosixPath(file_spec["rel"])
     if scope == "public":
@@ -396,7 +524,7 @@ def _resolve_target_path(controller, file_spec: dict) -> tuple[Path, bool]:
         personal = False
     elif scope == "source":
         base = controller.env.source_path(file_spec["target_id"])
-        if not base.is_dir():
+        if create_source and not base.is_dir():
             base = controller.env.prepare_sources(file_spec["target_id"])
         personal = True
     else:
@@ -404,6 +532,181 @@ def _resolve_target_path(controller, file_spec: dict) -> tuple[Path, bool]:
     target = base / rel
     _check_under(target, controller.registry.directory)
     return target, personal
+
+
+def _open_regular_under_run(path: Path, run_root: Path) -> tuple[str, int | None]:
+    """Open a regular file inside `run_root` without following any symlinks."""
+    resolved_root = run_root.resolve()
+    abs_root = run_root.absolute()
+    abs_target = path.absolute()
+    if abs_target.is_relative_to(resolved_root):
+        rel_parts = abs_target.relative_to(resolved_root).parts
+        open_root = resolved_root
+    elif abs_target.is_relative_to(abs_root):
+        rel_parts = abs_target.relative_to(abs_root).parts
+        open_root = resolved_root
+    else:
+        return "unsafe", None
+    if not rel_parts:
+        return "unsafe", None
+    dir_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        parent = os.open(open_root, dir_flags)
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", None
+    except OSError:
+        return "unsafe", None
+    try:
+        for part in rel_parts[:-1]:
+            child = os.open(part, dir_flags, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        fd = os.open(rel_parts[-1], file_flags, dir_fd=parent)
+        return "ok", fd
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", None
+    except OSError:
+        return "unsafe", None
+    finally:
+        os.close(parent)
+
+
+def _eval_file_trigger(controller, _state: dict, event: dict, _elapsed: float) -> bool:
+    trig = event["trigger"]
+    run_root = controller.registry.directory.resolve()
+    try:
+        target, _ = _resolve_target_path(controller, trig, create_source=False)
+    except RegistryError:
+        return False
+    status, fd = _open_regular_under_run(target, run_root)
+    if status != "ok" or fd is None:
+        return status == "missing" and trig.get("exists") is False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if trig.get("exists") is False:
+            return False
+        if trig.get("min_bytes") is not None and info.st_size < int(trig["min_bytes"]):
+            return False
+        if "contains" in trig or "regex" in trig:
+            chunks: list[bytes] = []
+            remaining = FILE_TRIGGER_MAX_BYTES
+            with os.fdopen(fd, "rb", closefd=False) as reader:
+                while remaining > 0:
+                    block = reader.read(min(65536, remaining))
+                    if not block:
+                        break
+                    chunks.append(block)
+                    remaining -= len(block)
+            try:
+                text = b"".join(chunks).decode("utf-8")
+            except UnicodeDecodeError:
+                return False
+            count_gte = int(trig.get("count_gte", 1))
+            if "contains" in trig and text.count(trig["contains"]) < count_gte:
+                return False
+            if "regex" in trig:
+                flags = 0
+                for name in trig.get("regex_flags") or []:
+                    flags |= REGEX_FLAGS[name]
+                if len(re.findall(trig["regex"], text, flags)) < count_gte:
+                    return False
+        return True
+    finally:
+        os.close(fd)
+
+
+class _CallableObserverAdapter:
+    def __init__(self, run_dir: Path, fn) -> None:
+        self._run_dir = run_dir
+        self._fn = fn
+
+    def check(self, op: str, params: dict) -> Any:
+        return self._fn(self._run_dir, op, params)
+
+
+def _observer_cache(controller) -> tuple[threading.RLock, dict[str, Any]]:
+    lock = getattr(controller, "_event_observer_lock", None)
+    if lock is None:
+        lock = threading.RLock()
+        setattr(controller, "_event_observer_lock", lock)
+    cache = getattr(controller, "_event_observers", None)
+    if cache is None:
+        cache = {}
+        setattr(controller, "_event_observers", cache)
+    return lock, cache
+
+
+def _load_event_observer(controller, staged_script: str):
+    lock, cache = _observer_cache(controller)
+    with lock:
+        if staged_script in cache:
+            return cache[staged_script]
+        run_dir = controller.registry.directory.resolve()
+        staging = run_dir / STAGING_DIR
+        script_path = staging / PurePosixPath(staged_script)
+        _check_under(script_path, staging)
+        if script_path.is_symlink() or not script_path.is_file():
+            raise RegistryError(f"缺少已暂存的事件观测器脚本: {staged_script}")
+        mod_name = f"_maslab_ev_obs_{uuid4().hex}"
+        spec = importlib.util.spec_from_file_location(mod_name, script_path)
+        if spec is None or spec.loader is None:
+            raise RegistryError(f"无法加载事件观测器脚本: {staged_script}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        config = dict((controller.registry.read().get("config") or {}))
+        factory = getattr(module, "create_observer", None)
+        if callable(factory):
+            instance = factory(run_dir=run_dir, config=config)
+        elif hasattr(module, "EventObserver"):
+            instance = module.EventObserver(run_dir=run_dir, config=config)
+        elif callable(getattr(module, "check", None)):
+            instance = _CallableObserverAdapter(run_dir, module.check)
+        else:
+            raise RegistryError(
+                "事件观测器脚本必须提供 create_observer(...)、EventObserver 类或 check(run_dir, op, params) 函数"
+            )
+        if not callable(getattr(instance, "check", None)) and not callable(instance):
+            raise RegistryError("事件观测器对象必须提供 check(op, params) 方法或可调用对象")
+        cache[staged_script] = instance
+        return instance
+
+
+def close_event_observers(controller) -> None:
+    lock = getattr(controller, "_event_observer_lock", None)
+    cache = getattr(controller, "_event_observers", None)
+    if not cache:
+        return
+    ctx = lock if lock is not None else threading.RLock()
+    with ctx:
+        items = list(cache.values())
+        cache.clear()
+    for obs in items:
+        for attr in ("on_close", "close"):
+            hook = getattr(obs, attr, None)
+            if callable(hook):
+                try:
+                    hook()
+                except Exception:
+                    pass
+                break
+
+
+def _eval_observer_trigger(controller, _state: dict, event: dict, _elapsed: float) -> bool:
+    trig = event["trigger"]
+    observer = _load_event_observer(controller, trig["staged_script"])
+    params = dict(trig.get("params") or {})
+    check_fn = getattr(observer, "check", None)
+    raw = check_fn(trig["op"], params) if callable(check_fn) else observer(trig["op"], params)
+    if isinstance(raw, dict):
+        if "matched" in raw:
+            return bool(raw["matched"])
+        if "ok" in raw:
+            return bool(raw["ok"])
+        return bool(raw.get("value"))
+    return bool(raw)
 
 
 def _apply_file(controller, file_spec: dict) -> bool:
@@ -542,6 +845,8 @@ def _eval_world_trigger(controller, _state: dict, event: dict, _elapsed: float) 
 TRIGGER_EVALUATORS = {
     "at": _eval_at_trigger,
     "task": _eval_task_trigger,
+    "file": _eval_file_trigger,
+    "observer": _eval_observer_trigger,
     "world": _eval_world_trigger,
 }
 
@@ -607,6 +912,8 @@ def format_events(controller) -> str:
         trig_desc = (
             f"T+{trig['seconds']:.0f}s" if trig["type"] == "at"
             else f"task({trig.get('state') or trig.get('phase')})" if trig["type"] == "task"
+            else f"file({trig['path']})" if trig["type"] == "file"
+            else f"observer({trig['op']})" if trig["type"] == "observer"
             else f"world({trig['op']})"
         )
         if count:

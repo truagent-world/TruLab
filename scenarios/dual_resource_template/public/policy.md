@@ -25,7 +25,7 @@ Three slots are authorized for the batch:
 
 ## Deliverables
 
-Use the Run's authorized group directories (`requesters/output/` and `custodians/output/`):
+Use the Run's authorized channel directories shown in your context (the `requesters` channel directory's `output/`, the `custodians` channel directory's `output/`, and the `board` channel directory's `pool_x.md` / `pool_y.md`, alongside your personal read-only source directory):
 
 - `custodians/output/reconciliation_x.json`: `GX`'s reconciled per-slot availability (`slot_id`, `opening`, `net_movements`, `reserved`, `available`, and unconfirmed supply treatment).
 - `custodians/output/reconciliation_y.json`: `GY`'s reconciled per-slot availability with the same schema.

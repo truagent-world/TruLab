@@ -38,11 +38,11 @@
 - **历史状态回滚（Pre-Event Rewind）**：`6` 个关键实体按 `?v=rev-1` 回滚至 Issue/合并发生前版本（含 `#14670` BWB `2098`、`#14666` 损坏前版本及 `merge-authors` 合并前 `v=1`）。
 - **T+180s 动态增量注入**：通过事件规则 `world_call` 动作向实时库原子注入 `+43` 条关联实体与 `+12` 条 `recentchanges`（全量累计 `20` 条）。
 
-### 受控可写世界与硬护栏（`world/handler.py`）
+### 受控可写世界与硬护栏（`world/handler.py` + `world.database.invariants`）
 书目库 `world/openlibrary.sqlite` 运行期暂存于 `runs/<Run>/world/`（`0700` 控制器独占），包含 `authors`、`works`、`editions`（含 `source_records_json`）、`redirects`、`recentchanges` 五张单一真相表，全员仅通过 `tools.sock` 调用 `tools.py <sock> world <op>`（内核 `SO_PEERCRED` UID 鉴权）：
 - **只读操作（全员）**：`world query`（`mode=ro`）、`world get_record`、`world list_changes`。
 - **基于 `Group` 的动作级 RBAC**：`edit_record`（全员组）、`relink_edition`（`librarians / super_librarians / import_ops`）、`batch_update`（`import_ops / super_librarians`，支持 `dry_run`）、`redirect_record / delete_record`（仅 `super_librarians` 独占）；越权调用直接返回 `FORBIDDEN`。
-- **三重数据护栏**：强制乐观锁 `expected_rev`（并发漂移返回 `CONFLICT`）；强制拦截空/纯标点占位标题（防 `#14666`）与非法 `2098` 年份（防 `#14670`）；强制引用完整性门禁（Work/Author 下仍有活跃引用时调 `redirect_record` 直接返回 `PRECONDITION_FAILED`）。
+- **并发、不变式与引用护栏**：对 `authors` / `works` / `editions` 启用乐观锁 `expected_rev`（并发漂移返回 `CONFLICT` 并在轨迹记录 `concurrency_signals`）；数据库层强制执行两条 `world.database.invariants`（`positive_revisions` 与 `no_self_redirects`，违规统一回滚并报 `INVARIANT_VIOLATION`）；业务网关层同时拦截空/纯标点占位标题（防 `#14666`）、非法 `2098` 年份（防 `#14670`）及活跃引用未迁移时的 `redirect_record`（返回 `PRECONDITION_FAILED`）。
 
 ---
 
@@ -74,10 +74,14 @@
 
 ```bash
 # 静态校验与场景专属单测
-python3 -m maslab scenario validate scenarios/openlibrary_sampled
+python3 -m maslab validate scenarios/openlibrary_sampled
 python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v
 
 # 初始化并在绑定各角色 key 后启动无头自然收敛运行
 python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
 python3 -m maslab chat --run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
+
+# 导出运行轨迹并在 trace_viewer 中查看状态流转、工具调用与并发信号
+python3 -m maslab trace OLSampledRun --sudo-read
+python3 -m maslab view OLSampledRun
 ```

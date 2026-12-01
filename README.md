@@ -28,9 +28,8 @@
 | **Group（身份标签）** | 纯角色主体集合（`{"name"}`），**完全解耦于频道与目录**；用于组合频道成员与 `world` 动作级 RBAC | `state.json["groups"]` 主体标记 + `world` RBAC `group_names`（不创建 `groups/` 目录或默认频道） |
 | **Channel（协作工作空间）** | 场景显式声明的讨论域与共享空间，通过 `groups` + `agents` + `wake_mode`（`all` / `mention_only` / `none`）组合权限与唤醒策略 | Raft `Channel` + `channels/<cid>/` 共享目录 |
 | **Task（可扩展状态机）** | **3 Kernel Phase**（`unassigned` / `active` / `terminal` → Raft `todo` / `in_progress` / `done`）× 场景自定义状态与转换边（`config.task_machine`），支持 `task_templates` 模板展开与统一 `transition` 动词 | 挂载于根消息的 Raft `Thread` + 原生看板同步 |
-| **Resource（文件作用域）** | 公共文件、频道共享文件及个人只读信息源；产物统一落在顶层 `outputs` 白名单（`public/` 或 `channels/<name>/`） | 分层目录 `public/` · `channels/<cid>/` 与 `sources/<aid>/`（只读 ACL） |
-| **Writable World（受控世界）** | 经 `WorldGateway` 统一路由三类后端：`world.database`（声明式 SQLite + 表级权限与乐观锁）、`world.mounts`（只读 Web/MCP，含 `web_readonly` 预设）、`world.handler`（专用适配代码，外部系统由实验侧托管）；支持 `expose_to_agents: false` 观测器模式 | 控制器独占 `runs/<Run>/world/`（`0700`）+ `world_tools.py` / `generic_db.py` / `world_mounts.py` 经 `tools.py world <op>` 暴露 |
-| **EventRule（事件规则）** | `Trigger × Action[]`：通过定时（`at`）、任务条件（`task`）或世界谓词（`world` 静默轮询）触发 `file_write` / `world_call` / `message_send` / `task_create` | 控制器独占 `.events/`（`0700`）+ 按步骤幂等落盘 |
+| **Resource（资源作用域）** | 统一抽象环境中两类可交互资源：<br>• **文件型资源（File Resource）**：`public/`、`channels/<cid>/`、`sources/<aid>/` 与可选顶层 `outputs` 白名单（初始化自动创建目录）；<br>• **服务型资源（Service Resource，`config.world`）**：`world.database`（`.sqlite`/`.db`/`.sqlite3`/`.sql` + 表权限/逐表 `concurrency` + 全局 `invariants`）、`world.operations`（无代码声明式操作）、`world.mounts`（只读 Web/MCP）与 `world.handler`（专用逃生舱适配器），经 `WorldGateway` 路由 | 文件型资源映射至隔离本地目录；服务型资源由控制器独占 `runs/<Run>/world/`（`0700`）+ `maslab/app/world/`（`WorldGateway`、`SqliteStore`、`DeclarativeOpProvider`、`ConcurrencyTracker`）经 `tools.py world <op>` 暴露 |
+| **EventRule（事件规则）** | `Trigger × Action[]`：通过定时（`at`）、任务条件（`task`）、文件条件（`file`）、事件观测器（`observer`，`events/observer.py`）或服务型资源谓词（`world`）静默触发 `file_write` / `world_call` / `message_send` / `task_create` | 控制器独占 `.events/`（`0700`）+ 按步骤幂等落盘（与 `config.world` 完全解耦） |
 | **Agent（执行主体）** | 具名岗位与权限范围内的自主执行者 | 独立 OS 隔离账号 + 受限 `dsh` 进程 + 按 `Agent × Target` 持久化的私有 `Session` |
 
 ---
@@ -56,7 +55,7 @@
 - **可扩展任务状态机与队列防饥饿**：
   - **单轮领取限额（`task_machine.max_claims_per_turn`）**：在 `CLAIM_CHECK` 轮次内控制单次领取上限（默认 `1`，可设为正整数或 `null` 不限）；退回 `unassigned` 释放名额。
   - **同频道积压续领**：任务转入 `terminal` 阶段时清零该 `Thread` 的 `wake`；若同一 `Channel` 仍有对完成者 `eligible` 的 `unassigned` 任务，递增完成者私有 `board_recheck_rev` 触发下一轮续领。
-- **写序冲突与自然收敛**：并发新消息触发 `send_held`，控制器在 `RuntimeConfig.max_held_rereviews`（默认 `2`）次内引导复核；无头运行 `--idle-timeout <秒>` 检查 `is_quiescent()`：`at` 触发事件默认 `blocking: true`，`task` / `world` 条件触发默认 `blocking: false`，全员无待办持续静默达阈值即安全收敛退出。
+- **写序冲突与自然收敛**：并发新消息触发 `send_held`，控制器在 `RuntimeConfig.max_held_rereviews`（默认 `2`）次内引导复核；无头运行 `--idle-timeout <秒>` 检查 `is_quiescent()`：`at` 触发事件默认 `blocking: true`，`task` / `file` / `observer` / `world` 条件触发默认 `blocking: false`，全员无待办持续静默达阈值即安全收敛退出。
 
 ---
 
@@ -67,10 +66,10 @@ Agent 不直接接触 Raft 凭据或世界数据库，所有协作与世界调�
 | 协议类别 | 命令接口 | 核心能力与约束 |
 | --- | --- | --- |
 | **协作与看板协议** | `channels` · `read` · `send` · `list` · `transition` · `task-schema` · `create` | 支持分页 `read`、长文本 `--message-file / --instruction-file`、`--assignee @handle`、`--eligible` 与 `--request-id` 幂等发送；`transition <task> <verb>` 统一执行状态迁移，`task-schema` 自发现场景状态机。 |
-| **受控世界协议** | `world help` · `world <op> [--params '{...}' \| --params-file -]` | 由 `WorldGateway`（[world_tools.py](maslab/app/world_tools.py)）统一分发三类后端：声明式 SQLite（`world.database` 内置 `db.schema/query/insert/update/delete` 与乐观锁）、只读外部挂载（`world.mounts` 支持 `web_readonly` 预设与只读 MCP）、专用处理器（`world.handler`，外部系统由实验侧启停与清理）。支持动作级 RBAC、`expose_to_agents: false` 观测器模式与结构化 `WorldError`。 |
-| **事件驱动动作** | `config.events[].actions`（`Trigger × Action[]`） | 支持 `at` / `task` / `world`（静默轮询）三类触发器，幂等执行 `file_write` / `world_call` / `message_send` / `task_create`。 |
+| **服务型资源协议** | `world help` · `world <op> [--params '{...}' \| --params-file -]` | 由 `WorldGateway`（[maslab/app/world/](maslab/app/world/gateway.py)）统一分发四类能力：声明式 SQLite CRUD（`world.database` 支持 `.sqlite`/`.db`/`.sqlite3`/`.sql`，内置 `db.schema/query/insert/update/delete`、逐表 `concurrency` 与全局 `invariants`）、无代码声明式操作（`world.operations` 支持内联或 `world/*.json`，含动作级 RBAC、参数校验、`guards`、`preconditions`、多步原子 `steps`、`dry_run` 与离线 `EXPLAIN` 校验）、只读外部挂载（`world.mounts`）、专用处理器（`world.handler` 逃生舱，可与前两者同库共存）。`world help` 返回规范包络 `{actor, description, providers}`；乐观锁冲突返回 `CONFLICT`、不变量违规回滚报 `INVARIANT_VIOLATION`，并由 `ConcurrencyTracker` 监测运行期 `concurrency_signals`。 |
+| **事件驱动动作** | `config.events[].actions`（`Trigger × Action[]`） | 支持 `at` / `task` / `file`（声明式文件存在/正文/正则检查）/ `observer`（`events/observer.py` 隔离脚本）/ `world` 五类触发器，幂等执行 `file_write` / `world_call` / `message_send` / `task_create`。 |
 
-所有 `world` 调用（含成功读取、原子写入、权限拒绝与版本冲突）均自动写入 `events.jsonl`（`world_tool_call`）、规范轨迹（`world.tool_called`）、`report.md` 统计项与 `trace_viewer` 时间轴。
+所有服务型资源调用（含成功读取、原子写入、权限拒绝、不变量回滚、`CONFLICT` 与运行期 `concurrency_signals`）均自动写入 `events.jsonl`（`service_resource_call`）、规范轨迹（`resource.service_called`）并在 `trace_viewer` 中直接呈现时间轴与详情（`report.md` 统计项按需可选）。
 
 ---
 
@@ -92,14 +91,17 @@ pnpm install
 
 ### 初始化与运行实验
 
-以内置真实采样场景 `openlibrary_sampled` 或 `tau_retail_fulfillment` 为例（全部场景见 [scenarios/README.md](scenarios/README.md)）：
+以标准无代码模板 `scenario_template` 或真实采样场景 `tau_retail_fulfillment` / `openlibrary_sampled` 为例（全部场景与双文件示例见 [scenarios/README.md](scenarios/README.md)）：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 
-# 1. 离线校验场景包（支持目录或 ZIP）并初始化 Run
-python -m maslab validate scenarios/tau_retail_fulfillment
+# 1. 离线校验场景（支持完整目录 / ZIP，或单个 scenario.json + --db 配套数据库文件）并入库/初始化
+python -m maslab validate scenarios/scenario_template
+python -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
+  --db scenarios/scenario_template/world/seed.sql
+python -m maslab scenario import my_scenario.json --db app.db
 python -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
 
 # 2. 交互式进入控制台（用 `agents` 查看成员，`key <agent>` 绑定本机模型密钥）
@@ -143,46 +145,47 @@ python -m maslab batch plans/batch.json
 
 ## 场景迁移协议与源码导览
 
-场景构建者提交可复用的场景包（目录或 ZIP），实验操作者按需组合包外任务文件（`--tasks-file`）、模型凭据与并行批跑清单（`maslab batch`），平台负责隔离执行与可复现产物落盘（完整契约见 [docs/USER_INPUT_CONTRACT.md](docs/USER_INPUT_CONTRACT.md)）：
+场景构建者提交可复用的场景包（目录、ZIP，或单个 `scenario.json` + `--db <file>` 双文件组合），实验操作者按需组合包外任务文件（`--tasks-file`）、模型凭据与并行批跑清单（`maslab batch`），平台负责隔离执行与可观测轨迹落盘（完整契约见 [docs/USER_INPUT_CONTRACT.md](docs/USER_INPUT_CONTRACT.md)）：
 
 ![Context-server 场景迁移与用户输入协议](docs/assets/scenario-migration-protocol.svg)
 
-所有场景模板、采样脚本与场景单测统一收拢在 [scenarios/](scenarios/README.md)。声明式场景通过 **v2** `scenario.json`（`schema_version: "2.0"`，`outputs` 声明在 `public/` 或 `channels/<name>/`）定义：
+所有场景模板、采样脚本与场景单测统一收拢在 [scenarios/](scenarios/README.md)（v2 标准无代码参考模板见 [scenarios/scenario_template/](scenarios/scenario_template/README.md)）。声明式场景通过 **v2** `scenario.json`（`schema_version: "2.0"`，可选 `outputs` 支持在 `public/` 或 `channels/<name>/` 自动建目录，纯 DB 场景可省略）定义：
 
 | 配置字段 | 作用 |
 | --- | --- |
 | `config.briefing` | 全员共享的环境背景与协作约定 |
 | `config.groups` / `agents` / `channels` | 纯身份标签（`Group`）、岗位（`Agent`）与显式声明成员与 `wake_mode` 的协作频道（`Channel`） |
 | `config.tasks` / `task_templates` / `task_machine` | 初始任务、参数化任务模板（`{param}` 单次替换）及场景自定义状态机与 `max_claims_per_turn` |
-| `config.events` | 事件规则列表 `Trigger (at/task/world) × Action[] (file_write/world_call/message_send/task_create)` 与 `blocking` |
-| `config.world` | 受控世界配置：`database`（声明式 SQLite）、`mounts`（只读 Web/MCP）、`handler`（专用适配代码）及 `expose_to_agents` |
+| `config.events` | 事件规则列表 `Trigger (at/task/file/observer/world) × Action[] (file_write/world_call/message_send/task_create)` 与 `blocking` |
+| `config.world` | 服务型资源配置：`database`（声明式 `.sqlite`/`.db`/`.sqlite3`/`.sql` 与 `invariants`）、`operations`（无代码声明式操作，支持内联或 `world/*.json`）、`mounts`（只读 Web/MCP）、`handler`（专用逃生舱代码），始终面向 Agent 暴露 |
 
 | 源码模块 | 职责 |
 | --- | --- |
 | `maslab/protocol/` | 零 I/O 纯内存契约层：`models`、`policy`、`task_machine`、`task_templates`、`tool_protocol`、`errors` |
-| `maslab/__main__.py` · `maslab/app/controller.py` · `runtime_config.py` · `batch.py` | CLI 入口（`validate`/`run`/`batch`）、主循环、`RuntimeConfig`、自然收敛与多 Run 并行调度 |
+| `maslab/__main__.py` · `maslab/app/controller.py` · `runtime_config.py` · `batch.py` | CLI 入口（`validate`/`scenario import --db`/`run`/`batch`/`trace`/`view`）、主循环、`RuntimeConfig`、自然收敛与多 Run 并行调度 |
 | `maslab/app/tasks.py` · `registry.py` · `lifecycle.py` | 任务看板同步、同频道续领、原子状态存储与 Run 生命周期 |
-| `maslab/app/world_tools.py` · `generic_db.py` · `world_mounts.py` · `events.py` | `WorldGateway`、声明式 SQLite、只读 Web/MCP 挂载与 `Trigger × Action[]` 事件引擎 |
-| `maslab/app/scenario.py` · `scenario_package.py` | v2 场景包（目录/ZIP）与包外 `--tasks-file` 校验及初始化 |
-| `maslab/app/observability.py` · `report.py` · `maslab/analysis/export.py` | 规范事件流、离线快照报告与原生 `dsh` 轨迹合并 |
+| `maslab/app/world/` · `events.py` | `WorldGateway`、`SqliteStore`（含 `invariants`）、`GenericDbProvider`、`DeclarativeOpProvider`（含离线 `EXPLAIN` 校验）、只读 Web/MCP 挂载、运行期并发监测（`ConcurrencyTracker`）与 `Trigger × Action[]` 事件引擎 |
+| `maslab/app/scenario.py` · `scenario_package.py` | v2 场景包（目录/ZIP/`import_files` 双文件组装）、`outputs` 自动建目录与包外 `--tasks-file` 校验及初始化 |
+| `maslab/app/observability.py` · `report.py` · `maslab/analysis/export.py` | 规范事件流、`concurrency_signals` 采集、可选离线报告与原生 `dsh` 轨迹合并 |
 | `maslab/runtime/harness.py` · `tools.py` · `environment.py` · `env_admin.py` | `dsh` 隔离执行、`tools.sock` 协议、OS 账号与 ACL 隔离 |
 | `maslab/raft/client.py` · `trace_viewer/` | Raft HTTP 客户端与本地/静态轨迹查看器 |
 | `tools/render_docs_diagrams.py` · `docs/assets/` | 平台架构图与场景矢量图生成脚本及输出 |
 
 ---
 
-## 报告、轨迹与测试
+## 轨迹观测与测试
 
 ```bash
-# 生成离线快照报告、合并原生 dsh 轨迹并启动本机查看器（默认 http://localhost:8771）
-python -m maslab report <RunID>
+# 合并原生 dsh 轨迹与系统事件（含并发信号 concurrency_signals）并启动本机 trace_viewer（默认 http://localhost:8771）
 python -m maslab trace <RunID> --sudo-read   # Linux 隔离账号读取原生 session 时加 --sudo-read
 python -m maslab view <RunID> [--port 8772]
+# （按需可选）生成离线文字摘要报告：
+python -m maslab report <RunID>
 ```
 
 浏览器静态查看器位于 `docs/viewer/`，可直接离线导入 `runs/<RunID>/trace/merged.json`；事件契约见 [trace_viewer/docs/EVENTS.md](trace_viewer/docs/EVENTS.md)。
 
-**离线平台测试**（`tests/` 共 9 个平台核心模块，无需 Raft、API Key 或 sudo）：
+**离线平台测试**（`tests/` 平台离线单测模块，无需 Raft、API Key 或 sudo）：
 
 ```bash
 python3 -m unittest discover -s tests -v

@@ -5,6 +5,7 @@ state/
 traces/
 workspaces/
 .venv/
+.DS_Store
 
 # Local configuration and credentials; keep reusable templates visible.
 .env
@@ -40,7 +41,7 @@ workspaces/
 !/tests/test_world_tools.py
 !/tests/test_cooperbench.py
 !/tests/test_generic_db.py
-
+!/tests/test_declarative_ops.py
 # Local business databases and SQLite sidecar files (allow scenario data under /scenarios/).
 *.sqlite
 *.sqlite-*

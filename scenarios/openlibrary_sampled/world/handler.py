@@ -19,7 +19,8 @@ import sqlite3
 import unicodedata
 from uuid import uuid4
 
-from maslab.app.world_tools import WorldError
+from maslab.app.world.store import SqliteStore
+from maslab.protocol.errors import WorldError
 
 
 AUTHOR_KEY_RE = re.compile(r"^/authors/OL\d+A$")
@@ -137,40 +138,17 @@ def _has_super_librarian(actor: dict) -> bool:
 class OpenLibraryWorldHandler:
     """Writable SQLite Open Library domain handler."""
 
-    def __init__(self, db_path: Path, run_dir: Path, config: dict) -> None:
-        if db_path is None:
-            raise WorldError("CONFIG_ERROR", "OpenLibraryWorldHandler 需要配置 world.db")
-        self.db_path = Path(db_path).resolve()
+    def __init__(self, store: SqliteStore | None, run_dir: Path, config: dict) -> None:
+        if store is None:
+            raise WorldError("CONFIG_ERROR", "OpenLibraryWorldHandler 需要配置 world.database")
+        self.store = store
+        self.db_path = store.path
         self.run_dir = Path(run_dir).resolve()
         self.config = dict(config)
 
-    def _connect_rw(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 5000")
-        return conn
-
-    def _connect_ro(self) -> sqlite3.Connection:
-        uri = f"file:{self.db_path}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        return conn
-
     def on_initialize(self) -> None:
-        conn = self._connect_rw()
-        try:
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx() as conn:
             self._ensure_schema(conn)
-            conn.execute("COMMIT")
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         def cols(table: str) -> set[str]:
@@ -248,7 +226,6 @@ class OpenLibraryWorldHandler:
 
     def help(self, actor: dict) -> dict:
         return {
-            "actor": {"name": actor.get("name"), "groups": actor.get("group_names", [])},
             "tables": {
                 "authors": ["key", "record_type", "name", "birth_date", "death_date", "alternate_names_json", "redirect_location", "revision", "last_modified", "raw_json"],
                 "works": ["key", "record_type", "title", "author_keys_json", "subjects_json", "redirect_location", "revision", "last_modified", "raw_json"],
@@ -308,18 +285,16 @@ class OpenLibraryWorldHandler:
             raise WorldError("BAD_REQUEST", "query params 必须是列表")
         limit = int(params.get("limit") or 200)
         limit = max(1, min(limit, 200))
-        conn = self._connect_ro()
-        try:
-            cur = conn.execute(stripped, bind)
-            cols = [d[0] for d in (cur.description or [])]
-            rows_raw = cur.fetchmany(limit + 1)
-            truncated = len(rows_raw) > limit
-            rows = [dict(zip(cols, r)) for r in rows_raw[:limit]]
-            return {"columns": cols, "rows": rows, "count": len(rows), "truncated": truncated, "_audit": {"mutated": False}}
-        except sqlite3.Error as exc:
-            raise WorldError("VALIDATION_ERROR", f"SQL 查询失败: {exc}") from exc
-        finally:
-            conn.close()
+        with self.store.read_tx() as conn:
+            try:
+                cur = conn.execute(stripped, bind)
+                cols = [d[0] for d in (cur.description or [])]
+                rows_raw = cur.fetchmany(limit + 1)
+                truncated = len(rows_raw) > limit
+                rows = [dict(zip(cols, r)) for r in rows_raw[:limit]]
+                return {"columns": cols, "rows": rows, "count": len(rows), "truncated": truncated, "_audit": {"mutated": False}}
+            except sqlite3.Error as exc:
+                raise WorldError("VALIDATION_ERROR", f"SQL 查询失败: {exc}") from exc
 
     def _active_references(self, conn: sqlite3.Connection, key: str, table: str) -> dict:
         refs: dict[str, list[str]] = {"incoming_redirects": []}
@@ -343,8 +318,7 @@ class OpenLibraryWorldHandler:
 
     def _get_record(self, params: dict) -> dict:
         key, table = _normalize_key(params.get("key", ""))
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             row = conn.execute(f"SELECT * FROM {table} WHERE key = ?", (key,)).fetchone()
             if row is None:
                 raise WorldError("NOT_FOUND", f"记录不存在: {key}")
@@ -361,14 +335,11 @@ class OpenLibraryWorldHandler:
                 "references": refs,
                 "_audit": {"mutated": False, "target_keys": [key]},
             }
-        finally:
-            conn.close()
 
     def _list_changes(self, params: dict) -> dict:
         after_seq = int(params.get("after_seq") or 0)
         limit = max(1, min(int(params.get("limit") or 50), 200))
-        conn = self._connect_ro()
-        try:
+        with self.store.read_tx() as conn:
             rows = conn.execute(
                 "SELECT seq, id, kind, timestamp, author_key, comment, changes_json, data_json "
                 "FROM recentchanges WHERE seq > ? ORDER BY seq ASC LIMIT ?",
@@ -389,8 +360,6 @@ class OpenLibraryWorldHandler:
                 for r in rows
             ]
             return {"changes": items, "count": len(items), "latest_seq": int(latest), "_audit": {"mutated": False}}
-        finally:
-            conn.close()
 
     # ---- Write helpers ----
 
@@ -417,20 +386,12 @@ class OpenLibraryWorldHandler:
         return int(cur.lastrowid)
 
     def _apply_edit_in_tx(self, conn: sqlite3.Connection, key: str, table: str, expected_rev, patch: dict) -> dict:
-        if type(expected_rev) is not int or expected_rev < 0:
+        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
             raise WorldError("VALIDATION_ERROR", "expected_rev 必须是非负整数（先用 get_record 读取当前 revision）")
         if not isinstance(patch, dict) or not patch:
             raise WorldError("VALIDATION_ERROR", "patch 必须是非空 JSON 对象")
-        row = conn.execute(f"SELECT * FROM {table} WHERE key = ?", (key,)).fetchone()
-        if row is None:
-            raise WorldError("NOT_FOUND", f"记录不存在: {key}")
+        row, next_rev = self.store.guard_write(conn, table, {"key": key}, expected_rev, target_key=key)
         current_rev = int(row["revision"] or 0)
-        if current_rev != expected_rev:
-            raise WorldError(
-                "CONFLICT",
-                f"版本冲突：{key} 当前 revision={current_rev}，与 expected_rev={expected_rev} 不一致，请重新 get_record 后重试",
-                details={"key": key, "expected_rev": expected_rev, "current_rev": current_rev, "last_modified": row["last_modified"]},
-            )
         default_type = "/type/author" if table == "authors" else "/type/work" if table == "works" else "/type/edition"
         rec_type = row["record_type"] or default_type
         if rec_type in {"/type/delete", "/type/redirect"}:
@@ -452,7 +413,7 @@ class OpenLibraryWorldHandler:
             )
 
         raw = json.loads(row["raw_json"])
-        new_rev = current_rev + 1
+        new_rev = next_rev if next_rev is not None else current_rev + 1
         now = _now_iso()
 
         if table == "authors":
@@ -561,9 +522,7 @@ class OpenLibraryWorldHandler:
         comment = str(params.get("comment") or "").strip()
         if not comment:
             raise WorldError("VALIDATION_ERROR", "edit_record 需要填写非空 comment（写入审计流）")
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx() as conn:
             updated = self._apply_edit_in_tx(conn, key, table, params.get("expected_rev"), params.get("patch"))
             kind = "edit-author" if table == "authors" else "edit-work" if table == "works" else "edit-book"
             seq = self._append_change(
@@ -575,14 +534,7 @@ class OpenLibraryWorldHandler:
                 data={"fields": sorted(params["patch"].keys())},
                 timestamp=updated["last_modified"],
             )
-            conn.execute("COMMIT")
             return {**updated, "change_seq": seq, "_audit": {"mutated": True, "target_keys": [key]}}
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _relink_edition(self, actor: dict, params: dict) -> dict:
         if not actor.get("is_system") and not (_actor_groups(actor) & RELINK_GROUPS):
@@ -594,26 +546,16 @@ class OpenLibraryWorldHandler:
         if work_tbl != "works":
             raise WorldError("VALIDATION_ERROR", f"to_work_key 必须是 /works/OL...W: {work_key}")
         expected_rev = params.get("expected_rev")
-        if type(expected_rev) is not int or expected_rev < 0:
-            raise WorldError("VALIDATION_ERROR", "relink_edition 需要非负整数 expected_rev")
+        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
+            raise WorldError("VALIDATION_ERROR", "relink_edition 的 expected_rev 必须是非负整数")
         comment = str(params.get("comment") or "").strip()
         if not comment:
             raise WorldError("VALIDATION_ERROR", "relink_edition 需要填写非空 comment")
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            ed = conn.execute("SELECT * FROM editions WHERE key = ?", (ed_key,)).fetchone()
-            if ed is None:
-                raise WorldError("NOT_FOUND", f"Edition 不存在: {ed_key}")
+        with self.store.write_tx() as conn:
+            ed, next_rev = self.store.guard_write(conn, "editions", {"key": ed_key}, expected_rev, target_key=ed_key)
             if (ed["record_type"] or "/type/edition") != "/type/edition":
                 raise WorldError("PRECONDITION_FAILED", f"{ed_key} 当前状态为 {ed['record_type']}，不能改挂")
             current_rev = int(ed["revision"] or 0)
-            if current_rev != expected_rev:
-                raise WorldError(
-                    "CONFLICT",
-                    f"版本冲突：{ed_key} 当前 revision={current_rev}，与 expected_rev={expected_rev} 不一致",
-                    details={"key": ed_key, "expected_rev": expected_rev, "current_rev": current_rev},
-                )
             wk = conn.execute("SELECT key, record_type, redirect_location FROM works WHERE key = ?", (work_key,)).fetchone()
             if wk is None:
                 raise WorldError("NOT_FOUND", f"目标 Work 不存在: {work_key}")
@@ -627,7 +569,7 @@ class OpenLibraryWorldHandler:
             if old_works == [work_key]:
                 raise WorldError("PRECONDITION_FAILED", f"{ed_key} 已经挂载在 {work_key} 下，无需重复改挂")
             raw = json.loads(ed["raw_json"])
-            new_rev = current_rev + 1
+            new_rev = next_rev if next_rev is not None else current_rev + 1
             now = _now_iso()
             raw["works"] = [{"key": work_key}]
             raw["revision"] = new_rev
@@ -645,7 +587,6 @@ class OpenLibraryWorldHandler:
                 data={"from_works": old_works, "to_work": work_key},
                 timestamp=now,
             )
-            conn.execute("COMMIT")
             return {
                 "edition_key": ed_key,
                 "from_works": old_works,
@@ -656,12 +597,6 @@ class OpenLibraryWorldHandler:
                 "change_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [ed_key, work_key]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _redirect_record(self, actor: dict, params: dict) -> dict:
         if not _has_super_librarian(actor):
@@ -673,19 +608,15 @@ class OpenLibraryWorldHandler:
         if from_key == to_key:
             raise WorldError("VALIDATION_ERROR", "from_key 与 to_key 不能相同")
         expected_rev = params.get("expected_rev")
-        if type(expected_rev) is not int or expected_rev < 0:
-            raise WorldError("VALIDATION_ERROR", "redirect_record 需要非负整数 expected_rev（指向 from_key 当前版本）")
+        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
+            raise WorldError("VALIDATION_ERROR", "redirect_record 的 expected_rev 必须是非负整数（指向 from_key 当前版本）")
         reason = str(params.get("reason") or "").strip()
         if not reason:
             raise WorldError("VALIDATION_ERROR", "redirect_record 需要填写非空 reason")
 
         active_type = "/type/author" if from_tbl == "authors" else "/type/work" if from_tbl == "works" else "/type/edition"
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            src = conn.execute(f"SELECT * FROM {from_tbl} WHERE key = ?", (from_key,)).fetchone()
-            if src is None:
-                raise WorldError("NOT_FOUND", f"源记录不存在: {from_key}")
+        with self.store.write_tx() as conn:
+            src, next_rev = self.store.guard_write(conn, from_tbl, {"key": from_key}, expected_rev, target_key=from_key)
             dst = conn.execute(f"SELECT * FROM {to_tbl} WHERE key = ?", (to_key,)).fetchone()
             if dst is None:
                 raise WorldError("NOT_FOUND", f"目标记录不存在: {to_key}")
@@ -696,12 +627,6 @@ class OpenLibraryWorldHandler:
             if dst_type != active_type:
                 raise WorldError("PRECONDITION_FAILED", f"目标记录 {to_key} 当前状态为 {dst_type}，禁止链式重定向或指向已删除记录")
             current_rev = int(src["revision"] or 0)
-            if current_rev != expected_rev:
-                raise WorldError(
-                    "CONFLICT",
-                    f"版本冲突：{from_key} 当前 revision={current_rev}，与 expected_rev={expected_rev} 不一致",
-                    details={"key": from_key, "expected_rev": expected_rev, "current_rev": current_rev},
-                )
             refs = self._active_references(conn, from_key, from_tbl)
             if from_tbl == "works" and refs.get("referenced_by_editions"):
                 raise WorldError(
@@ -716,7 +641,7 @@ class OpenLibraryWorldHandler:
                     details={"from_key": from_key, "to_key": to_key, "blocking_works": refs["referenced_by_works"]},
                 )
 
-            new_rev = current_rev + 1
+            new_rev = next_rev if next_rev is not None else current_rev + 1
             now = _now_iso()
             new_raw = {
                 "key": from_key,
@@ -744,7 +669,6 @@ class OpenLibraryWorldHandler:
                 data={"master": to_key, "duplicates": [from_key]},
                 timestamp=now,
             )
-            conn.execute("COMMIT")
             return {
                 "from_key": from_key,
                 "to_key": to_key,
@@ -755,39 +679,23 @@ class OpenLibraryWorldHandler:
                 "change_seq": seq,
                 "_audit": {"mutated": True, "target_keys": [from_key, to_key]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _delete_record(self, actor: dict, params: dict) -> dict:
         if not _has_super_librarian(actor):
             raise WorldError("FORBIDDEN", f"只有 super_librarians 成员（SuperLib）可以签发 delete_record（当前角色：{actor.get('name')}）")
         key, table = _normalize_key(params.get("key", ""))
         expected_rev = params.get("expected_rev")
-        if type(expected_rev) is not int or expected_rev < 0:
-            raise WorldError("VALIDATION_ERROR", "delete_record 需要非负整数 expected_rev")
+        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
+            raise WorldError("VALIDATION_ERROR", "delete_record 的 expected_rev 必须是非负整数")
         reason = str(params.get("reason") or "").strip()
         if not reason:
             raise WorldError("VALIDATION_ERROR", "delete_record 需要填写非空 reason")
         active_type = "/type/author" if table == "authors" else "/type/work" if table == "works" else "/type/edition"
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(f"SELECT * FROM {table} WHERE key = ?", (key,)).fetchone()
-            if row is None:
-                raise WorldError("NOT_FOUND", f"记录不存在: {key}")
+        with self.store.write_tx() as conn:
+            row, next_rev = self.store.guard_write(conn, table, {"key": key}, expected_rev, target_key=key)
             if (row["record_type"] or active_type) == "/type/delete":
                 raise WorldError("PRECONDITION_FAILED", f"{key} 已经是 /type/delete 状态")
             current_rev = int(row["revision"] or 0)
-            if current_rev != expected_rev:
-                raise WorldError(
-                    "CONFLICT",
-                    f"版本冲突：{key} 当前 revision={current_rev}，与 expected_rev={expected_rev} 不一致",
-                    details={"key": key, "expected_rev": expected_rev, "current_rev": current_rev},
-                )
             refs = self._active_references(conn, key, table)
             blocking = refs.get("referenced_by_editions") or refs.get("referenced_by_works") or refs.get("incoming_redirects")
             if blocking:
@@ -796,7 +704,7 @@ class OpenLibraryWorldHandler:
                     f"{key} 仍存在活跃引用或入站重定向，禁止直接删除",
                     details={"key": key, "references": refs},
                 )
-            new_rev = current_rev + 1
+            new_rev = next_rev if next_rev is not None else current_rev + 1
             now = _now_iso()
             new_raw = {
                 "key": key,
@@ -817,14 +725,7 @@ class OpenLibraryWorldHandler:
                 data={"deleted_key": key},
                 timestamp=now,
             )
-            conn.execute("COMMIT")
             return {"key": key, "previous_rev": current_rev, "revision": new_rev, "last_modified": now, "change_seq": seq, "_audit": {"mutated": True, "target_keys": [key]}}
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _batch_update(self, actor: dict, params: dict) -> dict:
         if not actor.get("is_system") and not (_actor_groups(actor) & BATCH_GROUPS):
@@ -837,9 +738,7 @@ class OpenLibraryWorldHandler:
         if not dry_run and not comment:
             raise WorldError("VALIDATION_ERROR", "非 dry_run 的 batch_update 需要填写非空 comment")
 
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx(dry_run=dry_run) as conn:
             applied = []
             errors = []
             for idx, item in enumerate(ops):
@@ -851,9 +750,9 @@ class OpenLibraryWorldHandler:
                     res = self._apply_edit_in_tx(conn, key, table, item.get("expected_rev"), item.get("patch"))
                     applied.append({"index": idx, "key": key, "previous_rev": res["previous_rev"], "revision": res["revision"]})
                 except WorldError as exc:
-                    errors.append({"index": idx, "key": item.get("key"), "code": exc.code, "error": str(exc), "details": exc.details})
+                    item_tk = (exc.details or {}).get("target_key") or item.get("key")
+                    errors.append({"index": idx, "key": item.get("key"), "target_key": item_tk, "code": exc.code, "error": str(exc), "details": exc.details})
             if dry_run:
-                conn.execute("ROLLBACK")
                 return {
                     "dry_run": True,
                     "would_succeed": len(errors) == 0,
@@ -862,7 +761,6 @@ class OpenLibraryWorldHandler:
                     "_audit": {"mutated": False, "target_keys": [a["key"] for a in applied]},
                 }
             if errors:
-                conn.execute("ROLLBACK")
                 first_code = errors[0]["code"]
                 raise WorldError(
                     first_code,
@@ -879,7 +777,6 @@ class OpenLibraryWorldHandler:
                 data={"count": len(applied)},
                 timestamp=now,
             )
-            conn.execute("COMMIT")
             return {
                 "dry_run": False,
                 "committed": len(applied),
@@ -888,12 +785,6 @@ class OpenLibraryWorldHandler:
                 "last_modified": now,
                 "_audit": {"mutated": True, "target_keys": [a["key"] for a in applied]},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _ingest_entities(self, actor: dict, params: dict) -> dict:
         if not actor.get("is_system"):
@@ -905,9 +796,7 @@ class OpenLibraryWorldHandler:
             for line in p.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     entities.append(json.loads(line))
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx() as conn:
             inserted = {"authors": 0, "works": 0, "editions": 0}
             inserted_keys: list[str] = []
             for rec in entities:
@@ -997,7 +886,6 @@ class OpenLibraryWorldHandler:
                             "VALUES (?, ?, ?, ?, ?, ?)",
                             (key, redir_loc, rec_kind, "ingested Open Library redirect", "system", lm_val),
                         )
-            conn.execute("COMMIT")
             total = sum(inserted.values())
             return {
                 "inserted": inserted,
@@ -1005,12 +893,6 @@ class OpenLibraryWorldHandler:
                 "inserted_keys": inserted_keys,
                 "_audit": {"mutated": total > 0, "target_keys": inserted_keys},
             }
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
     def _ingest_recentchanges(self, actor: dict, params: dict) -> dict:
         if not actor.get("is_system"):
@@ -1022,9 +904,7 @@ class OpenLibraryWorldHandler:
             for line in p.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     records.append(json.loads(line))
-        conn = self._connect_rw()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
+        with self.store.write_tx() as conn:
             inserted = 0
             for rec in records:
                 cid = str(rec.get("id") or f"ev-{uuid4().hex[:10]}")
@@ -1043,15 +923,8 @@ class OpenLibraryWorldHandler:
                 if cur.rowcount:
                     inserted += 1
             total = conn.execute("SELECT COUNT(*) FROM recentchanges").fetchone()[0]
-            conn.execute("COMMIT")
             return {"inserted": inserted, "total_recentchanges": int(total), "_audit": {"mutated": inserted > 0}}
-        except Exception:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
 
 
-def create_handler(db_path: Path, run_dir: Path, config: dict) -> OpenLibraryWorldHandler:
-    return OpenLibraryWorldHandler(db_path=db_path, run_dir=run_dir, config=config)
+def create_handler(store: SqliteStore | None, run_dir: Path, config: dict) -> OpenLibraryWorldHandler:
+    return OpenLibraryWorldHandler(store=store, run_dir=run_dir, config=config)
