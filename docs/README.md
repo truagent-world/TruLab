@@ -5,9 +5,11 @@
 - [用户输入契约](USER_INPUT_CONTRACT.md)说明群组、数据、工具和任务如何交给平台，附上可直接校验的场景包。
 - [abstraction-observations.md](abstraction-observations.md)：真实场景实跑下的平台抽象观察与工程基线演进记录。
 - `assets/`：由 [tools/render_docs_diagrams.py](../tools/render_docs_diagrams.py) 自动生成的平台与场景矢量图（运行 `python3 tools/render_docs_diagrams.py` 可一键重新生成）：
-  - [platform-architecture.svg](assets/platform-architecture.svg)：平台架构（逻辑抽象层 · 控制平面 · 运行实现层）
-  - [environment-objects.svg](assets/environment-objects.svg)：实验环境（Environment）与三大可交互语义对象模块
-  - [scenario-openlibrary-env.svg](assets/scenario-openlibrary-env.svg)：`openlibrary_sampled` 环境结构（5 角色分工、空间/世界库双重权限矩阵与可交互资源）
+  - [platform-kernel-architecture.svg](assets/platform-kernel-architecture.svg)：平台内核整体架构（声明式输入 · `maslab/protocol/` · `maslab/app/` · `maslab/runtime/` · Observability）
+  - [kernel-objects-and-context.svg](assets/kernel-objects-and-context.svg)：语义对象与上下文装配（v2 正交对象 · 多维游标 · `ContextPolicy` · `dsh Session`）
+  - [kernel-runtime-mechanics.svg](assets/kernel-runtime-mechanics.svg)：运行机制（调度收敛 · 事件引擎 · `tools.sock` · 任务状态机 · `WorldGateway`）
+  - [scenario-migration-protocol.svg](assets/scenario-migration-protocol.svg)：场景迁移与用户输入协议（场景构建者 · 实验操作者 · 平台执行）
+  - [scenario-openlibrary-env.svg](assets/scenario-openlibrary-env.svg)：`openlibrary_sampled` 环境结构（5 角色分工、频道/世界库双重权限矩阵与可交互资源）
   - [scenario-openlibrary-workflow.svg](assets/scenario-openlibrary-workflow.svg)：`openlibrary_sampled` 协作流程（5 角色联动与 6 条实时工单闭环）
   - [scenario-tau-retail.svg](assets/scenario-tau-retail.svg)：`tau_retail_fulfillment` 场景全景（原味零售底座、弹性客服池与工单闭环）
 - `viewer/`：静态轨迹查看器（不附带实验记录）。打开 `viewer/` 点击“导入 Trace”选择本地 `merged.json` 即可在浏览器离线解析。

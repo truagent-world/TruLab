@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate clean, self-contained SVG architecture diagrams for README.md.
+"""Generate clean, self-contained SVG architecture diagrams for Context-server.
 
 Zero third-party dependencies. Re-run anytime to regenerate:
   python3 tools/render_docs_diagrams.py
@@ -25,17 +25,17 @@ def _visual_width(text: str, size: float) -> float:
     total = 0.0
     for ch in text:
         if ord(ch) > 127:
-            total += 12.4 * scale
+            total += 12.2 * scale
         elif ch in "ilIjtf.,:;!|' ":
             total += 4.2 * scale
         elif ch in "MW@#%&":
-            total += 9.5 * scale
+            total += 9.2 * scale
         else:
-            total += 7.1 * scale
+            total += 7.0 * scale
     return total
 
 
-def _svg_open(width: int, height: int, title: str) -> list[str]:
+def _svg_open(width: int, height: int, title: str, *, radius: int = 8) -> list[str]:
     return [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" role="img" aria-label="{escape(title)}">',
@@ -43,20 +43,26 @@ def _svg_open(width: int, height: int, title: str) -> list[str]:
         '    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">',
         '      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>',
         "    </filter>",
-        '    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">',
-        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#6366f1"/>',
+        '    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>',
         "    </marker>",
-        '    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">',
-        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#d97706"/>',
+        '    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb"/>',
         "    </marker>",
-        '    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">',
-        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748b"/>',
+        '    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#b45309"/>',
         "    </marker>",
-        '    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">',
-        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0d9488"/>',
+        '    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e"/>',
+        "    </marker>",
+        '    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#6d28d9"/>',
+        "    </marker>",
+        '    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+        '      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#4f46e5"/>',
         "    </marker>",
         "  </defs>",
-        f'  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="16" fill="#ffffff" stroke="#e2e8f0"/>',
+        f'  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{radius}" fill="#ffffff" stroke="#e2e8f0"/>',
     ]
 
 
@@ -65,7 +71,7 @@ def _text(
     y: float,
     content: str,
     *,
-    size: float = 13,
+    size: float = 12,
     weight: str = "400",
     fill: str = "#0f172a",
     anchor: str = "start",
@@ -88,12 +94,14 @@ def _pill(
     fill: str,
     stroke: str,
     text_fill: str,
-    size: float = 11,
+    size: float = 10.5,
     weight: str = "600",
     mono: bool = False,
+    rx: float | None = None,
 ) -> list[str]:
+    rad = h / 2 if rx is None else rx
     return [
-        f'  <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{h / 2:.1f}" fill="{fill}" stroke="{stroke}"/>',
+        f'  <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{rad:.1f}" fill="{fill}" stroke="{stroke}"/>',
         _text(x + w / 2, y + h / 2 + size * 0.35, label, size=size, weight=weight, fill=text_fill, anchor="middle", mono=mono),
     ]
 
@@ -104,7 +112,7 @@ def _bullet_lines(
     items: list[tuple[str, str]],
     *,
     line_gap: float = 24,
-    dot_fill: str = "#6366f1",
+    dot_fill: str = "#4f46e5",
     lead_fill: str = "#0f172a",
     body_fill: str = "#475569",
     size: float = 11.5,
@@ -124,402 +132,350 @@ def _bullet_lines(
     return out
 
 
-def build_platform_architecture() -> str:
-    W, H = 1440, 840
-    els = _svg_open(W, H, "Context-server 平台架构：逻辑抽象层与运行实现层")
 
-    # Header
-    els.append(_text(36, 40, "Context-server (maslab) 平台架构：逻辑抽象层与运行实现层", size=20, weight="700", fill="#0f172a"))
-    els.append(_text(36, 63, "上层定义声明式“环境与语义对象”抽象模型，中层由控制器与统一工具协议仲裁，下层映射至隔离运行载体与持久化存储", size=12, fill="#475569"))
-    els.extend(_pill(1040, 22, 110, 24, "逻辑抽象层", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=11))
-    els.extend(_pill(1162, 22, 114, 24, "控制与协议", fill="#fffbeb", stroke="#fcd34d", text_fill="#92400e", size=11))
-    els.extend(_pill(1288, 22, 116, 24, "运行实现层", fill="#f0fdfa", stroke="#5eead4", text_fill="#115e59", size=11))
-
-    # 4 equal columns with generous horizontal margin (320px each, 24px gap)
-    cols = [
-        (48, 320),
-        (392, 320),
-        (736, 320),
-        (1080, 312),
-    ]
-
-    # =========================================================================
-    # BAND 1: LOGICAL / CONCEPTUAL LAYER
-    # =========================================================================
-    b1_x, b1_y, b1_w, b1_h = 32, 82, 1376, 220
-    els.append(f'  <rect x="{b1_x}" y="{b1_y}" width="{b1_w}" height="{b1_h}" rx="14" fill="#f8faff" stroke="#c7d2fe" stroke-width="1.4"/>')
-    els.extend(_pill(b1_x + 16, b1_y + 12, 224, 24, "逻辑抽象层 · Logical Layer", fill="#4f46e5", stroke="#4f46e5", text_fill="#ffffff", size=11))
-    els.append(_text(b1_x + 254, b1_y + 28, "实验者通过 scenario.json 定义的环境语义（屏蔽底层 Raft / OS / SQLite 细节）", size=12, fill="#4338ca"))
-
-    logical_cards = [
-        (
-            "团队与工作环境",
-            "Team & Workspace",
-            [
-                ("Group", "角色组与组织身份边界"),
-                ("Workspace", "协作工作环境抽象"),
-                ("Agent", "岗位职责、成员与权限主体"),
-                ("协作语义", "分工、@提及与跨空间协同"),
-            ],
-        ),
-        (
-            "任务、上下文与经历",
-            "Task, Context & Experience",
-            [
-                ("Task", "open → claimed → done + 回执"),
-                ("Scheduled Event", "活跃时钟外部事件流"),
-                ("Context", "按权限与游标装配可见上下文"),
-                ("Experience", "Agent 跨轮次累积的个体经历"),
-            ],
-        ),
-        (
-            "资源与受控世界",
-            "Resource & Writable World",
-            [
-                ("共享 Resource", "公共 / 组 / 工作空间文件"),
-                ("私有信息源", "按岗位隔离的只读材料"),
-                ("Writable World", "业务单一真相源与规则"),
-                ("治理不变量", "RBAC、版本锁与实时审计流"),
-            ],
-        ),
-        (
-            "实验编排与观测",
-            "Experiment & Evaluation",
-            [
-                ("Scenario 模板", "声明式配置与可复现采样"),
-                ("Run 生命周期", "创建 / 恢复 / 绑定 / 删除"),
-                ("运行模式", "交互式 / 无头自然收敛退出"),
-                ("事后分析", "离线快照报告与因果轨迹审计"),
-            ],
-        ),
-    ]
-    for (cx, cw), (title, sub, bullets) in zip(cols, logical_cards):
-        cy, ch = b1_y + 46, 160
-        els.append(f'  <rect x="{cx}" y="{cy}" width="{cw}" height="{ch}" rx="10" fill="#ffffff" stroke="#c7d2fe" filter="url(#card-shadow)"/>')
-        els.append(f'  <rect x="{cx}" y="{cy}" width="{cw}" height="5" rx="3" fill="#6366f1"/>')
-        els.append(_text(cx + 14, cy + 25, title, size=14, weight="700", fill="#1e1b4b"))
-        els.append(_text(cx + 14, cy + 42, sub, size=10, weight="600", fill="#6366f1", mono=True))
-        els.extend(_bullet_lines(cx + 14, cy + 66, bullets, line_gap=23, dot_fill="#6366f1", size=11.5))
-
-    # =========================================================================
-    # BAND 2: CONTROL PLANE & PROTOCOL BUS
-    # =========================================================================
-    b2_x, b2_y, b2_w, b2_h = 32, 340, 1376, 118
-    els.append(f'  <rect x="{b2_x}" y="{b2_y}" width="{b2_w}" height="{b2_h}" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>')
-    els.extend(_pill(b2_x + 16, b2_y + 12, 276, 24, "控制平面与工具协议 · Control Plane", fill="#d97706", stroke="#d97706", text_fill="#ffffff", size=11))
-    els.append(_text(b2_x + 306, b2_y + 28, "唯一仲裁层：将逻辑层语义翻译为实现层调用，强制执行身份鉴权、调度规则与审计边界", size=12, fill="#92400e"))
-
-    s1_x, s1_y, s1_w, s1_h = 48, b2_y + 46, 468, 60
-    els.append(f'  <rect x="{s1_x}" y="{s1_y}" width="{s1_w}" height="{s1_h}" rx="8" fill="#ffffff" stroke="#fbbf24"/>')
-    els.append(_text(s1_x + 14, s1_y + 22, "maslab 调度与规则引擎（RunController）", size=12.5, weight="700", fill="#78350f"))
-    els.append(_text(s1_x + 14, s1_y + 43, "Thread > Channel > Held · 单次 CLAIM_CHECK 限领 1 单 · 同频道积压续领", size=11, fill="#475569"))
-
-    s2_x, s2_y, s2_w, s2_h = 534, b2_y + 46, 476, 60
-    els.append(f'  <rect x="{s2_x}" y="{s2_y}" width="{s2_w}" height="{s2_h}" rx="8" fill="#ffffff" stroke="#fbbf24"/>')
-    els.append(_text(s2_x + 14, s2_y + 22, "统一工具协议边界（tools.sock · SO_PEERCRED UID 鉴权）", size=12.5, weight="700", fill="#78350f"))
-    els.append(_text(s2_x + 14, s2_y + 43, "协作协议 read/send/claim/complete/create  +  世界网关 world <op>", size=11, fill="#475569"))
-
-    s3_x, s3_y, s3_w, s3_h = 1028, b2_y + 46, 364, 60
-    els.append(f'  <rect x="{s3_x}" y="{s3_y}" width="{s3_w}" height="{s3_h}" rx="8" fill="#ffffff" stroke="#fbbf24"/>')
-    els.append(_text(s3_x + 14, s3_y + 22, "活跃时钟与可观测引擎（Clock & Observer）", size=12.5, weight="700", fill="#78350f"))
-    els.append(_text(s3_x + 14, s3_y + 43, "驱动定时事件 / world_calls · 静默收敛 is_quiescent()", size=11, fill="#475569"))
-
-    # Vertical mapping arrows: Band 1 -> Band 2
-    for cx, cw in cols:
-        mx = cx + cw / 2
+def _node_box(
+    els: list[str],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    title: str,
+    lines: list[tuple[str, bool]] | None = None,
+    *,
+    stroke: str = "#94a3b8",
+    fill: str = "#ffffff",
+    title_fill: str = "#0f172a",
+    accent: str | None = None,
+    dashed: bool = False,
+    center: bool = False,
+    title_size: float = 12,
+    line_size: float = 10.2,
+    line_gap: float = 16,
+) -> None:
+    dash_attr = ' stroke-dasharray="4,3"' if dashed else ""
+    els.append(
+        f'  <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="5" '
+        f'fill="{fill}" stroke="{stroke}" stroke-width="1.2"{dash_attr}/>'
+    )
+    if accent:
+        els.append(f'  <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="3" rx="1.5" fill="{accent}"/>')
+    tx = x + w / 2 if center else x + 12
+    anchor = "middle" if center else "start"
+    ty = y + (22 if accent else 19)
+    if not lines and center:
+        ty = y + h / 2 + title_size * 0.35
+    els.append(_text(tx, ty, title, size=title_size, weight="700", fill=title_fill, anchor=anchor))
+    for idx, (txt, is_mono) in enumerate(lines or []):
+        ly = ty + 18 + idx * line_gap
         els.append(
-            f'  <line x1="{mx:.1f}" y1="{b1_y + b1_h}" x2="{mx:.1f}" y2="{b2_y - 2}" '
-            'stroke="#6366f1" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arrow-indigo)"/>'
+            _text(
+                tx,
+                ly,
+                txt,
+                size=line_size,
+                weight="400",
+                fill="#475569",
+                anchor=anchor,
+                mono=is_mono,
+            )
         )
-    els.extend(_pill(W / 2 - 118, b1_y + b1_h + 8, 236, 22, "抽象语义 ↓ 规则仲裁与协议映射", fill="#ffffff", stroke="#a5b4fc", text_fill="#4338ca", size=10.5))
 
-    # =========================================================================
-    # BAND 3: IMPLEMENTATION / RUNTIME LAYER
-    # =========================================================================
-    b3_x, b3_y, b3_w, b3_h = 32, 496, 1376, 310
-    els.append(f'  <rect x="{b3_x}" y="{b3_y}" width="{b3_w}" height="{b3_h}" rx="14" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.4"/>')
-    els.extend(_pill(b3_x + 16, b3_y + 12, 260, 24, "运行实现层 · Implementation Layer", fill="#0f766e", stroke="#0f766e", text_fill="#ffffff", size=11))
-    els.append(_text(b3_x + 290, b3_y + 28, "实际承载抽象对象的底层服务、进程沙箱、文件系统与轨迹存储（Channel / Thread / Session 位于本层）", size=12, fill="#115e59"))
 
-    # Vertical mapping arrows: Band 2 <-> Band 3
-    for cx, cw in cols:
-        mx = cx + cw / 2
-        els.append(
-            f'  <line x1="{mx:.1f}" y1="{b2_y + b2_h + 2}" x2="{mx:.1f}" y2="{b3_y - 2}" '
-            'stroke="#0d9488" stroke-width="1.8" marker-end="url(#arrow-teal)" marker-start="url(#arrow-amber)"/>'
-        )
-    els.extend(_pill(W / 2 - 134, b2_y + b2_h + 8, 268, 22, "实现载体 ↕ 读写同步、鉴权执行与事件采集", fill="#ffffff", stroke="#5eead4", text_fill="#0f766e", size=10.5))
+def _arrow(
+    els: list[str],
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    *,
+    color: str = "#475569",
+    marker: str = "arrow-slate",
+    both: bool = False,
+    dashed: bool = False,
+    label: str = "",
+    label_dx: float = 0,
+    label_dy: float = -6,
+) -> None:
+    dash_attr = ' stroke-dasharray="4,3"' if dashed else ""
+    start_attr = f' marker-start="url(#{marker})"' if both else ""
+    els.append(
+        f'  <line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+        f'stroke="{color}" stroke-width="1.4"{dash_attr}{start_attr} marker-end="url(#{marker})"/>'
+    )
+    if label:
+        mx = (x1 + x2) / 2 + label_dx
+        my = (y1 + y2) / 2 + label_dy
+        lw = _visual_width(label, 9.8) + 10
+        els.append(f'  <rect x="{mx - lw / 2:.1f}" y="{my - 11:.1f}" width="{lw:.1f}" height="15" rx="3" fill="#ffffff" fill-opacity="0.92"/>')
+        els.append(_text(mx, my, label, size=9.8, weight="600", fill=color, anchor="middle"))
 
-    impl_cards = [
-        (
-            "Raft 协作服务",
-            "Workspace / Group → Channel",
-            [
-                ("独占 Server", "每个 Run 绑定独立逻辑空间"),
-                ("Raft Channel", "承载 Workspace 与 Group 频道"),
-                ("原生看板同步", "todo / in_progress / done 镜像"),
-                ("写序冲突检测", "seq 冲突拦截并返回 send_held"),
-                ("凭据隔离", "Agent 仅经 tools.sock 间接发信"),
-            ],
-        ),
-        (
-            "隔离 dsh 运行时与会话",
-            "Task / 经历 → Thread & Session",
-            [
-                ("Raft Thread", "单任务隔离讨论，沿用父权限"),
-                ("dsh Session", "按 Agent×Target 续接 / 重建"),
-                ("多维游标", "seen · tool_seen · board_seen"),
-                ("切片与归因", "100 KB 预算 · SHA-256 清单"),
-                ("OS 进程沙箱", "独立账号 · TMPDIR · 禁外网"),
-            ],
-        ),
-        (
-            "分层存储与受控世界库",
-            "Resource / World → ACL & 0700",
-            [
-                ("共享读写目录", "public · groups · channels"),
-                ("个人只读源", "sources/<aid>/ (Linux ACL)"),
-                ("受控世界库", "world/handler.py + *.sqlite (0700)"),
-                ("事件载荷暂存", ".scheduled_events/ (0700)"),
-                ("模板隐藏保护", "hidden_roots 探针防越权读取"),
-            ],
-        ),
-        (
-            "状态持久化与轨迹系统",
-            "沉淀 → State · Report · Viewer",
-            [
-                ("原子状态库", "state.json（文件锁 + fsync）"),
-                ("规范事件流", "events.jsonl · controller.events"),
-                ("世界调用埋点", "world.tool_called（读/写/拒绝）"),
-                ("离线报告", "maslab report 生成 report.md"),
-                ("轨迹查看器", "maslab trace/view → merged.json"),
-            ],
-        ),
+
+def _path_arrow(
+    els: list[str],
+    d: str,
+    *,
+    color: str = "#475569",
+    marker: str = "arrow-slate",
+    dashed: bool = False,
+    label: str = "",
+    lx: float = 0,
+    ly: float = 0,
+) -> None:
+    dash_attr = ' stroke-dasharray="4,3"' if dashed else ""
+    els.append(
+        f'  <path d="{d}" fill="none" stroke="{color}" stroke-width="1.4"{dash_attr} marker-end="url(#{marker})"/>'
+    )
+    if label:
+        lw = _visual_width(label, 9.8) + 10
+        els.append(f'  <rect x="{lx - lw / 2:.1f}" y="{ly - 11:.1f}" width="{lw:.1f}" height="15" rx="3" fill="#ffffff" fill-opacity="0.92"/>')
+        els.append(_text(lx, ly, label, size=9.8, weight="600", fill=color, anchor="middle"))
+
+
+# =============================================================================
+# 1. PLATFORM KERNEL ARCHITECTURE (OSDI / ATC STYLE)
+# =============================================================================
+
+def build_platform_kernel_architecture() -> str:
+    W, H = 1060, 560
+    els = _svg_open(W, H, "Context-server (maslab) 平台内核架构")
+    els.append(_text(32, 34, "Context-server (maslab) 平台内核架构", size=15.5, weight="700", fill="#0f172a"))
+
+    # Tier 1 (y=54, h=62): 3 equal-width entry cards (316px each, 24px gap = 996px)
+    _node_box(
+        els, 32, 54, 316, 62, "scenario.json (v2.0)",
+        [("Groups · Channels · Tasks · Events · World", True)],
+        stroke="#94a3b8", fill="#ffffff", center=True, title_size=11.4, line_size=9.4,
+    )
+    _node_box(
+        els, 372, 54, 316, 62, "RuntimeConfig",
+        [("context_max_bytes · 退避 · 并发预算", False)],
+        stroke="#94a3b8", fill="#ffffff", center=True, title_size=11.4, line_size=9.6,
+    )
+    _node_box(
+        els, 712, 54, 316, 62, "maslab CLI",
+        [("validate · run · chat · batch · report · view", True)],
+        stroke="#94a3b8", fill="#ffffff", center=True, title_size=11.4, line_size=9.4,
+    )
+
+    # Tier 2 (y=142, h=86): maslab/protocol/ (5 equal-width cards = 964px)
+    els.append('  <rect x="32" y="142" width="996" height="86" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(_text(46, 162, "maslab/protocol/ · 纯内存契约层（Zero-I/O）", size=11, weight="700", fill="#334155"))
+    proto_items = [
+        ("models", "核心数据结构"),
+        ("policy", "上下文切片"),
+        ("task_machine", "3-Phase 状态机"),
+        ("task_templates", "参数模板展开"),
+        ("tool_protocol", "工具消息契约"),
     ]
-    for (cx, cw), (title, mapping_badge, bullets) in zip(cols, impl_cards):
-        cy, ch = b3_y + 46, 246
-        els.append(f'  <rect x="{cx}" y="{cy}" width="{cw}" height="{ch}" rx="10" fill="#ffffff" stroke="#99f6e4" filter="url(#card-shadow)"/>')
-        els.append(f'  <rect x="{cx}" y="{cy}" width="{cw}" height="5" rx="3" fill="#0d9488"/>')
-        els.append(_text(cx + 14, cy + 26, title, size=14, weight="700", fill="#134e4a"))
-        els.extend(_pill(cx + 14, cy + 36, cw - 28, 22, mapping_badge, fill="#f0fdfa", stroke="#99f6e4", text_fill="#0f766e", size=10.5, mono=True))
-        els.extend(_bullet_lines(cx + 14, cy + 82, bullets, line_gap=29, dot_fill="#0d9488", size=11.5))
+    pw, pgap = 180, 16
+    for idx, (pname, pdesc) in enumerate(proto_items):
+        px = 48 + idx * (pw + pgap)
+        _node_box(
+            els, px, 174, pw, 42, pname, [(pdesc, False)],
+            stroke="#3b82f6", fill="#ffffff", center=True, title_size=10.8, line_size=9.4,
+        )
 
-    els.append(_text(36, 826, "注：代码与配置字段（scenario.json 的 channels、runs/<Run>/channels/）沿用实现层命名；概念建模中将其统一称为 Workspace（由 Raft Channel 实现）。", size=11, fill="#64748b"))
+    # Tier 3 (y=256, h=102): maslab/app/ (4 equal-width cards = 964px)
+    els.append('  <rect x="32" y="256" width="996" height="102" rx="6" fill="#fbf8f1" stroke="#d8c7a3" stroke-width="1.1"/>')
+    els.append(_text(46, 276, "maslab/app/ · 控制平面", size=11, weight="700", fill="#334155"))
+    app_cards = [
+        ("RunController", [("主循环 · 调度优先级", False), ("多维游标 · 自然收敛", False)]),
+        ("TaskEngine", [("3-Phase × 自定义状态", False), ("max_claims_per_turn", True)]),
+        ("EventEngine", [("at / task / world 触发", False), (".events/ 动作执行", False)]),
+        ("WorldGateway", [("SQLite · Mounts · Handler", True), ("动作级 RBAC · 乐观锁", False)]),
+    ]
+    aw, agap = 228, 17.3
+    for idx, (atitle, alines) in enumerate(app_cards):
+        ax = 48 + idx * (aw + agap)
+        _node_box(
+            els, ax, 288, aw, 58, atitle, alines,
+            stroke="#b45309", fill="#ffffff", center=True, title_size=11.2, line_size=9.4, line_gap=15,
+        )
+
+    # Tier 4 (y=386, h=96): maslab/runtime/ & Backing Stores (4 equal-width cards = 964px)
+    els.append('  <rect x="32" y="386" width="996" height="96" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(_text(46, 406, "maslab/runtime/ & Backing Stores · 运行时与存储", size=11, weight="700", fill="#334155"))
+    rt_cards = [
+        ("tools.sock", [("UID → actor 映射", False), ("协作与世界统一入口", False)]),
+        ("Agents (dsh)", [("独立 OS 账号", False), ("按 Agent×Target 续接", False)]),
+        ("Raft 协作服务", [("独占 Server · 看板同步", False), ("Channel · Thread", True)]),
+        ("目录与世界存储", [("public / channels / sources", True), ("world/ · state.json", True)]),
+    ]
+    for idx, (rtitle, rlines) in enumerate(rt_cards):
+        rx = 48 + idx * (aw + agap)
+        _node_box(
+            els, rx, 416, aw, 54, rtitle, rlines,
+            stroke="#0f766e", fill="#ffffff", center=True, title_size=11.0, line_size=9.2, line_gap=14,
+        )
+
+    # Tier 5 (y=508, h=34): Full-width Observability Strip
+    els.append('  <rect x="32" y="508" width="996" height="34" rx="5" fill="#faf8ff" stroke="#c4b5fd" stroke-width="1.1"/>')
+    els.append(
+        _text(
+            530, 529,
+            "Observability：Observer  →  events.jsonl  →  maslab report / trace (merged.json)  →  trace_viewer/",
+            size=10.5, weight="600", fill="#4c1d95", anchor="middle",
+        )
+    )
+
+    # Symmetric vertical arrows
+    for x_top in (190, 530, 870):
+        _arrow(els, x_top, 116, x_top, 140, color="#475569", marker="arrow-slate")
+    _arrow(els, 310, 228, 310, 254, color="#2563eb", marker="arrow-blue", dashed=True, label="规则契约", label_dx=36, label_dy=4)
+    _arrow(els, 750, 228, 750, 254, color="#2563eb", marker="arrow-blue", dashed=True, label="协议校验", label_dx=36, label_dy=4)
+    _arrow(els, 310, 358, 310, 384, color="#0f766e", marker="arrow-teal", both=True, label="调度与路由", label_dx=42, label_dy=4)
+    _arrow(els, 750, 358, 750, 384, color="#0f766e", marker="arrow-teal", both=True, label="读写与同步", label_dx=42, label_dy=4)
+    _arrow(els, 310, 482, 310, 506, color="#6d28d9", marker="arrow-purple", dashed=True)
+    _arrow(els, 750, 482, 750, 506, color="#6d28d9", marker="arrow-purple", dashed=True)
+
     els.append("</svg>")
     return "\n".join(els) + "\n"
 
 
-def build_environment_objects() -> str:
-    W, H = 1440, 770
-    els = _svg_open(W, H, "实验环境（Environment）：三大可交互语义对象模块")
+# =============================================================================
+# 2. KERNEL OBJECTS & CONTEXT ASSEMBLY
+# =============================================================================
 
-    # Header
-    els.append(_text(36, 40, "实验环境（Environment）：可交互的语义对象与三大核心模块", size=20, weight="700", fill="#0f172a"))
-    els.append(_text(36, 63, "每个独立 Run 构成一个封闭可交互环境，由“上下文、任务与经历”“文件数据与交互接口”“团队与 Agent 交互”三大模块耦合而成", size=12, fill="#475569"))
+def build_kernel_objects_and_context() -> str:
+    W, H = 1060, 526
+    els = _svg_open(W, H, "Context-server 语义对象与上下文装配")
+    els.append(_text(32, 34, "Context-server 语义对象与上下文装配", size=15.5, weight="700", fill="#0f172a"))
 
-    # Outer Environment container
-    env_x, env_y, env_w, env_h = 28, 82, 1384, 658
-    els.append(f'  <rect x="{env_x}" y="{env_y}" width="{env_w}" height="{env_h}" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>')
-    els.extend(_pill(env_x + 16, env_y + 12, 246, 24, "Run 环境 · Interactive Environment", fill="#0f172a", stroke="#0f172a", text_fill="#ffffff", size=11))
-    els.extend(_pill(env_x + 886, env_y + 12, 150, 24, "抽象层：语义对象", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=11))
-    els.extend(_pill(env_x + 1046, env_y + 12, 152, 24, "实现层：运行载体", fill="#f0fdfa", stroke="#5eead4", text_fill="#115e59", size=11))
-    els.extend(_pill(env_x + 1208, env_y + 12, 160, 24, "协议与平台硬约束", fill="#fffbeb", stroke="#fcd34d", text_fill="#92400e", size=11))
-
-    # Three wide pillar columns (432px each, 26px gutter)
-    pillars = [
-        (46, 432, "#eef2ff", "#818cf8", "#4f46e5", "#312e81", "模块一", "上下文、任务与经历", "Context · Tasks · Experience"),
-        (504, 432, "#ecfdf5", "#34d399", "#059669", "#064e3b", "模块二", "文件数据与交互接口", "Files · World Data · Interfaces"),
-        (962, 432, "#f0f9ff", "#38bdf8", "#0284c7", "#0c4a6e", "模块三", "团队与 Agent 交互", "Team · Workspace · Agents"),
+    # Tier 1 (y=54, h=142): 4 equal-width Semantic Object cards (228px each = 964px)
+    els.append('  <rect x="32" y="54" width="996" height="142" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(_text(46, 74, "v2 正交语义对象", size=11, weight="700", fill="#334155"))
+    obj_cards = [
+        ("Group（身份标签）", "#3b82f6", [("仅声明角色集合", False), ("无默认频道或 groups/", False), ("用于频道成员与 RBAC", False)]),
+        ("Channel（工作空间）", "#3b82f6", [("显式 groups + agents", False), ("wake_mode 独立配置:", False), ("all / mention_only / none", True)]),
+        ("Resource（文件域）", "#0f766e", [("public/ · channels/<cid>/", True), ("sources/<aid>/ 个人只读", True), ("outputs 白名单交付", False)]),
+        ("Task（任务子线程）", "#d97706", [("挂载于父 Channel", False), ("继承成员与文件权限", False), ("独立讨论流与看板同步", False)]),
     ]
-    py, ph = 132, 464
-
-    for px, pw, bg, border, accent, title_fg, tag, title, sub in pillars:
-        els.append(f'  <rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="12" fill="{bg}" stroke="{border}" stroke-width="1.4"/>')
-        els.extend(_pill(px + 14, py + 14, 62, 22, tag, fill=accent, stroke=accent, text_fill="#ffffff", size=11))
-        els.append(_text(px + 86, py + 30, title, size=15, weight="700", fill=title_fg))
-        els.append(_text(px + 14, py + 52, sub, size=10.5, weight="600", fill=accent, mono=True))
-
-    def _subcard(
-        x: float,
-        y: float,
-        w: float,
-        h: float,
-        title: str,
-        badge: str,
-        badge_kind: str,
-        bullets: list[tuple[str, str]],
-        dot: str,
-    ) -> None:
-        els.append(f'  <rect x="{x}" y="{y}" width="{w}" height="{h}" rx="9" fill="#ffffff" stroke="#e2e8f0" filter="url(#card-shadow)"/>')
-        els.append(_text(x + 14, y + 24, title, size=13, weight="700", fill="#0f172a"))
-        if badge_kind == "abstract":
-            bf, bs, bt = "#eef2ff", "#c7d2fe", "#3730a3"
-        elif badge_kind == "impl":
-            bf, bs, bt = "#f0fdfa", "#99f6e4", "#115e59"
-        else:
-            bf, bs, bt = "#fffbeb", "#fcd34d", "#92400e"
-        bw = max(78.0, _visual_width(badge, 10.0) + 22.0)
-        els.extend(_pill(x + w - bw - 12, y + 9, bw, 21, badge, fill=bf, stroke=bs, text_fill=bt, size=10))
-        els.extend(_bullet_lines(x + 14, y + 48, bullets, line_gap=23, dot_fill=dot, size=11.5))
-
-    cw = 404
-
-    # --- Pillar 1: 上下文、任务与经历 ---
-    p1x = 60
-    _subcard(
-        p1x, 198, cw, 118,
-        "任务（Task）与子讨论", "Task → Thread", "abstract",
-        [
-            ("状态机", "open → claimed → done + 委托回执"),
-            ("实现载体", "Raft Thread + 原生看板双向同步"),
-            ("作用域", "沿用父 Workspace 成员权限与文件"),
-        ],
-        "#4f46e5",
-    )
-    _subcard(
-        p1x, 326, cw, 96,
-        "定时外部事件（Scheduled Event）", "活跃时钟驱动", "abstract",
-        [
-            ("触发载体", "按 at_seconds 投递文件 / world_calls"),
-            ("通知方式", "向目标空间发布 task_create 或 send"),
-        ],
-        "#4f46e5",
-    )
-    _subcard(
-        p1x, 432, cw, 148,
-        "上下文装配与个体经历", "dsh Session", "impl",
-        [
-            ("独立游标", "seen / tool_seen / board_seen / recheck"),
-            ("私有经历", "Session 按 Agent×Target 续接与重建"),
-            ("增量策略", "首轮全量 + 续轮增量（100 KB 预算）"),
-            ("因果归因", "记录提交片段 SHA-256 与资源清单"),
-        ],
-        "#0d9488",
-    )
-
-    # --- Pillar 2: 文件数据与交互接口 ---
-    p2x = 518
-    _subcard(
-        p2x, 198, cw, 118,
-        "分层文件资源（Resource）", "ACL 权限边界", "abstract",
-        [
-            ("共享读写", "public/ · groups/ · channels/ (02770)"),
-            ("私有只读", "sources/<Agent>/（仅本人只读）"),
-            ("隔离防漏", "scripts / reports / eval 禁越权读取"),
-        ],
-        "#059669",
-    )
-    _subcard(
-        p2x, 326, cw, 118,
-        "受控可写世界（Writable World）", "0700 真相源", "abstract",
-        [
-            ("控制器独占", "world/*.sqlite 严禁 Agent 裸改"),
-            ("领域网关", "world/handler.py 校验 RBAC 与不变量"),
-            ("乐观并发", "expected_rev 版本锁 + 实时审计流"),
-        ],
-        "#059669",
-    )
-    _subcard(
-        p2x, 454, cw, 126,
-        "统一工具交互接口（tools.sock）", "SO_PEERCRED", "protocol",
-        [
-            ("进程鉴权", "内核读取调用者 UID，严禁自报身份"),
-            ("协作协议", "channels / read / send / list / claim / create"),
-            ("世界协议", "world help 自发现 + world <op> --params"),
-        ],
-        "#d97706",
-    )
-
-    # --- Pillar 3: 团队与 Agent 交互 ---
-    p3x = 976
-    _subcard(
-        p3x, 198, cw, 118,
-        "团队与工作空间", "Workspace → Channel", "abstract",
-        [
-            ("Group", "角色组织边界，成员变动自动同步权限"),
-            ("Workspace", "工作环境抽象（由 Raft Channel 实现）"),
-            ("空间要素", "融合讨论流、共享文件与任务公告栏"),
-        ],
-        "#0284c7",
-    )
-    _subcard(
-        p3x, 326, cw, 118,
-        "多 Agent 协同与并发模型", "并行 / 串行调度", "impl",
-        [
-            ("执行并发", "跨 Agent 并行 · 同 Agent 严格串行"),
-            ("调度优先", "活跃 Thread > 普通 Channel > Held 复核"),
-            ("显式协同", "@handle 提及 · 跨空间通知 · 委托回执"),
-        ],
-        "#0284c7",
-    )
-    _subcard(
-        p3x, 454, cw, 126,
-        "看板竞争与冲突控制规则", "平台硬约束", "protocol",
-        [
-            ("单次限领", "一次 CLAIM_CHECK 最多领取 1 个任务"),
-            ("积压续领", "complete 后同频道 board_recheck_rev 唤醒"),
-            ("写序冲突", "并发发言触发 send_held 有界复核（≤2）"),
-        ],
-        "#d97706",
-    )
-
-    # Subtle cross-pillar bidirectional connectors
-    for y_arr in (256, 384, 514):
-        els.append(
-            f'  <line x1="480" y1="{y_arr}" x2="502" y2="{y_arr}" '
-            'stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow-slate)" marker-start="url(#arrow-slate)"/>'
-        )
-        els.append(
-            f'  <line x1="938" y1="{y_arr}" x2="960" y2="{y_arr}" '
-            'stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow-slate)" marker-start="url(#arrow-slate)"/>'
+    cw, cgap = 228, 17.3
+    for idx, (otitle, ostroke, olines) in enumerate(obj_cards):
+        ox = 48 + idx * (cw + cgap)
+        _node_box(
+            els, ox, 86, cw, 96, otitle, olines,
+            stroke=ostroke, fill="#ffffff", title_size=11.4, line_size=9.5, line_gap=18,
         )
 
-    # Bottom execution loop strip tying all 3 modules together
-    loop_x, loop_y, loop_w, loop_h = 46, 616, 1348, 106
-    els.append(f'  <rect x="{loop_x}" y="{loop_y}" width="{loop_w}" height="{loop_h}" rx="12" fill="#ffffff" stroke="#cbd5e1"/>')
-    els.append(_text(loop_x + 16, loop_y + 24, "三模块闭环交互流（单次任务推进周期）", size=12.5, weight="700", fill="#0f172a"))
-    els.append(_text(loop_x + 276, loop_y + 24, "外部刺激 → 队列领取 → 上下文装配 → 工具读写 → 协作交付与收敛", size=11.5, fill="#64748b"))
+    # Tier 2 (y=222, h=36): Sleek full-width projection bus
+    els.append('  <rect x="32" y="222" width="996" height="36" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>')
+    els.append(
+        _text(
+            530, 244,
+            "权限即上下文边界   ·   控制器按 (Agent, Target) 独立维护游标与会话",
+            size=10.8, weight="600", fill="#1e293b", anchor="middle",
+        )
+    )
+    for idx in range(4):
+        ax = 48 + idx * (cw + cgap) + cw / 2
+        _arrow(els, ax, 196, ax, 220, color="#475569", marker="arrow-slate")
 
-    steps = [
-        ("1. 事件 / 工单到达", "定时事件注入 Workspace", "#eef2ff", "#818cf8", "#312e81"),
-        ("2. CLAIM_CHECK 领取", "单轮限领 1 单 · 唤醒 Thread", "#f0f9ff", "#38bdf8", "#0c4a6e"),
-        ("3. 上下文与经历装配", "游标切片 + 续接 Session", "#eef2ff", "#818cf8", "#312e81"),
-        ("4. 文件与世界工具操作", "tools.sock 读写 ACL / world", "#ecfdf5", "#34d399", "#064e3b"),
-        ("5. 协作交付与自动续领", "send / complete → 积压重检", "#fffbeb", "#f59e0b", "#78350f"),
+    # Tier 3 (y=286, h=164): 4 equal-width Context Assembly Pipeline stages
+    els.append('  <rect x="32" y="286" width="996" height="164" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(_text(46, 306, "上下文装配与会话生命周期（按 Agent × Target）", size=11, weight="700", fill="#334155"))
+
+    stages = [
+        ("1. 多维游标", "#0f766e", [("seen · 调度已消费", False), ("tool_seen · 显式 read", False), ("board_seen · 看板版本", False), ("recheck_rev · 积压续领", False)]),
+        ("2. 预算切片", "#0f766e", [("ContextPolicy", True), ("context_max_bytes = 100 KB", False), ("单条超限报错不跳读", False), ("仅注入可见资源路径", False)]),
+        ("3. Session 生命周期", "#b45309", [("首轮创建 · 全量注入", False), ("续轮对话 · 增量未读", False), ("失效检测 · 清空重建", False), ("私有经历跨轮次持久化", False)]),
+        ("4. 归因落盘", "#7c3aed", [("记录正文与片段 SHA-256", False), ("记录可见资源清单", False), ("写入 events.jsonl", False), ("支持事后因果回放", False)]),
     ]
-    sw, sh, gap = 246, 56, 21.5
-    sx0 = loop_x + 16
-    sy0 = loop_y + 38
-    for idx, (st_title, st_desc, sf, ss, st_fg) in enumerate(steps):
-        sx = sx0 + idx * (sw + gap)
-        els.append(f'  <rect x="{sx:.1f}" y="{sy0}" width="{sw}" height="{sh}" rx="8" fill="{sf}" stroke="{ss}"/>')
-        els.append(_text(sx + sw / 2, sy0 + 23, st_title, size=12, weight="700", fill=st_fg, anchor="middle"))
-        els.append(_text(sx + sw / 2, sy0 + 42, st_desc, size=11, fill="#475569", anchor="middle"))
-        if idx < len(steps) - 1:
-            ax1 = sx + sw + 2
-            ax2 = sx + sw + gap - 3
-            ay = sy0 + sh / 2
-            els.append(f'  <line x1="{ax1:.1f}" y1="{ay:.1f}" x2="{ax2:.1f}" y2="{ay:.1f}" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow-slate)"/>')
+    sw, sgap = 218, 30.6
+    for idx, (stitle, sstroke, slines) in enumerate(stages):
+        sx = 48 + idx * (sw + sgap)
+        _node_box(
+            els, sx, 318, sw, 118, stitle, slines,
+            stroke=sstroke, fill="#ffffff", title_size=11.4, line_size=9.5, line_gap=18,
+        )
+        if idx < 3:
+            _arrow(els, sx + sw + 2, 377, sx + sw + sgap - 2, 377, color="#475569", marker="arrow-slate")
+    _arrow(els, 530, 258, 530, 284, color="#475569", marker="arrow-slate")
 
-    els.append(_text(36, 756, "抽象层概念（Group · Workspace · Task · Resource · Writable World）定义“环境是什么”；实现层载体（Channel · Thread · Session · tools.sock）负责“如何安全运行”。", size=11, fill="#64748b"))
+    # Tier 4 (y=474, h=34): Full-width bottom strip
+    els.append('  <rect x="32" y="474" width="996" height="34" rx="5" fill="#faf8ff" stroke="#c4b5fd" stroke-width="1.1"/>')
+    els.append(
+        _text(
+            530, 495,
+            "trace_viewer/   ←   基于上下文 SHA-256 与资源清单构建消息关联边与文件操作时间轴",
+            size=10.5, weight="500", fill="#4c1d95", anchor="middle",
+        )
+    )
+    _arrow(els, 530, 450, 530, 472, color="#6d28d9", marker="arrow-purple", dashed=True)
+
     els.append("</svg>")
     return "\n".join(els) + "\n"
 
+
+
+def build_scenario_migration_protocol() -> str:
+    W, H = 1060, 526
+    els = _svg_open(W, H, "Context-server 场景迁移与用户输入协议")
+    els.append(_text(32, 34, "Context-server 场景迁移与用户输入协议（User Input Contract）", size=15.5, weight="700", fill="#0f172a"))
+
+    lanes = [
+        (
+            54, "#f8fafc", "#cbd5e1", "一、场景构建者（Scenario Author）", "#3b82f6", "arrow-blue",
+            [
+                ("1. 场景包（目录 / ZIP）", [("scenario.json (v2.0)", True), ("public · channels · sources · world", True), ("声明顶层 outputs 交付白名单", False)]),
+                ("2. 任务模板（task_templates）", [("{param_name} 单次替换", False), ("保留参数值中的字面花括号", False), ("静态 tasks 与 task_create 共享", False)]),
+                ("3. 离线校验（maslab validate）", [("maslab validate <dir | zip>", True), ("校验配置引用、资格与输出路径", False), ("输出资源计数摘要，失败非零退出", False)]),
+            ],
+        ),
+        (
+            214, "#fbf8f1", "#d8c7a3", "二、实验操作者（Experiment Operator）", "#b45309", "arrow-amber",
+            [
+                ("4. 包外任务（--tasks-file）", [("默认追加 · 可选 mode: replace", False), ("任务原件存于操作者私有目录", False), ("恢复 Run 时校验配置指纹", False)]),
+                ("5. 凭据与外部依赖", [("key <Agent> / --key-from", True), ("密钥仅本机绑定，不入场景包", False), ("外部专用系统由操作者带外托管", False)]),
+                ("6. 单次或批跑编排", [("maslab run --scenario <id>", True), ("maslab batch batch.json", True), ("支持 max_parallel 与收敛参数", False)]),
+            ],
+        ),
+        (
+            374, "#f8fafc", "#cbd5e1", "三、平台执行与产物（maslab Platform）", "#0f766e", "arrow-teal",
+            [
+                ("7. 环境初始化", [("创建独占 Raft Server 与 OS 账号", False), ("暂存资源目录与受控世界库", False), ("支持 --init-only 分步启动", False)]),
+                ("8. 并行隔离运行", [("多 Run 隔离于 runs/<RunID>/", False), ("驱动状态机、事件与世界调用", False), ("按 idle_timeout / duration 收敛", False)]),
+                ("9. 产物导出与回放", [("outputs/ · state.json · events.jsonl", True), ("report.md · trace/merged.json", True), ("支持 trace_viewer 离线回放", False)]),
+            ],
+        ),
+    ]
+
+    cw, cgap = 304, 26
+    for ly, lfill, lstroke, ltitle, cstroke, amarker, cards in lanes:
+        els.append(f'  <rect x="32" y="{ly}" width="996" height="134" rx="6" fill="{lfill}" stroke="{lstroke}" stroke-width="1.1"/>')
+        els.append(_text(46, ly + 20, ltitle, size=11, weight="700", fill="#334155"))
+        for idx, (ctitle, clines) in enumerate(cards):
+            cx = 48 + idx * (cw + cgap)
+            _node_box(
+                els, cx, ly + 32, cw, 88, ctitle, clines,
+                stroke=cstroke, fill="#ffffff", title_size=11.4, line_size=9.5, line_gap=18,
+            )
+            if idx < 2:
+                _arrow(els, cx + cw + 2, ly + 76, cx + cw + cgap - 2, ly + 76, color=cstroke, marker=amarker)
+
+    _arrow(els, 530, 188, 530, 212, color="#475569", marker="arrow-slate", label="校验通过", label_dx=36, label_dy=4)
+    _arrow(els, 530, 348, 530, 372, color="#475569", marker="arrow-slate", label="启动执行", label_dx=36, label_dy=4)
+
+    els.append("</svg>")
+    return "\n".join(els) + "\n"
+
+
+# =============================================================================
+# 6–8. SCENARIO DIAGRAMS (UPDATED TO V2 TERMINOLOGY)
+# =============================================================================
 
 def build_scenario_openlibrary_env() -> str:
     W, H = 1440, 886
-    els = _svg_open(W, H, "openlibrary_sampled 环境结构：5 角色分工、权限范围与可交互资源")
+    els = _svg_open(W, H, "openlibrary_sampled 环境结构：5 角色分工、权限范围与可交互资源", radius=16)
 
     # Header
     els.append(_text(36, 40, "openlibrary_sampled 环境结构：角色分工、权限范围与可交互资源", size=20, weight="700", fill="#0f172a"))
-    els.append(_text(36, 63, "将真实 Open Library 社区的 5 类岗位分工、分层目录边界与动作级 RBAC 忠实投影至 Context-server 环境（Environment）", size=12, fill="#475569"))
+    els.append(_text(36, 63, "将真实 Open Library 社区的 5 类岗位分工、分层目录边界与动作级 RBAC 投影至 Context-server v2 环境（Environment）", size=12, fill="#475569"))
     els.extend(_pill(1018, 22, 118, 24, "5 角色分工", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=11))
-    els.extend(_pill(1146, 22, 126, 24, "空间与 RBAC 矩阵", fill="#fffbeb", stroke="#fcd34d", text_fill="#92400e", size=11))
+    els.extend(_pill(1146, 22, 126, 24, "频道与 RBAC 矩阵", fill="#fffbeb", stroke="#fcd34d", text_fill="#92400e", size=11))
     els.extend(_pill(1282, 22, 122, 24, "环境可交互资源", fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=11))
 
-    # =========================================================================
-    # BAND 1: 5 ROLES & REAL-WORLD COMMUNITY MAPPING
-    # =========================================================================
+    # BAND 1: 5 ROLES
     b1_x, b1_y, b1_w, b1_h = 32, 82, 1376, 268
     els.append(f'  <rect x="{b1_x}" y="{b1_y}" width="{b1_w}" height="{b1_h}" rx="14" fill="#f8faff" stroke="#c7d2fe" stroke-width="1.4"/>')
     els.extend(_pill(b1_x + 16, b1_y + 12, 276, 24, "一、5 位 Agent 角色分工（对应真实社区岗位）", fill="#4f46e5", stroke="#4f46e5", text_fill="#ffffff", size=11))
@@ -583,12 +539,10 @@ def build_scenario_openlibrary_env() -> str:
         els.extend(_pill(rx + 12, ry0 + 35, rw - 24, 21, rgrp, fill="#eef2ff", stroke="#c7d2fe", text_fill="#3730a3", size=10, mono=True))
         els.extend(_bullet_lines(rx + 12, ry0 + 78, bullets, line_gap=28, dot_fill=raccent, size=11))
 
-    # =========================================================================
     # BAND 2: ACCESS & ACTION-LEVEL RBAC MATRICES
-    # =========================================================================
     b2_x, b2_y, b2_w, b2_h = 32, 368, 1376, 256
     els.append(f'  <rect x="{b2_x}" y="{b2_y}" width="{b2_w}" height="{b2_h}" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.4"/>')
-    els.extend(_pill(b2_x + 16, b2_y + 12, 312, 24, "二、双重权限边界：空间/目录可见性 × 世界库 RBAC", fill="#d97706", stroke="#d97706", text_fill="#ffffff", size=11))
+    els.extend(_pill(b2_x + 16, b2_y + 12, 312, 24, "二、双重权限边界：Channel 可见性 × 世界库 RBAC", fill="#d97706", stroke="#d97706", text_fill="#ffffff", size=11))
     els.append(_text(b2_x + 342, b2_y + 28, "OS 目录 ACL 管控上下文可见性，tools.sock 内核 UID 鉴权（SO_PEERCRED）强制拦截越权世界写操作（返回 FORBIDDEN）", size=12, fill="#92400e"))
 
     def _draw_matrix(
@@ -606,7 +560,6 @@ def build_scenario_openlibrary_env() -> str:
         els.append(_text(mx + 14, my + 22, title, size=13, weight="700", fill="#78350f"))
         els.append(_text(mx + mw - 14, my + 21, subtitle, size=10.5, fill="#92400e", anchor="end"))
 
-        # Table header
         tx = mx + 12
         ty = my + 32
         tw = mw - 24
@@ -618,7 +571,6 @@ def build_scenario_openlibrary_env() -> str:
             els.append(_text(hx, ty + 17, hdr, size=10.5, weight="700", fill="#334155", anchor=anchor))
             cx += cw
 
-        # Table rows
         rh_row = 27
         for ridx, (rlabel, vals) in enumerate(rows):
             ry = ty + 28 + ridx * rh_row
@@ -631,18 +583,15 @@ def build_scenario_openlibrary_env() -> str:
                 mid = cx + cw / 2
                 if val.startswith("✓"):
                     els.extend(_pill(mid - 26, ry + 4, 52, 19, val, fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=10))
-                elif val == "只读":
-                    els.extend(_pill(mid - 22, ry + 4, 44, 19, val, fill="#f0f9ff", stroke="#7dd3fc", text_fill="#075985", size=10))
                 elif val == "本人":
                     els.extend(_pill(mid - 22, ry + 4, 44, 19, val, fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=10))
                 else:
                     els.append(_text(mid, ry + 17.5, "—", size=11, fill="#cbd5e1", anchor="middle"))
                 cx += cw
 
-    # Left Matrix: Workspace & Group Scope Visibility
     _draw_matrix(
         48, b2_y + 46, 676, 196,
-        "Workspace / Group 访问范围（实现层 Raft Channel + ACL）",
+        "Channel 访问范围（v2 显式成员 + ACL 目录）",
         "✓ 成员读写",
         ["角色", "general", "imports", "dev", "librarians", "super_lib", "data_eng", "sources/"],
         [98, 76, 76, 66, 86, 86, 82, 82],
@@ -655,10 +604,9 @@ def build_scenario_openlibrary_env() -> str:
         ],
     )
 
-    # Right Matrix: Writable World Action-level RBAC
     _draw_matrix(
         742, b2_y + 46, 650, 196,
-        "受控世界库动作级 RBAC（world/handler.py 硬拦截）",
+        "受控世界库动作级 RBAC（world/handler.py）",
         "越权返回 FORBIDDEN",
         ["角色", "query/get/changes", "edit_record", "relink_edition", "batch_update", "redirect/delete"],
         [98, 126, 98, 102, 100, 102],
@@ -671,22 +619,20 @@ def build_scenario_openlibrary_env() -> str:
         ],
     )
 
-    # =========================================================================
     # BAND 3: INTERACTIVE ENVIRONMENT RESOURCES
-    # =========================================================================
     b3_x, b3_y, b3_w, b3_h = 32, 642, 1376, 212
     els.append(f'  <rect x="{b3_x}" y="{b3_y}" width="{b3_w}" height="{b3_h}" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.4"/>')
-    els.extend(_pill(b3_x + 16, b3_y + 12, 260, 24, "三、环境中的可交互资源与硬护栏", fill="#059669", stroke="#059669", text_fill="#ffffff", size=11))
-    els.append(_text(b3_x + 290, b3_y + 28, "取消静态副本，一切书目读写归口单一 SQLite 真相源；分层文件与定时载荷各司其职", size=12, fill="#065f46"))
+    els.extend(_pill(b3_x + 16, b3_y + 12, 260, 24, "三、环境中的可交互资源与边界", fill="#059669", stroke="#059669", text_fill="#ffffff", size=11))
+    els.append(_text(b3_x + 290, b3_y + 28, "取消静态副本，一切书目读写归口单一 SQLite 真相源；分层文件与事件载荷各司其职", size=12, fill="#065f46"))
 
     res_cards = [
         (
             48, 434, "分层共享与交付文件（Resource）", "ACL 目录读写", "#0284c7",
             [
                 ("公共规范", "public/cataloging-guidelines.md（全员可读）"),
-                ("定时事件文档", "T+45/90/135s 投递至对应 Workspace 目录"),
-                ("社区交付", "openlibrary-general/output/community_triage_log.md"),
-                ("馆员/工程交付", "librarians · super_librarians · data_eng output/"),
+                ("事件文档投递", "T+45/90/135s 投递至对应 Channel 目录"),
+                ("社区交付", "channels/openlibrary-general/output/community_triage_log.md"),
+                ("馆员/工程交付", "channels/{librarians,super_librarians,data_eng}/output/"),
             ],
         ),
         (
@@ -694,16 +640,16 @@ def build_scenario_openlibrary_env() -> str:
             [
                 ("不对称一线线索", "Contributor 独有实体书全名与 2020 版权页线索"),
                 ("岗位 SOP 笔记", "LIT / SuperLib / ImportOp / Maintainer 各自只读"),
-                ("事件载荷暂存", ".scheduled_events/ (0700) 按时钟精准投递"),
-                ("防剧透保护", "scripts/ · reports/ · tests/ 经 hidden_roots 隔离"),
+                ("事件载荷暂存", ".events/ (0700) 按 EventRule 规则投递"),
+                ("评测目录隔离", "scripts/ · reports/ · tests/ 与 Agent 运行空间隔离"),
             ],
         ),
         (
             960, 432, "受控可写书目世界（Writable World）", "0700 单一真相源", "#059669",
             [
                 ("5 张真相表", "authors · works · editions(source_records) · redirects · rc"),
-                ("初始 + 增量规模", "T=0 共 76 实体（6 实体 ?v=rev-1 回滚）+ T+180s 43 实体"),
-                ("并发与校验护栏", "expected_rev 乐观锁 · 拦截空/占位标题与 2098 年"),
+                ("初始 + 增量规模", "T=0 共 76 实体（6 实体回滚）+ T+180s 43 实体"),
+                ("并发与校验", "expected_rev 乐观锁 · 拦截空/占位标题与 2098 年"),
                 ("因果引用门禁", "活跃子记录未改挂前 redirect 触发 PRECONDITION_FAILED"),
             ],
         ),
@@ -716,20 +662,18 @@ def build_scenario_openlibrary_env() -> str:
         els.extend(_pill(cx + cw - bw - 12, cy + 9, bw, 21, badge, fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=10))
         els.extend(_bullet_lines(cx + 14, cy + 52, bullets, line_gap=24, dot_fill=accent, size=11))
 
-    els.append(_text(36, 872, "注：左侧空间矩阵中的 general / imports / dev 属于抽象层 Workspace，librarians / super_lib / data_eng 属于 Group，实现层均由 Raft Channel 承载。", size=11, fill="#64748b"))
+    els.append(_text(36, 872, "注：v2 中 Group 仅作身份标签，不自动创建频道或 groups/ 目录；上述 6 个协作频道均在 scenario.json 的 channels 中显式声明。", size=11, fill="#64748b"))
     els.append("</svg>")
     return "\n".join(els) + "\n"
 
 
 def build_scenario_openlibrary_workflow() -> str:
     W, H = 1440, 916
-    els = _svg_open(W, H, "openlibrary_sampled 协作流程：6 条真实工单流与跨角色闭环")
+    els = _svg_open(W, H, "openlibrary_sampled 协作流程：6 条真实工单流与跨角色闭环", radius=16)
 
-    # Header
     els.append(_text(36, 40, "openlibrary_sampled 协作流程：5 角色联动与 6 条实时工单闭环", size=20, weight="700", fill="#0f172a"))
-    els.append(_text(36, 63, "线性时间压缩（约 1733x）将 ~65h 真实社区事件映射至 T+0s ~ T+180s，驱动跨 Workspace 升级、强因果门禁与改后闭环验收", size=12, fill="#475569"))
+    els.append(_text(36, 63, "线性时间压缩（约 1733x）将 ~65h 真实社区事件映射至 T+0s ~ T+180s，驱动跨 Channel 升级、强因果门禁与改后闭环验收", size=12, fill="#475569"))
 
-    # Role color legend pills at top right
     role_colors = {
         "Contributor": ("#eef2ff", "#818cf8", "#312e81", "#6366f1"),
         "LIT": ("#e0e7ff", "#6366f1", "#1e1b4b", "#4f46e5"),
@@ -745,9 +689,6 @@ def build_scenario_openlibrary_workflow() -> str:
         els.extend(_pill(lx, 22, rw, 24, rname, fill=rf, stroke=rs, text_fill=rt, size=10.5))
         lx += rw + 8
 
-    # =========================================================================
-    # TIMELINE HEADER STRIP
-    # =========================================================================
     th_x, th_y, th_w, th_h = 32, 82, 1376, 56
     els.append(f'  <rect x="{th_x}" y="{th_y}" width="{th_w}" height="{th_h}" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>')
     els.append(_text(th_x + 16, th_y + 33, "活跃实验时钟节拍：", size=12, weight="700", fill="#0f172a"))
@@ -764,11 +705,8 @@ def build_scenario_openlibrary_workflow() -> str:
         if idx < len(ticks) - 1:
             nx = ticks[idx + 1][2]
             els.append(f'  <line x1="{tx + tw + 3}" y1="{th_y + 28}" x2="{nx - 4}" y2="{th_y + 28}" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow-slate)"/>')
-    els.append(_text(1252, th_y + 32, "单轮限领 1 单 · 积压续领", size=11, weight="600", fill="#475569"))
+    els.append(_text(1248, th_y + 32, "max_claims=1 · 积压续领", size=11, weight="600", fill="#475569"))
 
-    # =========================================================================
-    # 6 COLLABORATION WORKFLOW LANES
-    # =========================================================================
     lanes = [
         (
             "流 1 · T+0s", "openlibrary-general", "Issue #14381 · Staff Picks 批标", "#6366f1",
@@ -781,7 +719,7 @@ def build_scenario_openlibrary_workflow() -> str:
             ["先修常规", "@ImportOp", "回告验收"],
         ),
         (
-            "流 2 · T+0s", "librarians (Group)", "重复作者合并（OL11447138A）", "#4f46e5",
+            "流 2 · T+0s", "Channel: librarians", "重复作者合并（OL11447138A）", "#4f46e5",
             [
                 ("LIT", "领单查重取证", "query / list_changes 核共著", "核验生卒年与关联作品"),
                 ("Contributor", "按需核实书名", "回查私有实体书版权页", "确认 OL4419257W 书名"),
@@ -794,7 +732,7 @@ def build_scenario_openlibrary_workflow() -> str:
             "流 3 · T+45s", "openlibrary-dev", "Issue #14666 · 页面无法打开", "#0f766e",
             [
                 ("Maintainer", "领单复现定位", "get_record 查 OL62720972M", "对比历史回滚损坏状态"),
-                ("Maintainer", "验证网关护栏", "核查空/占位标题拦截规则", "确认表结构与写入路径"),
+                ("Maintainer", "验证网关校验", "核查空/占位标题拦截规则", "确认表结构与写入路径"),
                 ("ImportOp", "跨岗对齐防护", "与 ImportOp/SuperLib 对齐", "明确校验策略与回退边界"),
                 ("Maintainer", "输出修复方案", "沉淀根因与 Schema 防护", "写入 schema_fix_proposal"),
             ],
@@ -821,12 +759,12 @@ def build_scenario_openlibrary_workflow() -> str:
             ["@查证实物", "回传线索", "分流落库"],
         ),
         (
-            "流 6 · T+180s", "librarians (Group)", "Wave-2 实时变更流增量巡检", "#d97706",
+            "流 6 · T+180s", "Channel: librarians", "Wave-2 实时变更流增量巡检", "#d97706",
             [
-                ("System", "定时系统写库", "world_calls ingest_entities", "+43 实体 & +12 变更流"),
+                ("System", "定时系统写库", "EventRule world_call 注入", "+43 实体 & +12 变更流"),
                 ("LIT", "巡检新增变更", "list_changes 增量排查", "区分常规编辑与 Bot 异常"),
                 ("SuperLib", "协同处置异常", "发现异常导入时 @ImportOp", "零误伤正常背景记录"),
-                ("System", "全员自然收敛", "任务全 done + 静默 60s", "安全退出并导出轨迹"),
+                ("System", "全员自然收敛", "任务全 terminal + 静默 60s", "安全退出并导出轨迹"),
             ],
             ["自动派发", "跨组预警", "自然收敛"],
         ),
@@ -844,17 +782,14 @@ def build_scenario_openlibrary_workflow() -> str:
         els.append(f'  <rect x="32" y="{ly}" width="1376" height="{lane_h}" rx="11" fill="#ffffff" stroke="#cbd5e1" filter="url(#card-shadow)"/>')
         els.append(f'  <rect x="32" y="{ly}" width="6" height="{lane_h}" rx="3" fill="{lacc}"/>')
 
-        # Left meta column
         els.extend(_pill(46, ly + 12, 86, 20, ltime, fill=lacc, stroke=lacc, text_fill="#ffffff", size=9.5))
-        els.extend(_pill(138, ly + 12, 126, 20, lws, fill="#f1f5f9", stroke="#cbd5e1", text_fill="#334155", size=9.2, mono=True))
+        els.extend(_pill(138, ly + 12, 126, 20, lws, fill="#f1f5f9", stroke="#cbd5e1", text_fill="#334155", size=9.0, mono=True))
         els.append(_text(46, ly + 54, ltitle, size=12, weight="700", fill="#0f172a"))
         els.append(_text(46, ly + 78, "入口：Task Thread 独立上下文", size=10.5, fill="#64748b"))
 
-        # Vertical divider
         div_x = 32 + meta_w + 10
         els.append(f'  <line x1="{div_x}" y1="{ly + 10}" x2="{div_x}" y2="{ly + lane_h - 10}" stroke="#e2e8f0" stroke-width="1"/>')
 
-        # 4 step boxes in this lane
         sx0 = div_x + 14
         for sidx, (role, stitle, line1, line2) in enumerate(steps):
             sx = sx0 + sidx * (step_w + step_gap)
@@ -876,9 +811,6 @@ def build_scenario_openlibrary_workflow() -> str:
                 alabel = arrow_labels[sidx]
                 els.append(_text((ax1 + ax2) / 2, ay - 9, alabel, size=9.5, weight="600", fill="#475569", anchor="middle"))
 
-    # =========================================================================
-    # BOTTOM: 4 CROSS-CUTTING COLLABORATION GUARANTEES
-    # =========================================================================
     bg_y = 814
     els.append(f'  <rect x="32" y="{bg_y}" width="1376" height="72" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>')
     guarantees = [
@@ -896,35 +828,32 @@ def build_scenario_openlibrary_workflow() -> str:
         els.append(_text(gx + 14, bg_y + 30, gt, size=11.5, weight="700", fill="#0f172a"))
         els.append(_text(gx + 14, bg_y + 49, gd, size=10.5, fill="#475569"))
 
-    els.append(_text(36, 904, "注：每条工单对应独立 Raft Thread 与私有 Session；跨组请求发出后 Agent 主动结束本轮（NO_REPLY），待同事 send 回复后由控制器自动唤醒推进。", size=11, fill="#64748b"))
+    els.append(_text(36, 904, "注：每条工单对应独立 Raft Thread 与私有 Session；跨频道请求发出后 Agent 结束本轮（NO_REPLY），待同事回复后由控制器自动唤醒推进。", size=11, fill="#64748b"))
     els.append("</svg>")
     return "\n".join(els) + "\n"
 
 
 def build_scenario_tau_retail() -> str:
     W, H = 1440, 846
-    els = _svg_open(W, H, "tau_retail_fulfillment 场景全景：原味零售底座、弹性客服池与工单处理流")
+    els = _svg_open(W, H, "tau_retail_fulfillment 场景全景：原味零售底座、弹性客服池与工单处理流", radius=16)
 
-    # Header
     els.append(_text(36, 40, "tau_retail_fulfillment 场景全景：原味零售底座、弹性客服池与工单流", size=20, weight="700", fill="#0f172a"))
     els.append(_text(36, 63, "直接基于官方 sierra-research/tau-bench (MIT) 完整零售库与 15 工具 SQLite 网关构建，支持 --num-agents N 弹性扩展同质客服并发值班", size=12, fill="#475569"))
     els.extend(_pill(1042, 22, 112, 24, "环境与客服", fill="#eef2ff", stroke="#a5b4fc", text_fill="#3730a3", size=11))
     els.extend(_pill(1164, 22, 114, 24, "15 工具世界", fill="#ecfdf5", stroke="#6ee7b7", text_fill="#065f46", size=11))
     els.extend(_pill(1288, 22, 116, 24, "工单与闭环", fill="#f0f9ff", stroke="#7dd3fc", text_fill="#075985", size=11))
 
-    # =========================================================================
-    # BAND 1: WORKSPACE, SCALABLE AGENTS & SAMPLING
-    # =========================================================================
+    # BAND 1: CHANNEL, SCALABLE AGENTS & SAMPLING
     b1_x, b1_y, b1_w, b1_h = 32, 82, 1376, 236
     els.append(f'  <rect x="{b1_x}" y="{b1_y}" width="{b1_w}" height="{b1_h}" rx="14" fill="#f8faff" stroke="#c7d2fe" stroke-width="1.4"/>')
     els.extend(_pill(b1_x + 16, b1_y + 12, 290, 24, "环境对象、弹性客服池与原味采样边界", fill="#4f46e5", stroke="#4f46e5", text_fill="#ffffff", size=11))
-    els.append(_text(b1_x + 320, b1_y + 28, "单一共享 Workspace（实现层 Raft Channel #support-desk）+ 可配置 N 名同质客服 + 无捏造无注噪上游数据", size=12, fill="#4338ca"))
+    els.append(_text(b1_x + 320, b1_y + 28, "单一共享 Channel（#support-desk）+ 可配置 N 名同质客服 + 无捏造无注噪上游数据", size=12, fill="#4338ca"))
 
     top_cards = [
         (
-            48, 432, "工作空间与文件资源", "Workspace → Channel", "#4f46e5",
+            48, 432, "协作频道与文件资源", "Channel: support-desk", "#4f46e5",
             [
-                ("Workspace", "support-desk（承载工单公告栏与讨论）"),
+                ("Channel", "support-desk（承载工单公告栏与讨论）"),
                 ("公共政策", "public/retail-policy.md（原版 wiki.md）"),
                 ("工单附件", "channels/support-desk/tickets/*.md"),
                 ("结案台账", "channels/support-desk/output/ticket_log.md"),
@@ -936,8 +865,8 @@ def build_scenario_tau_retail() -> str:
             [
                 ("默认配置", "1 名客服 Support_1（可一键扩展为 N 名）"),
                 ("并发协作", "一位客服处理当前工单时，空闲同事接新单"),
-                ("单次限领", "每次 CLAIM_CHECK 最多领取 1 张工单防囤积"),
-                ("积压续领", "complete 后同空间 board_recheck_rev 续领"),
+                ("单次限领", "max_claims_per_turn = 1（防止囤积工单）"),
+                ("积压续领", "转入 terminal 后同频道 board_recheck_rev 续领"),
                 ("任务优先", "已领取 Thread 优先于父频道 CLAIM_CHECK"),
             ],
         ),
@@ -948,7 +877,7 @@ def build_scenario_tau_retail() -> str:
                 ("原汁原味", "保留原始英文工单、全量订单与政策边界"),
                 ("两种模式", "--mode random --seed 158 或 --mode slice"),
                 ("自然节拍", "按工作量错峰映射至 T+0s ~ T+220s 事件"),
-                ("防剧透隔离", "upstream_retail/ 与 reports/ 严禁 Agent 读取"),
+                ("评测隔离", "upstream_retail/ 与 reports/ 与运行空间隔离"),
             ],
         ),
     ]
@@ -961,15 +890,12 @@ def build_scenario_tau_retail() -> str:
         els.extend(_pill(cx + cw - bw - 12, cy + 10, bw, 21, badge, fill="#eef2ff", stroke="#c7d2fe", text_fill="#3730a3", size=10, mono=True))
         els.extend(_bullet_lines(cx + 14, cy + 54, bullets, line_gap=24, dot_fill=accent, size=11.5))
 
-    # =========================================================================
-    # BAND 2: WRITABLE WORLD (SQLITE + 15 OFFICIAL TOOLS)
-    # =========================================================================
+    # BAND 2: WRITABLE WORLD
     b2_x, b2_y, b2_w, b2_h = 32, 338, 1376, 224
     els.append(f'  <rect x="{b2_x}" y="{b2_y}" width="{b2_w}" height="{b2_h}" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.4"/>')
     els.extend(_pill(b2_x + 16, b2_y + 12, 326, 24, "受控可写零售世界（Writable World · 0700）", fill="#059669", stroke="#059669", text_fill="#ffffff", size=11))
     els.append(_text(b2_x + 356, b2_y + 28, "独占于 runs/<Run>/world/retail.sqlite，经 tools.sock + world <op> 执行原子事务、乐观锁校验与实时审计", size=12, fill="#065f46"))
 
-    # Left: Full SQLite DB
     db_x, db_y, db_w, db_h = 48, b2_y + 46, 446, 164
     els.append(f'  <rect x="{db_x}" y="{db_y}" width="{db_w}" height="{db_h}" rx="10" fill="#ffffff" stroke="#a7f3d0" filter="url(#card-shadow)"/>')
     els.append(_text(db_x + 14, db_y + 24, "完整零售数据库（单一真相源）", size=13, weight="700", fill="#064e3b"))
@@ -986,7 +912,6 @@ def build_scenario_tau_retail() -> str:
         line_gap=23, dot_fill="#059669", size=11.5,
     ))
 
-    # Right: Official 15 tools + list_audit_log
     api_x, api_y, api_w, api_h = 514, b2_y + 46, 880, 164
     els.append(f'  <rect x="{api_x}" y="{api_y}" width="{api_w}" height="{api_h}" rx="10" fill="#ffffff" stroke="#fcd34d" filter="url(#card-shadow)"/>')
     els.append(_text(api_x + 14, api_y + 24, "官方 15 个 τ-retail 工具 + 审计查询接口（world/handler.py）", size=13, weight="700", fill="#78350f"))
@@ -1029,15 +954,12 @@ def build_scenario_tau_retail() -> str:
         els.append(_text(acx + 10, api_y + 56, actitle, size=11.5, weight="700", fill=acc))
         els.extend(_bullet_lines(acx + 10, api_y + 75, acbullets, line_gap=18.5, dot_fill=acc, size=10.5))
 
-    # =========================================================================
     # BAND 3: TICKET STREAM & SINGLE-TICKET EXECUTION LOOP
-    # =========================================================================
     b3_x, b3_y, b3_w, b3_h = 32, 582, 1376, 232
     els.append(f'  <rect x="{b3_x}" y="{b3_y}" width="{b3_w}" height="{b3_h}" rx="14" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.4"/>')
     els.extend(_pill(b3_x + 16, b3_y + 12, 314, 24, "默认工单到达流（seed=158）与单票标准闭环", fill="#0284c7", stroke="#0284c7", text_fill="#ffffff", size=11))
     els.append(_text(b3_x + 344, b3_y + 28, "6 条唯一客户工单覆盖退货、政策拒改（no-op）、改尺码、超预算取消、跨 3 单改换货与越权转人工全谱系", size=12, fill="#075985"))
 
-    # Row 1: 6 sampled tickets timeline
     tickets = [
         ("#01 · T+0s", "T109 · yusuf", "已送达退 3 件留平板", "#059669"),
         ("#02 · T+45s", "T057 · ivan", "政策边界 · 不改库", "#64748b"),
@@ -1061,13 +983,12 @@ def build_scenario_tau_retail() -> str:
             ay = ty0 + th / 2
             els.append(f'  <line x1="{ax1:.1f}" y1="{ay:.1f}" x2="{ax2:.1f}" y2="{ay:.1f}" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arrow-slate)"/>')
 
-    # Row 2: 5-step single-ticket lifecycle
     steps = [
         ("1. 看板限领 1 单", "CLAIM_CHECK → 进入独立 Thread", "#eef2ff", "#818cf8", "#312e81"),
         ("2. 客户身份鉴权", "find_user_id_by_email / name_zip", "#f0f9ff", "#38bdf8", "#0c4a6e"),
         ("3. 查库核对政策", "核验订单状态 · 变体 · 支付资格", "#ecfdf5", "#34d399", "#064e3b"),
         ("4. 受控写库或升级", "原子写库 / 转人工 / 遵规不改", "#fffbeb", "#f59e0b", "#78350f"),
-        ("5. 回复、记账与续领", "Thread 回复 + ticket_log + complete", "#f5f3ff", "#a78bfa", "#4c1d95"),
+        ("5. 回复、记账与续领", "Thread 回复 + ticket_log + transition", "#f5f3ff", "#a78bfa", "#4c1d95"),
     ]
     lw, lh, lgap = 252, 66, 21.5
     lx0, ly0 = 48, b3_y + 132
@@ -1087,11 +1008,146 @@ def build_scenario_tau_retail() -> str:
     return "\n".join(els) + "\n"
 
 
+def build_kernel_runtime_mechanics() -> str:
+    W, H = 1060, 540
+    els = _svg_open(W, H, "Context-server 运行机制")
+    els.append(_text(32, 34, "Context-server 运行机制：调度、事件、状态机与世界网关", size=15.5, weight="700", fill="#0f172a"))
+
+    # =========================================================================
+    # TIER 1 (y=54, h=104): 3 equal-width cards (316px each, 24px gap = 996px)
+    # =========================================================================
+    _node_box(
+        els, 32, 54, 316, 104, "RunController（调度与收敛）",
+        [
+            ("优先级: Thread > Channel > Held", True),
+            ("收敛: is_quiescent() + idle_timeout", False),
+            ("驱动活跃时钟与条件轮询", False),
+        ],
+        stroke="#c8b082", fill="#fbf8f1", title_size=11.6, line_size=9.8, line_gap=18,
+    )
+    _node_box(
+        els, 372, 54, 316, 104, "Agents（dsh 隔离执行）",
+        [
+            ("跨 Agent 并行 · 同 Agent 严格串行", False),
+            ("私有 Session 按 Agent×Target 续接", False),
+            ("经 tools.py 发起协作与世界调用", False),
+        ],
+        stroke="#64748b", fill="#ffffff", title_size=11.6, line_size=9.8, line_gap=18,
+    )
+    _node_box(
+        els, 712, 54, 316, 104, "EventEngine（.events/ 事件驱动）",
+        [
+            ("Trigger: at · task · world", True),
+            ("Action: file_write · world_call · send · task", True),
+            ("at 阻塞收敛 · 条件触发非阻塞", False),
+        ],
+        stroke="#7c3aed", fill="#faf8ff", title_size=11.6, line_size=9.4, line_gap=18,
+    )
+    _arrow(els, 348, 106, 370, 106, color="#475569", marker="arrow-slate")
+
+    # =========================================================================
+    # TIER 2 (y=186, h=38): Sleek full-width horizontal IPC bus (996px)
+    # =========================================================================
+    els.append('  <rect x="32" y="186" width="996" height="38" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>')
+    els.append(
+        _text(
+            530, 209,
+            "tools.sock   ·   UID → actor 身份映射   ·   统一承接协作看板与世界工具调用",
+            size=11, weight="600", fill="#1e293b", anchor="middle",
+        )
+    )
+    # Arrows from Tier 1 -> Tier 2 bus
+    _arrow(els, 530, 158, 530, 184, color="#475569", marker="arrow-slate", label="tools.py", label_dx=34, label_dy=4)
+    _arrow(els, 870, 158, 870, 184, color="#6d28d9", marker="arrow-purple", dashed=True, label="事件动作", label_dx=36, label_dy=4)
+
+    # =========================================================================
+    # TIER 3 (y=256, h=202): 2 symmetric halves (486px + 24px + 486px = 996px)
+    # =========================================================================
+    # Left Half: TaskStateMachine + Raft
+    els.append('  <rect x="32" y="256" width="486" height="202" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(_text(46, 276, "任务状态机与协作同步", size=11, weight="700", fill="#334155"))
+
+    # 3 equal-width Phase boxes (120px each, 44px gap)
+    _node_box(
+        els, 48, 308, 120, 50, "unassigned",
+        [("Raft: todo", True)],
+        stroke="#3b82f6", fill="#ffffff", center=True, title_size=11.2, line_size=9.4,
+    )
+    _node_box(
+        els, 215, 308, 120, 50, "active",
+        [("in_progress", True)],
+        stroke="#d97706", fill="#ffffff", center=True, title_size=11.2, line_size=9.4,
+    )
+    _node_box(
+        els, 382, 308, 120, 50, "terminal",
+        [("Raft: done", True)],
+        stroke="#0f766e", fill="#ffffff", center=True, title_size=11.2, line_size=9.4,
+    )
+    _arrow(els, 168, 325, 213, 325, color="#2563eb", marker="arrow-blue", label="claim", label_dy=-6)
+    _arrow(els, 215, 344, 170, 344, color="#64748b", marker="arrow-slate", dashed=True, label="release", label_dy=12)
+    _arrow(els, 335, 333, 380, 333, color="#0f766e", marker="arrow-teal", label="complete", label_dy=-6)
+    _path_arrow(
+        els, "M 252 308 C 252 284, 298 284, 298 306",
+        color="#b45309", marker="arrow-amber", label="transition", lx=275, ly=289,
+    )
+    els.append(_text(275, 382, "单轮限领 max_claims_per_turn · 终态触发 board_recheck_rev", size=9.8, fill="#475569", anchor="middle"))
+    _node_box(
+        els, 48, 398, 454, 44, "Raft 同步：Channel · Thread · 原生看板",
+        stroke="#94a3b8", fill="#ffffff", center=True, title_size=10.8,
+    )
+
+    # Right Half: WorldGateway + 3 equal-width backends
+    els.append('  <rect x="542" y="256" width="486" height="202" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(_text(556, 276, "WorldGateway 与世界后端", size=11, weight="700", fill="#334155"))
+
+    _node_box(
+        els, 558, 292, 454, 46, "WorldGateway",
+        [("help(actor) 自发现 · 动作级 RBAC · dispatch · expose_to_agents", False)],
+        stroke="#b45309", fill="#ffffff", center=True, title_size=11.4, line_size=9.6, line_gap=15,
+    )
+
+    # 3 equal-width backend cards (140px each, 17px gap -> 140*3 + 34 = 454px)
+    backends = [
+        (558, "#0f766e", "world.database", [("SQLite · db.*", True), ("表权限 · 乐观锁", False)], False),
+        (715, "#2563eb", "world.mounts", [("Web / MCP", True), ("只读外部挂载", False)], False),
+        (872, "#64748b", "world.handler", [("专用适配代码", False), ("外部系统 (实验侧)", False)], True),
+    ]
+    for bx, bstroke, btitle, blines, bdash in backends:
+        _node_box(
+            els, bx, 368, 140, 74, btitle, blines,
+            stroke=bstroke, fill="#ffffff", dashed=bdash, center=True, title_size=10.8, line_size=9.4, line_gap=16,
+        )
+        _arrow(els, bx + 70, 338, bx + 70, 366, color=bstroke, marker="arrow-slate", dashed=bdash)
+
+    # Symmetric routing arrows from Tier 2 bus -> Tier 3 halves
+    _arrow(els, 275, 224, 275, 254, color="#2563eb", marker="arrow-blue", label="协作 / transition", label_dx=54, label_dy=4)
+    _arrow(els, 785, 224, 785, 254, color="#b45309", marker="arrow-amber", label="world <op>", label_dx=42, label_dy=4)
+
+    # =========================================================================
+    # TIER 4 (y=486, h=34): Full-width Observability Strip (996px)
+    # =========================================================================
+    els.append('  <rect x="32" y="486" width="996" height="34" rx="5" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>')
+    els.append(
+        _text(
+            530, 507,
+            "events.jsonl   ←   统一记录状态迁移、事件触发与世界调用，供 maslab report / trace_viewer 回放",
+            size=10.5, weight="500", fill="#334155", anchor="middle",
+        )
+    )
+    _arrow(els, 275, 458, 275, 484, color="#94a3b8", marker="arrow-slate", dashed=True)
+    _arrow(els, 785, 458, 785, 484, color="#94a3b8", marker="arrow-slate", dashed=True)
+
+    els.append("</svg>")
+    return "\n".join(els) + "\n"
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     outputs = [
-        ("platform-architecture.svg", build_platform_architecture()),
-        ("environment-objects.svg", build_environment_objects()),
+        ("platform-kernel-architecture.svg", build_platform_kernel_architecture()),
+        ("kernel-objects-and-context.svg", build_kernel_objects_and_context()),
+        ("kernel-runtime-mechanics.svg", build_kernel_runtime_mechanics()),
+        ("scenario-migration-protocol.svg", build_scenario_migration_protocol()),
         ("scenario-openlibrary-env.svg", build_scenario_openlibrary_env()),
         ("scenario-openlibrary-workflow.svg", build_scenario_openlibrary_workflow()),
         ("scenario-tau-retail.svg", build_scenario_tau_retail()),

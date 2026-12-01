@@ -4,34 +4,34 @@
 
 ## 平台架构
 
-平台在设计上清晰分离**逻辑抽象层**（实验者建模的业务环境与语义对象）与**运行实现层**（承载抽象对象的 Raft 服务、隔离 `dsh` 进程、ACL 文件系统与可写世界数据库），中层由 `maslab` 控制器与统一工具协议边界负责仲裁与映射：
+平台内核按四层职责解耦：**纯内存协议层**（`maslab/protocol/`，零 I/O，承载数据结构、上下文切片、任务状态机、模板展开与工具契约）、**控制平面**（`maslab/app/`，负责调度主循环、任务状态机、事件驱动与世界网关）、**运行时与存储层**（`maslab/runtime/` + Raft 协作服务 + 分层目录与世界库），以及贯穿全链路的 **Observability**（`events.jsonl`、离线报告与轨迹回放）：
 
-![Context-server 平台架构：逻辑抽象层与运行实现层](docs/assets/platform-architecture.svg)
+![Context-server (maslab) 平台内核架构](docs/assets/platform-kernel-architecture.svg)
 
-控制器负责生命周期管理、定时外部事件驱动、Agent 调度与上下文装配；`dsh` 负责具体模型循环与本地执行；所有跨 Agent 通信、任务状态流转与领域数据库读写均经控制器鉴权落盘并写入可观测轨迹。
+`RunController` 负责生命周期管理、事件驱动、Agent 调度与上下文装配；`dsh` 负责隔离环境内的模型循环与本地执行；所有跨 Agent 通信、任务状态流转与受控世界读写均经 `tools.sock` 鉴权路由并写入可观测轨迹。
 
 ---
 
 ## 核心设计
 
-### 1. 环境（Environment）与正交语义内核（v2）
+### 1. 语义对象与上下文装配（v2）
 
-每个独立 `Run` 构成一个封闭可交互的**环境（Environment）**。平台内核围绕正交语义对象与清晰的两层配置分离构建：**平台运行参数块（`RuntimeConfig`）**集中管理工程预算/退避/并发阈值，**声明式场景（`schema_version: "2.0"` `scenario.json`）**纯正交定义角色身份、协作频道、文件作用域、受控世界、事件规则与任务状态机：
+每个独立 `Run` 构成一个封闭可交互的**环境（Environment）**。平台内核采用正交语义对象与两层配置分离：**`RuntimeConfig`** 集中管理平台级工程阈值（如上下文字节预算、退避与并发控制），**`scenario.json`（`schema_version: "2.0"`）** 声明角色身份、协作频道、文件作用域、受控世界、事件规则、任务模板与状态机：
 
-![实验环境：可交互的语义对象与三大核心模块](docs/assets/environment-objects.svg)
+![Context-server 语义对象与上下文装配](docs/assets/kernel-objects-and-context.svg)
 
-#### 抽象层概念与实现层载体对照
+#### 语义对象与运行载体对照
 
-| 概念 / 对象 | 语义职责 | 对应实现层载体 |
+| 概念 / 对象 | 语义职责 | 对应运行载体 |
 | --- | --- | --- |
 | **Environment（Run）** | 一次独立实验所构成的完整可交互环境 | Raft 独占 `Server` + 本地 `runs/<Run>/` 目录（`RuntimeConfig` 控制工程阈值） |
-| **Group（身份标签）** | 纯组织/角色主体集合（`{"name"}`），**完全解耦于频道与目录**；支持动态增删成员并自动同步权限边界 | `state.json["groups"]` 主体标记 + `world` RBAC `group_names`（不创建 `groups/` 目录或默认频道） |
-| **Channel（协作工作空间）** | 场景显式声明的工作空间与讨论域，通过 `groups` + `agents` + `wake_mode`（`all` / `mention_only` / `none`）组合权限与唤醒策略 | Raft `Channel` + `channels/<cid>/`（`02770` 共享目录） |
-| **Task（可扩展状态机）** | **3 Kernel Phase**（`unassigned` / `active` / `terminal` → Raft `todo` / `in_progress` / `done`）× **场景自定义状态与转换边**（`config.task_machine`），支持 `eligible` 准入与统一 `transition` 动词 | 挂载于根消息的 Raft `Thread` + 原生看板同步（八字段记录） |
-| **Resource（文件资源）** | 公共、频道共享文件及按岗位隔离的个人只读信息源；产物统一落在 `outputs` 白名单（`public/` 或 `channels/<name>/`） | 分层目录 `public/` · `channels/<cid>/`（`02770`）与 `sources/<aid>/`（Linux ACL 只读） |
-| **Writable World（受控世界）** | 场景专属可写业务状态或只读观测器（`expose_to_agents: false`），并支持挂载只读外部 Web / MCP 能力（`config.world.mounts`，受 `allowed_by` 与域名/工具/内网黑白名单约束） | 控制器独占 `runs/<Run>/world/`（`0700`）+ `world/handler.py` 与 `world_mounts.py` 经 `tools.py world <op>` 暴露 |
-| **EventRule（事件规则）** | `Trigger × Action[]`：统一通过定时（`at`）、任务条件（`task`）或世界条件（`world` 静默轮询）触发 `file_write` / `world_call` / `message_send` / `task_create` 动作列 | 控制器独占 `.events/`（`0700`）+ 按步骤 `operations` 断点幂等落盘 |
-| **Agent（执行主体）** | 具名岗位、职责与权限边界内的自主执行者 | 独立 Linux 隔离账号 + 受限 `dsh` 进程 + 按 `Agent × Target` 持久化的私有 `Session` |
+| **Group（身份标签）** | 纯角色主体集合（`{"name"}`），**完全解耦于频道与目录**；用于组合频道成员与 `world` 动作级 RBAC | `state.json["groups"]` 主体标记 + `world` RBAC `group_names`（不创建 `groups/` 目录或默认频道） |
+| **Channel（协作工作空间）** | 场景显式声明的讨论域与共享空间，通过 `groups` + `agents` + `wake_mode`（`all` / `mention_only` / `none`）组合权限与唤醒策略 | Raft `Channel` + `channels/<cid>/` 共享目录 |
+| **Task（可扩展状态机）** | **3 Kernel Phase**（`unassigned` / `active` / `terminal` → Raft `todo` / `in_progress` / `done`）× 场景自定义状态与转换边（`config.task_machine`），支持 `task_templates` 模板展开与统一 `transition` 动词 | 挂载于根消息的 Raft `Thread` + 原生看板同步 |
+| **Resource（文件作用域）** | 公共文件、频道共享文件及个人只读信息源；产物统一落在顶层 `outputs` 白名单（`public/` 或 `channels/<name>/`） | 分层目录 `public/` · `channels/<cid>/` 与 `sources/<aid>/`（只读 ACL） |
+| **Writable World（受控世界）** | 经 `WorldGateway` 统一路由三类后端：`world.database`（声明式 SQLite + 表级权限与乐观锁）、`world.mounts`（只读 Web/MCP，含 `web_readonly` 预设）、`world.handler`（专用适配代码，外部系统由实验侧托管）；支持 `expose_to_agents: false` 观测器模式 | 控制器独占 `runs/<Run>/world/`（`0700`）+ `world_tools.py` / `generic_db.py` / `world_mounts.py` 经 `tools.py world <op>` 暴露 |
+| **EventRule（事件规则）** | `Trigger × Action[]`：通过定时（`at`）、任务条件（`task`）或世界谓词（`world` 静默轮询）触发 `file_write` / `world_call` / `message_send` / `task_create` | 控制器独占 `.events/`（`0700`）+ 按步骤幂等落盘 |
+| **Agent（执行主体）** | 具名岗位与权限范围内的自主执行者 | 独立 OS 隔离账号 + 受限 `dsh` 进程 + 按 `Agent × Target` 持久化的私有 `Session` |
 
 ---
 
@@ -48,29 +48,27 @@
 
 ---
 
-### 3. Agent 管理与调度
+### 3. 运行机制：调度、状态机、事件与世界网关
 
-- **操作系统级隔离**：Linux 下为每个 Agent 分配独立系统账号并隔离运行目录（且**拒绝 `groups/` 作为运行 `cwd`**）；通过私有 `cordis.patch.yml` 自动禁用 `dsh` 外网及内置子代理/团队插件（`RuntimeConfig.disabled_plugins`），注入私有 `TMPDIR` 并独立管理模型 API Key 绑定（`0600`）。
-- **并发执行与 `Channel` 唤醒策略**：不同 Agent 并行执行，同一 Agent 严格串行；各 `Channel` 独立配置 `wake_mode`（`all` 全员讨论唤醒 / `mention_only` 仅 `@mention` 唤醒 / `none` 静默信息流），无须再为噪音建虚拟隔离群。`_spawn_thinkers` 在拉取 Raft 目标后再检查活跃集并读取最新持久化状态，实现层目标优先级固定为：
-  1. **已领取活跃 `Thread`**（`phase == "active"` 且 `wake=True` 或存在新消息）
-  2. **普通 `Channel`**（公告栏 `CLAIM_CHECK` 与符合 `wake_mode` 的讨论）
-  3. **暂缓复核目标（Held）**（不饿死其他待处理工作）
-- **可扩展任务状态机与队列防饥饿规则**：
-  - **可配置单轮领取限额（`task_machine.max_claims_per_turn`）**：默认在 `CLAIM_CHECK` 轮次内开启原子计数槽位（默认上限 `1`，可设为正整数或 `null` 不限），同一轮超限领取或并发双领直接拒绝并记录 `task_failed`；竞争失败不消耗名额、同状态重复转换幂等、退回 `unassigned` 释放名额。
-  - **同工作空间积压自动续领**：当任一推进将任务转入 `terminal` 阶段（`to_phase == "terminal"`）时同步清零该 `Thread` 的 `wake`；若同一 `Channel` 仍存在对完成者 `eligible` 的 `unassigned` 任务，仅递增完成者在此处的私有 `board_recheck_rev` 触发下一轮续领。
-- **写序冲突与条件触发收敛**：Raft 检测到并发新消息时返回 `send_held`，控制器在 `RuntimeConfig.max_held_rereviews`（默认 `2`）次内引导复核；无头运行 `--idle-timeout <秒>` 检查 `is_quiescent()`：`at` 触发事件默认 `blocking: true`（未触发前阻塞收敛），`task` / `world` 条件触发事件默认 `blocking: false`（条件未满足不阻塞自然收敛），全员无待办持续静默达阈值即安全收敛退出。
+![Context-server 运行机制：调度、事件、状态机与世界网关](docs/assets/kernel-runtime-mechanics.svg)
+
+- **隔离执行与并发调度**：为每个 Agent 分配独立 OS 账号并禁用外网及内置子代理插件（`RuntimeConfig.disabled_plugins`）；不同 Agent 并行执行、同一 Agent 严格串行。各 `Channel` 独立配置 `wake_mode`（`all` / `mention_only` / `none`），调度优先级固定为 **活跃 `Thread` > 普通 `Channel` > 暂缓复核（`Held`）**。
+- **可扩展任务状态机与队列防饥饿**：
+  - **单轮领取限额（`task_machine.max_claims_per_turn`）**：在 `CLAIM_CHECK` 轮次内控制单次领取上限（默认 `1`，可设为正整数或 `null` 不限）；退回 `unassigned` 释放名额。
+  - **同频道积压续领**：任务转入 `terminal` 阶段时清零该 `Thread` 的 `wake`；若同一 `Channel` 仍有对完成者 `eligible` 的 `unassigned` 任务，递增完成者私有 `board_recheck_rev` 触发下一轮续领。
+- **写序冲突与自然收敛**：并发新消息触发 `send_held`，控制器在 `RuntimeConfig.max_held_rereviews`（默认 `2`）次内引导复核；无头运行 `--idle-timeout <秒>` 检查 `is_quiescent()`：`at` 触发事件默认 `blocking: true`，`task` / `world` 条件触发默认 `blocking: false`，全员无待办持续静默达阈值即安全收敛退出。
 
 ---
 
-### 4. 工具类交互协议（`tools.sock` + `tools.py`）
+### 4. 统一工具协议（`tools.sock` + `tools.py`）
 
-Agent 不直接接触 Raft 凭证或世界数据库文件，所有平台级交互统一经由 Run 根目录的 Unix Domain Socket（`tools.sock`）与受控客户端 `/usr/local/libexec/maslab/tools.py`（源码 [maslab/runtime/tools.py](maslab/runtime/tools.py)）完成。服务端通过内核凭证（Linux `SO_PEERCRED` / macOS `getpeereid`）识别调用进程 UID 并映射为 Agent ID，**拒绝任何调用方自报身份**。
+Agent 不直接接触 Raft 凭据或世界数据库，所有协作与世界调用统一经由 `tools.sock` 与 `/usr/local/libexec/maslab/tools.py`（源码 [maslab/runtime/tools.py](maslab/runtime/tools.py)）完成。服务端通过内核凭证（`SO_PEERCRED` / `getpeereid`）将进程 UID 映射为 `actor` 身份，不接受调用方自报身份。
 
 | 协议类别 | 命令接口 | 核心能力与约束 |
 | --- | --- | --- |
-| **协作与看板协议** | `channels` · `read` · `send` · `list` · `transition` · `task-schema` · `create` | 支持分页 `read`、长文本 `--message-file / --instruction-file`（含 `-` 读 stdin）、`--assignee @handle`、`--eligible`、`--request-id` 幂等发送；`transition <task> <verb> [--assignee ...] [--note ...]` 统一执行状态迁移并受 `TaskStateMachine` 校验；`task-schema` 自发现场景状态机；`CLAIM_CHECK` 内受 `max_claims_per_turn` 原子限额约束。 |
-| **受控世界工具协议** | `world <op> [--params '{...}' \| --params-file -]` | 由领域无关网关 [maslab/app/world_tools.py](maslab/app/world_tools.py) 与 [world_mounts.py](maslab/app/world_mounts.py) 托管场景 `world/handler.py` 及可选只读外部 `mounts`（`web` / `mcp`）。当 `expose_to_agents: false` 时仅作系统观测器；暴露时支持 `world help` 自发现操作与挂载，强制动作级 **RBAC**、只读与域名/内网黑白名单校验、乐观锁及结构化 `WorldError`。 |
-| **系统事件动作通道** | `config.events[].actions`（`Trigger × Action[]`） | 支持 `at` / `task` / `world`（静默轮询，不刷活跃时钟）三类触发器，按步骤记录 `operations` 检查点执行 `file_write` / `world_call` / `message_send` / `task_create`。 |
+| **协作与看板协议** | `channels` · `read` · `send` · `list` · `transition` · `task-schema` · `create` | 支持分页 `read`、长文本 `--message-file / --instruction-file`、`--assignee @handle`、`--eligible` 与 `--request-id` 幂等发送；`transition <task> <verb>` 统一执行状态迁移，`task-schema` 自发现场景状态机。 |
+| **受控世界协议** | `world help` · `world <op> [--params '{...}' \| --params-file -]` | 由 `WorldGateway`（[world_tools.py](maslab/app/world_tools.py)）统一分发三类后端：声明式 SQLite（`world.database` 内置 `db.schema/query/insert/update/delete` 与乐观锁）、只读外部挂载（`world.mounts` 支持 `web_readonly` 预设与只读 MCP）、专用处理器（`world.handler`，外部系统由实验侧启停与清理）。支持动作级 RBAC、`expose_to_agents: false` 观测器模式与结构化 `WorldError`。 |
+| **事件驱动动作** | `config.events[].actions`（`Trigger × Action[]`） | 支持 `at` / `task` / `world`（静默轮询）三类触发器，幂等执行 `file_write` / `world_call` / `message_send` / `task_create`。 |
 
 所有 `world` 调用（含成功读取、原子写入、权限拒绝与版本冲突）均自动写入 `events.jsonl`（`world_tool_call`）、规范轨迹（`world.tool_called`）、`report.md` 统计项与 `trace_viewer` 时间轴。
 
@@ -100,23 +98,24 @@ pnpm install
 python3 -m venv .venv
 source .venv/bin/activate
 
-# 1. 校验场景包并初始化 Run（创建独占 server、目录隔离与 world 暂存）
-python -m maslab scenario validate scenarios/tau_retail_fulfillment
+# 1. 离线校验场景包（支持目录或 ZIP）并初始化 Run
+python -m maslab validate scenarios/tau_retail_fulfillment
 python -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
 
-# 2. 交互式进入控制台（用 `agents` 查看成员，`key <agent>` 隐藏绑定模型 key）
+# 2. 交互式进入控制台（用 `agents` 查看成员，`key <agent>` 绑定本机模型密钥）
 python -m maslab chat --run TauRetailRun
 ```
 
-**无头自动运行与自然收敛**（适合批量/远程容器实验，支持复用已有 Run 的本机凭据 `--key-from <Run>/<Agent>`）：
+**包外任务覆写、无头收敛与并行批跑**（详见 [docs/USER_INPUT_CONTRACT.md](docs/USER_INPUT_CONTRACT.md)）：
 
 ```bash
-# 无交互跑至自然收敛（静默 60s 退出，兜底上限 3600s）
-python -m maslab chat --run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
-
-# 或一步初始化、复用凭据并运行
+# 一步初始化、复用已有凭据、叠加包外任务文件并跑至自然收敛
 python -m maslab run OLSampledRun --scenario openlibrary_sampled \
-  --key-from PrevRun/LIT --non-interactive --idle-timeout 60 --duration 3600
+  --tasks-file plans/custom_tasks.json --key-from PrevRun/LIT \
+  --non-interactive --idle-timeout 60 --duration 3600
+
+# 多 Run 并行批跑（按 max_parallel 调度）
+python -m maslab batch plans/batch.json
 ```
 
 ### 实验生命周期与交互命令
@@ -142,29 +141,33 @@ python -m maslab run OLSampledRun --scenario openlibrary_sampled \
 
 ---
 
-## 场景包与源码导览
+## 场景迁移协议与源码导览
 
-仓库外层仅保留平台代码；所有场景模板、采样脚本、分布报告、评测器与场景单测统一收拢在 [scenarios/](scenarios/README.md)。声明式场景通过 **v2 架构**的 `scenario.json`（`schema_version: "2.0"`，`outputs` 声明在 `public/` 或 `channels/<name>/`）定义：
+场景构建者提交可复用的场景包（目录或 ZIP），实验操作者按需组合包外任务文件（`--tasks-file`）、模型凭据与并行批跑清单（`maslab batch`），平台负责隔离执行与可复现产物落盘（完整契约见 [docs/USER_INPUT_CONTRACT.md](docs/USER_INPUT_CONTRACT.md)）：
+
+![Context-server 场景迁移与用户输入协议](docs/assets/scenario-migration-protocol.svg)
+
+所有场景模板、采样脚本与场景单测统一收拢在 [scenarios/](scenarios/README.md)。声明式场景通过 **v2** `scenario.json`（`schema_version: "2.0"`，`outputs` 声明在 `public/` 或 `channels/<name>/`）定义：
 
 | 配置字段 | 作用 |
 | --- | --- |
 | `config.briefing` | 全员共享的环境背景与协作约定 |
 | `config.groups` / `agents` / `channels` | 纯身份标签（`Group`）、岗位（`Agent`）与显式声明成员与 `wake_mode` 的协作频道（`Channel`） |
-| `config.tasks` / `task_machine` | `T=0` 初始任务（支持 `eligible` 选择器）及场景自定义状态/转换边与 `max_claims_per_turn` |
+| `config.tasks` / `task_templates` / `task_machine` | 初始任务、参数化任务模板（`{param}` 单次替换）及场景自定义状态机与 `max_claims_per_turn` |
 | `config.events` | 事件规则列表 `Trigger (at/task/world) × Action[] (file_write/world_call/message_send/task_create)` 与 `blocking` |
-| `config.world` | 受控世界配置（`handler`、`db`、`description`、`expose_to_agents`、`settings`） |
+| `config.world` | 受控世界配置：`database`（声明式 SQLite）、`mounts`（只读 Web/MCP）、`handler`（专用适配代码）及 `expose_to_agents` |
 
 | 源码模块 | 职责 |
 | --- | --- |
-| `maslab/__main__.py` · `maslab/app/controller.py` · `runtime_config.py` | CLI 入口、主循环、`RuntimeConfig` 工程阈值、自然收敛、`CLAIM_CHECK` 限额调度与回写 |
-| `maslab/app/tasks.py` · `registry.py` · `lifecycle.py` · `maslab/protocol/task_machine.py` | 3-Phase × 自定义状态机与同空间重检、原子状态存储、Run 与 server 生命周期 |
-| `maslab/app/world_tools.py` · `world_mounts.py` · `events.py` | 通用受控世界网关、只读 Web/MCP 多后端挂载、`Trigger × Action[]` 事件驱动引擎与活跃时钟 |
-| `maslab/app/scenario.py` · `scenario_package.py` · `maslab/protocol/policy.py` | v2 场景校验/初始化/反向白名单探针与上下文切片策略 |
+| `maslab/protocol/` | 零 I/O 纯内存契约层：`models`、`policy`、`task_machine`、`task_templates`、`tool_protocol`、`errors` |
+| `maslab/__main__.py` · `maslab/app/controller.py` · `runtime_config.py` · `batch.py` | CLI 入口（`validate`/`run`/`batch`）、主循环、`RuntimeConfig`、自然收敛与多 Run 并行调度 |
+| `maslab/app/tasks.py` · `registry.py` · `lifecycle.py` | 任务看板同步、同频道续领、原子状态存储与 Run 生命周期 |
+| `maslab/app/world_tools.py` · `generic_db.py` · `world_mounts.py` · `events.py` | `WorldGateway`、声明式 SQLite、只读 Web/MCP 挂载与 `Trigger × Action[]` 事件引擎 |
+| `maslab/app/scenario.py` · `scenario_package.py` | v2 场景包（目录/ZIP）与包外 `--tasks-file` 校验及初始化 |
 | `maslab/app/observability.py` · `report.py` · `maslab/analysis/export.py` | 规范事件流、离线快照报告与原生 `dsh` 轨迹合并 |
-| `maslab/runtime/harness.py` · `tools.py` · `environment.py` · `env_admin.py` | `dsh` 调用与插件禁用、`tools.sock` 协议、OS 账号与 ACL 隔离 |
+| `maslab/runtime/harness.py` · `tools.py` · `environment.py` · `env_admin.py` | `dsh` 隔离执行、`tools.sock` 协议、OS 账号与 ACL 隔离 |
 | `maslab/raft/client.py` · `trace_viewer/` | Raft HTTP 客户端与本地/静态轨迹查看器 |
-| `tools/render_docs_diagrams.py` · `docs/assets/` | 文档架构图与环境语义图生成脚本及矢量输出 |
-| `docs/abstraction-observations.md` | 真实场景实跑下的平台抽象观察与工程基线演进记录 |
+| `tools/render_docs_diagrams.py` · `docs/assets/` | 平台架构图与场景矢量图生成脚本及输出 |
 
 ---
 
