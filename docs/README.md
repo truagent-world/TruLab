@@ -5,10 +5,10 @@
 - [用户输入契约](USER_INPUT_CONTRACT.md)说明群组、数据、工具和任务如何交给平台，附上可直接校验的场景包。
 - [abstraction-observations.md](abstraction-observations.md)：真实场景实跑下的平台抽象观察与工程基线演进记录。
 - `assets/`：由 [tools/render_docs_diagrams.py](../tools/render_docs_diagrams.py) 自动生成的平台与场景矢量图（运行 `python3 tools/render_docs_diagrams.py` 可一键重新生成）：
-  - [platform-kernel-architecture.svg](assets/platform-kernel-architecture.svg)：平台内核整体架构（声明式输入 · `maslab/protocol/` · `maslab/app/` · `maslab/runtime/` · Observability）
+  - [platform-kernel-architecture.svg](assets/platform-kernel-architecture.svg)：平台内核整体架构（声明式输入与配置 · `maslab/app/` 控制平面 · `maslab/runtime/` 运行时与存储 · Observability）
   - [kernel-objects-and-context.svg](assets/kernel-objects-and-context.svg)：语义对象与上下文装配（v2 正交对象 · 多维游标 · `ContextPolicy` · `dsh Session`）
-  - [kernel-runtime-mechanics.svg](assets/kernel-runtime-mechanics.svg)：运行机制（调度收敛 · 事件引擎 · `tools.sock` · 任务状态机 · `WorldGateway`）
-  - [scenario-migration-protocol.svg](assets/scenario-migration-protocol.svg)：场景迁移与用户输入协议（场景构建者 · 实验操作者 · 平台执行）
+  - [kernel-runtime-mechanics.svg](assets/kernel-runtime-mechanics.svg)：运行机制（调度收敛 · 事件引擎 · `tools.sock` · 任务状态机 · `WorldGateway` 渐进三档领域操作/只读挂载与共享 `SqliteStore` 底座）
+  - [scenario-migration-protocol.svg](assets/scenario-migration-protocol.svg)：场景构建与无代码接入流程（最简双文件主路径 · 渐进式可扩展能力）
   - [scenario-openlibrary-env.svg](assets/scenario-openlibrary-env.svg)：`openlibrary_sampled` 环境结构（5 角色分工、频道/世界库双重权限矩阵与可交互资源）
   - [scenario-openlibrary-workflow.svg](assets/scenario-openlibrary-workflow.svg)：`openlibrary_sampled` 协作流程（5 角色联动与 6 条实时工单闭环）
   - [scenario-tau-retail.svg](assets/scenario-tau-retail.svg)：`tau_retail_fulfillment` 场景全景（原味零售底座、弹性客服池与工单闭环）

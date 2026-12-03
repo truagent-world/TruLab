@@ -246,7 +246,7 @@ def _path_arrow(
 # =============================================================================
 
 def build_platform_kernel_architecture() -> str:
-    W, H = 1060, 742
+    W, H = 1060, 598
     els = _svg_open(W, H, "Context-server (maslab) 平台内核架构")
     els.append(_text(32, 40, "Context-server (maslab) 平台内核架构", size=22, weight="700", fill="#0f172a"))
 
@@ -267,27 +267,9 @@ def build_platform_kernel_architecture() -> str:
         stroke="#94a3b8", fill="#ffffff", center=True, title_size=16.5, line_size=14.0, line_gap=22, top_pad=28, title_gap=26,
     )
 
-    # Tier 2 (y=186, h=116): maslab/protocol/ (5 equal-width cards = 964px)
-    els.append('  <rect x="32" y="186" width="996" height="116" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
-    els.append(_text(48, 214, "maslab/protocol/ · 纯内存契约层（Zero-I/O）", size=16.5, weight="700", fill="#334155"))
-    proto_items = [
-        ("models", "核心数据结构"),
-        ("policy", "上下文切片"),
-        ("task_machine", "3-Phase 状态机"),
-        ("task_templates", "参数模板展开"),
-        ("tool_protocol", "工具消息契约"),
-    ]
-    pw, pgap = 180, 16
-    for idx, (pname, pdesc) in enumerate(proto_items):
-        px = 48 + idx * (pw + pgap)
-        _node_box(
-            els, px, 228, pw, 60, pname, [(pdesc, False)],
-            stroke="#3b82f6", fill="#ffffff", center=True, title_size=15.5, line_size=14.0, top_pad=25, title_gap=24,
-        )
-
-    # Tier 3 (y=340, h=136): maslab/app/ (4 equal-width cards = 964px)
-    els.append('  <rect x="32" y="340" width="996" height="136" rx="7" fill="#fbf8f1" stroke="#d8c7a3" stroke-width="1.2"/>')
-    els.append(_text(48, 368, "maslab/app/ · 控制平面", size=16.5, weight="700", fill="#334155"))
+    # Tier 2 (y=192, h=136): maslab/app/ (4 equal-width cards = 964px)
+    els.append('  <rect x="32" y="192" width="996" height="136" rx="7" fill="#fbf8f1" stroke="#d8c7a3" stroke-width="1.2"/>')
+    els.append(_text(48, 220, "maslab/app/ · 控制平面", size=16.5, weight="700", fill="#334155"))
     app_cards = [
         ("RunController", [("主循环 · 调度优先级", False), ("多维游标 · 自然收敛", False)]),
         ("TaskEngine", [("3-Phase × 自定义状态", False), ("max_claims_per_turn", True)]),
@@ -298,13 +280,13 @@ def build_platform_kernel_architecture() -> str:
     for idx, (atitle, alines) in enumerate(app_cards):
         ax = 48 + idx * (aw + agap)
         _node_box(
-            els, ax, 382, aw, 80, atitle, alines,
+            els, ax, 234, aw, 80, atitle, alines,
             stroke="#b45309", fill="#ffffff", center=True, title_size=16.5, line_size=13.0, line_gap=22, top_pad=26, title_gap=24,
         )
 
-    # Tier 4 (y=514, h=136): maslab/runtime/ & Backing Stores (4 equal-width cards = 964px)
-    els.append('  <rect x="32" y="514" width="996" height="136" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
-    els.append(_text(48, 542, "maslab/runtime/ & Backing Stores · 运行时与存储", size=16.5, weight="700", fill="#334155"))
+    # Tier 3 (y=366, h=136): maslab/runtime/ & Backing Stores (4 equal-width cards = 964px)
+    els.append('  <rect x="32" y="366" width="996" height="136" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
+    els.append(_text(48, 394, "maslab/runtime/ & Backing Stores · 运行时与存储", size=16.5, weight="700", fill="#334155"))
     rt_cards = [
         ("tools.sock", [("UID → actor 映射", False), ("协作与服务资源入口", False)]),
         ("Agents (dsh)", [("独立 OS 账号", False), ("按 Agent×Target 续接", False)]),
@@ -314,15 +296,15 @@ def build_platform_kernel_architecture() -> str:
     for idx, (rtitle, rlines) in enumerate(rt_cards):
         rx = 48 + idx * (aw + agap)
         _node_box(
-            els, rx, 556, aw, 80, rtitle, rlines,
+            els, rx, 408, aw, 80, rtitle, rlines,
             stroke="#0f766e", fill="#ffffff", center=True, title_size=16.2, line_size=14.0, line_gap=22, top_pad=26, title_gap=24,
         )
 
-    # Tier 5 (y=680, h=44): Full-width Observability Strip
-    els.append('  <rect x="32" y="680" width="996" height="44" rx="6" fill="#faf8ff" stroke="#c4b5fd" stroke-width="1.2"/>')
+    # Tier 4 (y=532, h=44): Full-width Observability Strip
+    els.append('  <rect x="32" y="532" width="996" height="44" rx="6" fill="#faf8ff" stroke="#c4b5fd" stroke-width="1.2"/>')
     els.append(
         _text(
-            530, 708,
+            530, 560,
             "Observability：Observer → events.jsonl → maslab trace / report → trace_viewer/（含并发信号 concurrency_signals）",
             size=15.0, weight="600", fill="#4c1d95", anchor="middle",
         )
@@ -330,13 +312,11 @@ def build_platform_kernel_architecture() -> str:
 
     # Symmetric vertical arrows
     for x_top in (190, 530, 870):
-        _arrow(els, x_top, 154, x_top, 184, color="#475569", marker="arrow-slate")
-    _arrow(els, 310, 302, 310, 338, color="#2563eb", marker="arrow-blue", dashed=True, label="规则契约", label_dx=48, label_dy=5)
-    _arrow(els, 750, 302, 750, 338, color="#2563eb", marker="arrow-blue", dashed=True, label="协议校验", label_dx=48, label_dy=5)
-    _arrow(els, 310, 476, 310, 512, color="#0f766e", marker="arrow-teal", both=True, label="调度与路由", label_dx=54, label_dy=5)
-    _arrow(els, 750, 476, 750, 512, color="#0f766e", marker="arrow-teal", both=True, label="读写与同步", label_dx=54, label_dy=5)
-    _arrow(els, 310, 650, 310, 678, color="#6d28d9", marker="arrow-purple", dashed=True)
-    _arrow(els, 750, 650, 750, 678, color="#6d28d9", marker="arrow-purple", dashed=True)
+        _arrow(els, x_top, 154, x_top, 190, color="#475569", marker="arrow-slate")
+    _arrow(els, 310, 328, 310, 364, color="#0f766e", marker="arrow-teal", both=True, label="调度与路由", label_dx=54, label_dy=5)
+    _arrow(els, 750, 328, 750, 364, color="#0f766e", marker="arrow-teal", both=True, label="读写与同步", label_dx=54, label_dy=5)
+    _arrow(els, 310, 502, 310, 530, color="#6d28d9", marker="arrow-purple", dashed=True)
+    _arrow(els, 750, 502, 750, 530, color="#6d28d9", marker="arrow-purple", dashed=True)
 
     els.append("</svg>")
     return "\n".join(els) + "\n"
@@ -503,38 +483,59 @@ def build_kernel_runtime_mechanics() -> str:
         stroke="#94a3b8", fill="#ffffff", center=True, title_size=15.5,
     )
 
-    # Right Half: WorldGateway + 2x2 backend architecture
+    # Right Half: WorldGateway (containing Stateful Action Providers L1/L2/L3 + Read-Only Mounts) -> Shared SqliteStore / External Read-Only
     els.append('  <rect x="542" y="334" width="486" height="308" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
-    els.append(_text(558, 362, "WorldGateway 与服务型资源后端", size=16.5, weight="700", fill="#334155"))
+    els.append(_text(558, 357, "服务型资源（WorldGateway 与存储底座）", size=16.0, weight="700", fill="#334155"))
 
+    # WorldGateway composite container (holds router header + both Provider categories)
+    els.append('  <rect x="554" y="368" width="462" height="174" rx="7" fill="#fffdf8" stroke="#b45309" stroke-width="1.4"/>')
+    els.append(_text(566, 390, "WorldGateway", size=15.0, weight="700", fill="#92400e"))
+    els.append(_text(1004, 389, "路由 · help 聚合 · 锁分流 · ConcurrencyTracker", size=11.8, weight="600", fill="#78350f", anchor="end"))
+
+    # Left sub-group inside WorldGateway: Stateful Action Providers (L1 -> L2 -> L3)
+    els.append('  <rect x="564" y="402" width="324" height="130" rx="6" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2"/>')
+    els.append(_text(574, 422, "受控领域操作（渐进三档 · 本地串行锁）", size=12.4, weight="700", fill="#065f46"))
+    tiers = [
+        (572, "#0f766e", "L1 通用表", [("db.* CRUD", True), ("表级 RBAC", False)], False),
+        (677, "#059669", "L2 声明式", [("operations", True), ("无代码 SQL", False)], False),
+        (782, "#64748b", "L3 逃生舱", [("handler", True), ("Python 适配", False)], True),
+    ]
+    for tx, tstroke, ttitle, tlines, tdash in tiers:
+        _node_box(
+            els, tx, 432, 98, 90, ttitle, tlines,
+            stroke=tstroke, fill="#ffffff", dashed=tdash, center=True, title_size=13.0, line_size=11.4, line_gap=21, top_pad=24, title_gap=22,
+        )
+
+    # Right sub-group inside WorldGateway: Read-Only Mounts (concurrent)
+    els.append('  <rect x="896" y="402" width="110" height="130" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>')
+    els.append(_text(951, 422, "只读挂载(并发)", size=12.0, weight="700", fill="#1e40af", anchor="middle"))
     _node_box(
-        els, 558, 374, 454, 78, "WorldGateway",
-        [
-            ("help(actor) 自发现 · 动作级 RBAC", False),
-            ("dispatch 路由 · ConcurrencyTracker", False),
-        ],
-        stroke="#b45309", fill="#ffffff", center=True, title_size=16.0, line_size=13.8, line_gap=21, top_pad=24, title_gap=22,
+        els, 904, 432, 94, 90, "mounts",
+        [("Web / MCP", True), ("白名单只读", False)],
+        stroke="#2563eb", fill="#ffffff", center=True, title_size=13.0, line_size=11.4, line_gap=21, top_pad=24, title_gap=22,
     )
 
-    # Center orthogonal bus feeding 2x2 grid cleanly
-    els.append('  <line x1="785.0" y1="452.0" x2="785.0" y2="594.0" stroke="#64748b" stroke-width="1.5"/>')
-    backends = [
-        (558, 470, "#0f766e", "arrow-teal", "world.database", [("SQLite (.sqlite/.db/.sql)", False), ("表权限 · 乐观锁 · Invariants", False)], False),
-        (800, 470, "#059669", "arrow-teal", "world.operations", [("无代码声明式 SQL 操作", False), ("RBAC · guards · EXPLAIN", False)], False),
-        (558, 556, "#2563eb", "arrow-blue", "world.mounts", [("Web / MCP 只读挂载", False), ("域名/工具白名单 · 防私网", False)], False),
-        (800, 556, "#64748b", "arrow-slate", "world.handler", [("专用适配代码（逃生舱）", False), ("同库共存 · 外部系统托管", False)], True),
-    ]
-    bw_card, bh_card = 212, 76
-    for bx, by, bstroke, bmarker, btitle, blines, bdash in backends:
-        _node_box(
-            els, bx, by, bw_card, bh_card, btitle, blines,
-            stroke=bstroke, fill="#ffffff", dashed=bdash, center=True, title_size=14.6, line_size=12.6, line_gap=20, top_pad=23, title_gap=21,
-        )
-        mid_y = by + bh_card / 2
-        if bx < 785:
-            _arrow(els, 785, mid_y, bx + bw_card + 2, mid_y, color=bstroke, marker=bmarker, dashed=bdash)
-        else:
-            _arrow(els, 785, mid_y, bx - 2, mid_y, color=bstroke, marker=bmarker, dashed=bdash)
+    # Arrows from WorldGateway sub-groups -> Backing Layer
+    _arrow(els, 726, 542, 726, 566, color="#0f766e", marker="arrow-teal", label="共享事务读写", label_dx=54, label_dy=4, label_size=11.5)
+    _arrow(els, 951, 542, 951, 566, color="#2563eb", marker="arrow-blue", dashed=True)
+
+    # Bottom Backing Layer: Shared SqliteStore (324px) + External Read-Only Source (110px)
+    _node_box(
+        els, 564, 568, 324, 64, "SqliteStore（world.database 共享底座）",
+        [
+            (".sqlite/.db/.sql · 0700/0600 独占", False),
+            ("乐观锁 guard_write · 全局 invariants", False),
+        ],
+        stroke="#0f766e", fill="#f0fdfa", center=True, title_size=13.4, line_size=11.8, line_gap=17, top_pad=20, title_gap=18,
+    )
+    _node_box(
+        els, 896, 568, 110, 64, "外部只读源",
+        [
+            ("不抢本地锁", False),
+            ("防私网拦截", False),
+        ],
+        stroke="#2563eb", fill="#eff6ff", dashed=True, center=True, title_size=12.8, line_size=11.4, line_gap=17, top_pad=20, title_gap=18,
+    )
 
     # Symmetric routing arrows from Tier 2 bus -> Tier 3 halves
     _arrow(els, 275, 292, 275, 332, color="#2563eb", marker="arrow-blue", label="协作 / transition", label_dx=72, label_dy=5)
@@ -561,52 +562,91 @@ def build_kernel_runtime_mechanics() -> str:
 # =============================================================================
 
 def build_scenario_migration_protocol() -> str:
-    W, H = 1060, 718
-    els = _svg_open(W, H, "Context-server 场景迁移与用户输入协议")
-    els.append(_text(32, 40, "Context-server 场景迁移与用户输入协议（User Input Contract）", size=22, weight="700", fill="#0f172a"))
+    W, H = 1060, 496
+    els = _svg_open(W, H, "Context-server 场景构建与无代码接入流程")
+    els.append(_text(32, 40, "Context-server 场景构建与无代码接入流程", size=22, weight="700", fill="#0f172a"))
 
-    lanes = [
+    cw, cgap = 304, 26
+
+    # Lane 1 (y=62, h=188): Core 3-step no-code authoring & onboarding path
+    els.append('  <rect x="32" y="62" width="996" height="188" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>')
+    els.append(_text(48, 90, "一、标准无代码构建主路径（最简仅需 2 个文件即可开跑）", size=16.2, weight="700", fill="#334155"))
+    main_steps = [
         (
-            62, "#f8fafc", "#cbd5e1", "一、场景构建者（Scenario Author）", "#3b82f6", "arrow-blue",
+            "1. 准备场景输入",
             [
-                ("1. 场景输入（包或双文件）", [("scenario.json (v2.0) + DB", True), ("目录 / ZIP / --db 散文件上传", False), ("outputs 可选（纯 DB 可省略）", False)]),
-                ("2. 无代码声明（World / Tasks）", [("db(.sqlite/.db/.sql) + ops", True), ("全局 invariants · task_templates", False), ("task_machine + events 规则", False)]),
-                ("3. 离线校验与入库", [("maslab validate <src> [--db]", True), ("EXPLAIN 校验 SQL 与权限引用", False), ("maslab scenario import 入库", True)]),
+                ("最简: scenario.json + DB", True),
+                ("支持 .sqlite / .db / .sqlite3 / .sql", False),
+                ("outputs 可选（纯 DB 场景可省略）", False),
             ],
         ),
         (
-            290, "#fbf8f1", "#d8c7a3", "二、实验操作者（Experiment Operator）", "#b45309", "arrow-amber",
+            "2. 声明规则与受控世界",
             [
-                ("4. 包外任务（--tasks-file）", [("默认追加 · 可选 replace", False), ("任务原件存于私有目录", False), ("恢复 Run 时校验配置指纹", False)]),
-                ("5. 凭据与外部依赖", [("key <Agent> / --key-from", True), ("密钥仅本机绑定，不入包", False), ("外部专用系统由操作者托管", False)]),
-                ("6. 单次或批跑编排", [("maslab run --scenario <id>", True), ("maslab batch batch.json", True), ("支持 max_parallel 与收敛", False)]),
+                ("groups · agents(count) · channels", True),
+                ("task_machine · task_templates", True),
+                ("database + operations + invariants", True),
             ],
         ),
         (
-            518, "#f8fafc", "#cbd5e1", "三、平台执行与产物（maslab Platform）", "#0f766e", "arrow-teal",
+            "3. 离线校验与不可变入库",
             [
-                ("7. 环境初始化", [("创建独占 Raft 与 OS 账号", False), ("暂存资源目录与受控世界库", False), ("outputs 自动建目录 · --init-only", False)]),
-                ("8. 并行隔离运行", [("多 Run 隔离于 runs/<ID>/", False), ("驱动状态机、事件与世界调用", False), ("按 idle_timeout / 时长收敛", False)]),
-                ("9. 轨迹导出与回放", [("outputs/ · state · events", True), ("merged.json · 并发信号", False), ("trace_viewer 离线/本机回放", False)]),
+                ("maslab validate <src> [--db]", True),
+                ("EXPLAIN 预检 SQL 与权限引用", False),
+                ("maslab scenario import 入库运行", False),
             ],
         ),
     ]
+    for idx, (ctitle, clines) in enumerate(main_steps):
+        cx = 48 + idx * (cw + cgap)
+        _node_box(
+            els, cx, 104, cw, 130, ctitle, clines,
+            stroke="#3b82f6", fill="#ffffff", title_size=15.5, line_size=12.6, line_gap=26, top_pad=28, title_gap=30,
+        )
+        if idx < 2:
+            _arrow(els, cx + cw + 2, 169, cx + cw + cgap - 2, 169, color="#3b82f6", marker="arrow-blue")
 
-    cw, cgap = 304, 26
-    for ly, lfill, lstroke, ltitle, cstroke, amarker, cards in lanes:
-        els.append(f'  <rect x="32" y="{ly}" width="996" height="184" rx="7" fill="{lfill}" stroke="{lstroke}" stroke-width="1.2"/>')
-        els.append(_text(48, ly + 28, ltitle, size=16.5, weight="700", fill="#334155"))
-        for idx, (ctitle, clines) in enumerate(cards):
-            cx = 48 + idx * (cw + cgap)
-            _node_box(
-                els, cx, ly + 42, cw, 126, ctitle, clines,
-                stroke=cstroke, fill="#ffffff", title_size=15.5, line_size=13.5, line_gap=25, top_pad=28, title_gap=29,
-            )
-            if idx < 2:
-                _arrow(els, cx + cw + 2, ly + 105, cx + cw + cgap - 2, ly + 105, color=cstroke, marker=amarker)
+    # Connector arrow down to optional progressive extensions
+    _arrow(els, 530, 250, 530, 286, color="#475569", marker="arrow-slate", dashed=True, label="按需渐进扩展（不改内核）", label_dx=96, label_dy=5)
 
-    _arrow(els, 530, 246, 530, 288, color="#475569", marker="arrow-slate", label="校验通过", label_dx=48, label_dy=5)
-    _arrow(els, 530, 474, 530, 516, color="#475569", marker="arrow-slate", label="启动执行", label_dx=48, label_dy=5)
+    # Lane 2 (y=288, h=188): 3 orthogonal progressive extension dimensions
+    els.append('  <rect x="32" y="288" width="996" height="188" rx="7" fill="#fbf8f1" stroke="#d8c7a3" stroke-width="1.2"/>')
+    els.append(_text(48, 316, "二、渐进式可扩展能力（按业务复杂度按需叠加）", size=16.2, weight="700", fill="#334155"))
+    ext_cards = [
+        (
+            "#0f766e",
+            "受控世界三档递进（World）",
+            [
+                ("L1 通用表 db.*（零 SQL 表权限）", False),
+                ("L2 operations（无代码 SQL 动作）", False),
+                ("L3 handler（可选 Python 逃生舱）", False),
+            ],
+        ),
+        (
+            "#b45309",
+            "文档作用域与事件驱动（可选）",
+            [
+                ("public / channels / sources 隔离", False),
+                ("events: at / task / file / world", False),
+                ("复杂观测可挂 events/observer.py", False),
+            ],
+        ),
+        (
+            "#4f46e5",
+            "任务复用与外部挂载（可选）",
+            [
+                ("--tasks-file 包外覆写，复用底座", False),
+                ("world.mounts 只读接入 Web / MCP", False),
+                ("maslab batch 多配置并行对比实验", False),
+            ],
+        ),
+    ]
+    for idx, (cstroke, ctitle, clines) in enumerate(ext_cards):
+        cx = 48 + idx * (cw + cgap)
+        _node_box(
+            els, cx, 330, cw, 130, ctitle, clines,
+            stroke=cstroke, fill="#ffffff", dashed=(idx > 0), title_size=15.2, line_size=12.6, line_gap=26, top_pad=28, title_gap=30,
+        )
 
     els.append("</svg>")
     return "\n".join(els) + "\n"
