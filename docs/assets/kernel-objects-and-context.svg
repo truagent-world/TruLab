@@ -1,90 +1,126 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="706" viewBox="0 0 1060 706" role="img" aria-label="Context-server 语义对象与上下文装配">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="660" viewBox="0 0 1120 660" role="img" aria-label="Context-server 语义对象与上下文装配">
   <defs>
-    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
-      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>
-    </filter>
-    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="ar-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>
     </marker>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="ar-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb"/>
     </marker>
-    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="ar-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#b45309"/>
     </marker>
-    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="ar-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e"/>
     </marker>
-    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#6d28d9"/>
-    </marker>
-    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#4f46e5"/>
-    </marker>
   </defs>
-  <rect x="0.5" y="0.5" width="1059" height="705" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-  <text x="32.0" y="40.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a" text-anchor="start">Context-server 语义对象与上下文装配</text>
-  <rect x="32" y="62" width="996" height="196" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-  <text x="48.0" y="90.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="700" fill="#334155" text-anchor="start">v2 正交语义对象</text>
-  <rect x="48.0" y="104.0" width="228.0" height="138.0" rx="6" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
-  <text x="62.0" y="131.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">Group（身份标签）</text>
-  <text x="62.0" y="157.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">仅声明角色集合</text>
-  <text x="62.0" y="181.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">无默认频道或 groups/</text>
-  <text x="62.0" y="205.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">用于频道成员与 RBAC</text>
-  <rect x="293.3" y="104.0" width="228.0" height="138.0" rx="6" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
-  <text x="307.3" y="131.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">Channel（工作空间）</text>
-  <text x="307.3" y="157.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">显式 groups + agents</text>
-  <text x="307.3" y="181.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">wake_mode 独立配置：</text>
-  <text x="307.3" y="205.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">all / mention_only</text>
-  <text x="307.3" y="229.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">/ none</text>
-  <rect x="538.6" y="104.0" width="228.0" height="138.0" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
-  <text x="552.6" y="131.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">Resource（统一资源）</text>
-  <text x="552.6" y="157.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">工作区: public/channels/sources</text>
-  <text x="552.6" y="181.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">L1: SQLite(db.*) · Docs(doc.*)</text>
-  <text x="552.6" y="205.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">L2: WorldHandler（含零工具）</text>
-  <text x="552.6" y="229.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">正交: Mounts · 可选 outputs</text>
-  <rect x="783.9" y="104.0" width="228.0" height="138.0" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.3"/>
-  <text x="797.9" y="131.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">Task（任务子线程）</text>
-  <text x="797.9" y="157.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">挂载于父 Channel</text>
-  <text x="797.9" y="181.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">active.wake 负责任务接棒</text>
-  <text x="797.9" y="205.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.4" font-weight="400" fill="#475569" text-anchor="start">独立讨论流与看板同步</text>
-  <rect x="32" y="290" width="996" height="46" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.3"/>
-  <text x="530.0" y="319.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="600" fill="#1e293b" text-anchor="middle">权限即上下文边界   ·   控制器按 (Agent, Target) 独立维护游标与会话</text>
-  <line x1="162.0" y1="258.0" x2="162.0" y2="288.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <line x1="407.3" y1="258.0" x2="407.3" y2="288.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <line x1="652.6" y1="258.0" x2="652.6" y2="288.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <line x1="897.9" y1="258.0" x2="897.9" y2="288.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <rect x="32" y="370" width="996" height="236" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-  <text x="48.0" y="398.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" font-weight="700" fill="#334155" text-anchor="start">上下文装配与会话生命周期（按 Agent × Target）</text>
-  <rect x="48.0" y="412.0" width="220.0" height="178.0" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
-  <text x="62.0" y="440.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">1. 多维游标</text>
-  <text x="62.0" y="472.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">seen · 调度已消费</text>
-  <text x="62.0" y="501.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">tool_seen · 显式读</text>
-  <text x="62.0" y="530.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">board_seen · 看板版</text>
-  <text x="62.0" y="559.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">recheck_rev · 续领</text>
-  <line x1="270.0" y1="501.0" x2="294.0" y2="501.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <rect x="296.0" y="412.0" width="220.0" height="178.0" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
-  <text x="310.0" y="440.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">2. 预算切片</text>
-  <text x="310.0" y="472.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">ContextPolicy 切片</text>
-  <text x="310.0" y="501.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">默认上限 100 KB</text>
-  <text x="310.0" y="530.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">单条超限报错不跳读</text>
-  <text x="310.0" y="559.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">仅注入可见资源路径</text>
-  <line x1="518.0" y1="501.0" x2="542.0" y2="501.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <rect x="544.0" y="412.0" width="220.0" height="178.0" rx="6" fill="#ffffff" stroke="#b45309" stroke-width="1.3"/>
-  <text x="558.0" y="440.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">3. Session 周期</text>
-  <text x="558.0" y="472.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">首轮创建 · 全量注入</text>
-  <text x="558.0" y="501.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">续轮对话 · 增量未读</text>
-  <text x="558.0" y="530.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">失效检测 · 清空重建</text>
-  <text x="558.0" y="559.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">私有经历跨轮持久化</text>
-  <line x1="766.0" y1="501.0" x2="790.0" y2="501.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <rect x="792.0" y="412.0" width="220.0" height="178.0" rx="6" fill="#ffffff" stroke="#7c3aed" stroke-width="1.3"/>
-  <text x="806.0" y="440.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="16.0" font-weight="700" fill="#0f172a" text-anchor="start">4. 归因落盘</text>
-  <text x="806.0" y="472.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">正文与片段 SHA-256</text>
-  <text x="806.0" y="501.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">记录可见资源清单</text>
-  <text x="806.0" y="530.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">写入 events.jsonl</text>
-  <text x="806.0" y="559.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.2" font-weight="400" fill="#475569" text-anchor="start">支持事后因果回放</text>
-  <line x1="530.0" y1="336.0" x2="530.0" y2="368.0" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
-  <rect x="32" y="640" width="996" height="46" rx="6" fill="#faf8ff" stroke="#c4b5fd" stroke-width="1.2"/>
-  <text x="530.0" y="669.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="15.0" font-weight="600" fill="#4c1d95" text-anchor="middle">trace_viewer/  ←  基于上下文 SHA-256 与资源清单构建消息关联边与文件操作时间轴</text>
-  <line x1="530.0" y1="606.0" x2="530.0" y2="638.0" stroke="#6d28d9" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arrow-purple)"/>
+  <rect x="0.5" y="0.5" width="1119" height="659" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="24.0" y="35.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a" text-anchor="start">语义对象与上下文装配</text>
+  <text x="1096.0" y="34.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="end">v2 正交对象 · 权限即上下文边界 · 按 Agent × Target 维护</text>
+  <text x="24.0" y="57.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#334155" text-anchor="start">场景通过四类正交对象声明身份、频道、流程与资源权限；控制器按 (Agent, Target) 维护游标、按预算切片并持久化私有 Session</text>
+  <line x1="24" y1="70" x2="1096" y2="70" stroke="#e2e8f0"/>
+  <rect x="24" y="84" width="1072" height="178" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="47.0" cy="104.0" r="9" fill="#0f172a"/>
+  <text x="47.0" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+  <text x="62.0" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">v2 正交语义对象</text>
+  <text x="172.8" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">身份、频道、流程与资源彼此解耦，由 scenario.json 声明</text>
+  <rect x="38.0" y="122.0" width="249.0" height="126.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="228.4" y="128.0" width="50.6" height="16.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="253.7" y="139.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#2563eb" text-anchor="middle">身份标签</text>
+  <text x="48.0" y="141.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">Group</text>
+  <line x1="46.0" y1="149.0" x2="279.0" y2="149.0" stroke="#e2e8f0"/>
+  <text x="48.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">纯角色主体集合，解耦目录与频道</text>
+  <text x="48.0" y="181.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">不创建默认频道或 groups/ 目录</text>
+  <text x="48.0" y="198.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">用于组合频道成员与 World RBAC</text>
+  <text x="48.0" y="214.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">支持 agents.count 同质展开</text>
+  <rect x="303.0" y="122.0" width="249.0" height="126.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="474.1" y="128.0" width="69.9" height="16.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="509.0" y="139.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#2563eb" text-anchor="middle">协作工作空间</text>
+  <text x="313.0" y="141.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">Channel</text>
+  <line x1="311.0" y1="149.0" x2="544.0" y2="149.0" stroke="#e2e8f0"/>
+  <text x="313.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">显式声明 groups + agents 成员</text>
+  <text x="313.0" y="181.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">独立配置 wake_mode 广播策略：</text>
+  <text x="313.0" y="198.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">all / mention_only / none</text>
+  <text x="313.0" y="214.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">映射 Raft Channel + channels/&lt;cid&gt;/</text>
+  <rect x="568.0" y="122.0" width="249.0" height="126.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="748.7" y="128.0" width="60.3" height="16.0" rx="4" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
+  <text x="778.9" y="139.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#b45309" text-anchor="middle">流程与触发</text>
+  <text x="578.0" y="141.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">Task &amp; Event</text>
+  <line x1="576.0" y1="149.0" x2="809.0" y2="149.0" stroke="#e2e8f0"/>
+  <text x="578.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">3 内核相位 × 自定义 task_machine</text>
+  <text x="578.0" y="181.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">active.wake 接棒，不覆盖频道策略</text>
+  <text x="578.0" y="198.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">EventRule：at / task / file / world</text>
+  <text x="578.0" y="214.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">按步骤幂等落盘至 .events/</text>
+  <rect x="833.0" y="122.0" width="249.0" height="126.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="994.4" y="128.0" width="79.6" height="16.0" rx="4" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1"/>
+  <text x="1034.2" y="139.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#0f766e" text-anchor="middle">统一资源作用域</text>
+  <text x="843.0" y="141.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">Resource</text>
+  <line x1="841.0" y1="149.0" x2="1074.0" y2="149.0" stroke="#e2e8f0"/>
+  <text x="843.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">文件型：public / channels / sources</text>
+  <text x="843.0" y="181.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">可选 outputs 白名单交付目录</text>
+  <text x="843.0" y="198.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">服务型：L1 db.* / doc.* · L2 Handler</text>
+  <text x="843.0" y="214.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">正交只读：world.mounts (Web/MCP)</text>
+  <line x1="162.5" y1="263.0" x2="162.5" y2="283.0" stroke="#475569" stroke-width="1.4" marker-end="url(#ar-slate)"/>
+  <line x1="427.5" y1="263.0" x2="427.5" y2="283.0" stroke="#475569" stroke-width="1.4" marker-end="url(#ar-slate)"/>
+  <line x1="692.5" y1="263.0" x2="692.5" y2="283.0" stroke="#475569" stroke-width="1.4" marker-end="url(#ar-slate)"/>
+  <line x1="957.5" y1="263.0" x2="957.5" y2="283.0" stroke="#475569" stroke-width="1.4" marker-end="url(#ar-slate)"/>
+  <rect x="24" y="286" width="1072" height="38" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="560.0" y="309.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" fill="#2563eb" text-anchor="middle">权限即上下文边界 · 控制器按 (Agent, Target) 隔离可见视图与状态（Target = 具体 Channel 或 Task Thread）</text>
+  <line x1="560.0" y1="325.0" x2="560.0" y2="349.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <rect x="24" y="352" width="1072" height="184" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <circle cx="47.0" cy="372.0" r="9" fill="#0f172a"/>
+  <text x="47.0" y="376.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+  <text x="62.0" y="376.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">上下文装配与会话生命周期</text>
+  <text x="234.7" y="376.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">按 Agent × Target 增量消费、预算可控、全程可归因</text>
+  <rect x="38.0" y="392.0" width="237.0" height="128.0" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="214.5" y="398.0" width="52.5" height="16.0" rx="4" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="240.8" y="409.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#475569" text-anchor="middle">engine/</text>
+  <text x="48.0" y="411.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">① 多维游标追踪</text>
+  <line x1="46.0" y1="419.0" x2="267.0" y2="419.0" stroke="#e2e8f0"/>
+  <text x="48.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">seen：调度已消费位置</text>
+  <text x="48.0" y="451.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">tool_seen：显式读（互不覆盖）</text>
+  <text x="48.0" y="468.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">board_seen：公告栏快照版本</text>
+  <text x="48.0" y="484.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">recheck_rev / pending：续领与暂存</text>
+  <line x1="278.0" y1="456.0" x2="304.0" y2="456.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <rect x="307.0" y="392.0" width="237.0" height="128.0" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="448.9" y="398.0" width="87.1" height="16.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="492.4" y="409.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#2563eb" text-anchor="middle">ContextPolicy</text>
+  <text x="317.0" y="411.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">② 预算切片装配</text>
+  <line x1="315.0" y1="419.0" x2="536.0" y2="419.0" stroke="#e2e8f0"/>
+  <text x="317.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">受 context_max_bytes（100 KB）约束</text>
+  <text x="317.0" y="451.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">按批切片消费未读与公告增量</text>
+  <text x="317.0" y="468.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">单条超限报错且保游标不跳读</text>
+  <text x="317.0" y="484.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">仅注入授权目录与可见世界工具</text>
+  <line x1="547.0" y1="456.0" x2="573.0" y2="456.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <rect x="576.0" y="392.0" width="237.0" height="128.0" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="746.8" y="398.0" width="58.2" height="16.0" rx="4" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1"/>
+  <text x="775.9" y="409.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#0f766e" text-anchor="middle">runtime/</text>
+  <text x="586.0" y="411.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">③ dsh Session 周期</text>
+  <line x1="584.0" y1="419.0" x2="805.0" y2="419.0" stroke="#e2e8f0"/>
+  <text x="586.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">首轮新建：全量注入角色与契约</text>
+  <text x="586.0" y="451.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">续轮对话：仅增量注入未读片段</text>
+  <text x="586.0" y="468.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">失效检测：自动清空并全量重建</text>
+  <text x="586.0" y="484.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">私有经历跨轮持久，同 Agent 串行</text>
+  <line x1="816.0" y1="456.0" x2="842.0" y2="456.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <rect x="845.0" y="392.0" width="237.0" height="128.0" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="981.1" y="398.0" width="92.9" height="16.0" rx="4" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
+  <text x="1027.5" y="409.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#b45309" text-anchor="middle">observability/</text>
+  <text x="855.0" y="411.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">④ 归因与轨迹回放</text>
+  <line x1="853.0" y1="419.0" x2="1074.0" y2="419.0" stroke="#e2e8f0"/>
+  <text x="855.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">记录正文与提交片段 SHA-256</text>
+  <text x="855.0" y="451.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">绑定可见资源与文件操作清单</text>
+  <text x="855.0" y="468.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">统一写入 Run 的 events.jsonl</text>
+  <text x="855.0" y="484.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">供 trace_viewer/ 精确绘制关联边</text>
+  <rect x="24" y="556" width="1072" height="82" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <rect x="38.0" y="568.0" width="514.0" height="58.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="483.7" y="574.0" width="60.3" height="16.0" rx="4" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="513.9" y="585.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#475569" text-anchor="middle">跨场景统一</text>
+  <text x="48.0" y="587.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">平台工程护栏 · protocol/runtime_config.py</text>
+  <line x1="46.0" y1="595.0" x2="544.0" y2="595.0" stroke="#e2e8f0"/>
+  <text x="48.0" y="611.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">集中收拢 context_max_bytes · max_held_rereviews · 退避时长 · 沙盒禁用插件列表</text>
+  <rect x="568.0" y="568.0" width="514.0" height="58.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
+  <rect x="1013.7" y="574.0" width="60.3" height="16.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="1043.9" y="585.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#2563eb" text-anchor="middle">按场景定制</text>
+  <text x="578.0" y="587.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">场景语义配置 · scenario.json (v2.0)</text>
+  <line x1="576.0" y1="595.0" x2="1074.0" y2="595.0" stroke="#e2e8f0"/>
+  <text x="578.0" y="611.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">声明频道 wake_mode · task_machine 与 max_claims_per_turn · events 阻塞策略 · 世界权限</text>
 </svg>

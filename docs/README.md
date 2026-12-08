@@ -3,12 +3,10 @@
 本目录包含平台级文档、架构与场景矢量图以及静态轨迹查看器：
 
 - [用户输入契约](USER_INPUT_CONTRACT.md)：说明群组、频道、资源、工具、状态机与事件如何交给平台，附上可直接校验的场景包。
-- `assets/`：平台与示例场景矢量说明图：
-  - [platform-kernel-architecture.svg](assets/platform-kernel-architecture.svg)：平台内核整体架构（声明式输入 · `protocol/runtime_config` · `engine/` · `scenario/` · `workflow/` · `world/{l1,l2,tooling}` · `observability/` · `cli/`，其下为 `runtime/` 与 `raft/`）
-  - [kernel-objects-and-context.svg](assets/kernel-objects-and-context.svg)：语义对象与上下文装配（v2 正交对象 · 多维游标 · `ContextPolicy` · `dsh Session`；装配在 `maslab/engine/`，预算在 `maslab/protocol/`）
-  - [kernel-runtime-mechanics.svg](assets/kernel-runtime-mechanics.svg)：运行机制（`maslab/engine/controller.py` 调度收敛 · `maslab/workflow/` 事件与任务状态机 · `tools.sock` · `maslab/world/gateway.py` 统一两级受控资源 L1 `db.*`/`doc.*` + L2 `WorldHandler` + 只读挂载与共享 `SqliteStore`/`DocumentStore` 底座）
-  - [world-two-tier-architecture.svg](assets/world-two-tier-architecture.svg)：统一两级受控资源架构与开发校验闭环（交付契约 · `maslab/world/{l1,l2,tooling}` 的 `WorldGateway` · 存储边界 · `maslab/cli/` 的 `world` 工具链与四阶段安全校验）
-  - [scenario-migration-protocol.svg](assets/scenario-migration-protocol.svg)：场景构建与两级受控资源接入流程（`maslab/scenario/loader.py` 最简双文件主路径 · L1/L2 渐进式可扩展能力）
+- `assets/`：统一风格的平台与示例场景矢量说明图（共 8 幅：3 幅平台内核图 + 5 幅场景说明图）：
+  - [platform-kernel-architecture.svg](assets/platform-kernel-architecture.svg)：平台架构与运行闭环（声明式输入与 6 层无环依赖 DAG · `RunController` / `TaskEngine` / `EventEngine` 调度主循环 · `dsh` 隔离执行 · `tools.sock` 鉴权路由与底座 · `events.jsonl` 可观测闭环）
+  - [kernel-objects-and-context.svg](assets/kernel-objects-and-context.svg)：语义对象与上下文装配（v2 四类正交对象 · 权限即上下文边界 · 按 `Agent × Target` 多维游标、预算切片、`dsh Session` 与归因快照 · 两层配置分离）
+  - [world-gateway-and-semantics.svg](assets/world-gateway-and-semantics.svg)：受控世界网关与场景规则注入（`WorldGateway` 核心设计：单一 `tools.sock` 鉴权入口、L1 声明式 × L2 `WorldHandler`、独占 `0700` 存储与正交只读挂载；以及场景如何零改内核注入权限、领域逻辑、状态机门禁与事件规则并完成离线校验接入）
   - [scenario-template.svg](assets/scenario-template.svg)：`scenario_template` 参考模板（Group/Agent、频道与资源权限、4 态审签工作流与 3 类事件）
   - [scenario-cooperbench.svg](assets/scenario-cooperbench.svg)：`cooperbench` 双人代码协作（无 World 工具的频道与文件协作）
   - [scenario-openlibrary.svg](assets/scenario-openlibrary.svg)：`openlibrary_sampled` 社区治理（5 角色、6 频道、书目库权限矩阵、4 态审签流与事件到达）
