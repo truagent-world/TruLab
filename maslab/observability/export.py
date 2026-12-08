@@ -1,0 +1,86 @@
+"""Automatic, atomic analysis snapshots. Raw operational and private logs are unchanged."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from maslab.observability.format import load
+from maslab.observability.merge import attempts, merge, TYPES, redact
+
+
+def atomic_json(path, payload):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix='.'+path.name+'.',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as f:
+            json.dump(payload,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+
+
+def _zstd_bin():
+    found = shutil.which('zstd')
+    if found:
+        return found
+    for candidate in ('/usr/bin/zstd', '/usr/local/bin/zstd', '/opt/homebrew/bin/zstd'):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    raise RuntimeError('zstd binary not found; install zstd (e.g. apt-get install -y zstd or brew install zstd)')
+
+
+def collect_native(controller, root, *, sudo_read=False):
+    required={a['session_id'] for a in attempts(controller['events'])}
+    if not required:return {}
+    root=Path(root).resolve();prefix=['sudo','-A'] if sudo_read else []
+    paths=subprocess.check_output(prefix+['/usr/bin/find',str(root),'-name','session.v4.jsonl.zstd','-type','f'],text=True,timeout=30).splitlines()
+    native={};zstd=_zstd_bin()
+    for name in paths:
+        path=Path(name)
+        if not path.is_relative_to(root) or path.parent.name not in required:continue
+        raw=subprocess.check_output(prefix+[zstd,'-dcq',str(path)],stderr=subprocess.DEVNULL,timeout=30)
+        records=[json.loads(line) for line in raw.splitlines() if line.strip()]
+        native.setdefault(path.parent.name,[]).extend(redact(e) for e in records if isinstance(e,dict) and e.get('type') in TYPES)
+    missing=required-set(native)
+    if missing:raise RuntimeError('Mapped native sessions not yet readable: '+', '.join(sorted(missing)))
+    return native
+
+
+def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cached_native=None):
+    directory=Path(directory);source=directory/'trace/controller.events.jsonl'
+    controller=load(source)
+    native=dict(cached_native or {});error=None
+    native_path=directory/'trace/native-sessions.json'
+    if native_path.exists():
+        for sid,records in json.loads(native_path.read_text()).items():
+            native.setdefault(sid,records)
+    try:
+        native.update(collector(controller,directory/'agents',sudo_read=sudo_read))
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+        error=type(exc).__name__+': '+str(exc)
+    # The source may have advanced during private-log decompression.
+    controller=load(source)
+    required={a['session_id'] for a in attempts(controller['events'])}
+    if required-set(native) and not error:error='Additional completed native sessions are pending collection'
+    output=merge(controller,native)
+    previous_path=directory/'trace/merged.json'
+    if error and previous_path.exists():
+        previous=json.loads(previous_path.read_text())
+        known={(e.get('run_id'),e['event_id']) for e in output['events']}
+        allowed={e.get('run_id') for e in controller['events']}
+        output['events'].extend(e for e in previous.get('events',[]) if e.get('source')=='dsh' and e.get('run_id') in allowed and (e.get('run_id'),e['event_id']) not in known)
+        output['events'].sort(key=lambda e:e.get('occurred_at') or e.get('observed_at') or '')
+        output['merge_stats']['retained_prior_native_events']=sum(e.get('source')=='dsh' for e in output['events'])-sum(e.get('source')=='dsh' for e in controller['events'])-output['merge_stats']['native_events']
+    output['label']=directory.name
+    output['auto_merge']={'enabled':True,'state':'partial' if error else 'ready',
+        'error':error,'semantics':'completed_mapped_attempts_only',
+        'raw_operational_log':'events.jsonl','canonical_log':'trace/controller.events.jsonl'}
+    if error:output['warnings'].append('原生日志暂不可读；当前含控制器事件和已读取的原生记录，自动重试。'+error)
+    atomic_json(native_path,redact(native))
+    atomic_json(directory/'trace/merged.json',output)
+    from datetime import datetime,timezone
+    atomic_json(directory/'trace/status.json',{**output['auto_merge'],'updated_at':datetime.now(timezone.utc).isoformat(),'event_count':len(output['events'])})
+    return output,native

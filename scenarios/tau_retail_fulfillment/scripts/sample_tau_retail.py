@@ -493,7 +493,7 @@ def _write_scenario_readme(
         "",
         "- **数据底座**：直接加载原始 `τ-retail` 数据库（"
         f"`{db_users_count}` Users · `{products_count}` Products / 591 Variants · `{db_orders_count}` Orders），未捏造订单或人为注入噪声。",
-        "- **受控可写世界网关**：`world/handler.py` 完整复现官方 `τ-retail` 15 个读写工具（客户鉴权、订单/商品查询、取消/改址/改项/改支付、退货/换货、改默认地址、转人工升级），在控制器独占 SQLite（`runs/<Run>/world/retail.sqlite`，`0700`）中原子执行，并自动递增 `revision`、记录 `audit_log` 与 `escalations`。",
+        "- **两层世界**：L1 将 `users` / `products` / `orders` / `audit_log` / `escalations` 只读暴露给 `group:support`（`db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`，审计与升级记录用 `db.query` 读取）。L2 `world/handler.py` 用 `WorldHandler` SDK 复现官方 `τ-retail` 15 个工具，原子事务、`revision`、3 个 `@invariant`，并写入 `audit_log` 与 `escalations`。",
         f"- **客服角色配置**：当前配置 `{num_agents}` 名同质客服 Agent（{agent_list}），默认 `1` 名；可通过 `--num-agents N` 一键扩展为多名并发值班客服，当一位客服处理当前工单时，其他空闲客服自动领取新到达工单。",
         f"- **自然工单流**：采用 {mode_desc} 从官方 `tasks_test` 直接采样 `{len(sampled_tasks)}` 条唯一客户工单（保留原始英文表述，不经人工改写）；第 1 条在 `T=0s` 开班时待处理，其余 `{len(sampled_tasks) - 1}` 条按工单工作量与紧急度自然错峰通过 `config.events` 注入 `#support-desk`。",
         "",
@@ -513,7 +513,7 @@ def _write_scenario_readme(
             "## 目录结构",
             "",
             "- `world/retail.sqlite`：单一真相源 SQLite 零售库（运行期拷贝至 `runs/<Run>/world/`，`0700`）",
-            "- `world/handler.py`：官方 `τ-retail` 15 工具 SQLite 领域网关（ACID 事务、可选 `expected_rev`、`audit_log`、`escalations`）",
+            "- `world/handler.py`：L2 `WorldHandler`（官方 `τ-retail` 15 工具、`@invariant`、可选 `expected_rev`、`audit_log`、`escalations`）",
             "- `public/retail-policy.md`：原版 `τ-retail` `wiki.md` 政策文档（仅附录补充异步工单与 `world` 工具调用说明）",
             "- `channels/support-desk/output/`：客服工单结案记录目录（`ticket_log.md`）",
             "- `events/`：按时刻投放的工单原始文本附件",
@@ -537,6 +537,7 @@ def _write_scenario_readme(
             "",
             "```bash",
             "python3 -m maslab scenario validate scenarios/tau_retail_fulfillment",
+            "python3 -m maslab world validate-handler scenarios/tau_retail_fulfillment",
             "python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only",
             "python3 -m maslab chat --run TauRetailRun",
             "```",
@@ -612,7 +613,6 @@ def build_scenario(args: argparse.Namespace) -> Path:
             {
                 "id": f"ev_ticket_{ticket_no:02d}_T{task['task_index']:03d}",
                 "trigger": {"type": "at", "seconds": at_s},
-                "blocking": True,
                 "actions": [
                     {"type": "file_write", "src": f"events/{fname}", "dst": dst_rel},
                     {
@@ -690,33 +690,23 @@ def build_scenario(args: argparse.Namespace) -> Path:
                 "database": {
                     "db": "world/retail.sqlite",
                     "tables": {
-                        "users": {"concurrency": {"mode": "none", "version_column": "revision"}},
-                        "orders": {"concurrency": {"mode": "none", "version_column": "revision"}},
+                        "users": {
+                            "read_by": ["group:support"],
+                            "concurrency": {"mode": "none", "version_column": "revision"},
+                        },
+                        "products": {"read_by": ["group:support"]},
+                        "orders": {
+                            "read_by": ["group:support"],
+                            "concurrency": {"mode": "none", "version_column": "revision"},
+                        },
+                        "audit_log": {"read_by": ["group:support"]},
+                        "escalations": {"read_by": ["group:support"]},
                     },
-                    "invariants": [
-                        {
-                            "id": "valid_order_status",
-                            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE status NOT IN ('pending', 'pending (item modified)', 'processed', 'delivered', 'cancelled', 'return requested', 'exchange requested'))",
-                            "error_code": "INVARIANT_VIOLATION",
-                            "message": "Order status must be a valid τ-retail lifecycle status",
-                        },
-                        {
-                            "id": "orders_reference_existing_users",
-                            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders o LEFT JOIN users u ON u.user_id = o.user_id WHERE u.user_id IS NULL)",
-                            "error_code": "INVARIANT_VIOLATION",
-                            "message": "Every order must reference an existing user",
-                        },
-                        {
-                            "id": "positive_revisions",
-                            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE revision IS NULL OR revision < 1) AND NOT EXISTS (SELECT 1 FROM users WHERE revision IS NULL OR revision < 1)",
-                            "error_code": "INVARIANT_VIOLATION",
-                            "message": "User and order revisions must be positive integers",
-                        },
-                    ],
                 },
                 "description": (
-                    "Authentic τ-retail writable SQLite database (users, products, orders, audit_log, escalations) "
-                    "exposing the official 15 τ-retail operations with atomic transactions, revision tracking, and audit logging."
+                    "L1 read-only SQLite tables (users, products, orders, audit_log, escalations) exposed through "
+                    "db.schema, db.get, db.query, db.count, and db.exists, plus an L2 WorldHandler SDK exposing the "
+                    "official 15 τ-retail operations with atomic transactions, revision tracking, @invariant checks, and audit logging."
                 ),
             },
             "groups": ["support"],
@@ -728,43 +718,9 @@ def build_scenario(args: argparse.Namespace) -> Path:
                 }
             ],
             "agents": agents,
-            "task_machine": {
-                "max_claims_per_turn": 1,
-                "initial": "open",
-                "states": {
-                    "open": {"phase": "unassigned", "requires_assignee": False},
-                    "claimed": {"phase": "active", "requires_assignee": True},
-                    "done": {"phase": "terminal", "requires_assignee": True},
-                },
-                "transitions": {
-                    "claim": {
-                        "from": ["open"],
-                        "to": "claimed",
-                        "by": ["eligible"],
-                        "assignee": "set_caller",
-                        "wake": ["assignee"],
-                        "counts_as_claim": True,
-                    },
-                    "release": {
-                        "from": ["claimed"],
-                        "to": "open",
-                        "by": ["assignee"],
-                        "assignee": "clear",
-                        "wake": ["board"],
-                    },
-                    "complete": {
-                        "from": ["claimed"],
-                        "to": "done",
-                        "by": ["assignee"],
-                        "assignee": "keep",
-                        "wake": [],
-                    },
-                },
-            },
             "task_templates": {
                 "support_ticket": {
                     "channel": "support-desk",
-                    "eligible": ["group:support"],
                     "title": "[Ticket #{ticket_no} / tau-retail #{upstream_index}] {title_excerpt}",
                     "instruction": (
                         "Incoming customer support ticket submitted at `{submitted_at}` (`T+{at_seconds}s`, source `tau-retail` test `#{upstream_index}`).\n"

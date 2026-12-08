@@ -157,11 +157,12 @@ def main(argv=None):
     elif args.action == "transition":
         if not args.verb:
             parser.error("transition requires <task-id> <action>")
+        if args.assignee is not None:
+            parser.error("transition does not accept --assignee")
         payload = {
             "action": "transition",
             "task": args.target,
             "transition": args.verb,
-            "assignee": args.assignee,
             "note": args.note,
         }
     else:

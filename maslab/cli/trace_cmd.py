@@ -1,0 +1,46 @@
+"""Offline trace export, viewer, and report commands."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+
+def add_report(sub: argparse._SubParsersAction) -> None:
+    report = sub.add_parser("report", help="Generate an offline report.md snapshot")
+    report.add_argument("id")
+
+
+def add_trace(sub: argparse._SubParsersAction) -> None:
+    detailed = sub.add_parser("trace", help="Export/merge the detailed analysis snapshot offline")
+    detailed.add_argument("id")
+    detailed.add_argument("--sudo-read", action="store_true")
+
+
+def add_view(sub: argparse._SubParsersAction) -> None:
+    view = sub.add_parser("view", help="Open a local viewer for the latest merged snapshot")
+    view.add_argument("id")
+    view.add_argument("--port", type=int, default=8771)
+
+
+def handle_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    del parser
+    from maslab.observability.report import generate_report
+
+    print(generate_report(Path("runs") / args.id))
+
+
+def handle_trace(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    del parser
+    from maslab.observability.export import export_snapshot
+
+    result, _ = export_snapshot(Path("runs") / args.id, sudo_read=args.sudo_read)
+    print(str(Path("runs") / args.id / "trace/merged.json"))
+    if result["auto_merge"]["state"] == "partial":
+        print("Partial snapshot: " + str(result["auto_merge"]["error"]))
+
+
+def handle_view(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    del parser
+    from trace_viewer.viewer import main as view_main
+
+    view_main(["--input", str(Path("runs") / args.id / "trace/merged.json"), "--reload-input", "--port", str(args.port)])

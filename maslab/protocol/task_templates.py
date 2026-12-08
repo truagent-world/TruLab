@@ -46,7 +46,11 @@ def validate_template_definitions(templates):
     for name, definition in templates.items():
         if not isinstance(name, str) or not _TEMPLATE_NAME.fullmatch(name):
             raise RegistryError("Task 模板名称不合法")
-        if not isinstance(definition, dict) or definition.keys() - {"channel", "eligible", *TEXT_LIMITS}:
+        if not isinstance(definition, dict):
+            raise RegistryError(f"Task 模板 {name} 字段不合法")
+        if "assignee" in definition:
+            raise RegistryError(f"Task 模板 {name} 不再支持静态 assignee，请只配置 eligible")
+        if definition.keys() - {"channel", "eligible", *TEXT_LIMITS}:
             raise RegistryError(f"Task 模板 {name} 字段不合法")
         for field in TEXT_LIMITS:
             _render(definition.get(field), None, set(), field)
@@ -55,13 +59,15 @@ def validate_template_definitions(templates):
 def expand_task(spec, templates):
     if not isinstance(spec, dict):
         raise RegistryError("Task 必须是对象")
-    overrides = {"channel", "eligible", "assignee"}
+    if "assignee" in spec:
+        raise RegistryError("Task 不再支持静态 assignee，请只配置 eligible，并在运行期认领")
+    overrides = {"channel", "eligible"}
     if "template" not in spec:
         if spec.keys() - (overrides | TEXT_LIMITS.keys()):
             raise RegistryError("Task 包含未知字段")
         return dict(spec)
     if spec.keys() - (overrides | {"template", "params"}):
-        raise RegistryError("模板 Task 仅支持 params、channel、eligible、assignee")
+        raise RegistryError("模板 Task 仅支持 params、channel、eligible")
     name = spec["template"]
     if not isinstance(name, str) or name not in templates:
         raise RegistryError("Task 引用了未知模板")
@@ -77,7 +83,10 @@ def expand_task(spec, templates):
         except (TypeError, ValueError):
             raise RegistryError("Task params 值必须是有限 JSON 标量") from None
         values[key] = value
-    task = {**templates[name], **{k: spec[k] for k in overrides if k in spec}}
+    template = templates[name]
+    if isinstance(template, dict) and "assignee" in template:
+        raise RegistryError("Task 不再支持静态 assignee，请只配置 eligible，并在运行期认领")
+    task = {**template, **{k: spec[k] for k in overrides if k in spec}}
     required = set()
     for field in TEXT_LIMITS:
         task[field] = _render(task.get(field), values, required, field)
@@ -99,22 +108,3 @@ def validate_task(task, *, groups, channel_names, agent_names, package_limits=Tr
         if package_limits and len(value.encode()) > limit:
             raise RegistryError(f"Task {field} 不能超过 {limit} 字节")
     validate_selectors(task.get("eligible"), groups=groups, agent_names=agent_names, label="Task eligible")
-    assignee = task.get("assignee")
-    if assignee is not None and (not isinstance(assignee, str) or assignee not in agent_names):
-        raise RegistryError("Task assignee 引用了未知 Agent")
-
-
-def assignment_action(fsm, actor, task):
-    """Find an authorized transition from the initial state for a named assignee."""
-    if not fsm.is_eligible(actor, task):
-        raise RegistryError("Task assignee 不符合 eligible")
-    for name, transition in fsm.transitions.items():
-        if fsm.phase_of(transition["to"]) != "active":
-            continue
-        rule = transition["assignee"]
-        if rule not in ("set_caller", "set_target"):
-            continue
-        principal = actor if rule == "set_caller" else {"is_system": True}
-        if fsm.can_transition(name, actor=principal, task=task)[0]:
-            return name, rule == "set_target"
-    raise RegistryError("Task assignee 没有可用的初始分配转换")

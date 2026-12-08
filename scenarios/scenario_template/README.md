@@ -1,6 +1,8 @@
 # scenario_template
 
-基于 `Context-server`（`maslab`）当前 **v2 正交内核**设计的**零代码参考场景模板**。本模板不依赖任何业务 Python 代码或自定义离线报告脚本，直接通过声明式 `scenario.json`、SQLite 底座与事件规则完整覆盖平台核心后端能力，并可在 `trace_viewer` 中直接观测全链路运行轨迹。
+基于 `Context-server`（`maslab`）两层世界的参考场景模板。L1 用 `db.get` / `db.query` 读表、用 `doc.read` / `doc.create` / `doc.append` 管文档；L2 `world/handler.py` 里的 `WorldHandler` 实现 `reserve_resource`、`decide_allocation` 与 `system_restock`。轨迹可在 `trace_viewer` 中回放。
+
+![scenario_template 场景说明图](../../docs/assets/scenario-template.svg)
 
 ---
 
@@ -10,9 +12,9 @@
 | :--- | :--- |
 | **`Group` 与 `Channel` 解耦** | `groups`: `operators` / `reviewers`；`channels`: `workspace`（`wake_mode: "all"`）、`review-desk`（`wake_mode: "mention_only"`）、`alerts`（指定成员 `Reviewer`） |
 | **同质池展开（`Agent.count`）** | `Operator` 配置 `count: 2`，初始化自动展开为 `Operator_1` / `Operator_2` 并共享 `sources/Operator/` 只读 SOP |
-| **多态状态机 + `world` 门禁** | `open -> claimed -> in_review -> done`（`max_claims_per_turn: 1`），`approve_close` 挂载 `guard: {"type": "world", "op": "has_decided_allocation"}` |
+| **多态状态机 + 字符串 `world` 门禁** | `open: unassigned`、`claimed: active`、`in_review`（active，`wake: ["group:reviewers"]`）、`done: terminal`；`approve_close` 使用 `"guard": "has_decided_allocation"`。每轮认领上限沿用内核默认 `1`，清单里不再写 `max_claims_per_turn` |
 | **可复用任务模板与外部覆写** | `config.task_templates.process_request` 配合 `examples/tasks_overlay.json`（`--tasks-file`）演示静态与包外任务展开 |
-| **无代码声明式服务型资源** | `world/seed.sql` + `world/invariants.json`（5 条写事务全局不变量）+ `world/operations.json`（7 个声明式读写操作，含 `dry_run`、RBAC、乐观锁与多步原子写） |
+| **两层服务型资源** | L1：`world/seed.sql` 三张表（`db.get` / `db.query`）+ `world/docs/guidelines.md` 与集合 `decisions`；L2：`world/handler.py`（`reserve_resource` / `decide_allocation` / `system_restock`，含 `dry_run`、角色、乐观锁与 `@invariant`） |
 | **声明式事件规则（`Trigger × Action[]`）** | `world` 触发器（`ev_hold_notify`）、`at` 定时触发器（`ev_timed_restock` 串联 `world_call` + `file_write` + `task_create`）、`file` 文件条件触发器（`ev_handoff_detected`） |
 
 ---
@@ -28,8 +30,8 @@ scenarios/scenario_template/
 │   └── Reviewer/sop.md        # Reviewer 私有只读 SOP
 ├── world/
 │   ├── seed.sql               # SQLite 建表与初始数据
-│   ├── invariants.json        # 全局写事务不变量（INVARIANT_VIOLATION）
-│   └── operations.json        # 无代码声明式读写操作（DeclarativeOpProvider）
+│   ├── handler.py             # L2 WorldHandler（占位、审签、系统补货与 @invariant）
+│   └── docs/guidelines.md     # L1 受控文档 guidelines 的种子正文
 ├── events/
 │   └── restock_notice.md         # T+60s 投放至 workspace 频道的补货通知载荷
 ├── examples/
@@ -44,8 +46,9 @@ scenarios/scenario_template/
 ## 校验、运行与 `trace_viewer` 观测
 
 ```bash
-# 1. 离线校验场景包（含声明式 SQL EXPLAIN 与沙盒静态检查）
+# 1. 离线校验场景包，并严格检查 L2 handler
 python3 -m maslab validate scenarios/scenario_template
+python3 -m maslab world validate-handler scenarios/scenario_template
 
 # 1b. 或直接使用“单个 JSON + 单个数据库文件（--db）”模式离线校验双文件示例
 python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
@@ -71,9 +74,13 @@ python3 -m maslab view TemplateRun
 
 ---
 
-## 可选扩展点（按需启用）
+## 两层渐进模板
 
-当前模板保持**零自定义 Python 代码**；如果只需最精简的双文件纯数据库场景，还可把 `operations` 与 `invariants` 全部内联到单个 `scenario.json` 中（省略 `outputs`），配合一个 `.sqlite`/`.db`/`.sqlite3`/`.sql` 文件直接用 `python3 -m maslab validate <scenario.json> --db <file>` 与 `python3 -m maslab scenario import <scenario.json> --db <file>` 校验并导入。如具体业务需要以下能力，可按需追加配置：
-- **只读外部挂载（`config.world.mounts`）**：在 `world` 中增加 `"mounts": {"docs": {"preset": "web_readonly", "allowed_by": ["group:reviewers"], "allowed_domains": ["..."]}}`，即可暴露只读 `docs.fetch`。
-- **专用处理器逃生舱（`config.world.handler`）**：当无代码声明式 SQL 无法表达复杂领域逻辑时，添加 `world/handler.py` 提供 `create_handler(store=..., run_dir=..., config=...)`，仍共享同一 `SqliteStore` 与 `invariants`。
-- **独立事件观测脚本（`events/observer.py`）**：当事件条件需要解析自由格式文件而非声明式 `file` / `world` 触发器时，配置 `"trigger": {"type": "observer", "script": "events/observer.py", "op": "...", "params": {...}}`。
+本目录同时给出两档入口：
+
+- **L1 零代码配套示例**：`examples/minimal_db_scenario.json` 只声明 `db.get` / `db.update` 与 SQL `invariants`，用 `--db scenarios/scenario_template/world/seed.sql` 校验或导入，不需要 `world/handler.py`。
+- **L1 + L2 统一逃生舱**：根目录 `scenario.json` 在同一份 `world/handler.py` 上同时服务 Agent 可见动作（`reserve_resource`、`decide_allocation`、`system_restock`）和内部 `@guard`。`has_pending_holds` 与 `has_decided_allocation` 不出现在 Agent 的 `world help` 里，但仍作为 `approve_close` 的状态机门禁和 `ev_hold_notify` 的 `type: world` 触发器。定时与文件事件省略默认的 `blocking` 和 `max_fires: 1`。
+
+可按需追加：
+- **只读外部挂载（`config.world.mounts`）**：`"mounts": {"web": {"preset": "web_readonly", "allowed_by": ["group:reviewers"], "allowed_domains": ["..."]}}` 暴露 `web.fetch`。
+- **同步处理器上下文**：改完 `scenario.json` 或表结构后运行 `python3 -m maslab world scaffold scenarios/scenario_template --sync`，只刷新 `# === MASLAB SCENARIO CONTEXT ===` 块。

@@ -35,64 +35,6 @@
       }
     ],
     "briefing": "Read public/repository.md (under the public directory shown in your context) and the feature.md in your personal source directory. Inspect available task actions via `tools.py <sock> task-schema`, claim your assigned task via `tools.py <sock> transition <task-id> claim`, discuss edit locations, method signatures and compatibility with your teammate in the `engineering` channel, write final outputs inside the authorized `engineering` channel `output/` directory (`cwd`), and complete your task via `tools.py <sock> transition <task-id> complete`. Keep each private brief in its assigned scope.",
-    "task_machine": {
-      "max_claims_per_turn": 1,
-      "initial": "open",
-      "states": {
-        "open": {
-          "phase": "unassigned",
-          "requires_assignee": false
-        },
-        "claimed": {
-          "phase": "active",
-          "requires_assignee": true
-        },
-        "done": {
-          "phase": "terminal",
-          "requires_assignee": true
-        }
-      },
-      "transitions": {
-        "claim": {
-          "from": [
-            "open"
-          ],
-          "to": "claimed",
-          "by": [
-            "eligible"
-          ],
-          "assignee": "set_caller",
-          "wake": [
-            "assignee"
-          ],
-          "counts_as_claim": true
-        },
-        "release": {
-          "from": [
-            "claimed"
-          ],
-          "to": "open",
-          "by": [
-            "assignee"
-          ],
-          "assignee": "clear",
-          "wake": [
-            "board"
-          ]
-        },
-        "complete": {
-          "from": [
-            "claimed"
-          ],
-          "to": "done",
-          "by": [
-            "assignee"
-          ],
-          "assignee": "keep",
-          "wake": []
-        }
-      }
-    },
     "tasks": [
       {
         "channel": "engineering",

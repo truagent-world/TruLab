@@ -1,11 +1,9 @@
-from __future__ import annotations
-
 """Check an API key typed for one agent.
 
 The value stays in process memory. It is never written into the repository
 or printed.
 """
-
+from __future__ import annotations
 
 class CredentialError(RuntimeError):
     pass

@@ -2,6 +2,8 @@
 
 DevA 为 Jinja 翻译结果增加 LRU 缓存（feature6），DevB 为翻译消息增加版本管理（feature10）。两人同属 `dev` 组，在 `engineering` 频道商定共享代码如何修改。各自的 `sources/<Agent>/feature.md` 保留 CooperBench 原始题面；`public/repository.md` 提供共同的基线和提交约定。每项 Task 只允许对应的开发者领取。[固定版本的上游题目](https://github.com/cooperbench/CooperBench/tree/63b9d44d9f39a02fccf5bf0052db48a917a011fd/dataset/pallets_jinja_task/task1559)
 
+![cooperbench 场景说明图](../../docs/assets/scenario-cooperbench.svg)
+
 ## 初始化标准 v2 场景
 
 在已配置 Raft 和 Linux 隔离账号的操作者专用 Context-server 检出中运行。私有题面也存在于 Git 对象库；在启动 Agent 前，保护模板和这份检出的 Git 公共目录，并确认所有绑定的工作树仅供实验操作者使用。共享盘、其他克隆及其对象库中的题面也须对两名 Agent 不可读。WSL 的 Windows DrvFS 镜像在未启用 Linux 权限元数据时可能仍对 Agent 可读，应从 Agent 的挂载环境中移除该镜像或用 Windows ACL 实际限制访问。

@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="662" viewBox="0 0 1120 662" role="img" aria-label="cooperbench 场景逻辑架构图">
+  <defs>
+    <marker id="ar-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="ar-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="ar-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#b45309"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="1119" height="661" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="24.0" y="35.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a" text-anchor="start">cooperbench</text>
+  <text x="1096.0" y="34.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="end">2 Agents · 1 Group · 1 Channel · 无 World 工具（纯文件协作）</text>
+  <text x="24.0" y="57.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#334155" text-anchor="start">双人代码协作：DevA 与 DevB 在同一 Jinja 基线上并行开发两个特性，经频道对齐修改点后各交补丁</text>
+  <line x1="24" y1="70" x2="1096" y2="70" stroke="#e2e8f0"/>
+  <rect x="24" y="82" width="240" height="320" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="45.0" cy="102.0" r="9" fill="#0f172a"/>
+  <text x="45.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+  <text x="60.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">事件与输入</text>
+  <line x1="50" y1="138" x2="50" y2="184" stroke="#cbd5e1" stroke-width="1.5"/>
+  <circle cx="50" cy="138" r="4.2" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="60.0" y="128.5" width="24.2" height="18.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="72.1" y="141.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" fill="#2563eb" text-anchor="middle">0s</text>
+  <text x="90.2" y="141.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0f172a" text-anchor="start">任务 1：翻译缓存</text>
+  <text x="60.0" y="158.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">定向 eligible: DevA → #engineering</text>
+  <circle cx="50" cy="184" r="4.2" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="60.0" y="174.5" width="24.2" height="18.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="72.1" y="187.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" fill="#2563eb" text-anchor="middle">0s</text>
+  <text x="90.2" y="187.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#0f172a" text-anchor="start">任务 2：版本管理</text>
+  <text x="60.0" y="204.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">定向 eligible: DevB → #engineering</text>
+  <rect x="300" y="82" width="432" height="320" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <circle cx="323.0" cy="102.0" r="9" fill="#0f172a"/>
+  <text x="323.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+  <text x="338.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">角色与协作频道</text>
+  <text x="442.1" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">Group 决定频道准入与工具权限</text>
+  <rect x="314.0" y="124.0" width="404.0" height="78.0" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="324.0" y="142.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#2563eb" text-anchor="start">dev</text>
+  <line x1="322.0" y1="149.0" x2="710.0" y2="149.0" stroke="#e2e8f0"/>
+  <text x="324.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#0f172a" text-anchor="start">DevA · 翻译缓存 feature6</text>
+  <text x="324.0" y="183.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#0f172a" text-anchor="start">DevB · 版本管理 feature10</text>
+  <line x1="516.0" y1="206.0" x2="516.0" y2="233.0" stroke="#2563eb" stroke-width="1.5" marker-end="url(#ar-blue)"/>
+  <rect x="438.1" y="212.0" width="155.8" height="16" rx="3" fill="#ffffff"/>
+  <text x="516.0" y="223.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="600" fill="#2563eb" text-anchor="middle">按 Group / 成员进入协作频道</text>
+  <rect x="314.0" y="236.0" width="404.0" height="46.0" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <rect x="659.4" y="242.0" width="50.6" height="16.0" rx="4" fill="#ffffff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="684.7" y="253.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#2563eb" text-anchor="middle">全员唤醒</text>
+  <text x="323.0" y="254.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">#engineering</text>
+  <text x="323.0" y="272.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">DevA · DevB · 协商共享文件编辑位置、接口兼容与合并方案</text>
+  <rect x="768" y="82" width="328" height="320" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="789.0" cy="102.0" r="9" fill="#0f172a"/>
+  <text x="789.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+  <text x="804.0" y="106.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">环境资源与权限</text>
+  <rect x="778" y="122" width="308" height="144" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="788.0" y="141.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">文件环境（POSIX 目录隔离）</text>
+  <line x1="786" y1="148" x2="1078" y2="148" stroke="#e2e8f0"/>
+  <rect x="1027.4" y="154.0" width="50.6" height="16.0" rx="4" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="1052.7" y="165.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#64748b" text-anchor="middle">全员只读</text>
+  <text x="788.0" y="166.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="start">public/repository.md</text>
+  <text x="788.0" y="180.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">共同 Jinja 基线提交与补丁规范</text>
+  <rect x="1017.7" y="188.0" width="60.3" height="16.0" rx="4" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="1047.9" y="199.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#64748b" text-anchor="middle">仅本人只读</text>
+  <text x="788.0" y="200.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="start">sources/&lt;Agent&gt;/feature.md</text>
+  <text x="788.0" y="214.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">DevA 与 DevB 私有需求题面互不可见</text>
+  <rect x="1027.4" y="222.0" width="50.6" height="16.0" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="1052.7" y="233.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#2563eb" text-anchor="middle">成员读写</text>
+  <text x="788.0" y="234.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="start">channels/engineering/output/</text>
+  <text x="788.0" y="248.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">交付 DevA.patch · DevB.patch 与测试报告</text>
+  <rect x="778" y="278" width="308" height="112" rx="6" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="788.0" y="300.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#64748b" text-anchor="start">可交互受控世界（World）</text>
+  <text x="788.0" y="322.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">无 World 工具（纯文件与频道协作）</text>
+  <text x="788.0" y="340.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">Agent 不会看到任何 world 工具提示</text>
+  <line x1="266" y1="259.0" x2="297" y2="259.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <text x="282.0" y="251.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#2563eb" text-anchor="middle">投递</text>
+  <line x1="734" y1="194.0" x2="776" y2="194.0" stroke="#475569" stroke-width="1.5" marker-end="url(#ar-slate)"/>
+  <text x="753.0" y="186.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">读写</text>
+  <line x1="516.0" y1="404" x2="516.0" y2="433" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <rect x="456.6" y="410.0" width="118.7" height="17" rx="3" fill="#ffffff"/>
+  <text x="516.0" y="422.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="600" fill="#2563eb" text-anchor="middle">任务在频道公告栏流转</text>
+  <rect x="24" y="436" width="1072" height="204" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <circle cx="47.0" cy="456.0" r="9" fill="#0f172a"/>
+  <text x="47.0" y="460.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+  <text x="62.0" y="460.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">端到端协作工作流</text>
+  <text x="179.8" y="460.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">默认 3 态流：两项任务按 eligible 定向认领，双方在共享频道协商避免合并冲突</text>
+  <rect x="42.0" y="478.0" width="276.0" height="86.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="52.0" y="497.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">open</text>
+  <line x1="50.0" y1="505.0" x2="310.0" y2="505.0" stroke="#e2e8f0"/>
+  <text x="52.0" y="521.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">#engineering 公告栏</text>
+  <text x="52.0" y="538.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">2 项定向开发任务</text>
+  <text x="52.0" y="554.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">按 eligible 各自认领</text>
+  <rect x="422.0" y="478.0" width="276.0" height="86.0" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.3"/>
+  <text x="432.0" y="497.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">claimed</text>
+  <line x1="430.0" y1="505.0" x2="690.0" y2="505.0" stroke="#e2e8f0"/>
+  <text x="432.0" y="521.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600" fill="#2563eb" text-anchor="start">DevA &amp; DevB · 并行开发</text>
+  <text x="432.0" y="538.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">在独立 Jinja 副本实现与自测</text>
+  <text x="432.0" y="554.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">在 #engineering 对齐共享代码位置</text>
+  <rect x="802.0" y="478.0" width="276.0" height="86.0" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="812.0" y="497.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#0f172a" text-anchor="start">done</text>
+  <line x1="810.0" y1="505.0" x2="1070.0" y2="505.0" stroke="#e2e8f0"/>
+  <text x="812.0" y="521.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">交付验收</text>
+  <text x="812.0" y="538.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">输出 DevA.patch / DevB.patch</text>
+  <text x="812.0" y="554.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">附各自测试报告供合并评测</text>
+  <line x1="320.0" y1="517.0" x2="419.0" y2="517.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <text x="369.5" y="509.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#2563eb" text-anchor="middle">定向认领</text>
+  <text x="369.5" y="532.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="400" fill="#64748b" text-anchor="middle">DevA / DevB</text>
+  <line x1="700.0" y1="517.0" x2="799.0" y2="517.0" stroke="#2563eb" stroke-width="1.6" marker-end="url(#ar-blue)"/>
+  <text x="749.5" y="509.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#2563eb" text-anchor="middle">完成交付</text>
+  <text x="749.5" y="532.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="400" fill="#64748b" text-anchor="middle">各自负责人</text>
+  <path d="M 546.0 565.0 L 546.0 582.0 L 194.0 582.0 L 194.0 567.0" fill="none" stroke="#b45309" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#ar-amber)"/>
+  <rect x="297.2" y="574.0" width="145.5" height="16" rx="3" fill="#ffffff"/>
+  <text x="370.0" y="585.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#b45309" text-anchor="middle">release 释放任务（负责人）</text>
+</svg>

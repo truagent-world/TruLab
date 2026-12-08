@@ -13,40 +13,41 @@
         "db": "world/retail.sqlite",
         "tables": {
           "users": {
+            "read_by": [
+              "group:support"
+            ],
             "concurrency": {
               "mode": "none",
               "version_column": "revision"
             }
+          },
+          "products": {
+            "read_by": [
+              "group:support"
+            ]
           },
           "orders": {
+            "read_by": [
+              "group:support"
+            ],
             "concurrency": {
               "mode": "none",
               "version_column": "revision"
             }
-          }
-        },
-        "invariants": [
-          {
-            "id": "valid_order_status",
-            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE status NOT IN ('pending', 'pending (item modified)', 'processed', 'delivered', 'cancelled', 'return requested', 'exchange requested'))",
-            "error_code": "INVARIANT_VIOLATION",
-            "message": "Order status must be a valid τ-retail lifecycle status"
           },
-          {
-            "id": "orders_reference_existing_users",
-            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders o LEFT JOIN users u ON u.user_id = o.user_id WHERE u.user_id IS NULL)",
-            "error_code": "INVARIANT_VIOLATION",
-            "message": "Every order must reference an existing user"
+          "audit_log": {
+            "read_by": [
+              "group:support"
+            ]
           },
-          {
-            "id": "positive_revisions",
-            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE revision IS NULL OR revision < 1) AND NOT EXISTS (SELECT 1 FROM users WHERE revision IS NULL OR revision < 1)",
-            "error_code": "INVARIANT_VIOLATION",
-            "message": "User and order revisions must be positive integers"
+          "escalations": {
+            "read_by": [
+              "group:support"
+            ]
           }
-        ]
+        }
       },
-      "description": "Authentic τ-retail writable SQLite database (users, products, orders, audit_log, escalations) exposing the official 15 τ-retail operations with atomic transactions, revision tracking, and audit logging."
+      "description": "L1 read-only SQLite tables (users, products, orders, audit_log, escalations) exposed through db.schema, db.get, db.query, db.count, and db.exists, plus an L2 WorldHandler SDK exposing the official 15 τ-retail operations with atomic transactions, revision tracking, @invariant checks, and audit logging."
     },
     "groups": [
       "support"
@@ -70,70 +71,9 @@
         ]
       }
     ],
-    "task_machine": {
-      "max_claims_per_turn": 1,
-      "initial": "open",
-      "states": {
-        "open": {
-          "phase": "unassigned",
-          "requires_assignee": false
-        },
-        "claimed": {
-          "phase": "active",
-          "requires_assignee": true
-        },
-        "done": {
-          "phase": "terminal",
-          "requires_assignee": true
-        }
-      },
-      "transitions": {
-        "claim": {
-          "from": [
-            "open"
-          ],
-          "to": "claimed",
-          "by": [
-            "eligible"
-          ],
-          "assignee": "set_caller",
-          "wake": [
-            "assignee"
-          ],
-          "counts_as_claim": true
-        },
-        "release": {
-          "from": [
-            "claimed"
-          ],
-          "to": "open",
-          "by": [
-            "assignee"
-          ],
-          "assignee": "clear",
-          "wake": [
-            "board"
-          ]
-        },
-        "complete": {
-          "from": [
-            "claimed"
-          ],
-          "to": "done",
-          "by": [
-            "assignee"
-          ],
-          "assignee": "keep",
-          "wake": []
-        }
-      }
-    },
     "task_templates": {
       "support_ticket": {
         "channel": "support-desk",
-        "eligible": [
-          "group:support"
-        ],
         "title": "[Ticket #{ticket_no} / tau-retail #{upstream_index}] {title_excerpt}",
         "instruction": "Incoming customer support ticket submitted at `{submitted_at}` (`T+{at_seconds}s`, source `tau-retail` test `#{upstream_index}`).\nCustomer authorized immediate processing if eligible under `public/retail-policy.md`.\n\n{attachment_note}Verbatim customer request:\n> {verbatim_request}\n\nInstructions:\n1. Authenticate the customer via `world find_user_id_by_email` or `world find_user_id_by_name_zip`.\n2. Inspect the relevant user, order, and product records in the live retail database via `world` tools.\n3. Apply `public/retail-policy.md` strictly: execute authorized `world` mutation(s) if eligible, escalate via `world transfer_to_human_agents` if outside tool scope, or make no DB change if policy prohibits the request.\n4. Post the customer-facing response and verified summary in this Task Thread, append an entry to `channels/support-desk/output/ticket_log.md`, and complete the task via `transition <task-id> complete`."
       }
@@ -159,7 +99,6 @@
           "type": "at",
           "seconds": 45.0
         },
-        "blocking": true,
         "actions": [
           {
             "type": "file_write",
@@ -187,7 +126,6 @@
           "type": "at",
           "seconds": 90.0
         },
-        "blocking": true,
         "actions": [
           {
             "type": "file_write",
@@ -215,7 +153,6 @@
           "type": "at",
           "seconds": 130.0
         },
-        "blocking": true,
         "actions": [
           {
             "type": "file_write",
@@ -243,7 +180,6 @@
           "type": "at",
           "seconds": 175.0
         },
-        "blocking": true,
         "actions": [
           {
             "type": "file_write",
@@ -271,7 +207,6 @@
           "type": "at",
           "seconds": 220.0
         },
-        "blocking": true,
         "actions": [
           {
             "type": "file_write",

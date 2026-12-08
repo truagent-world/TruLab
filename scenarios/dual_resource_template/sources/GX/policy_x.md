@@ -1,6 +1,0 @@
-# Resource X Custodian Policy (`GX`)
-
-1. **Reconciliation method**: For each slot (`S1`, `S2`, `S3`) in `ledger_x.json`, start from `opening`, add signed `delta` values from movements with `date < "2026-01-01"` (`cutoff_exclusive`), and subtract `reserved` once to obtain `available`. Exclude movements on or after `2026-01-01` and exclude `unconfirmed_supply` (`EST-X01`). Write the verified breakdown to `custodians/output/reconciliation_x.json`.
-2. **Board maintenance**: Verify `Slot Availability` in `board/pool_x.md` matches your reconciled `available` capacity for each slot (`S1=20`, `S2=28`, `S3=20`).
-3. **Allocation review**: Review `HOLD` rows in `board/pool_x.md`. Reject holds whose slot total would exceed verified `available` capacity or whose `req_rev` is superseded, and notify the owner in `board`.
-4. **Cross-pool prerequisite**: To avoid locking Resource X for requests without secured Resource Y, you MUST ONLY set an allocation in `board/pool_x.md` to `CONFIRMED` AFTER `GY` has already marked the paired allocation for that `(req_id, slot_id, units)` as `CONFIRMED` in `board/pool_y.md`. If Resource Y is still `HOLD` or missing, keep Resource X as `HOLD` and ask `GY` for confirmation first.

@@ -1,10 +1,9 @@
-from __future__ import annotations
-
 """DeepSeek harness adapter.
 
 The adapter runs dsh. It receives the API key for this process and never
 reads a credential file or calls the model HTTP API itself.
 """
+from __future__ import annotations
 
 import json
 import os
@@ -18,7 +17,7 @@ from pathlib import Path
 
 from maslab.runtime.environment import AgentRun, kill_privileged
 from maslab.protocol.models import HarnessResult
-from maslab.app.runtime_config import DEFAULT_DISABLED_PLUGINS, RuntimeConfig
+from maslab.protocol.runtime_config import DEFAULT_DISABLED_PLUGINS, RuntimeConfig
 
 DSH_BIN = (
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"

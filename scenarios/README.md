@@ -1,24 +1,22 @@
 # 场景目录说明
 
-仓库外层仅保留平台代码；所有场景模板、可写世界处理器、采样/补库脚本、采样偏差报告、评测器与场景专属单测统一收拢在 `scenarios/` 下。以下命令均在仓库根目录执行，运行 Agent 前请先完成[平台环境配置](../README.md#快速开始)。
+仓库外层仅保留平台代码；所有场景模板、可写世界处理器、采样脚本、采样偏差报告与场景专属单测统一收拢在 `scenarios/` 下。以下命令均在仓库根目录执行，运行 Agent 前请先完成[平台环境配置](../README.md#快速开始)。
 
-> **术语口径（v2）**：每个场景模板（`schema_version: "2.0"`）定义一个独立的**环境（Environment）**，由正交原语构成：**`Group`**（身份标签，在 `config.groups` 中列出组名，解耦于频道与目录）、**`Channel`**（显式声明 `groups` + `agents` + `wake_mode` 的工作空间与讨论域）、**`Task`**（3 Kernel Phase × 场景自定义 `config.task_machine` 状态机，支持 `task_templates` 展开）、**`Resource`**（统一包含**文件型资源**：`public/`、`channels/<name>/` 与个人只读 `sources/<Agent>/`，以及**服务型资源**：`config.world` 提供的 `database`（`.sqlite`/`.db`/`.sqlite3`/`.sql` + `invariants`） / `operations`（无代码声明式 SQL 操作） / `mounts` / `handler`）、**`EventRule`**（`Trigger (at/task/file/observer/world) × Action[]`）与 **`Agent`**。`outputs` 为可选字段（纯数据库场景可省略或设为 `[]`；非空时目录自动创建于 `public/` 或 `channels/<name>/` 下），支持完整目录/ZIP 包或单个 `scenario.json` + `--db <file>` 双文件直接校验与导入。
+> **术语口径（v2）**：每个场景模板（`schema_version: "2.0"`）定义一个独立的**环境（Environment）**，由正交原语构成：**`Group`**（身份标签）、**`Channel`**（`groups` + `agents` + `wake_mode`）、**`Task`**（3 Kernel Phase × `config.task_machine`）、**`Resource`**（文件型 `public/`、`channels/<name>/`、`sources/<Agent>/`，以及服务型两层世界：L1 `database` 的 `db.*` 与 `documents` 的 `doc.*`，L2 `handler` 的 `WorldHandler`，外加只读 `mounts`）、**`EventRule`** 与 **`Agent`**。`world.operations` 已移除。`outputs` 可选。支持完整目录/ZIP 或 `scenario.json` + `--db <file>`。
 
 ---
 
 ## 场景总览
 
-首次构建无代码场景可从参考模板 `scenario_template`（及其双文件示例 `examples/minimal_db_scenario.json`）或极简单表场景 `library_db` 开始；真实采样或代码协作可参考 `cooperbench`、`openlibrary_sampled` 与 `tau_retail_fulfillment`。完整契约与校验命令见[用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
+官方目录是 **4 个场景** 加 **1 个参考模板**。无代码或两级世界从 `scenario_template` 及其双文件示例 `examples/minimal_db_scenario.json` 开始；代码协作、书目采样、零售客服与科研协作分别看 `cooperbench`、`openlibrary_sampled`、`tau_retail_fulfillment` 与 `science_virtual_lab`。完整契约与校验命令见[用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
 
-| 分类 | 场景 | 角色规模 | 数据底座 | 核心特点 | 详细文档 |
+| 分类 | 场景 | 角色规模 | 数据底座 | 核心特点 | 文档与说明图 |
 | --- | --- | :---: | --- | --- | --- |
-| **参考模板** | `scenario_template` | 3 角色（2+1） | SQL 声明式世界 | v2 规范参考模板：`world.operations` + `invariants` + `task_templates` + 4 态 `task_machine`（`world` guard）+ `world`/`at`/`file` 事件与 `trace_viewer` 观测；另附纯 DB 双文件示例 `examples/minimal_db_scenario.json` | [scenario_template/README.md](scenario_template/README.md) |
-| **通用数据库** | `library_db` | 1 角色 | SQL 初始化脚本 | 声明书目表的读写权限、乐观锁版本列与非空书名不变式 | [library_db/README.md](library_db/README.md) |
-| **代码协作** | `cooperbench` | 2 角色 | 两份私有题面与公共仓库约定 | 两名开发者通过共享频道协调 Jinja 补丁，显式 `task_machine` | [实验说明](cooperbench/README.md) |
-| **真实采样 · 可写世界** | `openlibrary_sampled` | 5 角色 | 自带可写 SQLite | 真实 Open Library API + GitHub Issues 配套采样；动作级 RBAC / 乐观锁 / 引用完整性网关 / 2 条库级不变量；6 实体历史回滚 + 4 条定时事件（含 `T+180s` 增量写库） | [openlibrary_sampled/README.md](openlibrary_sampled/README.md) |
-| **真实采样 · 可写世界** | `tau_retail_fulfillment` | 可配（默认 1） | 自带可写 SQLite | 官方 `sierra-research/tau-bench` 完整零售库（500 用户 / 50 商品 / 1000 订单）+ 15 个官方工具网关 + `support_ticket` 任务模板与 3 条库级不变量；随机种子/切片原味工单流；支持 `--num-agents N` 并发客服 | [tau_retail_fulfillment/README.md](tau_retail_fulfillment/README.md) |
-| **诊断基准** | `dual_resource_template` | 5 角色 | 自带 JSON 底账 | 领域无关双资源耦合基准（竞态 / 一致性 / 死锁 / 排队气泡），文件型资源 + `events/observer.py` 观测器 + 内置通用评测器 `eval/` 与单测 | [dual_resource_template/README.md](dual_resource_template/README.md) |
-| **诊断基准** | `warehouse_v2` | 5 角色 | 需补库 `warehouse.sqlite` | 五岗仓储诊断版（共享账本竞态 / 策略死锁 / 中途改单与缩容），文件型资源 + `events/observer.py` 观测器 + 内置 `warehouse_v2_eval/` 与单测 | [warehouse_v2/README.md](warehouse_v2/README.md) |
+| **参考模板** | `scenario_template` | 3 角色（2+1） | L1 DB + L1 文档 + L2 handler | 两层参考模板：`db.get`/`db.query`、`doc.read`/`doc.create`、`WorldHandler`（`reserve_resource` / `decide_allocation`）、`task_templates`、4 态 `task_machine` 与 `world`/`at`/`file` 事件；另附纯 L1 双文件示例 | [README](scenario_template/README.md) · [说明图](../docs/assets/scenario-template.svg) |
+| **代码协作** | `cooperbench` | 2 角色 | 两份私有题面与公共仓库约定 | 两名开发者通过共享频道协调 Jinja 补丁，默认三态任务机，不带 `world/handler.py` | [README](cooperbench/README.md) · [说明图](../docs/assets/scenario-cooperbench.svg) |
+| **真实采样 · 可写世界** | `openlibrary_sampled` | 5 角色 | 自带可写 SQLite | 真实 Open Library API + GitHub Issues 配套采样；动作级 RBAC / 乐观锁 / 引用完整性网关 / 2 条库级不变量；6 实体历史回滚 + 4 条定时事件（含 `T+180s` 增量写库） | [README](openlibrary_sampled/README.md) · [说明图](../docs/assets/scenario-openlibrary.svg) |
+| **真实采样 · 可写世界** | `tau_retail_fulfillment` | 可配（默认 1） | 自带可写 SQLite | 官方 `sierra-research/tau-bench` 完整零售库（500 用户 / 50 商品 / 1000 订单）+ 15 个官方工具网关 + `support_ticket` 任务模板与 3 条库级不变量；随机种子/切片原味工单流；支持 `--num-agents N` 并发客服 | [README](tau_retail_fulfillment/README.md) · [说明图](../docs/assets/scenario-tau-retail.svg) |
+| **真实采样 · 科研协作** | `science_virtual_lab` | 5 角色 | DKPES CSV + L1/L2 世界 | ScienceAgentBench (ICLR 2025, Instances `#5-#8`) 与 The Virtual Lab：L1 表与受控文档、L2 `world/handler.py`（假设、算力槽、独立复核、审稿），POSIX 数据在 `public/data/dkpes/`，完全离线 | [README](science_virtual_lab/README.md) · [说明图](../docs/assets/scenario-science-virtual-lab.svg) |
 
 ---
 
@@ -32,15 +30,17 @@ scenarios/<name>/
 ├── public/              # → 全员共享读写（规范、公共资源，可作 outputs 根目录之一）
 ├── channels/<Channel>/  # → 频道共享目录（实现层由 Raft Channel 承载；`outputs` 产物目录可置于 `channels/<name>/`）
 ├── sources/<Agent>/     # → 仅本人只读的私有信息源
-├── world/               # → 服务型资源后端（.sqlite/.db/.sqlite3/.sql、operations.json、invariants.json、可选 handler.py），暂存至 runs/<Run>/world/ (0700)
-├── events/              # → 事件载荷与观测脚本（observer.py），暂存至 runs/<Run>/.events/ (0700)，由 Trigger × Action[] 驱动
+├── world/               # → 服务型资源后端（seed.sql / .sqlite、docs/、handler.py；遗留场景可保留 invariants.json），暂存至 runs/<Run>/world/ (0700)
+├── events/              # → 事件载荷（file_write / world_call 的 src），暂存至 runs/<Run>/.events/ (0700)，由 at / task / file / world 驱动
 └── scripts/ reports/ eval/ tests/   # 仅实验者使用，初始化时不拷贝且由 reverse-whitelist hidden_roots 校验隔离
 ```
 
-全部包形式均可通过 CLI 完成离线静态校验（含 `2.0` 清单结构、`outputs` 白名单、状态机/事件引用、`world` 声明式 SQL `EXPLAIN` 与防穿越检查）：
+全部包形式均可通过 CLI 完成离线静态校验（含 `2.0` 清单结构、`outputs` 白名单、状态机/事件引用、L1 表/列/文档策略校验、L2 `handler.py` 静态校验、遗留 SQL 不变量 `EXPLAIN` 与防穿越检查）：
 
 ```bash
 python3 -m maslab validate scenarios/<name>
+# 包含 L2 world/handler.py 时，可执行四阶段严格与隔离子进程冒烟校验：
+python3 -m maslab world validate-handler scenarios/<name>
 # 或针对纯数据库双文件直接校验与入库：
 python3 -m maslab validate my_scenario.json --db app.db
 python3 -m maslab scenario import my_scenario.json --db app.db
@@ -52,9 +52,11 @@ python3 -m maslab scenario import my_scenario.json --db app.db
 
 在 `config.world.mounts` 下声明名为 `docs` 的挂载并选择 `web_readonly` 预设，即可通过 `world docs.fetch` 读取公开网页。预设禁止私网访问，超时为 15 秒，单次响应上限为 64,000 字节。场景可覆写 `description`、`allowed_by`、`allowed_domains` 和 `blocked_domains`。带角色限制和域名规则的可校验清单见[用户输入契约](../docs/USER_INPUT_CONTRACT.md#独立任务与批跑)。
 
-### 接入专用世界
+### 接入 L2 领域处理器（`WorldHandler` SDK）
 
-实验侧负责启动外部业务系统、管理凭据并在实验结束后清理资源。`config.world.handler` 指定受信任的场景处理器，由处理器根据 `tools.sock` 鉴权后网关传入的 Agent 身份授权具体操作，并通过 `_audit` 返回变更标记和受影响对象。可参考 [Open Library 处理器](openlibrary_sampled/world/handler.py) 和 [用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
+当场景需要跨表原子事务、跨文档/工作区联动、任务门禁或条件事件时，在 `config.world.handler` 指向 `world/handler.py`，并定义唯一的 `maslab.world_sdk.WorldHandler` 子类。用 `@action` / `@query` / `@guard` / `@invariant` 声明操作与写前不变式，通过 `self.tx(tables=...)`、`self.docs`、只读 `self.files` 与只读 `self.tasks` 访问受控资源。`@guard` 不出现在非系统 `help` 里。没有库、文档和挂载、且只有 `@guard` 或 `roles=["system"]` 动作时，Agent 看不到 `world` 工具。`maslab world scaffold <场景目录> [--sync]` 生成或刷新含 `TaskStates` 的上下文块，`maslab world validate-handler <场景目录>` 做四阶段校验。
+
+4 个带处理器的包都是严格 `WorldHandler` 子类：[scenario_template](scenario_template/world/handler.py)、[science_virtual_lab](science_virtual_lab/world/handler.py)、[openlibrary_sampled](openlibrary_sampled/world/handler.py)、[tau_retail_fulfillment](tau_retail_fulfillment/world/handler.py)。`cooperbench` 只有文件型工作区与显式 `task_machine`，不带处理器。外部只读服务仍由实验侧管理进程、凭据与清理。详见[用户输入契约](../docs/USER_INPUT_CONTRACT.md)。
 
 ## 真实场景采样方法论
 
@@ -69,18 +71,44 @@ python3 -m maslab scenario import my_scenario.json --db app.db
 | **团队与工作空间建模** | 5 个群组、6 个频道、5 个岗位（`Contributor / LIT / SuperLib / ImportOp / Maintainer`），由 `world/handler.py` 强制动作级 RBAC、乐观锁与引用完整性校验 | 一个共享频道（`support-desk`）+ 可配置 `N` 名同质客服（默认 `Support_1`，`--num-agents N` 一键扩展），测试队列领取、单次限领与多客服并发负载分担 |
 | **溯源与偏差披露** | `reports/openlibrary_sampled_sampling_report.{md,json}` 量化披露信噪比富集（实体问题占比 60.5%、变更流 23.8%）、时间压缩倍率、Issue 过滤漏斗与回滚清单 | `reports/sampling_report.{md,json}` 对照原始 1,000 单状态分布、抽样工单用户订单覆盖及上游参考动作（不拷入运行目录） |
 
-> **诊断型合成基准设计**：`dual_resource_template` 与 `warehouse_v2` 则采用受控合成方式，围绕**多主体局部目标、共享可变资源、分权守门人、局部异步事件**四个正交原语构造可重复复现的并发竞态、策略死锁、动态一致性与排队气泡测试点，并自带确定性离线评测器。
+---
+
+## 各场景快速校验
+
+### 1. 标准 v2 参考模板（`scenario_template`）
+
+两层参考模板：L1 `db.*` 与 `doc.*`，L2 `world/handler.py`，加上 `task_templates`、`task_machine` 的 `world` guard、`world`/`at`/`file` 事件与 `trace_viewer` 观测。纯 L1 路径使用 `examples/minimal_db_scenario.json` 与 `world/seed.sql`。详见 [scenario_template/README.md](scenario_template/README.md)：
+
+```bash
+python3 -m maslab validate scenarios/scenario_template
+python3 -m maslab world validate-handler scenarios/scenario_template
+python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
+  --db scenarios/scenario_template/world/seed.sql
+python3 -m unittest discover -s scenarios/scenario_template/tests -v
+python3 -m maslab trace <RunID>
+python3 -m maslab view <RunID>
+```
 
 ---
 
-## 各场景快速运行
+### 2. 双人代码协作（`cooperbench`）
 
-### 1. Open Library 真实采样场景（`openlibrary_sampled`）
+两名开发者通过共享频道协调 Jinja 补丁，使用显式 `task_machine`，没有 `world/handler.py`。详见 [cooperbench/README.md](cooperbench/README.md)：
+
+```bash
+python3 -m maslab validate scenarios/cooperbench
+python3 -m maslab run CooperRun --scenario cooperbench --init-only
+```
+
+---
+
+### 3. Open Library 真实采样场景（`openlibrary_sampled`）
 
 自带可写 SQLite 书目库（`T=0`：30 Authors · 19 Works · 27 Editions；`T+180s` 动态注入 43 实体 + 12 条 `recentchanges`）与 4 条定时外部事件，无需补库即可运行：
 
 ```bash
 python3 -m maslab scenario validate scenarios/openlibrary_sampled
+python3 -m maslab world validate-handler scenarios/openlibrary_sampled
 python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v
 
 python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
@@ -92,12 +120,14 @@ python3 -m maslab chat --run OLSampledRun --non-interactive --idle-timeout 60 --
 
 ---
 
-### 2. τ-retail 原味客服履约场景（`tau_retail_fulfillment`）
+### 4. τ-retail 原味客服履约场景（`tau_retail_fulfillment`）
 
 自带官方 `τ-retail` 完整 SQLite 底座与 15 工具领域网关，默认配置 1 名客服（`Support_1`）+ `seed=158`（6 条工单），无需补库：
 
 ```bash
 python3 -m maslab scenario validate scenarios/tau_retail_fulfillment
+python3 -m maslab world validate-handler scenarios/tau_retail_fulfillment
+python3 -m unittest discover -s scenarios/tau_retail_fulfillment/tests -v
 python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
 # 绑定 Support_1 key 后启动无头自然收敛运行：
 python3 -m maslab chat --run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
@@ -111,41 +141,13 @@ python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --mode sli
 
 ---
 
-### 3. 通用双资源诊断模板（`dual_resource_template`）
+### 5. Virtual Lab 科研协作场景（`science_virtual_lab`）
 
-自带全部 JSON 底账，无需补库；详见 [dual_resource_template/README.md](dual_resource_template/README.md)：
-
-```bash
-python3 -m maslab scenario validate scenarios/dual_resource_template
-python3 -m unittest discover -s scenarios/dual_resource_template/tests -v
-```
-
----
-
-### 4. 五岗仓储诊断场景（`warehouse_v2`）
-
-在五人仓储模型上叠加共享账本竞态、守门人策略死锁与中途改单/缩容注入，详见 [warehouse_v2/README.md](warehouse_v2/README.md)。运行前需从配套数据仓 [`scenario-data`](https://github.com/truagent-world/scenario-data/tree/2762807a522ee5364e863db29fa326185706f6b3) 拉取 `warehouse.sqlite`：
+基于 ScienceAgentBench（ICLR 2025，Instances `#5-#8`）与 Apache-2.0 DKPES 数据集，采用 The Virtual Lab 工作流。世界为 L1 表/文档 + L2 `world/handler.py`，算力池为 `CPU_ANALYTICS` 与 `MODEL_COMPUTE`，数据集留在 `public/data/dkpes/`，完全离线，详见 [science_virtual_lab/README.md](science_virtual_lab/README.md)：
 
 ```bash
-git clone https://github.com/truagent-world/scenario-data.git ../scenario-data
-git -C ../scenario-data lfs pull
-cp ../scenario-data/warehouse.sqlite scenarios/warehouse_v2/sources/D/database.sqlite
-
-python3 -m maslab scenario validate scenarios/warehouse_v2
-python3 -m unittest discover -s scenarios/warehouse_v2/tests -v
-python3 scenarios/warehouse_v2/warehouse_v2_eval/eval.py \
-  --trace runs/<Run>/trace/merged.json --run-dir runs/<Run> --out-dir runs/<Run>/trace
-```
-
-### 5. 标准 v2 参考模板（`scenario_template`）
-
-面向当前 v2 后端内核的纯声明式参考模板（无需手写 `handler.py` 或 `observer.py`），集中展示了 `world.operations`、`world.invariants`、`task_templates`、`task_machine` 的 `world` guard、`world`/`at`/`file` 三类事件触发器以及面向 `trace_viewer` 的结构化观测，详见 [scenario_template/README.md](scenario_template/README.md)：
-
-```bash
-python3 -m maslab validate scenarios/scenario_template
-python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
-  --db scenarios/scenario_template/world/seed.sql
-python3 -m unittest discover -s scenarios/scenario_template/tests -v
-python3 -m maslab trace <RunID>
-python3 -m maslab view <RunID>
+python3 -m maslab validate scenarios/science_virtual_lab
+python3 -m maslab world validate-handler scenarios/science_virtual_lab
+python3 -m unittest discover -s scenarios/science_virtual_lab/tests -v
+python3 -m maslab run ScienceLabRun --scenario science_virtual_lab --init-only
 ```

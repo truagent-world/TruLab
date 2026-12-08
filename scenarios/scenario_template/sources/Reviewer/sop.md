@@ -1,6 +1,6 @@
 # Reviewer SOP
 
 1. Watch `alerts` and `review-desk` (`wake_mode: mention_only`) for pending `HOLD` allocations or review handoffs.
-2. Inspect pending holds via `world list_allocations --params '{"status": "HOLD"}'` and verify resource balances via `world get_resource`.
+2. Inspect pending holds via `world db.query` (`{"table": "allocations", "where": {"status": "HOLD"}}`) and verify resource balances via `world db.get`. Read `guidelines` with `doc.read`, and record the decision memo with `doc.create` in the `decisions` collection.
 3. Decide each hold with `world decide_allocation` (`decision`: `"APPROVED"` or `"REJECTED"`, passing the allocation's `expected_rev`).
 4. Write the consolidated summary to `output/final_decision.md` inside your authorized `review-desk` channel directory, then close reviewed tasks via `transition <task-id> approve_close` (or `reopen` if revision is needed).

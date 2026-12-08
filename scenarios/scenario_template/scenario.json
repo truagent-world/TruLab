@@ -2,11 +2,11 @@
   "schema_version": "2.0",
   "id": "scenario_template",
   "version": "1.0.0",
-  "title": "Context-server v2 标准无代码参考场景模板 (scenario_template)",
-  "description": "基于当前 v2 正交内核设计的零代码参考场景模板：完整演示 Group、Channel (wake_mode)、Agent.count 展开、task_machine + world guard、task_templates、声明式 SQLite world.database + world.operations + invariants，以及 world / at / file 三类事件触发器，运行期轨迹可直接在 trace_viewer 中观测。",
+  "title": "Context-server 两层世界参考场景模板 (scenario_template)",
+  "description": "标准两层参考场景：L1 无代码 SQLite（db.get / db.query）与受控文档（doc.read / doc.create / doc.append），L2 WorldHandler（reserve_resource / decide_allocation / system_restock），以及 task_templates、world guard、world / at / file 事件。",
   "license": "CC0-1.0",
   "config": {
-    "briefing": "本场景为 Context-server v2 标准参考工作空间。全部共享资源池、分配单与审计流均托管于受控可写 SQLite 数据库，请通过 `tools.py <sock> world help` 查看当前角色可调用的声明式操作（读取 `get_resource` / `list_allocations` / `db.query`，占位 `reserve_resource`，审签 `decide_allocation`）。\n\n角色与协作规范：\n- `operators` 组（`Operator_1`、`Operator_2`）按 `public/guidelines.md` 与本人私有 SOP 认领任务、预演（`dry_run: true`）并提交 HOLD 占位，将工作记录写入 `workspace` 频道授权目录的 `output/` 后调用 `transition <task-id> submit_review`（可用 `task-schema` 查看状态机规则），并在 `workspace` 或 `review-desk` 中 `@Reviewer`；\n- `reviewers` 组（`Reviewer`，值守 `alerts` 与 `mention_only` 模式的 `review-desk`）核验分配单并调用 `world decide_allocation` 裁决，写入 `review-desk` 频道授权目录的 `output/final_decision.md`，并调用 `transition <task-id> approve_close` 结案；\n- 提示上下文中列出的各频道授权目录绝对路径即对应逻辑作用域（`workspace` → `channels/workspace/`，`review-desk` → `channels/review-desk/`，`sources/<Agent>/` → 本人只读目录）；等待同事或事件响应时结束本轮输出 `NO_REPLY`，切勿轮询。",
+    "briefing": "本场景为两层世界参考工作空间。资源池与分配单通过 L1 `db.get`（`{\"table\": \"resources\", \"key\": {\"id\": \"...\"}}`）与 `db.query`（`{\"table\": \"allocations\", \"where\": {\"status\": \"HOLD\"}}`）读取；占位与审签使用 L2 `reserve_resource` / `decide_allocation`。共享规范见受控文档 `guidelines`（`doc.read`），审签备忘写入集合 `decisions`（`doc.create`）。请先执行 `world help`。\n\n角色与协作规范：\n- `operators` 组（`Operator_1`、`Operator_2`）按 `public/guidelines.md` 与本人私有 SOP 认领任务、预演（`dry_run: true`）并提交 HOLD 占位，将工作记录写入 `workspace` 频道授权目录的 `output/` 后调用 `transition <task-id> submit_review`，并在 `workspace` 或 `review-desk` 中 `@Reviewer`；\n- `reviewers` 组（`Reviewer`）核验分配单并调用 `world decide_allocation` 裁决，可用 `doc.create` 写入 `decisions/` 备忘，再写入 `review-desk` 频道 `output/final_decision.md`，并调用 `transition <task-id> approve_close` 结案；\n- 等待同事或事件响应时结束本轮输出 `NO_REPLY`，切勿轮询。",
     "groups": [
       "operators",
       "reviewers"
@@ -15,14 +15,14 @@
       {
         "name": "Operator",
         "count": 2,
-        "role": "资源申请执行者（同质池展开为 Operator_1、Operator_2）：认领 workspace 的资源分配任务，通过 world get_resource / reserve_resource 提交 HOLD 占位，记录工作日志到 workspace 频道 output/ 并提交 submit_review 唤醒 Reviewer。",
+        "role": "资源申请执行者（同质池展开为 Operator_1、Operator_2）：认领 workspace 的资源分配任务，通过 world db.get / reserve_resource 提交 HOLD 占位，记录工作日志到 workspace 频道 output/ 并提交 submit_review 唤醒 Reviewer。",
         "groups": [
           "operators"
         ]
       },
       {
         "name": "Reviewer",
-        "role": "审签复核者：值守 alerts 通知频道及 mention_only 模式的 review-desk 频道，审签 HOLD 分配单（world decide_allocation），汇总决策写入 review-desk 频道 output/final_decision.md 并执行 transition <task-id> approve_close 结案。",
+        "role": "审签复核者：值守 alerts 与 mention_only 的 review-desk，用 db.query 查看 HOLD 分配单并调用 world decide_allocation 裁决，可用 doc.create 在 decisions 集合留下备忘，汇总决策写入 review-desk 频道 output/final_decision.md 并执行 approve_close 结案。",
         "groups": [
           "reviewers"
         ]
@@ -53,67 +53,36 @@
       }
     ],
     "task_machine": {
-      "max_claims_per_turn": 1,
-      "initial": "open",
       "states": {
-        "open": {
-          "phase": "unassigned",
-          "requires_assignee": false
-        },
-        "claimed": {
-          "phase": "active",
-          "requires_assignee": true
-        },
+        "open": "unassigned",
+        "claimed": "active",
         "in_review": {
           "phase": "active",
-          "requires_assignee": true
+          "wake": [
+            "group:reviewers"
+          ]
         },
-        "done": {
-          "phase": "terminal",
-          "requires_assignee": true
-        }
+        "done": "terminal"
       },
       "transitions": {
         "claim": {
           "from": [
             "open"
           ],
-          "to": "claimed",
-          "by": [
-            "eligible"
-          ],
-          "assignee": "set_caller",
-          "wake": [
-            "assignee"
-          ],
-          "counts_as_claim": true
+          "to": "claimed"
         },
         "release": {
           "from": [
             "claimed",
             "in_review"
           ],
-          "to": "open",
-          "by": [
-            "assignee"
-          ],
-          "assignee": "clear",
-          "wake": [
-            "board"
-          ]
+          "to": "open"
         },
         "submit_review": {
           "from": [
             "claimed"
           ],
-          "to": "in_review",
-          "by": [
-            "assignee"
-          ],
-          "assignee": "keep",
-          "wake": [
-            "group:reviewers"
-          ]
+          "to": "in_review"
         },
         "reopen": {
           "from": [
@@ -122,10 +91,6 @@
           "to": "claimed",
           "by": [
             "group:reviewers",
-            "assignee"
-          ],
-          "assignee": "keep",
-          "wake": [
             "assignee"
           ]
         },
@@ -137,13 +102,7 @@
           "by": [
             "group:reviewers"
           ],
-          "assignee": "keep",
-          "wake": [],
-          "guard": {
-            "type": "world",
-            "op": "has_decided_allocation",
-            "params": {}
-          }
+          "guard": "has_decided_allocation"
         }
       }
     },
@@ -154,7 +113,7 @@
           "group:operators"
         ],
         "title": "[{req_id}] Allocate {units} units of {resource_id}",
-        "instruction": "申请单 `{req_id}`：为需求（{summary}）向 `{resource_id}` 申请 `{units}` 个单位。\n\n执行步骤：\n1. 调用 `tools.py <sock> transition <task-id> claim` 认领本任务（单轮仅限领取 1 项）。\n2. 调用 `world get_resource` 查询 `{resource_id}` 的最新 `available` 与 `rev`。\n3. 使用 `world reserve_resource`（`alloc_id` 建议使用 `ALLOC-{req_id}`，先试 `dry_run: true` 再正式提交）登记 `HOLD` 分配单。\n4. 在 `workspace` 频道授权目录的 `output/{req_id}_worklog.md` 记录操作摘要与新 `rev`，调用 `transition <task-id> submit_review` 并在消息中 `@Reviewer` 请求审签。"
+        "instruction": "申请单 `{req_id}`：为需求（{summary}）向 `{resource_id}` 申请 `{units}` 个单位。\n\n执行步骤：\n1. 调用 `tools.py <sock> transition <task-id> claim` 认领本任务（单轮仅限领取 1 项）。\n2. 调用 `world db.get`，table 为 resources，key.id 为 `{resource_id}`，读取最新 available 与 rev。需要规范时 `doc.read`，doc_id 为 guidelines。\n3. 使用 `world reserve_resource`（alloc_id 建议使用 ALLOC- 加 `{req_id}`，先试 dry_run true 再正式提交）登记 HOLD 分配单。\n4. 在 workspace 频道授权目录的 output/ 下写入 `{req_id}` 的工作日志，记录操作摘要与新 rev，调用 `transition <task-id> submit_review` 并在消息中 `@Reviewer` 请求审签。"
       }
     },
     "tasks": [
@@ -178,11 +137,13 @@
       }
     ],
     "world": {
-      "description": "零代码声明式 SQLite 资源池与分配账本（resources / allocations / audit_log），内置 5 条全局写事务不变量与 7 个声明式 world.operations。",
+      "description": "两层资源账本：L1 db.get/db.query 读取 resources 与 allocations，L1 文档 guidelines 与 decisions，L2 handler 执行占位、审签与系统补货。",
+      "handler": "world/handler.py",
       "database": {
         "seed_sql": "world/seed.sql",
         "tables": {
           "resources": {
+            "description": "共享资源池（可用量、占用量与乐观锁版本）",
             "read_by": [
               "group:operators",
               "group:reviewers"
@@ -193,6 +154,7 @@
             }
           },
           "allocations": {
+            "description": "资源分配单（HOLD / APPROVED / REJECTED）",
             "read_by": [
               "group:operators",
               "group:reviewers"
@@ -203,6 +165,7 @@
             }
           },
           "audit_log": {
+            "description": "领域写操作审计流水（仅追加，无乐观锁）",
             "read_by": [
               "group:operators",
               "group:reviewers"
@@ -211,10 +174,58 @@
               "mode": "none"
             }
           }
-        },
-        "invariants": "world/invariants.json"
+        }
       },
-      "operations": "world/operations.json"
+      "documents": {
+        "items": {
+          "guidelines": {
+            "src": "world/docs/guidelines.md",
+            "title": "Shared Collaboration Guidelines",
+            "format": "markdown",
+            "read_by": [
+              "group:operators",
+              "group:reviewers"
+            ],
+            "write_by": [
+              "group:reviewers"
+            ],
+            "concurrency": {
+              "mode": "optimistic"
+            }
+          }
+        },
+        "collections": {
+          "decisions": {
+            "prefix": "decisions/",
+            "description": "Allocation review decision memos",
+            "allowed_formats": [
+              "markdown",
+              "json"
+            ],
+            "max_docs": 50,
+            "read_by": [
+              "group:operators",
+              "group:reviewers"
+            ],
+            "create_by": [
+              "group:reviewers"
+            ],
+            "write_by": [
+              "group:reviewers"
+            ],
+            "append_by": [
+              "group:operators"
+            ],
+            "delete_by": [
+              "group:reviewers"
+            ],
+            "auto_stamp_actor": true,
+            "concurrency": {
+              "mode": "optimistic"
+            }
+          }
+        }
+      }
     },
     "events": [
       {
@@ -224,13 +235,11 @@
           "op": "has_pending_holds",
           "params": {}
         },
-        "blocking": false,
-        "max_fires": 1,
         "actions": [
           {
             "type": "message_send",
             "channel": "alerts",
-            "body": "[系统监测] 检测到至少一笔待审 HOLD 分配单，请使用 `world list_allocations`（参数 `{\"status\": \"HOLD\"}`）核查并执行 `decide_allocation` 裁决。"
+            "body": "[系统监测] 检测到至少一笔待审 HOLD 分配单，请使用 `world db.query`（参数 `{\"table\": \"allocations\", \"where\": {\"status\": \"HOLD\"}}`）核查并执行 `decide_allocation` 裁决。"
           }
         ]
       },
@@ -240,8 +249,6 @@
           "type": "at",
           "seconds": 60.0
         },
-        "blocking": true,
-        "max_fires": 1,
         "actions": [
           {
             "type": "world_call",
@@ -277,8 +284,6 @@
           "exists": true,
           "min_bytes": 16
         },
-        "blocking": false,
-        "max_fires": 1,
         "actions": [
           {
             "type": "message_send",

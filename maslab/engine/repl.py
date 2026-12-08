@@ -1,0 +1,371 @@
+"""Interactive Run commands, local Raft connect, and the watch loop."""
+from __future__ import annotations
+
+import json
+import queue
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from maslab.engine.prompt import message_sender, message_text
+from maslab.protocol.errors import RegistryError
+from maslab.protocol.runtime_config import RuntimeConfig
+from maslab.raft.client import RaftClient, RaftError, urllib_transport
+from maslab.runtime.environment import EnvError
+from maslab.runtime.secrets import CredentialError, normalize_api_key
+from maslab.workflow.events import format_events, persist_clock
+
+
+ENV_PATH = Path.home() / "code/raft-source/.dev-env-maslab.json"
+
+
+BASE = "http://localhost:13055"
+
+
+POLL_SECONDS = RuntimeConfig.poll_interval_seconds
+
+
+def _lsof_path() -> str:
+    for candidate in ("/usr/sbin/lsof", "/usr/bin/lsof"):
+        if Path(candidate).is_file():
+            return candidate
+    raise RaftError("找不到 lsof")
+
+
+def local_server_generation(port: int = 13055) -> str:
+    listed = subprocess.run(
+        [_lsof_path(), "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    pids = sorted({line.strip() for line in listed.stdout.splitlines() if line.strip()})
+    if not pids:
+        raise RaftError("本机 Raft server 没有在监听")
+    stamps = []
+    for pid in pids:
+        started = subprocess.run(
+            ["/bin/ps", "-o", "lstart=", "-p", pid],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        stamp = started.stdout.strip()
+        if stamp:
+            stamps.append(f"{pid}:{stamp}")
+    if not stamps:
+        raise RaftError("读不到 Raft server 的启动时间")
+    return "|".join(stamps)
+
+
+def connect(env_path: Path = ENV_PATH, base: str = BASE) -> RaftClient:
+    env = json.loads(env_path.read_text(encoding="utf-8"))
+    owner = env["accounts"]["owner"]
+    # Authentication is deployment-wide; each Run chooses its own server.
+    server_id = None
+
+    def transport(method, path, token, body, server_id_header):
+        return urllib_transport(method, path, token, body, server_id_header, base=base)
+
+    client = RaftClient(server_id, transport)
+    client.login(owner["email"], owner["password"])
+    return client
+
+
+def _loop(
+    session,
+    stdin=None,
+    stdout=None,
+    *,
+    duration: float | None = None,
+    idle_timeout: float | None = None,
+    non_interactive: bool = False,
+) -> None:
+    if duration is not None and duration <= 0:
+        raise ValueError("duration 必须大于 0")
+    if idle_timeout is not None and idle_timeout <= 0:
+        raise ValueError("idle_timeout 必须大于 0")
+    reader = sys.stdin if stdin is None else stdin
+    writer = sys.stdout if stdout is None else stdout
+    headless = duration is not None or idle_timeout is not None or non_interactive
+    interactive = not headless and stdin is None and sys.stdin.isatty()
+    stop = threading.Event()
+    if interactive or headless:
+        if interactive:
+            writer.write(HELP)
+        names = " ".join(str(agent.get("name")) for agent in session.agents)
+        if names:
+            writer.write("服务器上的 agent: " + names + "\n")
+        else:
+            writer.write("服务器上还没有 agent 和需要使用的频道。用 create 建频道，用 agent <名字> dsh 创建 agent 并输入 API key。\n")
+        if interactive:
+            writer.write("自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考，由它自己决定发不发。\n")
+        else:
+            if idle_timeout is not None:
+                suffix = f"（自然收敛退出阈值 {idle_timeout:.1f}s" + (f"，上限 {duration:.1f}s" if duration is not None else "") + "）"
+            elif duration is not None:
+                suffix = f"（计划运行 {duration:.1f}s）"
+            else:
+                suffix = "（按 Ctrl+C 停止）"
+            writer.write(f"已进入非交互自动调度模式{suffix}。\n")
+        admin_note = session.prepare_admin()
+        if admin_note:
+            writer.write(admin_note + "\n")
+        writer.flush()
+        session._sync_thread_active = True
+        threading.Thread(target=_watch, args=(session, writer, stop, interactive), daemon=True).start()
+        threading.Thread(target=_file_sync_loop, args=(session, stop), daemon=True).start()
+    try:
+        if headless:
+            try:
+                if idle_timeout is None:
+                    stop.wait(timeout=duration)
+                else:
+                    start_ts = time.monotonic()
+                    deadline = (start_ts + duration) if duration is not None else None
+                    step_s = min(1.0, max(0.05, idle_timeout / 3.0))
+                    idle_since = None
+                    converged = False
+                    while not stop.is_set():
+                        now = time.monotonic()
+                        if deadline is not None and now >= deadline:
+                            break
+                        wait_s = step_s if deadline is None else min(step_s, max(0.0, deadline - now))
+                        if stop.wait(timeout=wait_s):
+                            break
+                        now = time.monotonic()
+                        try:
+                            quiescent = bool(session.is_quiescent(now=now))
+                        except Exception:
+                            quiescent = False
+                        last_act = float(getattr(session, "_last_activity_at", 0.0) or 0.0)
+                        if quiescent and (now - last_act >= 1.0):
+                            if idle_since is None:
+                                idle_since = now
+                            elif now - idle_since >= idle_timeout:
+                                converged = True
+                                break
+                        else:
+                            idle_since = None
+                    if converged:
+                        try:
+                            persist_clock(session)
+                        except Exception:
+                            pass
+                        try:
+                            session._sync_files_safe()
+                        except Exception:
+                            pass
+                        status_counts = {}
+                        try:
+                            for task in (session.registry.read().get("tasks") or {}).values():
+                                st = str(task.get("status") or "unknown")
+                                status_counts[st] = status_counts.get(st, 0) + 1
+                        except Exception:
+                            pass
+                        if getattr(session, "trace", None):
+                            session.trace.append({
+                                "op": "run_converged",
+                                "idle_timeout": idle_timeout,
+                                "elapsed_seconds": getattr(session, "_schedule_elapsed", None),
+                                "tasks": status_counts,
+                            })
+                        writer.write(f"实验已自然收敛并安全退出（空闲静默 {idle_timeout:.1f}s，任务统计：{status_counts}）。\n")
+            except KeyboardInterrupt:
+                writer.write("\n")
+            events_text = format_events(session)
+            if events_text:
+                writer.write(events_text + "\n")
+            writer.flush()
+            return
+        while True:
+            if interactive:
+                writer.write(session.prompt_text())
+                writer.flush()
+            try:
+                line = reader.readline()
+            except KeyboardInterrupt:
+                writer.write("\n")
+                break
+            if line == "":
+                break
+            result = session.execute(line)
+            if result is None:
+                break
+            if result:
+                writer.write(result + "\n")
+                writer.flush()
+    finally:
+        stop.set()
+        session._sync_thread_active = False
+        session._halt_agents()
+
+
+def _file_sync_loop(session, stop: threading.Event, interval: float | None = None) -> None:
+    wait_s = interval if interval is not None else session.runtime.file_sync_interval_seconds
+    while not stop.wait(wait_s):
+        if session.stop_runs.is_set() or not session._has_active_agents():
+            continue
+        try:
+            session._sync_files_safe()
+        except Exception:
+            pass
+
+
+def _watch(session, writer, stop: threading.Event, show_prompt: bool = True) -> None:
+    last_error = ""
+    poll_wait = getattr(getattr(session, "runtime", None), "poll_interval_seconds", POLL_SECONDS)
+    while not stop.is_set():
+        try:
+            session.poll()
+        except Exception as exc:
+            text = str(exc)
+            if text != last_error:
+                session._note(text)
+                last_error = text
+        else:
+            last_error = ""
+        try:
+            first = session._notes.get(timeout=poll_wait)
+        except queue.Empty:
+            continue
+        if stop.is_set():
+            break
+        lines = [first, *session.drain_notes()]
+        if show_prompt:
+            with session.lock:
+                prompt = session.prompt_text()
+            writer.write("\n" + "\n".join(lines) + "\n" + prompt)
+        else:
+            writer.write("\n".join(lines) + "\n")
+        writer.flush()
+
+HELP = """
+Run 命令:
+  group <名字>                           创建纯角色标签 Group
+  agent <名字> dsh                       创建 Run Agent（模型 key 仅保存在本机）
+  key <agent>                            绑定/更新已有 Agent 的本机模型 key
+  create <频道> [group...]               创建频道，可绑定多个 Group
+  join <agent> <group> / leave <agent> <group>
+  allow <agent> / deny <agent>           当前父频道的显式成员授权操作
+  channels / groups / agents / who
+  use <频道名或 Thread ID>
+  thread <说明>                         在当前频道创建闲聊 Thread
+  threads                               列出当前父频道原生 Thread
+  task create "标题" "详细说明"          创建八字段 Task 和原生 Thread
+  tasks                                 当前父频道公告栏
+  task schema [agent]                   查看当前 Task 状态机定义
+  task transition <K-ID> <动作> <agent>
+  task retry <创建请求 ID>               恢复中断的创建
+  send <文本> / log / run / auto on|off
+  flush <agent> <target-id>              明确发送已保存结果（即使期间有新消息）
+  env / doc <名字> / events
+  quit                                  保留 Run、文件和私有 Session
+"""
+
+
+def execute_command(controller, line):
+    if getattr(controller, "observer", None):
+        controller.observer.command(line)
+    with controller.lock:
+        try:
+            parts = shlex.split(line)
+            if not parts:
+                return ""
+            cmd, *args = parts
+            if cmd in {"quit", "exit"}:
+                return None
+            if cmd == "help":
+                return HELP
+            if cmd == "group" and len(args) == 1:
+                return controller.create_group(args[0])
+            if cmd == "agent" and len(args) == 2 and args[1] == "dsh":
+                key = normalize_api_key(controller._prompt_secret("请输入模型 API key（不会回显）: "))
+                return controller.create_agent(args[0], api_key=key)
+            if cmd == "key" and len(args) == 1:
+                aid = controller._named("agents", args[0])
+                controller.bind_key(aid, normalize_api_key(controller._prompt_secret("请输入模型 API key（不会回显）: ")))
+                return "模型 key 已绑定在本机"
+            if cmd == "create" and args:
+                group_ids = [controller._named("groups", g) for g in args[1:]]
+                controller.current = controller.create_channel(args[0], groups=group_ids)
+                return f"当前 Channel: {controller.current}"
+            if cmd in {"agents", "groups", "channels"}:
+                return json.dumps(controller.registry.read()[cmd], ensure_ascii=False, indent=2)
+            if cmd == "events":
+                return format_events(controller)
+            if cmd in {"join", "leave"} and len(args) == 2:
+                aid, gid = controller._named("agents", args[0]), controller._named("groups", args[1])
+                (controller.join_group if cmd == "join" else controller.leave_group)(aid, gid)
+                return "成员与文件权限已同步"
+            if cmd == "use" and len(args) == 1:
+                try:
+                    tid = controller._named("channels", args[0])
+                except RegistryError:
+                    tid = args[0]
+                info, _cid = controller.target(tid)
+                controller.current = tid
+                return f"当前目标: {info['id']} ({info.get('type')})"
+            if cmd == "auto" and args in (["on"], ["off"]):
+                controller.auto_run = args[0] == "on"
+                return "自动调度已" + ("开启" if controller.auto_run else "关闭")
+            if cmd == "run":
+                controller._spawn_thinkers(force=True)
+                return "已检查待处理消息；结果会异步显示"
+            if cmd == "flush" and len(args) == 2:
+                aid = controller._named("agents", args[0])
+                target, _ = controller.target(args[1])
+                pending = controller.registry.progress(aid, target["id"]).get("pending")
+                if not pending:
+                    return "没有待发送结果"
+                controller._deliver(aid, target, pending, continue_anyway=True)
+                return "保存的结果已发送；新消息仍会在下一轮处理"
+            if cmd == "task" and args and args[0] == "retry" and len(args) == 2:
+                op = controller.registry.read()["operations"][args[1]]
+                return str(controller.tasks.create(op["channel_id"], op["title"], op["instruction"], request_id=args[1], handoff=op.get("handoff"), eligible=op.get("eligible")))
+            if cmd == "task" and args and args[0] == "schema" and len(args) in {1, 2}:
+                state = controller.registry.read()
+                actor = controller._actor_for(controller._named("agents", args[1]) if len(args) == 2 else None, state, is_system=(len(args) == 1))
+                return json.dumps(controller.tasks.machine(state).schema_for_actor(actor), ensure_ascii=False, indent=2)
+            if cmd == "task" and args and args[0] == "transition" and len(args) == 4:
+                task_id, action_name, agent_ref = args[1], args[2], args[3]
+                return str(controller.transition_task(task_id, controller._named("agents", agent_ref), action_name))
+            info, cid = controller.target()
+            if cmd in {"allow", "deny"} and args:
+                for name in args:
+                    controller.set_member(controller._named("agents", name), cid, cmd == "allow")
+                return "父 Channel 成员与文件权限已同步"
+            if cmd == "who":
+                return str(controller.client.agent_members(cid))
+            if cmd == "tasks":
+                return controller.board(cid)
+            if cmd == "threads":
+                return json.dumps(controller.client.threads(cid), ensure_ascii=False, indent=2)
+            if cmd == "task" and len(args) == 3 and args[0] == "create":
+                rid = str(uuid4())
+                controller._note(f"Task 创建请求: {rid}（失败时 task retry {rid}）")
+                return str(controller.tasks.create(cid, args[1], args[2], request_id=rid))
+            if cmd == "thread" and args:
+                root = controller.client.post_message(cid, " ".join(args), random_id=str(uuid4()))
+                result = controller.client.create_thread(cid, root["id"])
+                controller.current = result["threadChannelId"]
+                return f"当前 Thread: {controller.current}"
+            if cmd == "send" and args:
+                body = " ".join(args)
+                receipt = controller.client.post_message(info["id"], body, random_id=str(uuid4()))
+                if getattr(controller, "observer", None):
+                    controller.observer.human_message(info, body, receipt)
+                return str(receipt["id"])
+            if cmd == "log":
+                return "\n".join(f"{message_sender(r)}: {message_text(r)}" for r in controller.client.messages(info["id"]))
+            if cmd == "doc" and len(args) == 1:
+                return str(controller.env.place_document(controller.env.paths(cid).channel_dir, args[0]))
+            if cmd == "env":
+                return f"public: {controller.env.data_root / 'public'}\n当前 cwd: {controller.env.paths(cid).channel_dir}"
+            return HELP
+        except (ValueError, KeyError, CredentialError, RegistryError, RaftError, EnvError) as exc:
+            return str(exc)
