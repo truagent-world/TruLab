@@ -39,7 +39,7 @@ _MANIFEST_KEYS = frozenset({
     "config",
 })
 _LEGACY_TOP = frozenset({"public", "channels", "sources"})
-_ALLOWED_TOP_DIRS = frozenset({"world", "events", "scripts", "reports", "tests"})
+_ALLOWED_TOP_DIRS = frozenset({"world", "events", "scripts", "reports", "tests", "examples"})
 _NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 _VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})")
