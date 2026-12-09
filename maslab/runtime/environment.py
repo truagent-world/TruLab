@@ -1,6 +1,6 @@
-"""Run file scopes, private Agent sessions and permission helper access."""
-
 from __future__ import annotations
+
+"""Private Agent sandboxes, readonly workspace projections, and permission helper access."""
 
 import getpass
 import hashlib
@@ -9,7 +9,6 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -28,12 +27,6 @@ PROTOCOL_HELPER = TOOLS_HELPER.with_name("tool_protocol.py")
 
 class EnvError(RuntimeError):
     pass
-
-
-@dataclass(frozen=True)
-class EnvPaths:
-    public_dir: Path
-    channel_dir: Path
 
 
 @dataclass(frozen=True)
@@ -98,105 +91,99 @@ class AgentRun:
 
 
 class RunEnvironment:
-    """Run directories, Agent identities and shared-file permissions."""
+    """Run directories, per-agent sandboxes, and readonly workspace projections."""
 
     def __init__(self, data_root: Path, state_dir: Path) -> None:
         self.data_root = data_root.expanduser().resolve()
         self.env_root = self.data_root
-        self.state_path = state_dir.expanduser().resolve() / f"env-accounts-{segment_name(data_root.name)}.json"
+        self.state_path = state_dir.expanduser().resolve() / ("env-accounts-%s.json" % segment_name(data_root.name))
         self.key_dir = state_dir.expanduser().resolve() / "run-keys"
         self.password_path = state_dir.expanduser().resolve() / "admin-password"
         self.askpass_path = state_dir.expanduser().resolve() / "askpass"
         self.read_secret: Callable[[str], str] | None = None
-        self._ready: set[str] = set()
-        self._public_ready = False
         self._helper_ready = False
         self._admin_ready = False
         self._admin_failed = False
         self._blocked = False
         self._lock = threading.RLock()
 
-    def paths(self, channel_name):
-        return EnvPaths(self.data_root / "public", self.data_root / "channels" / segment_name(channel_name))
+    def sandbox_root(self, agent_id: str) -> Path:
+        return self.data_root / "sandboxes" / segment_name(agent_id)
 
-    def ensure_channels(self, channels: list[tuple[str, str]], force: bool = False) -> None:
-        with self._lock:
-            if self._blocked and not force:
-                return
-            pending = [(channel_id, name) for channel_id, name in channels if channel_id not in self._ready]
-            if self._public_ready and not pending:
-                return
-            try:
-                self._ensure_admin(force)
-                if not self._public_ready:
-                    self._sudo(
-                        "ensure-public",
-                        "--env-root",
-                        str(self.env_root),
-                        "--state",
-                        str(self.state_path),
-                        "--lab-user",
-                        _user_name(),
-                    )
-                    self._public_ready = True
-                errors: list[str] = []
-                for channel_id, name in pending:
-                    try:
-                        segment = segment_name(name)
-                        self._sudo(
-                            "ensure-channel",
-                            "--env-root",
-                            str(self.env_root),
-                            "--data-root",
-                            str(self.data_root),
-                            "--state",
-                            str(self.state_path),
-                            "--lab-user",
-                            _user_name(),
-                            "--channel-id",
-                            channel_id,
-                            "--channel-name",
-                            name,
-                            "--dir-name",
-                            segment,
-                        )
-                    except EnvError as exc:
-                        errors.append(str(exc))
-                        continue
-                    self._ready.add(channel_id)
-                if errors:
-                    raise EnvError("\n".join(errors))
-            except EnvError:
-                self._blocked = True
-                raise
-            self._blocked = False
+    def readonly_workspace_path(self, ws_id: str) -> Path:
+        return self.data_root / "workspaces_ro" / segment_name(ws_id)
 
     def destroy(self) -> None:
-        self._sudo("delete-run",
-                   "--env-root", str(self.env_root),
-                   "--state", str(self.state_path),
-                   "--lab-user", _user_name())
+        self._sudo(
+            "delete-run",
+            "--env-root", str(self.env_root),
+            "--state", str(self.state_path),
+            "--lab-user", _user_name(),
+        )
 
-    def ensure_agent(self, name: str) -> None:
+    def ensure_agent(self, agent_id: str) -> Path:
         self._sudo(
             "ensure-agent",
             "--env-root", str(self.env_root),
             "--data-root", str(self.data_root),
             "--state", str(self.state_path),
             "--lab-user", _user_name(),
-            "--agent-name", segment_name(name),
+            "--agent-name", segment_name(agent_id),
         )
+        return self.sandbox_root(agent_id)
 
-    def grant(self, agent_name: str, group: str) -> None:
-        account = self._agent_account(agent_name)
-        self._sudo("grant", "--user", str(account["user"]), "--group", group)
+    def stage_workspace_ro(self, ws_id: str, src_dir: Path | None, agent_ids: list[str]) -> Path:
+        command = [
+            "stage-workspace-ro",
+            "--env-root", str(self.env_root),
+            "--state", str(self.state_path),
+            "--lab-user", _user_name(),
+            "--ws-id", segment_name(ws_id),
+        ]
+        if src_dir is not None:
+            command.extend(["--src", str(src_dir)])
+        for agent_id in agent_ids:
+            command.extend(["--agent", segment_name(agent_id)])
+        self._sudo(*command)
+        return self.readonly_workspace_path(ws_id)
 
-    def source_path(self, agent_id: str) -> Path:
-        return self.data_root / "sources" / segment_name(agent_id)
+    def stage_workspace_copy(self, ws_id: str, src_dir: Path | None, agent_id: str) -> Path:
+        command = [
+            "stage-workspace-copy",
+            "--env-root", str(self.env_root),
+            "--state", str(self.state_path),
+            "--lab-user", _user_name(),
+            "--ws-id", segment_name(ws_id),
+            "--agent-name", segment_name(agent_id),
+        ]
+        if src_dir is not None:
+            command.extend(["--src", str(src_dir)])
+        self._sudo(*command)
+        return self.sandbox_root(agent_id) / "workspaces" / segment_name(ws_id)
 
     def tools_cli_path(self) -> Path:
         """Prefer the root-installed read-only tools helper outside the repo tree."""
         return TOOLS_HELPER if TOOLS_HELPER.is_file() else TOOLS_SOURCE
+
+    def check_hidden_roots(
+        self,
+        agents: dict[str, str],
+        hidden_roots: list[Path] | tuple[Path, ...],
+    ) -> None:
+        """Fail when any agent can read a controller-private file or directory."""
+        for name, agent_id in agents.items():
+            account = self._agent_account(agent_id)
+            user = str(account["user"])
+            for hidden in hidden_roots:
+                paths, root = _hidden_probe_paths(hidden)
+                if not paths:
+                    continue
+                self._probe_batch(
+                    user,
+                    root,
+                    paths,
+                    "%s 可直接读取敏感路径 %s；请收紧权限后重试" % (name, hidden),
+                )
 
     def _probe_batch(self, user: str, root: Path, paths: list[str], error_message: str) -> None:
         for start in range(0, len(paths), 64):
@@ -213,108 +200,6 @@ class RunEnvironment:
             )
             if any(line.startswith("1 ") for line in result.splitlines()):
                 raise EnvError(error_message)
-
-    def check_source_originals(
-        self,
-        source_root: Path,
-        agents: dict[str, str],
-        *,
-        extra_hidden_roots: tuple[Path, ...] | list[Path] = (),
-        source_owners: dict[str, set[str]] | None = None,
-    ) -> None:
-        """An isolated copy cannot hide an original readable via an absolute path."""
-        if source_root.is_dir():
-            resolved_root = source_root.resolve()
-            originals = [(path.relative_to(resolved_root).parts[0], path)
-                         for path in resolved_root.rglob("*") if path.is_file()]
-            for name, agent_id in agents.items():
-                allowed = source_owners.get(name, {name}) if source_owners else {name}
-                other_files = [str(path) for owner, path in originals if owner not in allowed]
-                if not other_files:
-                    continue
-                account = self._agent_account(agent_id)
-                self._probe_batch(
-                    str(account["user"]),
-                    resolved_root,
-                    other_files,
-                    f"{name} 可直接读取其他成员的模板原件；请将 sources 原件置于实验用户的私有目录后重试",
-                )
-        for hidden_root in extra_hidden_roots:
-            if hidden_root.is_file():
-                resolved_file = hidden_root.resolve()
-                for name, agent_id in agents.items():
-                    account = self._agent_account(agent_id)
-                    self._probe_batch(
-                        str(account["user"]),
-                        resolved_file.parent,
-                        [str(resolved_file)],
-                        f"{name} 可直接读取敏感文件 {hidden_root}；请收紧文件权限（如 chmod 600）后重试",
-                    )
-                continue
-            if not hidden_root.is_dir():
-                continue
-            resolved_hidden = hidden_root.resolve()
-            hidden_files = [str(path) for path in resolved_hidden.rglob("*") if path.is_file()]
-            if not hidden_files:
-                continue
-            for name, agent_id in agents.items():
-                account = self._agent_account(agent_id)
-                self._probe_batch(
-                    str(account["user"]),
-                    resolved_hidden,
-                    hidden_files,
-                    f"{name} 可直接读取敏感目录 {hidden_root} 中的文件；请收紧目录权限（如 chmod 700）后重试",
-                )
-
-    def prepare_sources(self, agent_id: str) -> Path:
-        """The controller owns the scope; only this seat can traverse it."""
-        scope = self.source_path(agent_id)
-        if scope.parent.is_symlink() or scope.is_symlink():
-            raise EnvError("个人资料目录不能是符号链接")
-        scope.parent.mkdir(mode=0o711, exist_ok=True)
-        scope.parent.chmod(0o711)
-        scope.mkdir(mode=0o700, exist_ok=True)
-        account = self._agent_account(agent_id)
-        if sys.platform == "darwin":
-            # This controller-owned directory has no user-managed ACLs.
-            subprocess.run(["chmod", "-N", str(scope)], check=True)
-            scope.chmod(0o700)
-            rule = f"group:{account['group']} allow list,search,readattr"
-            subprocess.run(["chmod", "+a", rule, str(scope)], check=True)
-        else:
-            acl = f"u::rwx,g::---,g:{account['gid']}:r-x,m::r-x,o::---"
-            subprocess.run(["setfacl", "--set", acl, str(scope)], check=True)
-        return scope
-
-    def grant_channel(self, agent_name: str, channel_id: str, channel_name: str) -> None:
-        self.ensure_channels([(channel_id, channel_name)], force=True)
-        group = str(self._channel_account(channel_id)["group"])
-        self.grant(agent_name, group)
-
-    def revoke_channel(self, agent_name: str, channel_id: str) -> None:
-        self.stop_agent(agent_name)
-        account = self._agent_account(agent_name)
-        channel = self._channel_account(channel_id)
-        self._sudo("revoke", "--user", str(account["user"]), "--group", str(channel["group"]))
-
-    def place_document(self, directory: Path, name: str) -> Path:
-        filename = document_name(name)
-        path = directory / filename
-        if path.exists():
-            raise EnvError(f"已有文档 {filename}")
-        if not directory.is_dir():
-            raise EnvError("环境目录还没有准备好")
-        title = filename[:-3]
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o660)
-        except OSError as exc:
-            raise EnvError(f"写不了文档 {filename}") from exc
-        try:
-            os.write(fd, f"# {title}\n".encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.chmod(path, 0o660)
-        return path
 
     def write_key(self, api_key: str) -> Path:
         self.key_dir.mkdir(parents=True, exist_ok=True)
@@ -344,17 +229,11 @@ class RunEnvironment:
         return data
 
     def _agent_account(self, name: str) -> dict:
+        key = segment_name(name)
         agents = self._load_state().get("agents")
-        account = agents.get(name) if isinstance(agents, dict) else None
+        account = agents.get(key) if isinstance(agents, dict) else None
         if not isinstance(account, dict) or not account.get("user"):
-            raise EnvError(f"agent {name} 的系统用户还没有建好")
-        return account
-
-    def _channel_account(self, channel_id: str) -> dict:
-        groups = self._load_state().get("channel_groups")
-        account = groups.get(channel_id) if isinstance(groups, dict) else None
-        if not isinstance(account, dict) or not account.get("group"):
-            raise EnvError("频道目录还没有建好")
+            raise EnvError("agent %s 的系统用户还没有建好" % name)
         return account
 
     def _ensure_admin(self, force: bool) -> None:
@@ -396,7 +275,7 @@ class RunEnvironment:
     def _save_password(self, password: str) -> None:
         self.password_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.password_path.with_suffix(".tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.write(fd, (password + "\n").encode("utf-8"))
         finally:
@@ -406,7 +285,7 @@ class RunEnvironment:
         os.chmod(self.password_path, 0o600)
 
     def _publish_askpass(self) -> None:
-        script = f"#!/bin/sh\n/bin/cat {shlex.quote(str(self.password_path))}\n"
+        script = "#!/bin/sh\n/bin/cat %s\n" % shlex.quote(str(self.password_path))
         self.askpass_path.write_text(script, encoding="utf-8")
         os.chmod(self.askpass_path, 0o700)
         os.environ["SUDO_ASKPASS"] = str(self.askpass_path)
@@ -422,24 +301,30 @@ class RunEnvironment:
             raise EnvError(detail or "环境权限设置失败")
         return completed.stdout
 
-    def stop_agent(self, agent_id):
+    def stop_agent(self, agent_id: str) -> None:
         account = self._agent_account(agent_id)
         self._sudo("stop-user", "--user", str(account["user"]))
 
-    def agent_run(self, channel_id, target_id, agent_id, channels):
+    def agent_run(
+        self,
+        agent_id: str,
+        channel_id: str,
+        *,
+        readonly_workspace_dirs: tuple[Path, ...] | list[Path] = (),
+    ) -> AgentRun:
         account = self._agent_account(agent_id)
-        home = self.data_root / "agents" / segment_name(agent_id)
-        directories = [self.data_root / "public"]
-        sources = self.source_path(agent_id)
-        if sources.is_dir():
-            directories.append(sources)
-        directories.extend(self.paths(cid).channel_dir for cid in channels if cid != channel_id)
-        return AgentRun(user=str(account["user"]), cwd=self.paths(channel_id).channel_dir,
-                        home=home, tmpdir=home / "tmp", dsh_home=home / "sessions" / segment_name(target_id),
-                        add_dirs=tuple(dict.fromkeys(p for p in directories if p != self.paths(channel_id).channel_dir)), lab_uid=os.getuid(), data_root=self.data_root, env_root=self.env_root)
-
-    def sync_files(self):
-        self._sudo("sync-shared", "--env-root", str(self.env_root), "--state", str(self.state_path), "--lab-user", _user_name())
+        home = self.sandbox_root(agent_id)
+        return AgentRun(
+            user=str(account["user"]),
+            cwd=home,
+            home=home,
+            tmpdir=home / "tmp",
+            dsh_home=home / "sessions" / segment_name(channel_id),
+            add_dirs=tuple(dict.fromkeys(readonly_workspace_dirs)),
+            lab_uid=os.getuid(),
+            data_root=self.data_root,
+            env_root=self.env_root,
+        )
 
 
 def segment_name(name: str) -> str:
@@ -448,16 +333,24 @@ def segment_name(name: str) -> str:
     return name
 
 
-def document_name(name: str) -> str:
-    cleaned = segment_name(name.strip())
-    if not cleaned.endswith(".md"):
-        cleaned += ".md"
-    return cleaned
+def _hidden_probe_paths(hidden: Path) -> tuple[list[str], Path]:
+    if hidden.is_symlink():
+        raise EnvError("敏感路径不能是符号链接: %s" % hidden)
+    if hidden.is_file():
+        resolved = hidden.resolve()
+        return [str(resolved)], resolved.parent
+    if not hidden.is_dir():
+        return [], hidden
+    resolved = hidden.resolve()
+    paths = [str(resolved)]
+    for path in resolved.rglob("*"):
+        if path.is_symlink():
+            raise EnvError("敏感路径包含符号链接: %s" % path)
+        paths.append(str(path))
+    return paths, resolved
 
 
 def _user_name() -> str:
-    import getpass
-
     return getpass.getuser()
 
 
@@ -468,7 +361,7 @@ def kill_privileged(pid: int) -> None:
     completed = _sudo_askpass([str(HELPER), "kill", "--pid", str(pid)], Path(askpass))
     if completed.returncode != 0:
         detail = _safe_detail(completed.stderr or completed.stdout)
-        raise OSError(detail or "停不掉这个频道用户的进程")
+        raise OSError(detail or "停不掉这个 Agent 的进程")
 
 
 def _helper_current() -> bool:
@@ -550,19 +443,19 @@ def _install_helper(password: str) -> None:
     quoted_payload = shlex.quote(str(payload))
     quoted_tools = shlex.quote(str(tools_payload))
     quoted_sudoers = shlex.quote(str(SUDOERS))
-    script = f"""#!/bin/bash
+    script = """#!/bin/bash
 set -euo pipefail
 owner_group=$(id -gn root 2>/dev/null || echo root)
 install -d -m 755 -o root -g "$owner_group" /usr/local/libexec/maslab
-install -m 755 -o root -g "$owner_group" {quoted_payload} /usr/local/libexec/maslab/env_admin.py
-install -m 644 -o root -g "$owner_group" {quoted_protocol} /usr/local/libexec/maslab/tool_protocol.py
-install -m 755 -o root -g "$owner_group" {quoted_tools} /usr/local/libexec/maslab/tools.py
-if ! cmp -s {quoted_payload} /usr/local/libexec/maslab/env_admin.py || ! cmp -s {quoted_tools} /usr/local/libexec/maslab/tools.py; then
+install -m 755 -o root -g "$owner_group" %s /usr/local/libexec/maslab/env_admin.py
+install -m 644 -o root -g "$owner_group" %s /usr/local/libexec/maslab/tool_protocol.py
+install -m 755 -o root -g "$owner_group" %s /usr/local/libexec/maslab/tools.py
+if ! cmp -s %s /usr/local/libexec/maslab/env_admin.py || ! cmp -s %s /usr/local/libexec/maslab/tools.py; then
   echo "管理程序没有安装成功" >&2
   exit 1
 fi
-rm -f {quoted_sudoers}
-"""
+rm -f %s
+""" % (quoted_payload, quoted_protocol, quoted_tools, quoted_payload, quoted_tools, quoted_sudoers)
     installer = script_dir / "install.sh"
     installer.write_text(script, encoding="utf-8")
     os.chmod(installer, 0o700)
@@ -585,5 +478,3 @@ rm -f {quoted_sudoers}
     if (hashlib.sha256(installed).hexdigest() != digest or hashlib.sha256(installed_tools).hexdigest() != tools_digest
             or not PROTOCOL_HELPER.is_file() or PROTOCOL_HELPER.read_bytes() != protocol_source):
         raise EnvError("管理程序安装后和源码不一致")
-
-
