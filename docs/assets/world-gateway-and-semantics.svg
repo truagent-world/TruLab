@@ -16,7 +16,7 @@
   <rect x="0.5" y="0.5" width="1119" height="703" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
   <text x="24.0" y="35.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a" text-anchor="start">受控世界网关与场景规则注入</text>
   <text x="1096.0" y="34.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500" fill="#64748b" text-anchor="end">零改内核扩展 · WorldGateway 核心设计 · 场景语义与规则注入</text>
-  <text x="24.0" y="57.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#334155" text-anchor="start">平台以 WorldGateway 统一收拢身份鉴权、两级受控执行与事务一致性；场景仅需声明配置与可选处理器，即可注入业务语义与规则</text>
+  <text x="24.0" y="57.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#334155" text-anchor="start">平台以 WorldGateway 统一收拢权限裁决、两级受控执行与事务一致性；场景仅需声明配置与可选处理器，即可注入业务语义与规则</text>
   <line x1="24" y1="70" x2="1096" y2="70" stroke="#e2e8f0"/>
   <rect x="24" y="84" width="282" height="448" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
   <circle cx="45.0" cy="104.0" r="9" fill="#0f172a"/>
@@ -54,12 +54,12 @@
   <circle cx="369.0" cy="104.0" r="9" fill="#0f172a"/>
   <text x="369.0" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
   <text x="384.0" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0f172a" text-anchor="start">WorldGateway 核心设计</text>
-  <text x="542.3" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">鉴权 · 分层执行 · 一致性底座</text>
+  <text x="542.3" y="108.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" fill="#64748b" text-anchor="start">权限裁决 · 分层执行 · 一致性底座</text>
   <rect x="360" y="126" width="426" height="50" rx="6" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
-  <rect x="702.4" y="133.0" width="75.6" height="16.0" rx="4" fill="#ffffff" stroke="#99f6e4" stroke-width="1"/>
-  <text x="740.2" y="144.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#0f766e" text-anchor="middle">SO_PEERCRED</text>
-  <text x="370.0" y="146.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" fill="#0f766e" text-anchor="start">tools.sock 唯一可信入口</text>
-  <text x="370.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">内核 OS UID 映射真实 Actor（防伪造）· 统一并发追踪与全量审计</text>
+  <rect x="727.4" y="133.0" width="50.6" height="16.0" rx="4" fill="#ffffff" stroke="#99f6e4" stroke-width="1"/>
+  <text x="752.7" y="144.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#0f766e" text-anchor="middle">统一入口</text>
+  <text x="370.0" y="146.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" fill="#0f766e" text-anchor="start">统一鉴权与权限裁决</text>
+  <text x="370.0" y="165.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">按调用方角色动态裁剪工具面 · 拦截越权与违规写操作 · 全量轨迹审计</text>
   <line x1="463.0" y1="177.0" x2="463.0" y2="193.0" stroke="#0f766e" stroke-width="1.4" marker-end="url(#ar-teal)"/>
   <line x1="683.0" y1="177.0" x2="683.0" y2="193.0" stroke="#2563eb" stroke-width="1.4" marker-end="url(#ar-blue)"/>
   <rect x="360.0" y="196.0" width="206.0" height="124.0" rx="6" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.1"/>
@@ -86,8 +86,8 @@
   <text x="573.0" y="336.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">共享乐观锁与事务 · 只读核验工作区</text>
   <rect x="360" y="346" width="426" height="114" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
   <rect x="370.0" y="356.0" width="197.0" height="58.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
-  <rect x="523.9" y="362.0" width="35.1" height="16.0" rx="4" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1"/>
-  <text x="541.4" y="373.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#0f766e" text-anchor="middle">0700</text>
+  <rect x="527.7" y="362.0" width="31.3" height="16.0" rx="4" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1"/>
+  <text x="543.3" y="373.3" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="600" fill="#0f766e" text-anchor="middle">托管</text>
   <text x="380.0" y="375.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a" text-anchor="start">独占存储（DB / Docs）</text>
   <line x1="378.0" y1="383.0" x2="559.0" y2="383.0" stroke="#e2e8f0"/>
   <text x="380.0" y="399.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="400" fill="#334155" text-anchor="start">SqliteStore · DocumentStore 乐观锁</text>
@@ -98,7 +98,7 @@
   <line x1="587.0" y1="383.0" x2="768.0" y2="383.0" stroke="#e2e8f0"/>
   <text x="589.0" y="399.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="9.5" font-weight="400" fill="#334155" text-anchor="start">self.files 验产物 · self.tasks 查看板</text>
   <rect x="370" y="422" width="406" height="28" rx="5" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
-  <text x="573.0" y="439.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="600" fill="#b45309" text-anchor="middle">写前强制执行 @invariant，违背即整事务回滚；并发信号全量写入 events.jsonl</text>
+  <text x="573.0" y="439.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="600" fill="#b45309" text-anchor="middle">写前强制执行 @invariant，违背即整事务回滚；调用轨迹全量写入 events.jsonl</text>
   <rect x="360" y="472" width="426" height="42" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1" stroke-dasharray="4,3"/>
   <rect x="370.0" y="484.0" width="81.4" height="18.0" rx="4" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
   <text x="410.7" y="496.3" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="600" fill="#475569" text-anchor="middle">world.mounts</text>
