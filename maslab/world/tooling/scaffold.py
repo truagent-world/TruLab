@@ -11,7 +11,7 @@ import re
 import stat
 from typing import Any, Iterable
 
-from maslab.protocol.agents import expand_agents
+from maslab.protocol.agents import collect_and_expand_agents
 from maslab.protocol.errors import RegistryError
 from maslab.world.store import WORLD_DIR, check_under, safe_world_rel
 from maslab.world.tooling.introspect import inspect_database
@@ -133,15 +133,12 @@ def _public_files(template: Path) -> list[str]:
     return found[:50]
 
 
-def _expanded_agent_names(config: dict[str, Any]) -> list[str]:
-    raw_groups = config.get("groups") or []
-    if not isinstance(raw_groups, list) or any(not isinstance(item, str) for item in raw_groups):
-        raise RegistryError("groups 必须是字符串列表")
+def _expanded_agents_and_groups(config: dict[str, Any]) -> tuple[list[str], list[str]]:
     raw_agents = config.get("agents") or []
     if not isinstance(raw_agents, list):
         raise RegistryError("agents 必须是列表")
-    expanded, _agent_names, _raw_names = expand_agents(raw_agents, set(raw_groups))
-    return [agent["name"] for agent in expanded]
+    expanded, _agent_names, _pool_names, all_groups = collect_and_expand_agents(raw_agents)
+    return [agent["name"] for agent in expanded], sorted(all_groups)
 
 
 def _channel_names(config: dict[str, Any]) -> list[str]:
@@ -384,8 +381,7 @@ def build_context_block(template: Path, *, manifest: dict[str, Any] | None = Non
     template = Path(template)
     manifest, config = _load_config(template, manifest)
     world = config.get("world") if isinstance(config.get("world"), dict) else {}
-    group_names = _unique_strs(config.get("groups") or [])
-    agent_names = _expanded_agent_names(config)
+    agent_names, group_names = _expanded_agents_and_groups(config)
     channel_names = _channel_names(config)
     output_paths = _output_paths(manifest)
     public_files = _public_files(template)
