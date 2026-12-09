@@ -1,123 +1,292 @@
-# Context-server v2 用户输入契约
+# Context-server v3 用户输入契约
 
-场景构建者提交可复用的场景包，实验操作者选择本轮任务、提供模型凭据，并管理实验依赖的外部系统。下列命令从仓库根目录运行。
+本文是 `schema_version: "3.0"` 场景包的输入契约。场景作者提交可复用场景包；实验操作者选择本轮任务、提供模型凭据，并管理实验依赖的外部系统。命令都从仓库根目录运行。
+
+加载器在校验期做完五条确定性展开，得到唯一的 **Core IR**。`python3 -m maslab validate <场景> --resolved` 打印这份 IR 和跨平面警告。引擎运行期不再猜测简写。
 
 | 要素 | 用户提供 | 平台负责 |
 | --- | --- | --- |
-| 群组 | `config.groups`、`config.agents`、`config.channels`，包括角色、组成员和频道唤醒方式 | 为 Run 创建 Raft 空间、账号和频道，按成员关系投递消息和组织协作 |
-| 数据 | 全员共享 `public/`、频道共享 `channels/<频道>/`、个人只读 `sources/<Agent>/`、世界初始文件及顶层 `outputs` | 按 OS 账号暂存与隔离。`runs/<Run>/world/` 归控制器独占（0700），场景原件和外部评测材料由操作者保护 |
-| 工具 | `config.world` 声明服务型资源：L1 `database`（SQLite 表/行/列策略）与 `documents`（受控文档），L2 `handler`（`WorldHandler` Python SDK），以及正交只读 `mounts`（Web/MCP） | 协作与服务型资源工具经 `tools.sock` 用内核提供的 UID 识别 Agent。`WorldGateway` 分发调用，Observer 将操作与审计信息记入 `events.jsonl`（`resource.service_called`） |
-| 任务 | `tasks`、`task_machine`、`task_templates`、`events`（`at` / `task` / `file` / `world`），可选包外任务文件和批次清单 | 校验引用、资格和文本大小，创建任务、执行状态转换与事件，保存每个 Run 的状态和产物 |
+| 主体 | `config.agents`（可选 `groups`、`count`、`role`）。不写顶层群组表 | 展开同质池，收集隐式 Group，创建 Raft 空间、账号与成员关系 |
+| 频道 | 可选 `config.channels`、`default_channel`、`adhoc_channels` | 按规则衍生 `general`，运行期懒建 Task Channel，并按 `adhoc_channels` 受理 `channel-open` |
+| 世界 | `world/` 下的文档、数据库、工作区、`handler.py`，以及 `config.world` | `WorldGateway` 经 `tools.sock` 识别 UID，分发 `db.*` / `doc.*` / `ws.*` / mounts / L2，并把调用记入 `events.jsonl` |
+| 流程 | `tasks`、`task_templates`、`task_machine`、`events`，以及可选的包外任务文件 | 校验引用与文本大小，创建任务，执行转移，保存每个 Run 的状态与产物 |
 
-## 提交和校验场景包
+## 目录布局
 
-根目录的 `scenario.json` 包含 `schema_version`（`"2.0"`）、`id`、`version`、`title`、`description`、`license`、`config` 以及可选的 `outputs`（默认 `[]`，纯数据库场景可省略或留空；非空时每项包含 `path`、`description`，路径位于 `public/` 或已声明频道的目录下）。ZIP 以该清单为根；对于纯数据库/单文件场景，也可直接将单个 `scenario.json` 与配套数据库文件（`.sqlite`/`.db`/`.sqlite3`/`.sql`）通过 `--db` 传入 `validate` / `scenario import` 自动组装。目录、ZIP 与散文件均会检查路径穿越、符号链接、隐藏文件和保留文件名。`validate` 离线校验配置与引用，打印摘要，失败时返回非零退出码。
-
-```bash
-python -m maslab validate scenarios/scenario_template
-# 将 scenario_template 目录的内容打包到 scenario_template.zip 后
-python -m maslab validate scenario_template.zip
-python -m maslab scenario import scenario_template.zip
-# 或直接传入参考模板里的纯 L1 双文件示例
-python -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
-  --db scenarios/scenario_template/world/seed.sql
-python -m maslab scenario import scenarios/scenario_template/examples/minimal_db_scenario.json \
-  --db scenarios/scenario_template/world/seed.sql
-# 自带场景同样可以是单个 scenario.json 加配套数据库文件
-python -m maslab validate my_scenario.json --db app.db
-python -m maslab scenario import my_scenario.json --db app.db
+```text
+scenarios/<name>/
+├── scenario.json                 # schema_version "3.0"
+├── README.md                     # 可选
+├── LICENSE*                      # 可选
+├── world/                        # 全部可交互资源
+│   ├── public/                   # 自动注册为全员只读 doc（可选）
+│   ├── private/<Agent>/          # 自动注册为该主体只读 doc（可选）
+│   ├── docs/                     # 显式 documents 的种子文件（可选）
+│   ├── workspaces/<ws_id>/       # 工作区种子（可选；src 可省略为空目录）
+│   ├── seed.sql 或 *.sqlite      # 数据库（.sqlite / .db / .sqlite3 亦可）
+│   └── handler.py                # 唯一的 WorldHandler（可选）
+├── events/                       # 仅 EventEngine 读取的载荷
+├── scripts/  reports/  tests/    # 实验者材料，不进入 Agent 沙盒
+└── examples/                     # 可随包保存的附加示例（如最小双文件 JSON）
 ```
 
-## 协作与世界工具
+清单必填 `schema_version`、`id`、`version`、`title`、`description`、`license`、`config`。`id` 为 1–40 位小写字母、数字、下划线或短横线。`version` 为 `major.minor.patch`，每段 0–999。`config` 只允许：`briefing`、`agents`、`channels`、`default_channel`、`adhoc_channels`、`tasks`、`task_templates`、`task_machine`、`events`、`world`。
 
-Agent 通过内置工具列出所属频道、读取或发送讨论消息、查看任务模型、创建任务和执行获准的状态转换。群组是身份标签，频道通过 `groups` 和 `agents` 声明成员。各席位共用的文件放在 `public/`，限频道成员共享的文件放在 `channels/<频道>/`，分别发给个人的只读材料放在 `sources/<Agent>/`。
+包内路径是相对 POSIX 路径。禁止符号链接、绝对路径、`..` 和隐藏文件。清单不超过 1 MiB。目录、ZIP 与「单个 `scenario.json` + `--db`」都走同一套检查。
 
-- **L1 通用 SQLite（`world.database`）**　二选一提供 `seed_sql`（`.sql`）或 `db`（`.sqlite`/`.db`/`.sqlite3`），包内路径位于 `world/` 下（通过 `maslab validate/scenario import <scenario.json> --db <file>` 导入时，可省略 `db`/`seed_sql` 或仅填文件名，由平台自动归档到 `world/`）。`tables` 逐表声明 `read_by`、`write_by` 或细粒度 `insert_by`/`update_by`/`delete_by`，以及可选 `row_policy`（`owner_column` / `mode` / `bypass_roles`）、`columns`（`auto_fill` 防伪造、`immutable`、`writable_by`、`forbid_owner`、`hidden_from`、`not_blank`/`enum`/`min`/`max`/`pattern`/`max_length`/`nullable`）与 `concurrency`（`{"mode": "none" | "optimistic", "version_column": "..."}`）。可选 `invariants`（内联列表或 `"world/invariants.json"`）在每次写事务提交前用只读断言 SQL 统一强制检查，任一失败即整事务回滚并报 `INVARIANT_VIOLATION`（遗留场景仍可使用；新场景的列规则优先写在 `tables.<t>.columns`，领域不变式优先写在 L2 `@invariant`）。Agent 可用 `world help`（返回 `{actor, description, providers}`）查看自己的操作，通过 5 个读操作（`db.schema`、`db.get`、`db.query`、`db.count`、`db.exists`，支持 `$gt`/`$gte`/`$lt`/`$lte`/`$ne`/`$in`/`$not_in`/`$contains`/`$prefix`/`$is_null` 运算符过滤）读取，通过 3 个写操作（`db.insert`、`db.update`、`db.delete`，均支持 `dry_run` 预演）写入。开启 `mode: "optimistic"` 时须配置 `version_column`，更新和删除须带匹配的 `expected_rev`（冲突统一返回 `CONFLICT`）。数据库可与 `world.documents`、`world.handler` 及只读挂载并用（仅声明 `concurrency` 而未声明读写权限的表仅对 `world.handler` 暴露）。
-- **L1 受控文档（`world.documents`）**　脱离频道共享目录，由控制器独占 `.documents.sqlite` 事务化托管，提供 10 个操作：读操作 `doc.list` / `doc.read` / `doc.search` / `doc.exists` / `doc.history` 与写操作 `doc.create` / `doc.write` / `doc.patch` / `doc.append` / `doc.delete`。`items` 声明具名文档（`src` 指向 `world/` 下的种子文件，或 `initial_content`），`collections` 用必须以 `/` 结尾的 `prefix` 接纳运行期新建文档。支持 `read_by` / `write_by` / `append_by` / `create_by` / `delete_by`、`auto_stamp_actor`（自动署名防伪造）、`owner_policy` 与 `concurrency`（`none` 或 `optimistic`）。`doc.exists` 可直接用于 `task_machine.guard` 与 `events.trigger(world)`。
-- **L2 WorldHandler（统一逃生舱，严格模式）**　领域动作、任务边门禁和事件谓词都放在 `world.handler` 指向的 `world/handler.py`。文件必须且只能定义一个 `maslab.world_sdk.WorldHandler` 子类，用 `@action` / `@query` / `@guard` / `@invariant` 声明。加载器不接受 `create_handler`，也没有 compat 回退。`world.operations` 已移除。`@guard` 只供状态机和事件引擎调用，非系统身份的 `help` 不列出它。若场景没有 `database`、`documents`、`mounts`，且处理器只有 `@guard` 或 `roles=["system"]` 的动作，网关不向 Agent 暴露任何 `world` 工具（Zero-Tool Rule Handler）。`task_machine` 调用 `@guard` 时按签名注入只读 `task: TaskView`（`id`、`channel`、`title`、`status`、`phase`、`assignee`、`eligible`、`thread_id`）和 `actor`。`self.tasks` 只读，提供 `list` / `count` / `exists` / `get`（`state` 对应 `TaskView.status`）。`self.files` 只读 `public/` 与 `channels/<频道名>/`，运行期把频道名映射到 `channels/<cid>/`。`maslab world scaffold` 初次生成含 `TaskStates` 的上下文块和未实现谓词的桩；`scaffold --sync` 只刷新上下文块。`validate-handler` 核对 `TaskStates`、guard 引用，并做导入白名单与隔离子进程冒烟。处理器与 `db.*` 共享 `SqliteStore` 的乐观锁；Python `@invariant` 与遗留 SQL `database.invariants` 都在写事务提交前执行。
-- **只读 Web**　`world.mounts.<名>` 可显式声明 `type: "web"`，或用 `preset: "web_readonly"`。预设禁止私网，超时 15 秒，响应上限 64,000 字节。可覆写 `allowed_by`、`allowed_domains`、`blocked_domains`、`description`。`<名>.fetch` 执行 GET，域名规则覆盖子域名，重定向也受访问限制。
-- **只读 MCP**　使用 `type: "mcp"`，按 `transport` 配置 `stdio` 的命令或 `http` 的端点。`allowed_by` 控制可见角色，`allow_tools`、`block_tools` 控制工具范围。显式破坏性或显式非只读工具被拒绝。没有工具白名单时，只接受声明 `readOnlyHint: true` 的工具。对外部服务的信任取决于提供方是否正确实现并标注工具。网关将成功的挂载调用记录为 `mutated: false`。
-- **只读挂载与处理器运行时**　`world.mounts` 是与 L1/L2 正交的只读 Web/MCP。实验侧负责启动外部系统并管理其地址、凭据、数据和清理。`world/handler.py` 由 `CustomHandlerProvider` 加载唯一的 `WorldHandler` 子类（顶层 `world.db` 与旧 `tables.<t>.version_column` 已移除）。Agent 发出 `world <op>` 时，控制器通过 `tools.sock` 获取内核提供的对端 UID，将其映射为 `actor` 后经 `WorldGateway` 调用处理器。`dispatch(actor, op, params)` 根据这个身份检查 `roles`，验证参数，返回结果以及 `mutated`、`target_keys`。控制器将服务型资源调用的结果状态、变更标记及运行期并发信号（`concurrency_signals`：`stale_overwrite` / `blind_write` / `optimistic_conflict` / `post_conflict_overwrite`）记入 `events.jsonl`（`resource.service_called`）。`config.world` 也可以只放一个规则处理器（已移除 `expose_to_agents`）。只判断单个工作区文件时，用事件的 `file` 触发器或边上的 `{"type": "file"}` 门禁；跨文件或跨任务的只读判断写成 `@guard`，再用 `type: "world"` 引用。平台在运行时加载处理器，场景作者应审阅其代码后再启动。
+### v3 已移除（迁移备注）
 
-## 独立任务与批跑
+下列输入会直接报错，没有兼容回退：
 
-静态任务、模板和事件里的 `task_create` 声明 `channel`、`title`、`instruction`，以及可选 `eligible`。省略 `eligible` 时默认为该频道全体成员。这些声明不能写 `assignee`。负责人只在运行期出现：认领由相位推导写入；Agent 对 Agent 交接使用运行期 `create --assignee`。`task_templates` 用 `{param_name}` 填写标题和说明，占位符名称须匹配 `[A-Za-z_][A-Za-z0-9_]*`。实例提供恰好所需的 JSON 标量参数，可覆盖 `channel` 与 `eligible`。替换只做一遍，参数值里的 `/books/{id}` 或 `{{var}}` 原样保留。标题上限 256 字节，说明上限 64 KiB，均按 UTF-8 计算。
+- `schema_version: "2.0"`。
+- 顶层目录 `public/`、`sources/`、`channels/`。私有材料改放 `world/private/<Agent>/`，共享规范改放 `world/public/`，跨 Agent 产物改经 `ws.submit` 或 `doc.*`。
+- 顶层字段 `outputs`。
+- `config.groups` 与 `config.workflow`（含 `workflow.preset`）。Group 由 Agent 声明衍生；流程只写 `task_machine`。
+- `world.database.invariants`。库级不变量改写 L2 `@invariant`。
+- 任务或模板上的 `channel` 字段（原先的 `task.channel`）。任务不再隶属于协作频道。
+- 事件动作 `file_write` 与 `message_send`。分别改用 `world_call`（常配合 `doc.create`）和 `channel_send`。
+- 事件触发器 `file`，以及任务门禁里的 `file` guard。存在性改问 `doc.exists`、`db.exists`、`ws.exists` 或 L2 `@guard`。
+- L2 上的 `self.files`、`self.tasks` 和 `TaskView`。处理器使用 `self.tx`、`self.docs`、`self.workspaces`，门禁只接收标量参数。
+- 第二套对话对象 Thread。任务讨论就是 Task Channel。
 
-`task_machine` 可整段省略。省略时状态为 `open`（`unassigned`）→ `claimed`（`active`）→ `done`（`terminal`），动作为 `claim` / `release` / `complete`，`max_claims_per_turn` 默认为 `1`（正整数或 `null` 表示不限）。自定义时只保留 `states`、`transitions` 和可选的 `max_claims_per_turn`：
+## 五条确定性展开规则
 
-- `states` 的值是 `"unassigned"`、`"active"` 或 `"terminal"`，也可以写成 `{"phase": "active", "wake": ["group:reviewers"]}`。有且仅有一个 `unassigned` 状态，它就是初始状态；至少有一个 `terminal`。`wake` 只能写在 `active` 上，选择器为 `assignee`、`group:*` 或 `agent:*`。省略 `wake` 时，进入该 `active` 状态叫醒当前 `assignee`。进入 `unassigned` 更新公告栏；进入 `terminal` 不叫醒。
-- `transitions` 含 `from`（非空状态列表）、`to`，以及可选 `by` 与 `guard`。起点不能混用 `unassigned` 与其他相位，也不能从 `unassigned` 再到 `unassigned`。`by` 省略时，起点全是 `unassigned` 则默认 `["eligible"]`，否则默认 `["assignee"]`。显式 `by` 可用 `eligible`、`assignee`、`group:*`、`agent:*`；起点为 `unassigned` 时不能包含 `assignee`。系统调用不受 `by` 限制，但不能走认领边。
-- 负责人与是否计为认领由相位推导，不能在边上声明：`unassigned → active` 把调用者设为负责人并计为认领；进入 `unassigned` 则清空负责人；其余保持原负责人。`active` 必须有负责人，`unassigned` 不能有负责人，`terminal` 可保留或为空。
-- `guard` 三选一：字符串 `"my_guard"`（等价于 `{"type": "world", "op": "my_guard", "params": {}}`）；`{"type": "world", "op", "params"}`；`{"type": "file", "path", "exists"?, "contains"?, "min_bytes"?}`。`path` 位于 `public/`、`channels/<频道>/` 或 `sources/<Agent>/`。未写 `exists` / `contains` / `min_bytes` 时 `exists` 默认为 `true`。`exists: false` 不能与内容或大小条件同用。`type: "world"` 的 `op` 可以是 L1 `db.exists` / `doc.exists`，或只读的 `@guard` / `@query`。边上的 `@guard` 会收到当前 `TaskView`。
+展开结果就是 Core IR。`validate --resolved` 可以整份审阅。
 
-**双轨唤醒。** `channel.wake_mode`（`all` / `mention_only` / `none`，默认 `all`）只决定主频道普通聊天叫醒谁。`task_machine` 的 `active.wake` 只决定进入该状态时叫醒谁进任务线程。把频道设成 `mention_only` 或 `none` 不会关掉公告栏领单，也不会关掉状态接棒。任务线程里的后续发言仍叫醒负责人、关注者与被 `@` 的成员。
+1. **隐式 Group**  
+   不写顶层群组表。加载器收集每个 `agents[].groups`。`{"name": "Support", "count": 3}` 展开为 `Support_1` … `Support_3`，并给每个实例加上同名组 `Support`。`count` 省略或为 `1` 时保持原名，不生成同名池。`count` 范围是 1–50。
 
-每条 `events` 规则声明 `id`、`trigger` 和一组 `actions`，可选 `blocking`（`at` 默认 `true`，其余默认 `false`）、`max_fires`（默认 `1`）和 `cooldown_seconds`（默认 `0`）。触发器只有四种：
+2. **隐式 `general`**  
+   协作频道（`task_id == null`）按人数衍生。只有 1 个 Agent 时，默认协作频道数为 0。Agent 不少于 2 人时，若还没有名为 `general` 的频道，也没有任何频道已经覆盖全体成员，就追加一条 `name: "general"`、`members: ["*"]`、`wake_mode: "all"` 的频道。`default_channel: false` 关闭这条规则。文档里把这条衍生频道称为 `#general`，IR 中的名字是 `general`。
 
-- `at`：`seconds`（非负数字）。
-- `task`：`state` 或 `phase`（至少一个），可选 `channel`，可选 `count_gte`（默认 `1`）。
-- `file`：`path`，可选 `exists`、`contains`、`min_bytes`。缺省规则与边上的文件门禁相同。
-- `world`：`op` 与可选 `params`。L1 写 `db.exists` / `doc.exists`，L2 写 `@guard` 或 `@query` 的名字。事件调用不注入当前任务，因此被事件引用的 `@guard` 不能把 `task: TaskView` 标成必填；需要看板时用 `self.tasks`，或写成 `task: TaskView | None = None`。
+3. **无前缀选择器，且全局不重名**  
+   Agent 名、同质池名、Group 名共用一个命名空间，加载期检查互不碰撞。同质池名允许与它自动生成的组同名。选择器可以写裸名（`DevA`、`reviewers`、`Support`、`*`），也可以写 `agent:DevA` / `group:reviewers`。展开后统一成 `agent:`、`group:` 或 `*`。同一个裸名不能同时是 Agent 和 Group。
 
-动作是 `message_send`（`channel`、`body`）、`task_create`、`file_write`（`src` 位于 `events/`，`dst` 位于工作区，`mode` 默认 `copy`）或 `world_call`（`op`、可选 `params` 与 `payload_src`）。例如下方任务文件在第 60 秒创建跟进任务。
+4. **目录自动注册为只读文档**  
+   `world/public/<rel>` → `doc_id: "public/<rel>"`，`read_by: ["*"]`。  
+   `world/private/<Owner>/<rel>` → `doc_id: "private/<Owner>/<rel>"`。`<Owner>` 必须是已声明的 Agent 或 Group / 同质池：Agent 展开为 `read_by: ["agent:<Owner>"]`，组或池展开为 `read_by: ["group:<Owner>"]`。  
+   `world.documents.items` 里同一 `doc_id` 的显式策略覆盖自动条目。这些自动文档只读。
 
-以下是一个完整的只读网页场景。保存为 `scenarios/reading/scenario.json` 即可校验。
+5. **`database.defaults` 与表结构内省**  
+   `world.database.defaults` 只允许 `read_by` 和 `concurrency`。出现 `write_by`、`insert_by`、`update_by`、`delete_by` 直接失败。配置了 `defaults` 时，加载器读取 SQLite 里的业务表（跳过 `sqlite_*`），让每张表继承基线，再用 `tables.<name>` 覆盖差异。某表写 `"read_by": []` 可以关掉继承来的读权限。写权限仍然必须逐表声明，或只存在于 L2 处理器中。
+
+`briefing` 只保留业务背景。控制面在运行期从 Core IR 生成环境契约（身份、文档、表、工作区、任务动作、频道），不需要在简报里复述命令。
+
+## 声明语法
+
+### agents
 
 ```json
-{
-  "schema_version": "2.0", "id": "reading", "version": "1.0.0",
-  "title": "文档核查", "description": "按任务核对 Python 文档", "license": "CC0-1.0",
-  "config": {
-    "groups": ["editors"], "agents": [{"name": "Reader", "groups": ["editors"]}],
-    "channels": [{"name": "desk", "groups": ["editors"]}],
-    "world": {"mounts": {"docs": {"preset": "web_readonly",
-      "allowed_by": ["group:editors"], "allowed_domains": ["docs.python.org"],
-      "blocked_domains": ["github.com"]}}},
-    "task_templates": {"lookup": {"channel": "desk", "title": "核查 {topic}",
-      "instruction": "查阅 {topic} 的官方文档，把出处和结论写入频道 output/。"}},
-    "tasks": [{"template": "lookup", "params": {"topic": "pathlib"}}]
-  },
-  "outputs": [{"path": "channels/desk/output", "description": "资料及结论"}]
+{ "name": "Support", "count": 1, "role": "在线零售客服", "groups": ["support"] }
+```
+
+字段只有 `name`、`role`、`groups`、`count`。`name` 以字母开头，后接字母、数字、下划线或短横线。
+
+### channels、default_channel、adhoc_channels
+
+作者声明的都是协作频道。Task Channel 不在清单里手写。
+
+```json
+{ "name": "review-desk", "members": ["reviewers"], "wake_mode": "mention_only" }
+```
+
+- 字段：`name`，以及 `members` / `groups` / `agents` 至少一种（三者会合并再归一化），可选 `wake_mode`。
+- `wake_mode`：`all`（默认）、`mention_only`、`none`。它只决定这条协作频道里普通消息叫醒谁。
+- `default_channel`：布尔，默认 `true`。
+- `adhoc_channels`：`off`（默认）、`shared_peers`、`any`。`off` 拒绝 `channel-open`。`shared_peers` 只能邀请已经和调用者同处某频道的 Agent。`any` 可以邀请任意 Agent。两种开法都不授予 World 权限。临时频道至少 2 人，本 Run 有数量上限。
+
+### task_machine
+
+可以整段省略。省略时为三态，`max_claims_per_turn` 为 `1`，`member_policy` 为 `"retain"`：
+
+| 动作 | from | to | by |
+| --- | --- | --- | --- |
+| `claim` | `open`（`unassigned`） | `claimed`（`active`） | `eligible` |
+| `release` | `claimed` | `open` | `assignee` |
+| `complete` | `claimed` | `done`（`terminal`） | `assignee` |
+
+自定义时顶层只有 `states`、`transitions`、`max_claims_per_turn`、`member_policy`。
+
+- `states` 的值是相位字符串，或 `{"phase", "wake?"}`。相位为 `unassigned`、`active`、`terminal`。有且仅有一个 `unassigned`，它就是初始状态；至少一个 `terminal`。`wake` 只能写在 `active` 上，选择器为 `assignee`、组名或 Agent 名，不能写 `*`。
+- `transitions.<action>` 含 `from`、`to`，以及可选 `by`、`guard`。`from` 可以是单个状态字符串，也可以是状态列表，例如 `"from": "open"` 与 `"from": ["open"]` 相同。起点不能混用 `unassigned` 和其他相位，也不能从 `unassigned` 再到 `unassigned`。
+- 省略 `by` 时，起点全是 `unassigned` 则为 `["eligible"]`，否则为 `["assignee"]`。显式 `by` 可用 `eligible`、`assignee`、组或 Agent。起点为 `unassigned` 时不能包含 `assignee`。
+- 负责人由相位推导，不能写在边上：`unassigned → active` 把调用者设为负责人并计为一次认领；回到 `unassigned` 则清空负责人。`max_claims_per_turn` 是正整数或 `null`（不限制）。
+- `member_policy`：`"retain"`（默认，前任留在 Task Channel 里并进入 `silent_members`）或 `"strict_replace"`（失去执行者身份且不再被后续状态叫醒时移出频道）。
+
+`guard` 是单向世界谓词或任务谓词，可以组合。字符串 `"has_hold"` 等价于 `{"type": "world", "op": "has_hold", "params": {}}`。对象形式：
+
+```json
+{ "type": "world", "op": "doc.exists", "params": { "doc_id": "reports/$task.id" } }
+```
+
+```json
+{ "type": "task", "template": "support_ticket", "state": "done", "phase": "terminal", "count_gte": 1 }
+```
+
+```json
+{ "all_of": [ "has_verified_experiment", { "type": "task", "tag": "study", "phase": "terminal", "count_gte": 1 } ] }
+```
+
+- `world` 的 `op` 可以是 L1 `db.exists` / `doc.exists` / `ws.exists`，或 L2 `@guard` / `@query` 的名字。`params` 的字符串叶子可以写 `$task.id`、`$task.title`、`$task.status`、`$actor`，也允许嵌套对象和数组。场景必须已经声明 `config.world`。
+- `task` 至少要有 `template`、`tag`、`state`、`phase`、`count_gte` 之一。`phase` 取三个内核相位，`count_gte` 为正整数，默认比较语义是「不少于」。
+- `all_of` 与 `any_of` 不能出现在同一个对象里，列表不能空，嵌套不超过 4 层。
+
+### task_templates 与 tasks
+
+任务不属于任何频道。`assignee` 与 `eligible` 互斥。`assignee` 必须是具体 Agent 名（可写 `agent:` 前缀），不能是 Group 或同质池。`eligible` 是非空选择器列表。
+
+省略二者时：场景里只有 1 个 Agent，则默认定向指派给该 Agent；有 2 个及以上 Agent，则默认 `eligible: ["*"]`。
+
+```json
+"task_templates": {
+  "lookup": {
+    "assignee": "Reader",
+    "title": "核查 {topic}",
+    "instruction": "查阅 {topic} 的官方文档，并用 world doc.create 写下结论。",
+    "tags": ["reading"]
+  }
 }
 ```
 
-将以下任务文件保存为包外的 `plans/lookup.json`。`--tasks-file` 默认追加 `tasks`、`events`，`"mode": "replace"` 仅替换明确提供的数组。文件须为上限 1 MiB 的普通文件，路径中不能有符号链接。请将任务原件放在操作者私有目录。恢复 Run 时，显式提供的任务文件须与已存配置指纹匹配。
+模板名匹配 `[A-Za-z_][A-Za-z0-9_-]{0,63}`。占位符只认 `{param_name}`，名称匹配 `[A-Za-z_][A-Za-z0-9_]*`。实例的 `params` 必须恰好提供这些名字，值是 JSON 标量。替换只做一遍，参数值里的花括号原样保留。标题上限 256 字节，说明上限 64 KiB（UTF-8）。
+
+实例字段：`title` + `instruction`，或 `template` + `params`，外加可选的 `assignee`、`eligible`、`tags`。实例上的指派覆盖模板。`tags` 每项匹配 `[A-Za-z0-9_.:-]{1,64}`。
+
+运行期统一一条生命周期：先创建 Task。`eligible` 任务停在 `unassigned`，`channel_id` 为空，等领单轮里的 `claim`。`assignee` 任务由控制面完成初始认领并进入 `active`。两种路径都在第一次进入 `active` 时懒建 1:1 Task Channel，只拉入当前执行者和该状态的 `wake` 目标。
+
+### events
+
+每条规则有 `id`、`trigger`、`actions`，可选 `blocking`、`max_fires`（默认 `1`，或 `null` 表示不封顶）、`cooldown_seconds`（默认 `0`）。`at` 的 `blocking` 默认为 `true`，且 `max_fires` 必须为 `1`；其他触发器的 `blocking` 默认为 `false`。动作以 `system` 身份按序执行：不受 Agent RBAC 拦截，仍受模式、乐观锁和 `@invariant` 约束。回执按 `(event_id, fire_no, step_idx)` 落盘。
+
+触发器只有三种：
+
+| type | 字段 | 约束 |
+| --- | --- | --- |
+| `at` | `seconds` | 非负数字 |
+| `world` | `op`，可选 `params` | 场景已声明 `world`。只读求值 |
+| `task` | `state` 与 `phase` 至少其一，可选 `template`、`tag`、`count_gte` | 不按频道过滤 |
+
+动作只有四种：
+
+| type | 字段 |
+| --- | --- |
+| `world_call` | `op`，可选 `params`。若有 `payload_src`（必须位于 `events/` 内），则必须同时给出 `payload_param`。`payload_format` 为 `jsonl`、`json` 或 `text`；省略时按扩展名默认。文件内容注入到该参数，不让处理器自己去读目录。 |
+| `task_create` | 与一条任务实例相同的字段（模板或标题说明，外加指派）。 |
+| `task_transition` | `transition`，以及 `task_id` 或 `match`（`template` / `tag` / `state` / `phase`）。可选 `note`。 |
+| `channel_send` | `channel`（协作频道名，或 `task:<任务引用>`）、非空 `body`。正文不超过消息字节上限（默认 32,000）。系统消息只携带这条正文，不会代读受限文档。 |
 
 ```json
-{"mode":"replace","tasks":[{"template":"lookup","params":{"topic":"sqlite3"}}],
- "events":[{"id":"followup","trigger":{"type":"at","seconds":60},
-            "actions":[{"type":"task_create","template":"lookup","params":{"topic":"pathlib"}}]}]}
+{
+  "id": "wave2",
+  "trigger": { "type": "at", "seconds": 180 },
+  "actions": [
+    {
+      "type": "world_call",
+      "op": "ingest_entities",
+      "params": {},
+      "payload_src": "events/wave2_entities.jsonl",
+      "payload_param": "entities",
+      "payload_format": "jsonl"
+    }
+  ]
+}
 ```
 
-以下 `plans/batch.json` 允许两个 Run 并行。`tasks_file` 的相对路径以批次文件所在目录为基准。`duration`、`idle_timeout` 以秒计。批跑输出各 Run 的退出状态及路径，实验结果可用任务状态、输出文件和回放复核。
+包外任务文件（`--tasks-file`）是上限 1 MiB 的普通文件。默认追加 `tasks` 与 `events`；`"mode": "replace"` 只替换文件里写出的数组。路径不能含符号链接。恢复 Run 时，显式任务文件必须与已存配置指纹一致。
 
-```json
-{"max_parallel":2,"runs":[
-  {"run_id":"ReadDefault","scenario":"reading","duration":300},
-  {"run_id":"ReadFollowup","scenario":"reading","tasks_file":"lookup.json","duration":300,"idle_timeout":90}]}
+### world
+
+`config.world` 允许 `handler`、`database`、`documents`、`workspaces`、`mounts`、`description`、`settings`。
+
+**database。** `seed_sql`（`.sql`）与 `db`（`.sqlite` / `.db` / `.sqlite3`）二选一，路径在 `world/` 下。用 `validate` / `scenario import <scenario.json> --db <file>` 时，可以省略库路径，由平台把伴随文件归档进 `world/`。`tables.<name>` 可写 `read_by`、`write_by`，或更细的 `insert_by` / `update_by` / `delete_by`，以及 `row_policy`、`columns`（`auto_fill`、`immutable`、`writable_by`、`hidden_from`、`not_blank`、`enum`、`min`、`max`、`pattern`、`max_length`、`nullable`）和 `concurrency`（`none` 或 `optimistic` 加 `version_column`）。未单独给出的写权限回退到 `write_by`。空的写权限表示 Agent 不能写这张表。乐观锁下更新和删除要带匹配的 `expected_rev`，冲突为 `CONFLICT`。`where` 支持等值与 `$eq` `$ne` `$gt` `$gte` `$lt` `$lte` `$in` `$not_in` `$contains` `$prefix` `$is_null`。
+
+Agent 侧读操作：`db.schema`、`db.get`、`db.query`、`db.count`、`db.exists`。写操作：`db.insert`、`db.update`、`db.delete`。均可 `dry_run: true`。`auto_fill: "actor"` 由网关按 `tools.sock` 上的 UID 填充。
+
+**documents。** `items` 是具名文档（`src` 指向 `world/` 下的文件，或 `initial_content`）。`collections` 用必须以 `/` 结尾的 `prefix` 接受运行期新建文档。权限字段：`read_by`、`write_by`、`append_by`、`create_by`、`delete_by`，另有 `auto_stamp_actor`、`owner_policy`、`concurrency`。读：`doc.list`、`doc.read`、`doc.search`、`doc.exists`、`doc.history`。写：`doc.create`、`doc.write`、`doc.patch`、`doc.append`、`doc.delete`。存储在该 Run 独占的文档库中。
+
+**workspaces。** `world.workspaces.<ws_id>`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `mode` | 必填。`readonly` 或 `isolated_copy` |
+| `src` | 可选，相对 `world/workspaces/`。省略则投影空目录 |
+| `access_by` | 选择器列表，默认 `["*"]` |
+| `description` | 可选 |
+| `artifacts` | 可选交付桶：`submit_by`、`read_by`、`allowed_extensions`、`max_bytes`（默认 4 MiB）、`overwrite_policy`（`owner_only` 默认、`versioned`、`deny`） |
+
+`readonly` 投影到 `workspaces_ro/<ws_id>/`。`isolated_copy` 投影到 `sandboxes/<agent_id>/workspaces/<ws_id>/`。正式跨 Agent 产物只走网关：
+
+| 操作 | 作用 |
+| --- | --- |
+| `ws.list` | 本人可投影的工作区与交付规则 |
+| `ws.submit` | 从调用方沙盒安全读取常规文件，校验权限、扩展名、大小、乐观锁和 `@invariant` 后归档 |
+| `ws.artifacts` | 按 `read_by` 列出已提交产物 |
+| `ws.read` | 分片读取已提交文本 |
+| `ws.fetch` | 把产物写回本人沙盒内的相对路径 |
+
+**mounts。** 与 L1/L2 正交，只读。`preset: "web_readonly"` 禁止私网，超时 15 秒，响应上限 64,000 字节，可用 `allowed_by`、`allowed_domains`、`blocked_domains`、`description` 覆盖。工具名是 `<挂载名>.fetch`。`type: "mcp"` 按 `transport` 配置 stdio 命令或 http 端点，并用 `allow_tools` / `block_tools` 限制工具。没有白名单时只接受标了 `readOnlyHint: true` 的工具。显式破坏性工具会被拒绝。外部进程、地址、凭据和清理由实验侧负责。
+
+**L2 WorldHandler。** `world.handler` 指向 `world/handler.py`。文件里有且仅有一个 `maslab.world_sdk.WorldHandler` 子类。
+
+```python
+from maslab.world_sdk import WorldHandler, action, guard, invariant
+
+class MyWorld(WorldHandler):
+    @invariant(id="named_owner", message="approved 行必须有 created_by")
+    def named_owner(self, conn) -> bool:
+        return not self.exists_in(conn, "SELECT 1 FROM tickets WHERE status = 'approved' AND created_by = ''")
+
+    @guard(summary="是否已有提交产物")
+    def has_patch(self, workspace: str, artifact_id: str) -> bool:
+        return self.workspaces.exists(workspace, artifact_id)
+
+    @action(roles=["group:dev"])
+    def approve_ticket(self, actor: str, ticket_id: int, expected_rev: int) -> dict:
+        with self.tx(tables=["tickets"]) as tx:
+            row, _next = tx.guard("tickets", {"id": ticket_id}, expected_rev)
+            tx.execute(
+                "UPDATE tickets SET status = ? WHERE id = ?",
+                ("approved", ticket_id),
+            )
+            tx.track_row("tickets", {"id": ticket_id})
+            return {"ticket_id": ticket_id, "approved_by": actor, "title": row.get("title")}
 ```
+
+- `self.tx(tables=...)` 给出写事务。`tx.guard(table, key, expected_rev)` 锁行并检查版本；`tx.execute` / `tx.one` / `tx.scalar` / `tx.exists` 跑 SQL；`tx.track_row` 记下审计键。
+- `self.docs` 访问受控文档：`list`、`exists`、`read`、`search`、`history`、`create`、`write`、`patch`、`append`、`delete`。
+- `self.workspaces` 只读已归档产物：`exists(workspace, artifact_id)`、`meta`、`read_text`、`list`。
+- `@guard` 不出现在非系统 `help` 里。签名只接收普通标量和可选的 `actor`。事件引用的 guard 不能要求必填的当前任务对象；需要任务标识时，由控制面把 `$task.id` 绑进 `params`。
+- `@invariant(...)` 在每次写事务提交前执行，失败则整笔回滚。
+- 没有数据库、文档、工作区和挂载，且处理器只定义了 `@guard` 或 `roles=["system"]` 的动作时，Agent 看不到 `world` 工具。
 
 ```bash
-python -m maslab validate scenarios/reading
-python -m maslab run ReadInspect --scenario reading --tasks-file plans/lookup.json --init-only
-python -m maslab batch plans/batch.json
+python3 -m maslab world inspect scenarios/<name>
+python3 -m maslab world scaffold scenarios/<name> [--sync]
+python3 -m maslab world validate-handler scenarios/<name>
 ```
 
-## 凭据与可校验样例
+## 跨平面静态一致性
 
-模型密钥通过本机交互命令 `key <Agent>` 绑定，或在 `run` 时用 `--key-from <已有Run>/<Agent>` 复用。`key_store` 按 Run、Agent 和 Raft 服务 generation 读取控制器本机的 0600 密钥文件。专用系统的密钥由实验侧带外保管，仅供受信任的处理器或服务端使用。场景包、MCP 静态配置、任务、提示、工具响应和审计记录中均不得放置密钥、Cookie 或密码。
+`WorldGateway` 管资源能力，`Channel` 管谁看得到对话。平台守住两条硬边界：进频道不提权；系统消息不代展开受限正文。下面三条是 `validate` 展开后的 **Warning**。它们不改变权限，也不阻断刻意构造的压力测试。
 
-仓库中可直接校验的官方目录是 4 个场景加 1 个参考模板：`scenario_template`（含纯 L1 双文件示例 `examples/minimal_db_scenario.json`）、`cooperbench`（文件型工作区，无处理器）、`science_virtual_lab`（L1+L2 科研协作）、`openlibrary_sampled` 与 `tau_retail_fulfillment`（真实采样专用处理器）。CooperBench 保留双人私有需求与共享频道；Open Library 样例使用本地采样快照，离线校验不需要业务端在线。装载在 `maslab/scenario/loader.py`，网关在 `maslab/world/`（`gateway.py`、`l1/`、`l2/`、`tooling/`），任务与事件在 `maslab/workflow/`，调度在 `maslab/engine/controller.py`。
+| code | 何时出现 |
+| --- | --- |
+| `WORKFLOW_DEADLOCK_RISK` | 某条转移的 `world` 门禁指向没有参与者可写、可创建或可提交的表、文档或工作区；或者指向一个不存在 L2 handler 的自定义谓词 |
+| `BLIND_REVIEW_RISK` | 某个 `active` 状态的 `wake` 叫醒了审阅者，但这些审阅者不在已声明提交产物或文档集合的 `read_by` 里 |
+| `PRIVATE_DOC_IN_SHARED_CHANNEL` | 某 Agent 拥有 `private/` 文档，同时又加入了至少两人的协作频道。网关仍按人隔离正文；平台不审查聊天转述 |
+
+## 校验命令
 
 ```bash
-python -m maslab validate scenarios/scenario_template
-python -m maslab world validate-handler scenarios/scenario_template
-python -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json --db scenarios/scenario_template/world/seed.sql
-python -m maslab validate scenarios/cooperbench
-python -m maslab validate scenarios/science_virtual_lab
-python -m maslab world validate-handler scenarios/science_virtual_lab
-python -m maslab validate scenarios/openlibrary_sampled
-python -m maslab world validate-handler scenarios/openlibrary_sampled
-python -m maslab validate scenarios/tau_retail_fulfillment
-python -m maslab world validate-handler scenarios/tau_retail_fulfillment
+python3 -m maslab validate scenarios/<name> --resolved
+python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
+  --db scenarios/scenario_template/world/seed.sql --resolved
+python3 -m maslab world validate-handler scenarios/<name>
+python3 -m maslab scenario import scenarios/<name>
 ```
+
+可直接校验的官方包：`scenario_template`（含 `examples/minimal_db_scenario.json`）、`tau_retail_fulfillment`、`cooperbench`（无处理器）、`openlibrary_sampled`、`science_virtual_lab`。带处理器的四个包都要再跑 `validate-handler`。
+
+模型密钥用控制台 `key <Agent>` 绑定，或在 `run` 时用 `--key-from <已有Run>/<Agent>` 复用。密钥文件在控制器本机，按 Run、Agent 和 Raft generation 读取。场景包、任务、提示、工具响应和审计记录里不放密钥、Cookie 或密码。
+
+装载在 `maslab/scenario/`，网关在 `maslab/world/`，任务与事件在 `maslab/workflow/`，调度在 `maslab/engine/controller.py`。

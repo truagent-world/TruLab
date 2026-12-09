@@ -566,3 +566,28 @@ scenarios/<name>/
 - **M4**：按 `scenario_template` → `tau_retail_fulfillment` → `cooperbench` → `openlibrary_sampled` → `science_virtual_lab` 全部干净迁至 `3.0`（无旧目录、无旧兼容）；
 - **M5**：升级 `observability/` 与 `trace_viewer/`（保持向后兼容读取历史 v2 `runs/` 以便对比），全量同步 `README.md`、`docs/` 与架构 SVG；
 - **Phase 6（远端实跑与对比）**：同步至 `root@10.26.6.88 -p 31830` 容器实跑各场景，并与 `/Users/rbnzzz/Documents/project/Context-server/runs/` 历史实验（`OLSampledRun1–4`、`TauRetailRun1–2`）输出定量与定性对比报告。
+
+---
+
+## 八、Implementation & Acceptance Status（M1–M5）
+
+> 记录截至集成点 `v3-refactor` `34c0561` 的实施与验收。M5-B（本文、README、用户输入契约、场景目录说明、三张平台 SVG）在该集成点之上提交。数字来自各里程碑合并时的验收，不是本文档改动重新跑出来的。
+
+| 里程碑 | 已合入提交 | 交付 |
+| :--- | :--- | :--- |
+| **M1 · 世界与沙盒** | `cb2ffeb`（world）、`ceba5af`（runtime） | 统一 `WorldGateway`、`ws.*`、`world/public` 与 `world/private` 自动注册、`database.defaults`、剥离 L2 对频道和任务的反向依赖；每 Agent 私有沙盒与工作区投影 |
+| **M2 · 管道与工作流** | `606fa1c`（protocol、raft）、`dbb233c`（workflow） | v3 Core IR、无前缀选择器、紧凑 `task_machine`、懒建 Task Channel、`silent_members`、纯化后的 3×4 `EventEngine` |
+| **M3 · 展开器与控制器** | `30a091a`（scenario）、`69b1021`（engine、cli） | 五条确定性展开、`validate --resolved`、跨平面 Warning、平级 `(Agent, Channel)` 调度、`__claim_queue__`、`adhoc_channels` |
+| **M4 · 官方场景** | `73a6656`（template、tau、cooperbench）、`4a55059`（openlibrary、science） | 五个官方包与 `minimal_db_scenario.json` 迁到 `schema_version: "3.0"` |
+| **M5-A · 可观测** | `e37d8fd` | 轨迹按扁平 Channel 记录；`trace_viewer` 能读 v3 轨迹，并保留读取历史 v2 `runs/` 的能力 |
+| **M5-B · 文档与图** | 本变更 | README、用户输入契约、场景目录、三张平台 SVG 与本节状态 |
+
+**验收门禁（合并时已通过）：**
+
+- 内核测试 247 项，场景测试 13 项。
+- 5 个场景目录加 1 个双文件示例全部 `validate --resolved`：`scenario_template`、`tau_retail_fulfillment`、`cooperbench`、`openlibrary_sampled`、`science_virtual_lab`，以及 `scenarios/scenario_template/examples/minimal_db_scenario.json --db scenarios/scenario_template/world/seed.sql`。
+- 4 个带处理器的包通过 `validate-handler`：`scenario_template`、`tau_retail_fulfillment`、`openlibrary_sampled`、`science_virtual_lab`。`cooperbench` 没有 `world/handler.py`。
+- `trace_viewer/check.py` 通过。
+- 远端 Linux 容器已备好，供 Phase 6 实跑：`root@10.26.6.88`，SSH 端口 `31830`，仓库目录 `/root/Context-server`（Raft `13055`，解释器在该容器的虚拟环境中）。Phase 6 的现场对比运行尚未开始。
+
+后续修复也已在 `34c0561` 的历史上：`fdac728`（scaffold 对接 v3 Agent 展开）、`b3d10a6`（guard 参数支持嵌套 JSON）、`af1edbe`（场景包允许 `examples/` 与 `scripts/`、`reports/`、`tests/` 并列）。
