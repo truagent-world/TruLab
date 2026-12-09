@@ -5,7 +5,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
-from maslab.observability.format import TYPES
+from maslab.observability.format import TYPES, channel_catalog
 
 
 def stamp(value):
@@ -33,11 +33,15 @@ def attempts(events):
             sid=(bound or end or {}).get('session_id')
             if not sid or not end:continue
             context=next((e for e in rows if e['type']=='context.prepared'),None)
+            context_data=context['data'] if context and isinstance(context.get('data'), dict) else {}
             result.append({'run_id':run,'invocation_id':inv,'agent_id':start['agent_id'],
                 'channel_id':start['channel_id'],'session_id':sid,'attempt_id':aid,
                 'task_id':start.get('task_id'),'experiment_id':start.get('experiment_id'),
-                'platform_task_id':start.get('platform_task_id'),'scenario_id':start.get('scenario_id'),'scenario_version':start.get('scenario_version'),
-                'agent_name':context['data'].get('agent_name') if context else None,
+                'platform_task_id':start.get('platform_task_id') or context_data.get('platform_task_id'),
+                'channel_kind':start.get('channel_kind') or context_data.get('channel_kind'),
+                'channel_name':start.get('channel_name') or context_data.get('channel_name'),
+                'scenario_id':start.get('scenario_id'),'scenario_version':start.get('scenario_version'),
+                'agent_name':context_data.get('agent_name') if context else None,
                 'start_ms':stamp(start['occurred_at']),'end_ms':stamp(end['occurred_at'])})
     return result
 
@@ -69,7 +73,7 @@ def merge(controller,native_sessions):
             w=possible[0];d=raw.get('data') or {}
             if (w['run_id'],w['invocation_id'],w['attempt_id'],raw.get('seq'),TYPES[raw['type']],native_payload(d)) in live_keys:
                 continue
-            events.append({'event_id':f'dsh:{sid}:{raw.get("seq")}',
+            native_event={'event_id':f'dsh:{sid}:{raw.get("seq")}',
                 'task_id':w.get('task_id'),'experiment_id':w.get('experiment_id'),
                 'platform_task_id':w.get('platform_task_id'),'scenario_id':w.get('scenario_id'),'scenario_version':w.get('scenario_version'),
                 'run_id':w['run_id'],'invocation_id':w['invocation_id'],'attempt_id':w['attempt_id'],
@@ -81,10 +85,15 @@ def merge(controller,native_sessions):
                 'session_id':sid,'turn_id':str(d['turn']) if 'turn' in d else None,
                 'data':redact(d),'original_type':raw['type'],
                 'provenance':{'join':'exact_session_and_unique_attempt_interval',
-                    'observed_at_semantics':'native_observer_record' if raw.get('observed_at') else 'export_read_time','native_seq':raw.get('seq')}})
+                    'observed_at_semantics':'native_observer_record' if raw.get('observed_at') else 'export_read_time','native_seq':raw.get('seq')}}
+            if w.get('channel_kind') in ('task','collab'):
+                native_event['channel_kind']=w['channel_kind']
+            if w.get('channel_name'):
+                native_event['channel_name']=w['channel_name']
+            events.append(native_event)
             stats['native_events']+=1
     events.sort(key=lambda e:(stamp(e.get('occurred_at') or e['observed_at']),0 if e.get('source')=='controller' else 1,e.get('source_seq') or 0))
-    return {'schema_version':'maslab-events-v1','label':'controller-dsh-merged','events':events,
+    return {'schema_version':'maslab-events-v3','channel_model':'flat','channels':channel_catalog(events),'label':'controller-dsh-merged','events':events,
         'merge_stats':stats,'warnings':[
             'dsh 通过控制器返回的精确 session_id 加唯一调用时间区间归属，不使用最近时间猜测。',
             '已有适配器观察时间予以保留；离线补充事件的 observed_at 是导出时间，未知来源时钟不补造。',

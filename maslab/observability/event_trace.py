@@ -25,7 +25,7 @@ class EventTrace:
         self._closed = False
         self._active = set()
         self._close_reason = None
-        self.emit("run.started", data={"scope": "controller_session", "schema_version": "maslab-events-v1"})
+        self.emit("run.started", data={"scope": "controller_session", "schema_version": "maslab-events-v3"})
 
     def register_secret(self, value: str) -> None:
         if value:
@@ -47,7 +47,7 @@ class EventTrace:
     def emit(self, kind: str, *, data=None, agent_id=None, channel_id=None,
              session_id=None, turn_id=None, invocation_id=None, occurred_at=None,
              source="controller", source_seq=None, clock_id=None, monotonic_ns=None,
-             platform_task_id=None,
+             platform_task_id=None, channel_kind=None, channel_name=None,
              time_semantics=None) -> dict:
         import os
         import time
@@ -69,6 +69,10 @@ class EventTrace:
                 "time_semantics": time_semantics or "controller_record_time", "agent_id": agent_id,
                 "channel_id": channel_id, "session_id": session_id, "turn_id": turn_id,
                 "invocation_id": invocation_id, "data": data or {}})
+            if channel_kind in ("task", "collab"):
+                event["channel_kind"] = channel_kind
+            if channel_name:
+                event["channel_name"] = channel_name
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as handle:

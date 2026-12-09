@@ -26,6 +26,36 @@ function classify(e){const d=e.data||{},a=args(e),name=String(d.name||'').toLowe
   }return'execute';
  }return'execute';
 }
+function serviceAudience(d){
+ const keys=Array.isArray(d.target_keys)?d.target_keys:[];
+ const extra=d.details&&d.details.doc_id?String(d.details.doc_id):'';
+ const blob=keys.map(String).concat(extra?['doc:'+extra]:[]).join(' ');
+ if(blob.includes('doc:private/')||/(^|\s)private\//.test(blob))return '私有';
+ if(blob.includes('doc:public/')||/(^|\s)public\//.test(blob))return '公共';
+ return '';
+}
+function serviceLabel(d){
+ const op=String((d&&d.op)||'service');
+ const mutated=d&&d.mutated===true;
+ if(op.startsWith('doc.')||d&&d.resource_kind==='document'){
+  const write=mutated||/^doc\.(create|write|patch|append|delete)$/.test(op);
+  return (serviceAudience(d)||'')+(write?'文档写入 · ':'文档读取 · ')+op;
+ }
+ if(op==='ws.submit')return '工作区产物提交 · ws.submit';
+ if(op==='ws.fetch')return '工作区产物获取 · ws.fetch';
+ if(op.startsWith('ws.')||d&&d.resource_kind==='workspace')return (mutated?'工作区写入 · ':'工作区查询 · ')+op;
+ return (mutated?'服务资源写入 · ':'服务资源查询 · ')+op;
+}
+function channelObservedLabel(e){
+ const d=e.data||{},after=d.after||{};
+ const kind=e.channel_kind||d.channel_kind||after.kind;
+ const name=e.channel_name||d.channel_name||after.name||e.channel_id||'';
+ const task=e.platform_task_id||d.platform_task_id||after.task_id;
+ if(kind==='task')return '任务频道 · '+name+(task?' · '+task:'');
+ if(kind==='collab')return '协作频道 · '+name;
+ if(name)return '频道观测 · '+name;
+ return 'channel.observed';
+}
 function toolKey(e,id){return JSON.stringify([e.run_id,e.agent_id,e.channel_id,e.session_id,id])}
 function callId(e){const d=e.data||{};return d.callId||d.tool_call_id||d.message?.toolCallId||d.message?.source?.callId}
 function project(input){const sorted=input.filter(e=>time(e)!==null).slice().sort((a,b)=>time(a)-time(b)||((scope(a)===scope(b)&&a.source===b.source)?((a.source_seq??0)-(b.source_seq??0)):0));const index=new Map(),calls=[],steps=[],jobs=[],states=[],points=[],turns=[],executions=[];const pending=new Map(),permissionState=new Map();
@@ -40,9 +70,10 @@ function project(input){const sorted=input.filter(e=>time(e)!==null).slice().sor
  case'channel.permission_applied':{const d=e.data||{},k=JSON.stringify([e.run_id,e.channel_id,d.agent_name]);if(permissionState.get(k)===d.status)break;permissionState.set(k,d.status);const i=item(e,null,'channel',(d.status==='granted'?'授权：':'撤权：')+(d.agent_name||''),'configuration');points.push(i);break}
  case'user.command':case'user.command_applied':{const i=item(e,null,'other',e.data?.label||e.data?.command||'用户操作','interaction');i.rowGroup='human';points.push(i);break}case'registry.snapshot':break;
  case'task.state_changed':{const i=item(e,null,'state','任务状态变更','configuration');i.rowGroup='system';points.push(i);break}
- case'resource.service_called':{const d=e.data||{},op=d.op||'service';const i=item(e,null,d.mutated?'file_write':'file_read',(d.mutated?'服务资源写入 · ':'服务资源查询 · ')+op,e.agent_id?'action':'event');i.agentId=e.agent_id;i.rowGroup=e.agent_id?undefined:'system';i.unknown=false;i.error=d.ok===false;if(i.track==='action')calls.push(i);else points.push(i);break}
+ case'resource.service_called':case'world.tool_called':{const d=e.data||{};const i=item(e,null,d.mutated?'file_write':'file_read',serviceLabel(d),e.agent_id?'action':'event');i.agentId=e.agent_id;i.rowGroup=e.agent_id?undefined:'system';i.unknown=false;i.error=d.ok===false;if(i.track==='action')calls.push(i);else points.push(i);break}
+ case'channel.observed':{const i=item(e,null,'channel',channelObservedLabel(e),'configuration');i.rowGroup='system';i.unknown=false;points.push(i);break}
  case'scenario.event_fired':{const d=e.data||{},trigLabels={at:'定时',task:'任务',file:'文件',observer:'观测器',world:'服务资源'},tlabel=trigLabels[d.trigger]||d.trigger||'事件';const i=item(e,null,'state','事件触发 · '+(d.event_id||tlabel),'event');i.rowGroup='system';i.unknown=false;points.push(i);break}
- case'harness.stream_ended':case'result.saved':case'context.prepared':case'harness.session_bound':case'invocation.started':case'invocation.ended':case'message.submit_started':break;case'tool.called':case'tool.returned':pair(e,'tool',callId(e)||e.event_id);break;case'job.started':case'job.ended':pair(e,'job',e.data?.jobId||e.event_id);break;case'step.started':case'step.ended':pair(e,'step',e.data?.step);break;case'agent.turn_started':case'agent.turn_ended':pair(e,'turn','turn');break;case'message.output':case'message.input':break;case'agent.state_changed':states.push(e);break;default:if(e.type==='run.started'||e.type==='run.ended')break;const cat=e.type.startsWith('block.')?'block':e.type.startsWith('channel.')?'channel':/message\.(sent|published|received)/.test(e.type)?'message_send':'other';points.push(item(e,null,cat,e.type,/^(channel\.|registry\.|resource\.|block\.)/.test(e.type)?'configuration':'event'))}}
+ case'harness.stream_ended':case'result.saved':case'context.prepared':case'turn.prepared':case'harness.session_bound':case'invocation.started':case'invocation.ended':case'message.submit_started':break;case'tool.called':case'tool.returned':pair(e,'tool',callId(e)||e.event_id);break;case'job.started':case'job.ended':pair(e,'job',e.data?.jobId||e.event_id);break;case'step.started':case'step.ended':pair(e,'step',e.data?.step);break;case'agent.turn_started':case'agent.turn_ended':pair(e,'turn','turn');break;case'message.output':case'message.input':break;case'agent.state_changed':states.push(e);break;default:if(e.type==='run.started'||e.type==='run.ended')break;const cat=e.type.startsWith('block.')?'block':e.type.startsWith('channel.')?'channel':/message\.(sent|published|received)/.test(e.type)?'message_send':'other';points.push(item(e,null,cat,e.type,/^(channel\.|registry\.|resource\.|block\.)/.test(e.type)?'configuration':'event'))}}
  for(const [k,e]of pending){const kind=k.split('|').at(-2);finish(e,null,kind)}
  let merged=0;for(const job of jobs){const d=job.e.data||{},cid=d.toolCall?.callId||d.toolCall?.rootCallId;const tool=index.get(toolKey(job.e,cid));if(tool){merged++;tool.events.push(...job.events);tool.job=job;const finished=job.end?.data?.finishedAt;const jt=typeof finished==='number'?finished:job.stop;if(jt!==null&&(tool.stop===null||jt>tool.stop)){tool.stop=jt;tool.unknown=false;tool.notes.push('区间包含关联后台任务的完成时间')}if(job.end?.data?.status==='failed')tool.error=true}else calls.push(job)}
  // A step includes tool execution. Show only its observable response prefix, not a duplicate full-step bar.
@@ -156,11 +187,11 @@ function decorate(p,graph){
    i.agentId=i.e.agent_id;i.rowGroup=i.agentId?undefined:'system';i.track='state';
    status('状态变更已记录','ok','task');
   }else if(i.e.type==='message.submit_failed'){i.label='消息提交失败';status('发送未成功，见后续记录','warning','publication');}
-  else if(i.e.type==='resource.service_called'){
-   const d=i.e.data||{};const op=d.op||'service';
+  else if(i.e.type==='resource.service_called'||i.e.type==='world.tool_called'){
+   const d=i.e.data||{};
    i.agentId=i.e.agent_id;i.rowGroup=i.agentId?undefined:'system';
    i.cat=d.mutated?'file_write':'file_read';
-   i.label=(d.mutated?'服务资源写入 · ':'服务资源查询 · ')+op;
+   i.label=serviceLabel(d);
    if(d.ok===false){const code=d.error_code||'ERROR';status('拒绝/冲突：'+code,(code==='CONFLICT'||code==='PRECONDITION_FAILED'||code==='VERSION_CONFLICT')?'warning':'error','execution');i.error=true;}
    else status(d.mutated?'写入已提交':'查询成功','ok','execution');
   }else if(i.e.type==='scenario.event_fired'){
@@ -173,5 +204,5 @@ function decorate(p,graph){
  return p;
 }
 
-root.TraceModel={categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath,preview,fileOperationLabel};if(typeof module!=='undefined')module.exports=root.TraceModel;
+root.TraceModel={categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath,preview,fileOperationLabel,serviceLabel,channelObservedLabel};if(typeof module!=='undefined')module.exports=root.TraceModel;
 })(typeof globalThis!=='undefined'?globalThis:this);

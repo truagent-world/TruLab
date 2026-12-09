@@ -12,23 +12,44 @@ from pathlib import Path
 import threading
 from uuid import uuid4
 from maslab.observability.event_trace import EventTrace
-from maslab.observability.resources import resource_manifest, observe_dsh_event
+from maslab.observability.resources import resource_manifest, observe_dsh_event, resource_kind_for
 from maslab.observability.export import export_snapshot, collect_native
 
 CURRENT=ContextVar('trace_invocation',default=None)
 
 
+def _scope_data(fields):
+    return {
+        'channel_id': fields['channel_id'],
+        'channel_name': fields['channel_name'],
+        'channel_kind': fields['channel_kind'],
+        'platform_task_id': fields['platform_task_id'],
+        'target_id': fields['target_id'],
+    }
+
+
+def turn_workspace_roots(sandbox_root=None, readonly_roots=()):
+    """Sandbox cwd plus readonly workspace projections. No shared directory layout is assumed."""
+    roots = []
+    if sandbox_root:
+        roots.append({'role': 'sandbox', 'path': str(sandbox_root)})
+    for root in readonly_roots or ():
+        roots.append({'role': 'readonly_workspace', 'path': str(root)})
+    return roots
+
+
 def observed_reply(method):
     @wraps(method)
-    def wrapped(self,aid,target,*args,**kwargs):
+    def wrapped(self, aid, target, *args, **kwargs):
         observer=getattr(self,'observer',None)
         if observer is None:return method(self,aid,target,*args,**kwargs)
         observer.observe_target(target)
+        fields=observer.channel_scope(target['id'], target)
         scope={'agent_id':aid,'channel_id':target['id'],'invocation_id':str(uuid4()),
-               'parent_channel_id':target.get('parentChannelId') or target['id'],
-               'thread_id':target['id'] if target.get('type')=='thread' else None,
+               'platform_task_id':fields['platform_task_id'],
+               'channel_name':fields['channel_name'],'channel_kind':fields['channel_kind'],
+               'target_id':fields['target_id'],
                'started':False,'outcome':'skipped'}
-        scope['platform_task_id']=next((t['id'] for t in self.registry.read()['tasks'].values() if t['thread_id']==target['id']),None)
         token=CURRENT.set(scope)
         try:return method(self,aid,target,*args,**kwargs)
         except BaseException as exc:
@@ -74,8 +95,44 @@ class Observer:
             self.request_export()
 
     def meta(self):
-        s=CURRENT.get() or {}
-        return {k:s[k] for k in ('agent_id','channel_id','invocation_id','platform_task_id') if k in s}
+        scope=CURRENT.get() or {}
+        out={}
+        for key in ('agent_id','channel_id','invocation_id','platform_task_id'):
+            if key in scope:
+                out[key]=scope[key]
+        for key in ('channel_kind','channel_name'):
+            if scope.get(key):
+                out[key]=scope[key]
+        return out
+
+    def channel_scope(self, channel_id, target=None):
+        """Flat Channel scope: kind is task or collab, and the bound task id when one exists."""
+        state=self.registry.read()
+        channels=state.get('channels') or {}
+        tasks=state.get('tasks') or {}
+        meta=channels.get(channel_id) or {}
+        if not isinstance(meta, dict):
+            meta={}
+        name=meta.get('name')
+        if not name and isinstance(target, dict):
+            name=target.get('name')
+        kind=meta.get('kind')
+        if kind not in ('task','collab') and isinstance(target, dict) and target.get('kind') in ('task','collab'):
+            kind=target.get('kind')
+        if kind not in ('task','collab'):
+            kind='collab'
+        task_id=meta.get('task_id')
+        if not task_id and isinstance(target, dict):
+            task_id=target.get('task_id')
+        if not task_id:
+            task_id=next((task.get('id') for task in tasks.values() if isinstance(task, dict) and task.get('channel_id')==channel_id), None)
+        return {
+            'channel_id': channel_id,
+            'channel_name': name or channel_id,
+            'channel_kind': kind,
+            'platform_task_id': task_id,
+            'target_id': channel_id,
+        }
 
     def business(self):
         state=self.registry.read();name=state.get('scenario')
@@ -112,9 +169,16 @@ class Observer:
 
     def observe_target(self,target):
         with self._lock:
-            after={k:target.get(k) for k in ('id','name','type','parentChannelId','parentMessageId','archivedAt')}
+            fields=self.channel_scope(target['id'], target)
+            meta=(self.registry.read().get('channels') or {}).get(target['id']) or {}
+            after={'id':fields['channel_id'],'name':fields['channel_name'],'kind':fields['channel_kind'],'task_id':fields['platform_task_id']}
+            if isinstance(meta, dict) and 'adhoc' in meta:
+                after['adhoc']=bool(meta.get('adhoc'))
             if self._targets.get(target['id'])!=after:
-                self.trace.emit('channel.observed',channel_id=target['id'],data={'after':after,'time_semantics':'first_or_changed_observation_not_remote_commit'})
+                self.trace.emit('channel.observed',channel_id=fields['channel_id'],
+                    platform_task_id=fields['platform_task_id'],channel_kind=fields['channel_kind'],
+                    channel_name=fields['channel_name'],
+                    data={'after':after,'time_semantics':'first_or_changed_observation_not_remote_commit',**_scope_data(fields)})
                 self._targets[target['id']]=after
                 self.request_export()
 
@@ -125,17 +189,22 @@ class Observer:
         self.trace.emit('user.command',data={'command':line.strip().split(' ',1)[0],
             'phase':'requested_not_confirmed_success'})
 
-    def observe_messages(self,rows,target_id,parent_id):
+    def observe_messages(self,rows,target_id,*_unused):
         changed=False
         with self._lock:
+            fields=self.channel_scope(target_id)
             for row in rows:
                 key=(target_id,str(row.get('id') or row.get('seq')))
                 if key in self._messages:continue
                 self._messages.add(key);changed=True
                 self._message_cursor[target_id]=max(self._message_cursor.get(target_id,0),int(row.get('seq') or 0))
-                self.trace.emit('message.received',channel_id=target_id,data={'message_id':row.get('id'),
+                self.trace.emit('message.received',channel_id=target_id,
+                    platform_task_id=fields['platform_task_id'],channel_kind=fields['channel_kind'],
+                    channel_name=fields['channel_name'],
+                    data={'message_id':row.get('id'),
                     'seq':row.get('seq'),'sender':row.get('senderId'),'content':row.get('content') or row.get('text') or row.get('body'),
-                    'server_created_at':row.get('createdAt'),'parent_channel_id':parent_id,
+                    'server_created_at':row.get('createdAt'),
+                    **_scope_data(fields),
                     'sender_type':'system' if row.get('messageType')=='system' or row.get('senderType')=='system' else row.get('senderType'),
                     'message_type':row.get('messageType'),'mentions':row.get('mentions'),
                     'time_semantics':'controller_first_observation_not_publication'})
@@ -156,24 +225,46 @@ class Observer:
                 continue
             if tid in self._read_errors:
                 self.trace.emit('channel.read_recovered',channel_id=tid);del self._read_errors[tid]
-            self.observe_messages(rows,tid,target.get('parentChannelId') or tid)
+            self.observe_messages(rows,tid)
+
+    def observe_turn_prepared(self, aid, channel_id, *, sandbox_root=None, workspace_roots=(), session_id=None, platform_task_id=None):
+        """Record the sandbox and readonly workspace roots visible to this turn."""
+        fields=self.channel_scope(channel_id)
+        if platform_task_id:
+            fields['platform_task_id']=platform_task_id
+        roots=turn_workspace_roots(sandbox_root, workspace_roots)
+        data={**_scope_data(fields),'workspace_roots':roots}
+        self.trace.emit('turn.prepared',agent_id=aid,channel_id=channel_id,session_id=session_id,
+            platform_task_id=fields['platform_task_id'],channel_kind=fields['channel_kind'],
+            channel_name=fields['channel_name'],data=data)
+        self.request_export()
+        return data
 
     @contextmanager
     def attempt(self,aid,target,prompt,session_id,run,manifest,task):
         scope=CURRENT.get()
         if scope is None:raise RuntimeError('Trace attempt requires an invocation scope')
         self.snapshot()
+        fields=self.channel_scope(target['id'], target)
+        if task and task.get('id'):
+            fields['platform_task_id']=task['id']
+        scope['platform_task_id']=fields['platform_task_id']
+        scope['channel_name']=fields['channel_name']
+        scope['channel_kind']=fields['channel_kind']
+        scope['target_id']=fields['target_id']
         if not scope['started']:
             self.trace.begin_invocation(**self.meta());scope['started']=True
             self.trace.emit('agent.state_changed',**self.meta(),data={'from':None,'to':'running'})
         attempt_id=str(uuid4());state=self.registry.read();agent=state['agents'][aid]
+        readonly=tuple(getattr(run,'add_dirs',()) or ())
+        prepared=self.observe_turn_prepared(aid,target['id'],sandbox_root=getattr(run,'cwd',None),workspace_roots=readonly,session_id=session_id,platform_task_id=fields['platform_task_id'])
         self.trace.emit('context.prepared',**self.meta(),session_id=session_id,data={
-            'agent_name':agent['name'],'channel_name':state['channels'][scope['parent_channel_id']]['name']+(' / Thread' if scope['thread_id'] else ''),
-            'target_id':target['id'],'parent_channel_id':scope['parent_channel_id'],'thread_id':scope['thread_id'],
-            'platform_task_id':task.get('id') if task else None,'attempt_id':attempt_id,
+            'agent_name':agent['name'],**_scope_data(fields),
+            'attempt_id':attempt_id,
             'prompt':prompt,'prompt_sha256':hashlib.sha256(prompt.encode()).hexdigest(),'message_slice':manifest,
-            'cwd':str(run.cwd),'authorized_directories':[str(p) for p in run.add_dirs],
-            'resource_manifest':resource_manifest([run.cwd,*run.add_dirs]),'resources_read':'not_observed',
+            'cwd':str(run.cwd),'authorized_directories':[str(p) for p in readonly],
+            'workspace_roots':prepared['workspace_roots'],
+            'resource_manifest':resource_manifest([run.cwd,*readonly]),'resources_read':'not_observed',
             'resumed':bool(session_id),'prior_session_context':'retained_by_dsh_not_reinjected' if session_id else None})
         self.trace.emit('harness.started',**self.meta(),session_id=session_id,data={'attempt_id':attempt_id,'resume_requested':bool(session_id)})
         native_session=[session_id]
@@ -219,10 +310,16 @@ class Observer:
     def delivered(self,aid,target,pending,receipt):
         scope=CURRENT.get();origin=self._results.get(pending['id'],{})
         meta=self.meta() if scope and scope['started'] else ({k:origin[k] for k in ('agent_id','channel_id','invocation_id')} if origin.get('source_run_id')==self.trace.run_id else {'agent_id':aid,'channel_id':target['id']})
+        fields=self.channel_scope(target['id'], target)
         if pending['body'] and pending['id'] not in self._published:
-            self.trace.emit('message.sent',**meta,data={'agent_name':self.registry.read()['agents'][aid]['name'],
+            sent=dict(meta)
+            sent.setdefault('platform_task_id', fields['platform_task_id'])
+            sent['channel_kind']=fields['channel_kind']
+            sent['channel_name']=fields['channel_name']
+            self.trace.emit('message.sent',**sent,
+                data={'agent_name':self.registry.read()['agents'][aid]['name'],
                 'content':pending['body'],'receipt':receipt,'result_id':pending['id'],'origin':origin,
-                'parent_channel_id':target.get('parentChannelId') or target['id']})
+                **_scope_data(fields)})
             self._published.add(pending['id'])
         if scope and scope['started']:scope['outcome']='succeeded' if pending['body'] else 'no_reply'
         self.request_export()
@@ -230,21 +327,31 @@ class Observer:
     def system_publication(self,channel_id,body,receipt,**metadata):
         mid=receipt.get('messageId') or receipt.get('id')
         key=(channel_id,mid)
+        fields=self.channel_scope(channel_id)
         with self._lock:
             if mid and key in self._system_publications:return
-            self.trace.emit('message.sent',channel_id=channel_id,data={'sender':'system','sender_type':'system',
-                'content':body,'receipt':receipt,**metadata})
+            self.trace.emit('message.sent',channel_id=channel_id,
+                platform_task_id=metadata.get('platform_task_id') or fields['platform_task_id'],
+                channel_kind=fields['channel_kind'],channel_name=fields['channel_name'],
+                data={'sender':'system','sender_type':'system',
+                'content':body,'receipt':receipt,**_scope_data(fields),**metadata})
             if mid:self._system_publications.add(key)
         self.request_export()
 
     def human_message(self,target,body,receipt):
-        self.trace.emit('message.sent',channel_id=target['id'],data={'sender':'human','content':body,'receipt':receipt,
-            'parent_channel_id':target.get('parentChannelId') or target['id']})
+        fields=self.channel_scope(target['id'], target)
+        self.trace.emit('message.sent',channel_id=target['id'],platform_task_id=fields['platform_task_id'],
+            channel_kind=fields['channel_kind'],channel_name=fields['channel_name'],
+            data={'sender':'human','content':body,'receipt':receipt,**_scope_data(fields)})
         self.request_export()
 
     def event_message(self,channel_id,body,receipt,**metadata):
-        self.trace.emit('message.sent',channel_id=channel_id,data={'sender':'scheduled_event','sender_type':'scheduled_event',
-            'content':body,'receipt':receipt,'parent_channel_id':channel_id,**metadata})
+        fields=self.channel_scope(channel_id)
+        self.trace.emit('message.sent',channel_id=channel_id,
+            platform_task_id=metadata.get('platform_task_id') or fields['platform_task_id'],
+            channel_kind=fields['channel_kind'],channel_name=fields['channel_name'],
+            data={'sender':'scheduled_event','sender_type':'scheduled_event',
+            'content':body,'receipt':receipt,**_scope_data(fields),**metadata})
         self.request_export()
 
     def event_fired(self,detail):
@@ -252,16 +359,24 @@ class Observer:
             platform_task_id=detail.get('task_id'),data=detail)
         self.request_export()
 
-    def service_resource_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=()):
+    def observe_service_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None):
         scope=CURRENT.get()
         meta=self.meta() if scope and scope['started'] and (aid is None or scope.get('agent_id')==aid) else {'agent_id':aid}
         data={'op':op,'ok':bool(ok),'mutated':bool(mutated),'target_keys':list(target_keys)}
+        kind=resource_kind_for(op, resource_kind)
+        if kind:
+            data['resource_kind']=kind
         if error_code:data['error_code']=error_code
         if error:data['error']=str(error)[:400]
         if details:data['details']=details
         if concurrency_signals:data['concurrency_signals']=list(concurrency_signals)
         self.trace.emit('resource.service_called',**meta,data=data)
         self.request_export()
+        return data
+
+    def service_resource_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None):
+        """Dispatch entry used by the controller. Records the same flat service event."""
+        return self.observe_service_call(aid,op,ok=ok,mutated=mutated,error_code=error_code,target_keys=target_keys,error=error,details=details,concurrency_signals=concurrency_signals,resource_kind=resource_kind)
 
     def request_export(self):self._requested.set()
 

@@ -87,6 +87,24 @@ def resource_manifest(roots, *, max_files=256, max_bytes=64*1024*1024):
             'limits': {'max_files':max_files, 'max_bytes':max_bytes}}
 
 
+def resource_kind_for(op, explicit=None):
+    """Classify a WorldGateway op. ``explicit`` wins when it is one of the v3 kinds."""
+    kinds = ("database", "document", "workspace", "mount", "handler")
+    if explicit in kinds:
+        return explicit
+    if not isinstance(op, str) or not op:
+        return None
+    if op.startswith("db."):
+        return "database"
+    if op.startswith("doc."):
+        return "document"
+    if op.startswith("ws."):
+        return "workspace"
+    if op == "mounts" or op.startswith("mount.") or op.startswith("mounts."):
+        return "mount"
+    return "handler"
+
+
 def observe_dsh_event(trace, raw, meta, attempt_id, fallback_session=None):
     if raw.get('type') == 'observer/stream_ended':
         trace.emit('harness.stream_ended', **meta, session_id=fallback_session,

@@ -32,6 +32,22 @@ def _zstd_bin():
     raise RuntimeError('zstd binary not found; install zstd (e.g. apt-get install -y zstd or brew install zstd)')
 
 
+def sandbox_root(directory):
+    """v3 native dsh homes live at sandboxes/<agent_id>/sessions/<channel_id>/."""
+    return Path(directory) / 'sandboxes'
+
+
+def _matches_session(path, root, required):
+    path=Path(path).resolve();root=Path(root).resolve()
+    if not path.is_relative_to(root):
+        return False
+    parts=path.relative_to(root).parts
+    if 'sessions' not in parts:
+        return False
+    tail=parts[parts.index('sessions')+1:-1]
+    return any(part in required for part in tail)
+
+
 def collect_native(controller, root, *, sudo_read=False):
     required={a['session_id'] for a in attempts(controller['events'])}
     if not required:return {}
@@ -40,10 +56,13 @@ def collect_native(controller, root, *, sudo_read=False):
     native={};zstd=_zstd_bin()
     for name in paths:
         path=Path(name)
-        if not path.is_relative_to(root) or path.parent.name not in required:continue
+        if not _matches_session(path, root, required):continue
+        parts=path.resolve().relative_to(root).parts
+        tail=parts[parts.index('sessions')+1:-1]
+        session_id=next(part for part in reversed(tail) if part in required)
         raw=subprocess.check_output(prefix+[zstd,'-dcq',str(path)],stderr=subprocess.DEVNULL,timeout=30)
         records=[json.loads(line) for line in raw.splitlines() if line.strip()]
-        native.setdefault(path.parent.name,[]).extend(redact(e) for e in records if isinstance(e,dict) and e.get('type') in TYPES)
+        native.setdefault(session_id,[]).extend(redact(e) for e in records if isinstance(e,dict) and e.get('type') in TYPES)
     missing=required-set(native)
     if missing:raise RuntimeError('Mapped native sessions not yet readable: '+', '.join(sorted(missing)))
     return native
@@ -58,7 +77,7 @@ def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cac
         for sid,records in json.loads(native_path.read_text()).items():
             native.setdefault(sid,records)
     try:
-        native.update(collector(controller,directory/'agents',sudo_read=sudo_read))
+        native.update(collector(controller,sandbox_root(directory),sudo_read=sudo_read))
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         error=type(exc).__name__+': '+str(exc)
     # The source may have advanced during private-log decompression.

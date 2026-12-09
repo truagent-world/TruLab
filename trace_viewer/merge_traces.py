@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Merge controller events with only explicitly mapped native dsh sessions."""
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -10,6 +12,26 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from viewer import load, TYPES
+
+
+def channel_catalog(events):
+    found={}
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        data=event.get('data') if isinstance(event.get('data'), dict) else {}
+        after=data.get('after') if isinstance(data.get('after'), dict) else {}
+        channel_id=event.get('channel_id') or data.get('channel_id') or data.get('target_id') or after.get('id')
+        if not channel_id:
+            continue
+        slot=found.setdefault(channel_id, {'channel_id':channel_id,'channel_name':None,'channel_kind':None,'platform_task_id':None,'target_id':channel_id})
+        name=event.get('channel_name') or data.get('channel_name') or after.get('name')
+        kind=event.get('channel_kind') or data.get('channel_kind') or after.get('kind')
+        task_id=event.get('platform_task_id') or data.get('platform_task_id') or after.get('task_id')
+        if name:slot['channel_name']=name
+        if kind in ('task','collab'):slot['channel_kind']=kind
+        if task_id:slot['platform_task_id']=task_id
+    return [found[key] for key in sorted(found)]
 
 
 def stamp(value):
@@ -37,10 +59,14 @@ def attempts(events):
             sid=(bound or end or {}).get('session_id')
             if not sid or not end:continue
             context=next((e for e in rows if e['type']=='context.prepared'),None)
+            context_data=context['data'] if context and isinstance(context.get('data'), dict) else {}
             result.append({'run_id':run,'invocation_id':inv,'agent_id':start['agent_id'],
                 'channel_id':start['channel_id'],'session_id':sid,'attempt_id':aid,
                 'task_id':start.get('task_id'),'experiment_id':start.get('experiment_id'),
-                'agent_name':context['data'].get('agent_name') if context else None,
+                'platform_task_id':start.get('platform_task_id') or context_data.get('platform_task_id'),
+                'channel_kind':start.get('channel_kind') or context_data.get('channel_kind'),
+                'channel_name':start.get('channel_name') or context_data.get('channel_name'),
+                'agent_name':context_data.get('agent_name') if context else None,
                 'start_ms':stamp(start['occurred_at']),'end_ms':stamp(end['occurred_at'])})
     return result
 
@@ -72,8 +98,9 @@ def merge(controller,native_sessions):
             w=possible[0];d=raw.get('data') or {}
             if (w['run_id'],w['invocation_id'],w['attempt_id'],raw.get('seq'),TYPES[raw['type']],native_payload(d)) in live_keys:
                 continue
-            events.append({'event_id':f'dsh:{sid}:{raw.get("seq")}',
+            native_event={'event_id':f'dsh:{sid}:{raw.get("seq")}',
                 'task_id':w.get('task_id'),'experiment_id':w.get('experiment_id'),
+                'platform_task_id':w.get('platform_task_id'),
                 'run_id':w['run_id'],'invocation_id':w['invocation_id'],'attempt_id':w['attempt_id'],
                 'type':TYPES[raw['type']],'occurred_at':datetime.fromtimestamp(ms/1000,timezone.utc).isoformat(timespec='milliseconds'),
                 'observed_at':raw.get('observed_at') or observed,'source':'dsh','source_seq':raw.get('seq'),
@@ -83,10 +110,15 @@ def merge(controller,native_sessions):
                 'session_id':sid,'turn_id':str(d['turn']) if 'turn' in d else None,
                 'data':redact(d),'original_type':raw['type'],
                 'provenance':{'join':'exact_session_and_unique_attempt_interval',
-                    'observed_at_semantics':'native_observer_record' if raw.get('observed_at') else 'export_read_time','native_seq':raw.get('seq')}})
+                    'observed_at_semantics':'native_observer_record' if raw.get('observed_at') else 'export_read_time','native_seq':raw.get('seq')}}
+            if w.get('channel_kind') in ('task','collab'):
+                native_event['channel_kind']=w['channel_kind']
+            if w.get('channel_name'):
+                native_event['channel_name']=w['channel_name']
+            events.append(native_event)
             stats['native_events']+=1
     events.sort(key=lambda e:(stamp(e.get('occurred_at') or e['observed_at']),0 if e.get('source')=='controller' else 1,e.get('source_seq') or 0))
-    return {'schema_version':'maslab-events-v1','label':'controller-dsh-merged','events':events,
+    return {'schema_version':'maslab-events-v3','channel_model':'flat','channels':channel_catalog(events),'label':'controller-dsh-merged','events':events,
         'merge_stats':stats,'warnings':[
             'dsh 通过控制器返回的精确 session_id 加唯一调用时间区间归属，不使用最近时间猜测。',
             '已有适配器观察时间予以保留；离线补充事件的 observed_at 是导出时间，未知来源时钟不补造。',
@@ -99,7 +131,10 @@ def main():
     p.add_argument('--controller',type=Path,required=True);p.add_argument('--session-root',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True);p.add_argument('--sudo-read',action='store_true')
     args=p.parse_args();controller=load(args.controller);required={w['session_id'] for w in attempts(controller['events'])}
-    root=args.session_root.resolve();prefix=['sudo','-A'] if args.sudo_read else []
+    root=args.session_root.resolve()
+    if (root/'sandboxes').is_dir():
+        root=root/'sandboxes'
+    prefix=['sudo','-A'] if args.sudo_read else []
     paths=subprocess.check_output(prefix+['/usr/bin/find',str(root),'-name','session.v4.jsonl.zstd','-type','f'],text=True).splitlines()
     zstd=shutil.which('zstd') or '/opt/homebrew/bin/zstd';native={}
     for text in paths:

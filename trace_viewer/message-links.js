@@ -29,8 +29,9 @@ async function extractMessageLinks(events,recoveries=[]){
   let origin=originKeys.size===1?origins[0]:null,recovery=null;
   for(const rec of recoveries){
    const r=rec.receipt||rec;
-   if(r.server_message_id!==messageId(first)||r.thread_id!==first.channel_id||!hash||r.content_sha256!==hash)continue;
-   const saved=events.filter(e=>e.type==='result.saved'&&e.data?.result_id===r.result_id&&e.agent_id===r.agent_id&&e.channel_id===r.thread_id&&scope(e)===scope(first));
+   const bound=r.channel_id||r.thread_id;
+   if(r.server_message_id!==messageId(first)||bound!==first.channel_id||!hash||r.content_sha256!==hash)continue;
+   const saved=events.filter(e=>e.type==='result.saved'&&e.data?.result_id===r.result_id&&e.agent_id===r.agent_id&&e.channel_id===bound&&scope(e)===scope(first));
    if(saved.length!==1||rows.some(e=>e.type==='message.received'&&e.data.sender!==r.agent_id))continue;
    const candidate={run:saved[0].run_id,inv:saved[0].invocation_id,agent:r.agent_id};
    if(!candidate.inv||origin&&JSON.stringify(origin)!==JSON.stringify(candidate))continue;

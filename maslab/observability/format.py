@@ -11,6 +11,38 @@ TYPES = {'turn/start':'agent.turn_started','turn/end':'agent.turn_ended',
          'job/registered':'job.started','job/settled':'job.ended',
          'user/message':'message.input','assistant/message':'message.output'}
 
+SCHEMA_VERSIONS = ('maslab-events-v1', 'maslab-events-v3')
+
+
+def channel_catalog(events):
+    """Flat channel index. Task channels carry platform_task_id; collab channels do not require one."""
+    found = {}
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        data = event.get('data') if isinstance(event.get('data'), dict) else {}
+        after = data.get('after') if isinstance(data.get('after'), dict) else {}
+        channel_id = event.get('channel_id') or data.get('channel_id') or data.get('target_id') or after.get('id')
+        if not channel_id:
+            continue
+        slot = found.setdefault(channel_id, {
+            'channel_id': channel_id,
+            'channel_name': None,
+            'channel_kind': None,
+            'platform_task_id': None,
+            'target_id': channel_id,
+        })
+        name = event.get('channel_name') or data.get('channel_name') or after.get('name')
+        kind = event.get('channel_kind') or data.get('channel_kind') or after.get('kind')
+        task_id = event.get('platform_task_id') or data.get('platform_task_id') or after.get('task_id')
+        if name:
+            slot['channel_name'] = name
+        if kind in ('task', 'collab'):
+            slot['channel_kind'] = kind
+        if task_id:
+            slot['platform_task_id'] = task_id
+    return [found[key] for key in sorted(found)]
+
 
 def normalize(payload, name='import'):
     """Preserve canonical events; adapt the existing dsh export without inventing times."""

@@ -9,6 +9,14 @@ from pathlib import Path
 from typing import Any
 
 
+def service_op(event):
+    """World op on an operational service_resource_call row, when that row recorded one."""
+    if not isinstance(event, dict) or event.get("op") != "service_resource_call":
+        return None
+    op = event.get("world_op") or event.get("op")
+    return op if isinstance(op, str) and op else None
+
+
 def read_trace(path: Path, *, strict=False):
     """Read complete records; reports never repair their source."""
     if not path.exists():

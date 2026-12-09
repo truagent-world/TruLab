@@ -3,12 +3,157 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import tempfile
 
 from maslab.runtime.registry import RunRegistry
-from maslab.observability.trace import read_trace
+from maslab.observability.resources import resource_kind_for
+from maslab.observability.trace import read_trace, service_op
+
+
+_DOC_READS = {"doc.list", "doc.read", "doc.search", "doc.exists", "doc.history"}
+_DOC_WRITES = {"doc.create", "doc.write", "doc.patch", "doc.append", "doc.delete"}
+
+
+def _json_objects(path: Path):
+    if not path.is_file():
+        return []
+    rows = []
+    raw = path.read_bytes()
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _doc_visibility(call):
+    blobs = []
+    keys = call.get("target_keys") or []
+    if isinstance(keys, (list, tuple)):
+        blobs.extend(str(key) for key in keys)
+    details = call.get("details")
+    if isinstance(details, dict) and details.get("doc_id"):
+        blobs.append("doc:" + str(details["doc_id"]))
+    found = set()
+    for blob in blobs:
+        text = blob[4:] if blob.startswith("doc:") else blob
+        if text.startswith("private/") or "/private/" in text:
+            found.add("private")
+        elif text.startswith("public/") or "/public/" in text:
+            found.add("public")
+    if found == {"private"}:
+        return "private"
+    if found == {"public"}:
+        return "public"
+    return "other"
+
+
+def _doc_write(call):
+    op = str(call.get("op") or "")
+    if op in _DOC_WRITES:
+        return True
+    if op in _DOC_READS:
+        return False
+    return call.get("mutated") is True
+
+
+def _service_calls(directory: Path, operational):
+    detailed = []
+    for event in _json_objects(directory / "trace" / "controller.events.jsonl"):
+        if event.get("type") != "resource.service_called":
+            continue
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        if data:
+            detailed.append(data)
+    if detailed:
+        return detailed
+    rows = []
+    for event in operational:
+        op = service_op(event)
+        if not op or op == "service_resource_call":
+            continue
+        rows.append({
+            "op": op,
+            "ok": event.get("ok"),
+            "mutated": event.get("mutated"),
+            "error_code": event.get("error_code"),
+            "target_keys": event.get("target_keys") or [],
+            "details": event.get("details"),
+            "concurrency_signals": event.get("concurrency_signals") or [],
+            "resource_kind": event.get("resource_kind"),
+        })
+    return rows
+
+
+def _resource_rows(calls):
+    buckets = {
+        "db_read": 0, "db_write": 0,
+        "doc_public_read": 0, "doc_public_write": 0,
+        "doc_private_read": 0, "doc_private_write": 0,
+        "doc_other_read": 0, "doc_other_write": 0,
+        "ws_submit": 0, "ws_fetch": 0, "ws_other": 0,
+        "mounts": 0, "handler": 0,
+    }
+    for call in calls:
+        op = str(call.get("op") or "")
+        kind = call.get("resource_kind") or resource_kind_for(op)
+        mutated = call.get("mutated") is True
+        if kind == "database" or op.startswith("db."):
+            buckets["db_write" if mutated else "db_read"] += 1
+        elif kind == "document" or op.startswith("doc."):
+            vis = _doc_visibility(call)
+            key = "doc_%s_%s" % (vis, "write" if _doc_write(call) else "read")
+            buckets[key] += 1
+        elif kind == "workspace" or op.startswith("ws."):
+            if op == "ws.submit":
+                buckets["ws_submit"] += 1
+            elif op == "ws.fetch":
+                buckets["ws_fetch"] += 1
+            else:
+                buckets["ws_other"] += 1
+        elif kind == "mount" or op == "mounts" or op.startswith("mount.") or op.startswith("mounts."):
+            buckets["mounts"] += 1
+        else:
+            buckets["handler"] += 1
+    return [
+        ("db.* 读取", buckets["db_read"]),
+        ("db.* 写入", buckets["db_write"]),
+        ("doc.* 公共读取", buckets["doc_public_read"]),
+        ("doc.* 公共写入", buckets["doc_public_write"]),
+        ("doc.* 私有读取", buckets["doc_private_read"]),
+        ("doc.* 私有写入", buckets["doc_private_write"]),
+        ("doc.* 其他读取", buckets["doc_other_read"]),
+        ("doc.* 其他写入", buckets["doc_other_write"]),
+        ("ws.submit 产物提交", buckets["ws_submit"]),
+        ("ws.fetch 产物获取", buckets["ws_fetch"]),
+        ("ws.* 其他", buckets["ws_other"]),
+        ("mounts 挂载", buckets["mounts"]),
+        ("L2 handler", buckets["handler"]),
+    ]
+
+
+def _channel_form(channel):
+    kind = channel.get("kind") or "collab"
+    if kind == "task":
+        return "任务频道"
+    if channel.get("adhoc") is True:
+        return "临时频道"
+    return "协作频道"
+
+
+def _channel_members(channel):
+    members = channel.get("members")
+    if not members:
+        members = channel.get("agents") or []
+    return members
 
 
 def generate_report(directory: Path) -> Path:
@@ -33,13 +178,20 @@ def generate_report(directory: Path) -> Path:
     group_members = {gid: [named('agents', aid) for aid, a in state['agents'].items() if gid in (a.get('groups') or [])] for gid in state['groups']}
     table("Group", ["名字 / ID", "成员"],
           [(named('groups', gid), ', '.join(group_members.get(gid, [])) or '—') for gid in state['groups']])
-    table("Channel", ["名字 / ID", "绑定 Group", "唤醒模式", "成员"],
-          [(named('channels', cid), ', '.join(named('groups', g) for g in c.get('groups', [])) or '—', c.get('wake_mode', 'all'), ', '.join(named('agents', a) for a in c.get('members', []))) for cid, c in state['channels'].items()])
-    phase_counts = Counter(t.get('phase') or t['status'] for t in state['tasks'].values())
-    status_counts = Counter(t['status'] for t in state['tasks'].values())
+    forms = [_channel_form(c) for c in state['channels'].values()]
+    lines.extend(["频道：" + ' · '.join(f"{label} {forms.count(label)}" for label in ('协作频道', '任务频道', '临时频道')), ""])
+    table("Channel", ["名字 / ID", "形态", "绑定任务", "绑定 Group", "唤醒模式", "成员"],
+          [(named('channels', cid), _channel_form(c), c.get('task_id') or '—', ', '.join(named('groups', g) for g in c.get('groups', [])) or '—', c.get('wake_mode', 'all'), ', '.join(named('agents', a) for a in _channel_members(c)) or '—') for cid, c in state['channels'].items()])
+    phase_counts = Counter(t.get('phase') or t.get('status') for t in state['tasks'].values())
+    status_counts = Counter(t.get('status') for t in state['tasks'].values())
     lines.extend(["任务相位：" + ' · '.join(f"{p} {phase_counts[p]}" for p in ('unassigned', 'active', 'terminal')) + "；状态：" + ' · '.join(f"{k} {v}" for k, v in sorted(status_counts.items())), ""])
-    table("Task", ["ID", "标题", "频道", "状态", "相位", "负责人", "Thread"],
-          [(t['id'], t['title'], named('channels', t['channel_id']), t['status'], t.get('phase', '—'), named('agents', t['assignee_agent_id']), t['thread_id']) for t in state['tasks'].values()])
+    def task_tags(task):
+        tags = task.get('tags') or []
+        if isinstance(tags, (list, tuple)) and tags:
+            return ', '.join(str(tag) for tag in tags)
+        return '—'
+    table("Task", ["ID", "标题", "状态", "相位", "负责人", "频道", "模板", "标签"],
+          [(t['id'], t.get('title', '—'), t.get('status', '—'), t.get('phase', '—'), named('agents', t.get('assignee_agent_id')), named('channels', t.get('channel_id')), t.get('template') or '—', task_tags(t)) for t in state['tasks'].values()])
     def pending_label(pending):
         if isinstance(pending, dict) and pending.get('held'):
             return '暂缓 (held)'
@@ -79,6 +231,9 @@ def generate_report(directory: Path) -> Path:
             ("服务型资源拒绝 / 冲突", denied_summary),
         ])
     table("已记录活动", ["计数含义", "数量"], activity_rows)
+    world_calls = _service_calls(directory, new)
+    if world_calls:
+        table("资源 / World", ["类别", "次数"], _resource_rows(world_calls))
     if len(new) != len(events):
         notes.append("旧事件语义不完整，不纳入新版活动计数；历史总量未采集")
     lines.extend(["## 采集限制", ""] + [f"- {n}" for n in notes] + [

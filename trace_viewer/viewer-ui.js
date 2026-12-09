@@ -58,14 +58,45 @@ function normalize(p){
  return p;
 }
 function option(id,values,title){const e=$(id);e.replaceChildren(new Option(title,''));for(const v of [...new Set(values)].sort())e.add(new Option((id==='agent'?(v==='environment'?'人 / 系统事件':agentNames[v]):id==='channel'?channelNames[v]:null)||v,v));}
+function channelDisplay(id,name,kind,task){
+ if(!id)return;
+ const base=name||channelNames[id]||id;
+ let label=base;
+ if(kind==='task')label=base+' · 任务频道'+(task?' '+task:'');
+ else if(kind==='collab')label=base+' · 协作频道';
+ else if(name)label=name;
+ channelNames[id]=label;
+}
+function channelKindText(e){
+ const d=e.data||{},kind=e.channel_kind||d.channel_kind||(d.after&&d.after.kind);
+ if(kind==='task')return '任务频道';
+ if(kind==='collab')return '协作频道';
+ return null;
+}
+function boundTask(e){
+ const d=e.data||{};
+ return e.platform_task_id||d.platform_task_id||(d.after&&d.after.task_id)||null;
+}
+function resourceForm(d){
+ const kind=d.resource_kind,op=String(d.op||'');
+ if(kind==='document'||op.startsWith('doc.'))return '文档 (doc.*)';
+ if(kind==='workspace'||op.startsWith('ws.'))return '工作区 (ws.*)';
+ if(kind==='database'||op.startsWith('db.'))return '数据库 (db.*)';
+ if(kind==='mount'||op.startsWith('mount.')||op.startsWith('mounts.'))return '挂载 (mounts)';
+ if(kind==='handler')return '领域处理器 (L2)';
+ return '服务型资源 (Service Resource)';
+}
 async function load(p){
  const version=++loadVersion,normalized=normalize(p),graph=await MessageLinks.extractMessageLinks(normalized.events,normalized.recovery_receipts||[]);
  if(version!==loadVersion)return;
  trace=normalized;linkData=graph;expanded.clear();detailCards.clear();edgeSelection=null;selected=null;selectedFile='';edgeMode='both';$('all-links').checked=false;$('all-file-links').checked=false;agentNames={};channelNames={};updateDetailVisibility();
+ for(const ch of trace.channels||[])channelDisplay(ch.channel_id,ch.channel_name,ch.channel_kind,ch.platform_task_id);
  for(const e of trace.events){
   if(e.agent_id&&e.data?.agent_name)agentNames[e.agent_id]=e.data.agent_name;
-  if(e.channel_id&&e.data?.channel_name)channelNames[e.channel_id]=e.data.channel_name;
-  if(e.type==='channel.observed'&&e.data?.after?.name)channelNames[e.channel_id]=e.data.after.name;
+  const d=e.data||{},after=d.after||{};
+  const name=e.channel_name||d.channel_name||after.name;
+  const kind=e.channel_kind||d.channel_kind||after.kind;
+  if(e.channel_id&&(name||kind))channelDisplay(e.channel_id,name,kind,e.platform_task_id||d.platform_task_id||after.task_id);
  }
  projection=M.decorate(M.project(trace.events),graph);
  const es=projection.events;if(!es.length)throw Error('事件没有有效时间戳');
@@ -130,7 +161,7 @@ function messageDetail(target,m){
 }
 function renderDetail(i,target){
  badges(target,i.statuses);
- if(!['file-association','dependency'].includes(i.track))fields(target,[['Agent',recordAgent(i)],['类型',(M.categories[i.cat]||M.categories.other).label],['频道',channelNames[i.e.channel_id]||i.e.channel_id],['实验',i.e.experiment_id],['发生时间',i.e.occurred_at||i.e.observed_at],['相对时间',stamp(i.start)],
+ if(!['file-association','dependency'].includes(i.track))fields(target,[['Agent',recordAgent(i)],['类型',(M.categories[i.cat]||M.categories.other).label],['频道',channelNames[i.e.channel_id]||i.e.channel_id],['频道形态',channelKindText(i.e)],['绑定任务',boundTask(i.e)],['实验',i.e.experiment_id],['发生时间',i.e.occurred_at||i.e.observed_at],['相对时间',stamp(i.start)],
   ['耗时',i.stop!==null&&i.stop!==undefined?((i.stop-i.start)/1000).toFixed(3)+' 秒':null],['操作说明',i.description]]);
  if(i.track==='execution'){
   const toggle=button(expanded.has(invocationKey(i))?'收起时间轴内步骤':'展开时间轴内步骤',()=>toggleInvocation(i,toggle));toggle.dataset.invocationToggle=invocationKey(i);toggle.setAttribute('aria-expanded',String(expanded.has(invocationKey(i))));target.append(toggle);
@@ -182,9 +213,9 @@ function renderDetail(i,target){
   for(const [n,m]of(i.context||[]).entries())block(target,'已记录的模型输入 '+(n+1),M.messageText(m.data.message),true);
  }else if(i.e.type==='task.state_changed'){
   const d=i.e.data;fields(target,[['任务',d.task_id||i.e.platform_task_id],['操作',d.action],['原状态',d.from_status],['新状态',d.to_status]]);
- }else if(i.e.type==='resource.service_called'){
+ }else if(i.e.type==='resource.service_called'||i.e.type==='world.tool_called'){
   const d=i.e.data||{};
-  fields(target,[['资源形态','服务型资源 (Service Resource)'],['操作',d.op],['结果',d.ok===false?'失败':'成功'],['是否变更状态',d.mutated?'是':'否'],['错误码',d.error_code],['目标对象',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
+  fields(target,[['资源形态',resourceForm(d)],['操作',d.op],['结果',d.ok===false?'失败':'成功'],['是否变更状态',d.mutated?'是':'否'],['错误码',d.error_code],['目标对象',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
   if(d.error)block(target,'错误信息',d.error);
   if(d.details)block(target,'结构化详情',d.details,true);
   if(Array.isArray(d.concurrency_signals)&&d.concurrency_signals.length)block(target,'并发信号',d.concurrency_signals,true);

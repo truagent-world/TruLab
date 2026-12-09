@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Local-only multi-agent trace viewer. Python standard library only."""
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -123,13 +125,14 @@ def load(path):
             receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
             if not isinstance(receipt, dict) or not str(receipt.get('action', '')).startswith('release_saved_'):
                 continue
+            bound = receipt.get('channel_id') or receipt.get('thread_id')
             saved = [e for e in result['events'] if e['type'] == 'result.saved'
                      and e.get('data', {}).get('result_id') == receipt.get('result_id')
                      and e.get('agent_id') == receipt.get('agent_id')
-                     and e.get('channel_id') == receipt.get('thread_id')]
+                     and e.get('channel_id') == bound]
             observed = [e for e in result['events'] if e['type'] == 'message.received'
                         and e.get('data', {}).get('message_id') == receipt.get('server_message_id')
-                        and e.get('channel_id') == receipt.get('thread_id')
+                        and e.get('channel_id') == bound
                         and e.get('data', {}).get('sender') == receipt.get('agent_id')]
             if len(saved) != 1 or not observed or not saved[0].get('invocation_id'):
                 continue
