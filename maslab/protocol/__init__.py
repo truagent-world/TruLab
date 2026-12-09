@@ -1,1 +1,3 @@
-"""In-memory contracts for Context-server v2."""
+from __future__ import annotations
+
+"""In-memory contracts for Context-server v3."""

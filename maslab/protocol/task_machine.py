@@ -1,10 +1,12 @@
-"""Scenario-configurable task state machine projected onto three kernel phases."""
 from __future__ import annotations
+
+"""Scenario task state machine: three kernel phases, compact edges, world guards."""
 
 from copy import deepcopy
 import re
 from typing import Any
 
+from maslab.protocol.agents import normalize_selectors
 from maslab.protocol.errors import RegistryError
 
 
@@ -14,17 +16,22 @@ PHASE_TO_NATIVE = {
     "active": "in_progress",
     "terminal": "done",
 }
+MEMBER_POLICIES = frozenset({"retain", "strict_replace"})
 STATE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 ACTION_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-BUILTIN_BY = {"eligible", "assignee"}
-BUILTIN_STATE_WAKE = {"assignee"}
-_REMOVED_SELECTORS = {"board", "member", "system"}
-_FILE_GUARD_BUCKETS = {"public", "channels", "sources"}
-_MAX_FILE_PATH = 1024
-_MAX_CONTAINS_BYTES = 4096
+_OP_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z_][A-Za-z0-9_]{0,63})*")
+_GUARD_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
+BUILTIN_BY = frozenset({"eligible", "assignee"})
+BUILTIN_STATE_WAKE = frozenset({"assignee"})
+_REMOVED_SELECTORS = frozenset({"board", "member", "system"})
+GUARD_TEMPLATE_VARS = frozenset({"$task.id", "$task.title", "$task.status", "$actor"})
+_GUARD_TOKENS = ("$task.title", "$task.status", "$task.id", "$actor")
+_MAX_GUARD_DEPTH = 4
+_TASK_GUARD_FIELDS = ("template", "tag", "state", "phase", "count_gte")
 
 DEFAULT_TASK_MACHINE: dict[str, Any] = {
     "max_claims_per_turn": 1,
+    "member_policy": "retain",
     "states": {
         "open": {"phase": "unassigned"},
         "claimed": {"phase": "active"},
@@ -44,55 +51,23 @@ def validate_selectors(
     groups: set[str],
     agent_names: set[str],
     label: str = "eligible",
+    allow_wildcard: bool = True,
+    allow_special: set[str] = frozenset(),
 ) -> list[str] | None:
-    """Validate optional task eligibility selectors (`group:<name>` or `agent:<name>`)."""
+    """Validate optional selectors, including prefix-free names.
+
+    ``None`` stays ``None``. A present list is normalized to ``agent:`` / ``group:`` / ``*``.
+    """
     if selectors is None:
         return None
-    if not isinstance(selectors, list) or not selectors:
-        raise RegistryError(f"{label} 必须是非空字符串列表")
-    normalized: list[str] = []
-    for raw in selectors:
-        if not isinstance(raw, str) or ":" not in raw:
-            raise RegistryError(f"{label} 选择器格式不合法（须为 group:<名> 或 agent:<名>）: {raw!r}")
-        kind, name = raw.split(":", 1)
-        if kind == "group":
-            if name not in groups:
-                raise RegistryError(f"{label} 引用了未知 Group: {name}")
-        elif kind == "agent":
-            if name not in agent_names:
-                raise RegistryError(f"{label} 引用了未知 Agent: {name}")
-        else:
-            raise RegistryError(f"{label} 不支持的选择器前缀: {raw!r}")
-        if raw not in normalized:
-            normalized.append(raw)
-    return normalized
-
-
-def _validate_principal_ref(
-    token: Any,
-    *,
-    builtins: set[str],
-    groups: set[str],
-    agent_names: set[str],
-    label: str,
-) -> str:
-    if not isinstance(token, str) or not token.strip():
-        raise RegistryError(f"{label} 必须是非空字符串")
-    if token in _REMOVED_SELECTORS:
-        raise RegistryError(f"{label} 不再支持选择器 {token!r}")
-    if token in builtins:
-        return token
-    if ":" in token:
-        kind, name = token.split(":", 1)
-        if kind == "group":
-            if name not in groups:
-                raise RegistryError(f"{label} 引用了未知 Group: {name}")
-            return token
-        if kind == "agent":
-            if name not in agent_names:
-                raise RegistryError(f"{label} 引用了未知 Agent: {name}")
-            return token
-    raise RegistryError(f"{label} 包含无效或未知目标: {token!r}")
+    return normalize_selectors(
+        selectors,
+        groups=groups,
+        agent_names=agent_names,
+        allow_wildcard=allow_wildcard,
+        allow_special=allow_special,
+        label=label,
+    )
 
 
 def _dedupe(items: list[str]) -> list[str]:
@@ -103,139 +78,226 @@ def _dedupe(items: list[str]) -> list[str]:
     return normalized
 
 
-def _normalize_selector_list(
+def _normalize_actor_selectors(
     raw: Any,
     *,
-    builtins: set[str],
+    allow_special: set[str],
     groups: set[str],
     agent_names: set[str],
     label: str,
+    allow_wildcard: bool,
 ) -> list[str]:
-    if not isinstance(raw, list) or not raw:
-        raise RegistryError(f"{label} 必须是非空列表")
-    return _dedupe(
-        [
-            _validate_principal_ref(
-                item,
-                builtins=builtins,
-                groups=groups,
-                agent_names=agent_names,
-                label=label,
-            )
-            for item in raw
-        ]
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item in _REMOVED_SELECTORS:
+                raise RegistryError(f"{label} 不再支持选择器 {item!r}")
+    return normalize_selectors(
+        raw,
+        groups=groups,
+        agent_names=agent_names,
+        allow_wildcard=allow_wildcard,
+        allow_special=allow_special,
+        label=label,
     )
 
 
-def _validate_file_guard_path(
-    value: Any,
-    *,
-    action: str,
-    channel_names: set[str] | None,
-    agent_names: set[str],
-) -> str:
-    label = f"Task 转换 {action} 的 guard.path"
-    if (
-        not isinstance(value, str)
-        or not value
-        or "\\" in value
-        or "\x00" in value
-        or ":" in value
-        or len(value) > _MAX_FILE_PATH
-        or value.startswith("/")
-    ):
-        raise RegistryError(f"{label} 必须是相对 POSIX 路径")
-    parts = value.split("/")
-    if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
-        raise RegistryError(f"{label} 不允许绝对路径、隐藏文件或路径穿越: {value}")
-    bucket = parts[0]
-    if bucket not in _FILE_GUARD_BUCKETS:
-        raise RegistryError(f"{label} 必须位于 public/、channels/ 或 sources/ 内: {value}")
-    if bucket == "public":
-        if len(parts) < 2:
-            raise RegistryError(f"{label} 缺少文件名: {value}")
-        return value
-    if len(parts) < 3:
-        raise RegistryError(f"{label} 缺少文件名: {value}")
-    if bucket == "channels":
-        if channel_names is not None and parts[1] not in channel_names:
-            raise RegistryError(f"{label} 引用了未知 Channel: {parts[1]}")
-        return value
-    if parts[1] not in agent_names:
-        raise RegistryError(f"{label} 引用了未知 Agent: {parts[1]}")
-    return value
+def _token_at(text: str, index: int) -> str | None:
+    for token in _GUARD_TOKENS:
+        end = index + len(token)
+        if not text.startswith(token, index):
+            continue
+        if end >= len(text) or not (text[end].isalnum() or text[end] in "._"):
+            return token
+    return None
 
 
-def _normalize_guard(
-    action: str,
-    guard: Any,
+def _reject_unknown_template(value: str, label: str) -> None:
+    index = 0
+    while index < len(value):
+        found = value.find("$", index)
+        if found < 0:
+            return
+        token = _token_at(value, found)
+        if token is None:
+            raise RegistryError(f"{label} 含有未允许的模板变量: {value!r}")
+        index = found + len(token)
+
+
+def _is_scalar(value: Any) -> bool:
+    if value is None or isinstance(value, (str, bool)):
+        return True
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return value == value and value not in (float("inf"), float("-inf"))
+    return False
+
+
+def _normalize_params(action: str, params: Any) -> dict[str, Any]:
+    label = f"Task 转换 {action} 的 guard.params"
+    if not isinstance(params, dict):
+        raise RegistryError(f"{label} 必须是对象")
+    normalized: dict[str, Any] = {}
+    for key, value in params.items():
+        if not isinstance(key, str) or not key:
+            raise RegistryError(f"{label} 键必须是非空字符串")
+        if not _is_scalar(value):
+            raise RegistryError(f"{label} 的值必须是标量")
+        if isinstance(value, str):
+            _reject_unknown_template(value, label)
+        normalized[key] = value
+    return normalized
+
+
+def bind_guard_params(
+    params: dict,
     *,
-    has_world: bool,
-    channel_names: set[str] | None,
-    agent_names: set[str],
-) -> dict[str, Any]:
+    task_id: str,
+    task_title: str,
+    task_status: str,
+    actor_name: str,
+) -> dict:
+    """Substitute ``$task.id``, ``$task.title``, ``$task.status``, and ``$actor`` in string params."""
+    if not isinstance(params, dict):
+        raise RegistryError("guard.params 必须是对象")
+    mapping = {
+        "$task.id": "" if task_id is None else str(task_id),
+        "$task.title": "" if task_title is None else str(task_title),
+        "$task.status": "" if task_status is None else str(task_status),
+        "$actor": "" if actor_name is None else str(actor_name),
+    }
+    bound: dict[str, Any] = {}
+    for key, value in params.items():
+        if not isinstance(key, str) or not key:
+            raise RegistryError("guard.params 键必须是非空字符串")
+        if isinstance(value, str):
+            if value in mapping:
+                bound[key] = mapping[value]
+                continue
+            parts: list[str] = []
+            index = 0
+            while index < len(value):
+                if value[index] != "$":
+                    parts.append(value[index])
+                    index += 1
+                    continue
+                token = _token_at(value, index)
+                if token is None:
+                    raise RegistryError(f"guard.params 含有未允许的模板变量: {value!r}")
+                parts.append(mapping[token])
+                index += len(token)
+            bound[key] = "".join(parts)
+            continue
+        if not _is_scalar(value):
+            raise RegistryError("guard.params 值必须是标量")
+        bound[key] = value
+    return bound
+
+
+def _world_guard(action: str, op: Any, params: Any, has_world: bool) -> dict[str, Any]:
+    if not has_world:
+        raise RegistryError(f"Task 转换 {action} 配置了 world guard，但场景未声明 config.world")
+    if not isinstance(op, str) or not _OP_RE.fullmatch(op):
+        raise RegistryError(f"Task 转换 {action} 的 guard.op 不合法: {op!r}")
+    return {"type": "world", "op": op, "params": _normalize_params(action, params)}
+
+
+def _task_guard(action: str, guard: dict) -> dict[str, Any]:
+    unknown = set(guard) - {"type", *_TASK_GUARD_FIELDS}
+    if unknown:
+        raise RegistryError(f"Task 转换 {action} 的 task guard 包含未知字段: {sorted(unknown)}")
+    if not any(field in guard for field in _TASK_GUARD_FIELDS):
+        raise RegistryError(f"Task 转换 {action} 的 task guard 至少需要一个过滤条件")
+    normalized: dict[str, Any] = {"type": "task"}
+    for field in ("template", "tag"):
+        if field not in guard:
+            continue
+        value = guard[field]
+        if not isinstance(value, str) or not _GUARD_NAME_RE.fullmatch(value):
+            raise RegistryError(f"Task 转换 {action} 的 task guard.{field} 不合法")
+        normalized[field] = value
+    if "state" in guard:
+        state_name = guard["state"]
+        if not isinstance(state_name, str) or not STATE_NAME_RE.fullmatch(state_name):
+            raise RegistryError(f"Task 转换 {action} 的 task guard.state 不合法")
+        normalized["state"] = state_name
+    if "phase" in guard:
+        phase = guard["phase"]
+        if phase not in PHASES:
+            raise RegistryError(f"Task 转换 {action} 的 task guard.phase 必须是 {PHASES}")
+        normalized["phase"] = phase
+    if "count_gte" in guard:
+        count = guard["count_gte"]
+        if type(count) is not int or count < 1:
+            raise RegistryError(f"Task 转换 {action} 的 task guard.count_gte 必须是正整数")
+        normalized["count_gte"] = count
+    return normalized
+
+
+def _normalize_guard(action: str, guard: Any, *, has_world: bool, depth: int) -> dict[str, Any]:
+    if depth > _MAX_GUARD_DEPTH:
+        raise RegistryError(f"Task 转换 {action} 的 guard 嵌套超过 {_MAX_GUARD_DEPTH} 层")
     if isinstance(guard, str):
-        op_name = guard.strip()
-        if not op_name:
-            raise RegistryError(f"Task 转换 {action} 的 guard 不能为空")
-        if not has_world:
-            raise RegistryError(f"Task 转换 {action} 配置了 world guard，但场景未声明 config.world")
-        return {"type": "world", "op": op_name, "params": {}}
+        return _world_guard(action, guard, {}, has_world)
     if not isinstance(guard, dict):
         raise RegistryError(f"Task 转换 {action} 的 guard 必须是操作名或对象")
+    if "all_of" in guard or "any_of" in guard:
+        if "all_of" in guard and "any_of" in guard:
+            raise RegistryError(f"Task 转换 {action} 的 guard 不能同时包含 all_of 与 any_of")
+        key = "all_of" if "all_of" in guard else "any_of"
+        if set(guard) != {key}:
+            raise RegistryError(f"Task 转换 {action} 的 guard 不能混合 {key} 与其他字段")
+        items = guard[key]
+        if not isinstance(items, list) or not items:
+            raise RegistryError(f"Task 转换 {action} 的 guard.{key} 必须是非空列表")
+        return {
+            key: [
+                _normalize_guard(action, item, has_world=has_world, depth=depth + 1)
+                for item in items
+            ]
+        }
     gtype = guard.get("type")
+    if gtype == "file":
+        raise RegistryError(f"Task 转换 {action} 不再支持 file guard")
     if gtype == "world":
         unknown = set(guard) - {"type", "op", "params"}
         if unknown:
             raise RegistryError(f"Task 转换 {action} 的 guard 包含未知字段: {sorted(unknown)}")
-        if not has_world:
-            raise RegistryError(f"Task 转换 {action} 配置了 world guard，但场景未声明 config.world")
-        op_name = guard.get("op")
-        if not isinstance(op_name, str) or not op_name.strip():
-            raise RegistryError(f"Task 转换 {action} 的 guard.op 不能为空")
-        params = guard.get("params", {})
-        if not isinstance(params, dict):
-            raise RegistryError(f"Task 转换 {action} 的 guard.params 必须是对象")
-        return {"type": "world", "op": op_name.strip(), "params": dict(params)}
-    if gtype == "file":
-        unknown = set(guard) - {"type", "path", "exists", "contains", "min_bytes"}
-        if unknown:
-            raise RegistryError(f"Task 转换 {action} 的 guard 包含未知字段: {sorted(unknown)}")
-        path = _validate_file_guard_path(
-            guard.get("path"),
-            action=action,
-            channel_names=channel_names,
-            agent_names=agent_names,
-        )
-        if "exists" in guard and not isinstance(guard["exists"], bool):
-            raise RegistryError(f"Task 转换 {action} 的 guard.exists 必须是布尔值")
-        contains = guard.get("contains")
-        if "contains" in guard and (not isinstance(contains, str) or not contains):
-            raise RegistryError(f"Task 转换 {action} 的 guard.contains 必须是非空字符串")
-        if isinstance(contains, str) and len(contains.encode("utf-8")) > _MAX_CONTAINS_BYTES:
-            raise RegistryError(f"Task 转换 {action} 的 guard.contains 不能超过 {_MAX_CONTAINS_BYTES} 字节")
-        min_bytes = guard.get("min_bytes")
-        if "min_bytes" in guard and (type(min_bytes) is not int or min_bytes < 0):
-            raise RegistryError(f"Task 转换 {action} 的 guard.min_bytes 必须是非负整数")
-        if guard.get("exists") is False and ("contains" in guard or "min_bytes" in guard):
-            raise RegistryError(f"Task 转换 {action} 的 guard.exists=false 不能与内容或大小条件同用")
-        normalized: dict[str, Any] = {"type": "file", "path": path}
-        if "exists" in guard:
-            normalized["exists"] = guard["exists"]
-        elif "contains" not in guard and "min_bytes" not in guard:
-            normalized["exists"] = True
-        if "contains" in guard:
-            normalized["contains"] = contains
-        if "min_bytes" in guard:
-            normalized["min_bytes"] = min_bytes
-        return normalized
+        return _world_guard(action, guard.get("op"), guard.get("params", {}), has_world)
+    if gtype == "task":
+        return _task_guard(action, guard)
     raise RegistryError(f"Task 转换 {action} 的 guard.type 不支持: {gtype!r}")
 
 
-def _default_machine(max_claims: Any) -> dict[str, Any]:
+def _read_member_policy(spec: dict) -> str:
+    policy = spec.get("member_policy", "retain")
+    if not isinstance(policy, str) or policy not in MEMBER_POLICIES:
+        raise RegistryError(
+            "task_machine.member_policy 仅支持 %s: %r" % (", ".join(sorted(MEMBER_POLICIES)), policy)
+        )
+    return policy
+
+
+def _default_machine(max_claims: Any, member_policy: str) -> dict[str, Any]:
     normalized = deepcopy(DEFAULT_TASK_MACHINE)
     normalized["max_claims_per_turn"] = max_claims
+    normalized["member_policy"] = member_policy
     return normalized
+
+
+def _normalize_from(action: str, from_raw: Any, states: dict[str, dict[str, Any]]) -> list[str]:
+    if isinstance(from_raw, str):
+        from_list = [from_raw]
+    elif isinstance(from_raw, list):
+        from_list = list(from_raw)
+    else:
+        raise RegistryError(f"Task 转换 {action} 的 from 必须是非空状态或状态列表")
+    if (
+        not from_list
+        or any(not isinstance(item, str) or not item or item not in states for item in from_list)
+    ):
+        raise RegistryError(f"Task 转换 {action} 的 from 必须是非空有效状态或状态列表")
+    return _dedupe(from_list)
 
 
 def validate_task_machine(
@@ -246,14 +308,21 @@ def validate_task_machine(
     channel_names: set[str] | None = None,
     has_world: bool = False,
 ) -> dict[str, Any]:
-    """Validate and normalize scenario `config.task_machine`."""
+    """Validate and normalize ``config.task_machine``.
+
+    Omitted spec becomes the default open → claimed → done machine.
+    ``channel_names`` is accepted and ignored: file guards are not part of v3.
+    """
+    del channel_names
     if spec is None:
         return deepcopy(DEFAULT_TASK_MACHINE)
     if not isinstance(spec, dict):
         raise RegistryError("task_machine 必须是对象")
     if "initial" in spec:
         raise RegistryError("task_machine 不再支持 initial，初始状态由唯一的 unassigned 相位推导")
-    allowed_top = {"max_claims_per_turn", "states", "transitions"}
+    if "preset" in spec or "workflow" in spec:
+        raise RegistryError("task_machine 不再支持 workflow.preset，请只声明 states 与 transitions")
+    allowed_top = {"max_claims_per_turn", "member_policy", "states", "transitions"}
     unknown_top = set(spec) - allowed_top
     if unknown_top:
         raise RegistryError(f"task_machine 包含未知字段: {sorted(unknown_top)}")
@@ -261,43 +330,45 @@ def validate_task_machine(
     max_claims = spec.get("max_claims_per_turn", 1)
     if max_claims is not None and (type(max_claims) is not int or max_claims < 1):
         raise RegistryError("task_machine.max_claims_per_turn 必须是正整数或 null")
+    member_policy = _read_member_policy(spec)
     if "states" not in spec and "transitions" not in spec:
-        return _default_machine(max_claims)
+        return _default_machine(max_claims, member_policy)
 
     raw_states = spec.get("states")
     if not isinstance(raw_states, dict) or not raw_states:
         raise RegistryError("task_machine.states 必须是非空对象")
     states: dict[str, dict[str, Any]] = {}
-    for sname, sdef in raw_states.items():
-        if not isinstance(sname, str) or not STATE_NAME_RE.fullmatch(sname):
-            raise RegistryError(f"Task 状态名不合法: {sname!r}")
-        if isinstance(sdef, str):
-            if sdef not in PHASES:
-                raise RegistryError(f"Task 状态 {sname} 的 phase 必须是 {PHASES}")
-            states[sname] = {"phase": sdef}
+    for state_name, state_def in raw_states.items():
+        if not isinstance(state_name, str) or not STATE_NAME_RE.fullmatch(state_name):
+            raise RegistryError(f"Task 状态名不合法: {state_name!r}")
+        if isinstance(state_def, str):
+            if state_def not in PHASES:
+                raise RegistryError(f"Task 状态 {state_name} 的 phase 必须是 {PHASES}")
+            states[state_name] = {"phase": state_def}
             continue
-        if not isinstance(sdef, dict):
-            raise RegistryError(f"Task 状态 {sname} 必须是相位字符串或对象")
-        if "requires_assignee" in sdef:
-            raise RegistryError(f"Task 状态 {sname} 不再支持 requires_assignee，由 phase 推导")
-        unknown_state = set(sdef) - {"phase", "wake"}
+        if not isinstance(state_def, dict):
+            raise RegistryError(f"Task 状态 {state_name} 必须是相位字符串或对象")
+        if "requires_assignee" in state_def:
+            raise RegistryError(f"Task 状态 {state_name} 不再支持 requires_assignee，由 phase 推导")
+        unknown_state = set(state_def) - {"phase", "wake"}
         if unknown_state:
-            raise RegistryError(f"Task 状态 {sname} 包含未知字段: {sorted(unknown_state)}")
-        phase = sdef.get("phase")
+            raise RegistryError(f"Task 状态 {state_name} 包含未知字段: {sorted(unknown_state)}")
+        phase = state_def.get("phase")
         if phase not in PHASES:
-            raise RegistryError(f"Task 状态 {sname} 的 phase 必须是 {PHASES}")
+            raise RegistryError(f"Task 状态 {state_name} 的 phase 必须是 {PHASES}")
         entry: dict[str, Any] = {"phase": phase}
-        if "wake" in sdef:
+        if "wake" in state_def:
             if phase != "active":
-                raise RegistryError(f"Task 状态 {sname} 的 wake 仅允许配置在 active 相位")
-            entry["wake"] = _normalize_selector_list(
-                sdef.get("wake"),
-                builtins=BUILTIN_STATE_WAKE,
+                raise RegistryError(f"Task 状态 {state_name} 的 wake 仅允许配置在 active 相位")
+            entry["wake"] = _normalize_actor_selectors(
+                state_def.get("wake"),
+                allow_special=set(BUILTIN_STATE_WAKE),
                 groups=groups,
                 agent_names=agent_names,
-                label=f"state.{sname}.wake",
+                label=f"state.{state_name}.wake",
+                allow_wildcard=False,
             )
-        states[sname] = entry
+        states[state_name] = entry
 
     unassigned = [name for name, cfg in states.items() if cfg["phase"] == "unassigned"]
     if len(unassigned) != 1:
@@ -311,61 +382,55 @@ def validate_task_machine(
     allowed_trans_keys = {"from", "to", "by", "guard"}
     removed_trans_keys = {"assignee", "wake", "counts_as_claim"}
     transitions: dict[str, dict[str, Any]] = {}
-    for action, tdef in raw_transitions.items():
+    for action, transition in raw_transitions.items():
         if not isinstance(action, str) or not ACTION_NAME_RE.fullmatch(action):
             raise RegistryError(f"Task 转换动作名不合法: {action!r}")
-        if not isinstance(tdef, dict):
+        if not isinstance(transition, dict):
             raise RegistryError(f"Task 转换 {action} 必须是对象")
-        removed = set(tdef) & removed_trans_keys
+        removed = set(transition) & removed_trans_keys
         if removed:
             raise RegistryError(
                 f"Task 转换 {action} 不再支持字段 {sorted(removed)}，负责人与认领由相位推导，唤醒请配置在 active 状态上"
             )
-        unknown_trans = set(tdef) - allowed_trans_keys
+        unknown_trans = set(transition) - allowed_trans_keys
         if unknown_trans:
             raise RegistryError(f"Task 转换 {action} 包含未知字段: {sorted(unknown_trans)}")
-        from_raw = tdef.get("from")
-        if (
-            not isinstance(from_raw, list)
-            or not from_raw
-            or any(not isinstance(item, str) or item not in states for item in from_raw)
-        ):
-            raise RegistryError(f"Task 转换 {action} 的 from 必须是非空有效状态列表")
-        from_list = _dedupe(from_raw)
+        from_list = _normalize_from(action, transition.get("from"), states)
         from_phases = {states[item]["phase"] for item in from_list}
         if "unassigned" in from_phases and len(from_phases) > 1:
             raise RegistryError(f"Task 转换 {action} 的 from 不能混合 unassigned 与其他相位")
-        to_state = tdef.get("to")
+        to_state = transition.get("to")
         if not isinstance(to_state, str) or to_state not in states:
             raise RegistryError(f"Task 转换 {action} 的 to 必须是有效状态")
         from_unassigned = from_phases == {"unassigned"}
         if from_unassigned and states[to_state]["phase"] == "unassigned":
             raise RegistryError(f"Task 转换 {action} 不允许从 unassigned 自转换到 unassigned")
-        if "by" not in tdef:
+        if "by" not in transition:
             by_list = ["eligible"] if from_unassigned else ["assignee"]
         else:
-            by_list = _normalize_selector_list(
-                tdef.get("by"),
-                builtins=BUILTIN_BY,
+            by_list = _normalize_actor_selectors(
+                transition.get("by"),
+                allow_special=set(BUILTIN_BY),
                 groups=groups,
                 agent_names=agent_names,
                 label=f"transition.{action}.by",
+                allow_wildcard=False,
             )
             if from_unassigned and "assignee" in by_list:
                 raise RegistryError(f"Task 转换 {action} 的起点为 unassigned，by 不能包含 assignee")
         entry = {"from": from_list, "to": to_state, "by": by_list}
-        if "guard" in tdef:
+        if "guard" in transition:
             entry["guard"] = _normalize_guard(
                 action,
-                tdef.get("guard"),
+                transition.get("guard"),
                 has_world=has_world,
-                channel_names=channel_names,
-                agent_names=agent_names,
+                depth=1,
             )
         transitions[action] = entry
 
     return {
         "max_claims_per_turn": max_claims,
+        "member_policy": member_policy,
         "states": states,
         "transitions": transitions,
     }
@@ -394,27 +459,41 @@ def actor_matches_selector(
         eligible = (task or {}).get("eligible")
         if not eligible:
             return True
-        return any(actor_matches_selector(item, actor=actor, task=task, is_member=is_member) for item in eligible)
+        return any(
+            actor_matches_selector(item, actor=actor, task=task, is_member=is_member)
+            for item in eligible
+        )
+    if selector == "*":
+        return bool(is_member)
     if selector.startswith("group:"):
-        return is_member and selector[6:] in (actor.get("group_names") or [])
+        return is_member and selector[len("group:"):] in (actor.get("group_names") or [])
     if selector.startswith("agent:"):
-        return is_member and actor.get("name") == selector[6:]
+        return is_member and actor.get("name") == selector[len("agent:"):]
     return False
 
 
 class TaskStateMachine:
-    """Runtime interpreter over a validated `task_machine` configuration."""
+    """Runtime interpreter over a validated ``task_machine`` configuration."""
 
     def __init__(self, spec: dict[str, Any] | None = None) -> None:
         raw = DEFAULT_TASK_MACHINE if spec is None else spec
         self.spec: dict[str, Any] = deepcopy(raw)
         self.max_claims_per_turn: int | None = self.spec.get("max_claims_per_turn", 1)
+        policy = self.spec.get("member_policy", "retain")
+        if policy not in MEMBER_POLICIES:
+            raise RegistryError(
+                "task_machine.member_policy 仅支持 %s: %r" % (", ".join(sorted(MEMBER_POLICIES)), policy)
+            )
+        self._member_policy = policy
         self.states: dict[str, dict[str, Any]] = self.spec["states"]
         self.transitions: dict[str, dict[str, Any]] = self.spec["transitions"]
         unassigned = [name for name, cfg in self.states.items() if cfg.get("phase") == "unassigned"]
         if len(unassigned) != 1:
             raise RegistryError("task_machine.states 必须有且仅有一个 unassigned 相位状态")
         self.initial: str = unassigned[0]
+
+    def member_policy(self) -> str:
+        return self._member_policy
 
     def phase_of(self, state_name: str) -> str:
         if state_name not in self.states:
@@ -426,6 +505,9 @@ class TaskStateMachine:
 
     def is_unassigned(self, state_name: str) -> bool:
         return self.phase_of(state_name) == "unassigned"
+
+    def is_active(self, state_name: str) -> bool:
+        return self.phase_of(state_name) == "active"
 
     def is_terminal(self, state_name: str) -> bool:
         return self.phase_of(state_name) == "terminal"
@@ -484,7 +566,12 @@ class TaskStateMachine:
     def is_claim_transition(self, action: str) -> bool:
         return action in self.transitions and self.assignee_rule_for(action) == "set_caller"
 
-    def wake_for_state(self, state_name: str) -> list[str]:
+    def transition_spec(self, action: str) -> dict[str, Any]:
+        if action not in self.transitions:
+            raise RegistryError(f"未知 Task 转换动作: {action}")
+        return deepcopy(self.transitions[action])
+
+    def wake_targets(self, state_name: str) -> list[str]:
         phase = self.phase_of(state_name)
         if phase in ("unassigned", "terminal"):
             return []
@@ -493,8 +580,20 @@ class TaskStateMachine:
             return list(state["wake"])
         return ["assignee"]
 
+    def wake_for_state(self, state_name: str) -> list[str]:
+        return self.wake_targets(state_name)
+
+    def schema_dict(self) -> dict[str, Any]:
+        return {
+            "max_claims_per_turn": self.max_claims_per_turn,
+            "member_policy": self.member_policy(),
+            "initial": self.initial,
+            "states": deepcopy(self.states),
+            "transitions": deepcopy(self.transitions),
+        }
+
     def schema_for_actor(self, actor: dict[str, Any]) -> dict[str, Any]:
-        """Return a self-discovery summary of states and transitions for `task-schema`."""
+        """Return a self-discovery summary of states and transitions for ``task-schema``."""
         actions = {}
         for action, trans in self.transitions.items():
             actions[action] = {
@@ -505,13 +604,10 @@ class TaskStateMachine:
                 "is_claim": self.is_claim_transition(action),
                 "has_guard": "guard" in trans,
             }
-        return {
-            "actor": {
-                "name": actor.get("name"),
-                "groups": list(actor.get("group_names") or []),
-            },
-            "max_claims_per_turn": self.max_claims_per_turn,
-            "initial": self.initial,
-            "states": deepcopy(self.states),
-            "transitions": actions,
+        schema = self.schema_dict()
+        schema["actor"] = {
+            "name": actor.get("name"),
+            "groups": list(actor.get("group_names") or []),
         }
+        schema["transitions"] = actions
+        return schema
