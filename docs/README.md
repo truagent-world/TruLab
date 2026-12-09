@@ -130,3 +130,15 @@ python -m maslab world inspect scenarios/<name>            # 内省数据库表�
 python -m maslab world scaffold scenarios/<name> [--sync]  # 生成/无损刷新 handler.py 顶部场景上下文常量块
 python -m maslab world validate-handler scenarios/<name>   # 四阶段静态与隔离子进程冒烟校验
 ```
+
+
+## Web frontend
+
+- `index.html` / `TruAgent.html`: platform homepage; diagrams reuse the SVGs referenced by the repository README.
+- `quick-start.html`: scenario, team, data, channel/task, and run configuration.
+- `trace-explorer.html`: semantic collaboration graph and timeline.
+- `viewer/`: detailed trace inspection, including shared-file access.
+
+Serve `docs/` as the static site root, or publish this directory using GitHub Pages. Static hosting supports configuration and importing trace files; it does not run agents. Run controls require a compatible backend exposing `/api/health` and `/api/runs` on the same origin. The frontend upload does not replace the repository backend.
+
+The Open Library database under `builder/presets/` is a bundled scenario fixture. Runtime traces, API credentials, and local state are excluded.

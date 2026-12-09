@@ -368,6 +368,8 @@ async function extractMessageLinks(events,recoveries=[]){
   messages.push(message);if(uncertain)ambiguous++;
  }
  const byKey=new Map(messages.map(m=>[m.key,m]));
+ const contextHashes=new Map();
+ for(const m of messages)if(m.body!==null)contextHashes.set(m.key,await digest(m.body.replace(/^[\s\u001c-\u001f]+|[\s\u001c-\u001f]+$/g,'')));
  for(const context of events){
   if(context.type!=='context.prepared'||!context.invocation_id||!context.agent_id)continue;
   const manifest=context.data?.message_slice;
@@ -376,7 +378,9 @@ async function extractMessageLinks(events,recoveries=[]){
    if(!record.message_id||manifest.dropped_message_ids?.includes(record.message_id))continue;
    const m=byKey.get(JSON.stringify([scope(context),context.channel_id,record.message_id]));
    if(!m||m.ambiguous||m.sender_agent_id===context.agent_id)continue;
-   if(record.content_sha256&&(!m.hash||record.content_sha256!==m.hash)){mismatched++;continue;}
+   // Controller _text strips surrounding whitespace before policy hashes the body.
+   const contextHash=record.revision_semantics==='observed_body_digest'?contextHashes.get(m.key):m.hash;
+   if(record.content_sha256&&(!contextHash||record.content_sha256!==contextHash)){mismatched++;continue;}
    // Observation can be later than delivery, but without an earlier recorded publication we cannot order it.
    const publication=Date.parse(m.sent_at||m.server_created_at||m.event.occurred_at||m.event.observed_at);
    if(!Number.isFinite(publication)||publication>time(context))continue;

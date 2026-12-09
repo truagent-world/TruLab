@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quick Start · TruAgent</title><link rel="stylesheet" href="builder-v2/styles.css"><link rel="stylesheet" href="builder-v2/refined.css"></head>
+<body>
+<header><a class="brand" href="TruAgent.html"><b>✳</b> TruAgent</a><span class="header-label">Quick Start</span><a class="about-link" href="TruAgent.html">了解 TruAgent</a><button class="text-button" data-action="catalog">场景列表</button></header>
+<main>
+<nav id="steps" aria-label="场景配置步骤"></nav>
+<div class="layout"><div><section class="surface" id="panel" aria-live="polite"></section><div class="footer"><span id="session-note"></span><div id="navigation"></div></div></div></div>
+</main>
+<dialog id="editor" class="drawer" aria-labelledby="editor-title"><div class="dialog-head"><div><h2 id="editor-title"></h2></div><button data-close aria-label="关闭编辑器">✕</button></div><form id="editor-form"><div id="editor-error" class="error-list" role="alert" hidden></div><div id="editor-body"></div><div class="dialog-footer"><button type="button" data-close>取消</button><button class="primary" type="submit">保存配置</button></div></form></dialog>
+<dialog id="json-dialog" aria-labelledby="json-title"><div class="dialog-head"><h2 id="json-title">新版场景配置</h2><button data-close aria-label="关闭 JSON 预览">✕</button></div><p class="muted">配置包含团队、数据源、Channel、文件关联与任务。</p><pre id="json-code"></pre><button data-action="download-json">下载 JSON</button></dialog>
+<div id="toast" role="status" hidden></div><script type="module" src="builder-v2/app.mjs"></script>
+</body></html>
