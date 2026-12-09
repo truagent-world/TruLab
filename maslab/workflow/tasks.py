@@ -188,6 +188,10 @@ class Tasks:
         if publisher:
             publisher(channel_id, body, receipt, **meta)
 
+    def _flush_publications(self, publications: list) -> None:
+        for channel_id, body, receipt, meta in publications:
+            self._publish(channel_id, body, receipt, **meta)
+
     def create(
         self,
         title,
@@ -213,6 +217,7 @@ class Tasks:
         if not isinstance(tags, list) or not all(isinstance(item, str) and item.strip() for item in tags):
             raise RegistryError("Task tags 必须是字符串列表")
         request_id = request_id or str(uuid4())
+        publications: list = []
         with self.registry.transaction() as state:
             if assignee_agent_id is not None and assignee_agent_id not in (state.get("agents") or {}):
                 raise RegistryError("负责人不属于本 Run")
@@ -277,21 +282,23 @@ class Tasks:
             if owner is None:
                 _bump_queue(state)
             else:
-                self._on_activate(state, task, fsm)
+                self._on_activate(state, task, fsm, publications=publications)
             op["complete"] = True
             validate(task, fsm)
-            return deepcopy(task)
+            created = deepcopy(task)
+        self._flush_publications(publications)
+        return created
 
-    def _on_activate(self, state: dict, task: dict, fsm: TaskStateMachine) -> None:
+    def _on_activate(self, state: dict, task: dict, fsm: TaskStateMachine, *, publications: list | None = None) -> None:
         """Materialize the 1:1 task channel the first time a task becomes active."""
         if task.get("phase") != "active":
             return
         if not task.get("assignee_agent_id"):
             raise RegistryError("active 相位 Task 必须有负责人")
-        self._ensure_channel(state, task)
+        self._ensure_channel(state, task, publications=publications)
         self._sync_active_members(state, task, fsm)
 
-    def _ensure_channel(self, state: dict, task: dict) -> str:
+    def _ensure_channel(self, state: dict, task: dict, *, publications: list | None = None) -> str:
         current = task.get("channel_id")
         if current:
             return current
@@ -316,7 +323,11 @@ class Tasks:
         task["channel_id"] = cid
         body = _root_body(task)
         receipt = self.client.post_message(cid, body, random_id=f"task-root-{task['id']}")
-        self._publish(cid, body, receipt, system_kind="task_root", platform_task_id=task["id"])
+        meta = {"system_kind": "task_root", "platform_task_id": task["id"]}
+        if publications is not None:
+            publications.append((cid, body, receipt, meta))
+        else:
+            self._publish(cid, body, receipt, **meta)
         return cid
 
     def _match_selector(self, state: dict, task: dict, selector: str) -> list:
@@ -423,7 +434,7 @@ class Tasks:
         task["silent_members"] = silent
         self._clear_wakes(state, cid)
 
-    def _post_status(self, state: dict, task: dict, actor: dict, action: str, from_status: str, to_status: str, note: str | None) -> None:
+    def _post_status(self, state: dict, task: dict, actor: dict, action: str, from_status: str, to_status: str, note: str | None, *, publications: list | None = None) -> None:
         cid = task.get("channel_id")
         if not cid:
             return
@@ -431,14 +442,15 @@ class Tasks:
         seq = int(state.get("task_event_seq") or 0) + 1
         state["task_event_seq"] = seq
         receipt = self.client.post_message(cid, body, random_id=f"task-status-{task['id']}-{seq}")
-        self._publish(
-            cid,
-            body,
-            receipt,
-            system_kind="task_status",
-            platform_task_id=task["id"],
-            action=action,
-        )
+        meta = {
+            "system_kind": "task_status",
+            "platform_task_id": task["id"],
+            "action": action,
+        }
+        if publications is not None:
+            publications.append((cid, body, receipt, meta))
+        else:
+            self._publish(cid, body, receipt, **meta)
 
     def _remember(self, state: dict, task_id: str, action: str, aid, is_system: bool, to_status: str) -> None:
         transitions = state.get("task_last_transitions")
@@ -557,6 +569,7 @@ class Tasks:
         note_text = note.strip() if isinstance(note, str) and note.strip() else None
         if note_text:
             note_text = note_text[:400]
+        publications: list = []
         with self.registry.transaction() as state:
             task = (state.get("tasks") or {}).get(task_id)
             if task is None:
@@ -618,14 +631,14 @@ class Tasks:
             task["assignee_agent_id"] = new_owner
             self._on_assignee_change(state, task, fsm, prev_owner, new_owner)
             if new_phase == "active":
-                self._on_activate(state, task, fsm)
-                self._post_status(state, task, actor, action, prev_status, new_status, note_text)
+                self._on_activate(state, task, fsm, publications=publications)
+                self._post_status(state, task, actor, action, prev_status, new_status, note_text, publications=publications)
             elif new_phase == "unassigned":
                 self._silence_channel(state, task)
-                self._post_status(state, task, actor, action, prev_status, new_status, note_text)
+                self._post_status(state, task, actor, action, prev_status, new_status, note_text, publications=publications)
                 _bump_queue(state)
             else:
-                self._post_status(state, task, actor, action, prev_status, new_status, note_text)
+                self._post_status(state, task, actor, action, prev_status, new_status, note_text, publications=publications)
                 self._clear_wakes(state, task.get("channel_id"))
                 cid = task.get("channel_id")
                 if cid and cid in (state.get("channels") or {}):
@@ -634,6 +647,7 @@ class Tasks:
             validate(task, fsm)
             self._remember(state, task_id, action, aid, is_system, new_status)
             result = deepcopy(task)
+        self._flush_publications(publications)
         event = {
             "op": "task_changed",
             "action": action,

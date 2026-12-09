@@ -146,9 +146,9 @@ class Observer:
         return state
 
     def snapshot(self):
+        state=self.business()
+        current={b:copy.deepcopy(state[b]) for b in ('agents','groups','channels','tasks')}
         with self._lock:
-            state=self.business()
-            current={b:copy.deepcopy(state[b]) for b in ('agents','groups','channels','tasks')}
             # Pending private result bodies are deliberately not included in system snapshots.
             if not self._last:self.trace.emit('registry.snapshot',data={'snapshot':current})
             else:
@@ -168,19 +168,22 @@ class Observer:
         self.snapshot();self.request_export()
 
     def observe_target(self,target):
+        fields=self.channel_scope(target['id'], target)
+        meta=(self.registry.read().get('channels') or {}).get(target['id']) or {}
+        after={'id':fields['channel_id'],'name':fields['channel_name'],'kind':fields['channel_kind'],'task_id':fields['platform_task_id']}
+        if isinstance(meta, dict) and 'adhoc' in meta:
+            after['adhoc']=bool(meta.get('adhoc'))
+        changed=False
         with self._lock:
-            fields=self.channel_scope(target['id'], target)
-            meta=(self.registry.read().get('channels') or {}).get(target['id']) or {}
-            after={'id':fields['channel_id'],'name':fields['channel_name'],'kind':fields['channel_kind'],'task_id':fields['platform_task_id']}
-            if isinstance(meta, dict) and 'adhoc' in meta:
-                after['adhoc']=bool(meta.get('adhoc'))
             if self._targets.get(target['id'])!=after:
                 self.trace.emit('channel.observed',channel_id=fields['channel_id'],
                     platform_task_id=fields['platform_task_id'],channel_kind=fields['channel_kind'],
                     channel_name=fields['channel_name'],
                     data={'after':after,'time_semantics':'first_or_changed_observation_not_remote_commit',**_scope_data(fields)})
                 self._targets[target['id']]=after
-                self.request_export()
+                changed=True
+        if changed:
+            self.request_export()
 
     def system_changed(self):
         self.snapshot();self.request_export()
@@ -191,8 +194,8 @@ class Observer:
 
     def observe_messages(self,rows,target_id,*_unused):
         changed=False
+        fields=self.channel_scope(target_id)
         with self._lock:
-            fields=self.channel_scope(target_id)
             for row in rows:
                 key=(target_id,str(row.get('id') or row.get('seq')))
                 if key in self._messages:continue
