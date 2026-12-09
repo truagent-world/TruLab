@@ -1277,10 +1277,13 @@ class RunController:
     def _halt_agents(self):
         if self.stop_runs.is_set():
             return
-        persist_clock(self)
         self.stop_runs.set()
         self.auto_run = False
         self.harness.cancel_all()
+        try:
+            persist_clock(self)
+        except Exception:
+            pass
         deadline = time.monotonic() + 10
         while self._thinking_agents and time.monotonic() < deadline:
             time.sleep(0.05)

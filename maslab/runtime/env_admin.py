@@ -44,7 +44,9 @@ DSH_ROOTS = (
 )
 LANG_NAME = re.compile(r"^[A-Za-z0-9._@-]+$")
 PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-SENSITIVE_REPO_DIRS = ("maslab", "scenarios", "docs", "state", "tests", "tools", "trace_viewer")
+# maslab stays 0755/0644. Agents execute runtime/tools.py by that known path.
+# Locking the package to 0700 makes the helper unreachable after every ensure_agent.
+SENSITIVE_REPO_DIRS = ("scenarios", "docs", "state", "tests", "tools", "trace_viewer")
 CONTROLLER_PRIVATE = ("world", ".events", "state.json")
 SANDBOX_CHILDREN = ("workspaces", "tmp", "sessions")
 COMMANDS = (
@@ -968,6 +970,12 @@ def _harden_workspace_layout(env_root: Path, lab: pwd.struct_passwd) -> None:
         candidate = repo_root / folder_name
         if _can_chmod(candidate, lab):
             os.chmod(candidate, 0o700)
+    pkg = repo_root / "maslab"
+    if _can_chmod(pkg, lab):
+        os.chmod(pkg, 0o711)
+        for child in pkg.iterdir():
+            if child.is_dir() and child.name not in ("runtime", "protocol", "__pycache__") and _can_chmod(child, lab):
+                os.chmod(child, 0o700)
 
 
 def _create_group(name: str, gid: int, real: str) -> None:
