@@ -134,11 +134,16 @@ def format_target_key(table: str, key: dict[str, Any]) -> str:
 
 
 def authorize_actor(selectors: list[str] | None, actor: dict[str, Any], *, default_allow: bool = False) -> bool:
-    """Evaluate a role selector list against a controller-injected actor."""
+    """Evaluate a role selector list against a controller-injected actor.
+
+    ``*`` grants every non-empty actor. ``is_system`` still bypasses the list.
+    """
     if actor.get("is_system"):
         return True
     if not selectors:
         return default_allow
+    if any(sel == "*" for sel in selectors):
+        return True
     return any(actor_matches_selector(sel, actor=actor, task={}, is_member=True) for sel in selectors)
 
 
@@ -353,39 +358,12 @@ def load_world_json(raw: Any, template: Path, *, label: str, expected_type: type
     raise RegistryError(f"{label} 必须是 {expected_type.__name__} 或 world/*.json 相对路径")
 
 
-def validate_invariants_config(raw: Any, template: Path) -> list[dict[str, Any]]:
-    """Validate inline or external ``world.database.invariants`` declarations."""
-    if raw is None:
-        return []
-    loaded = load_world_json(raw, template, label="world.database.invariants", expected_type=list)
-    seen: set[str] = set()
-    normalized: list[dict[str, Any]] = []
-    for idx, item in enumerate(loaded):
-        label = f"world.database.invariants[{idx}]"
-        if not isinstance(item, dict) or set(item) - {"id", "assert_sql", "error_code", "message"}:
-            raise RegistryError(f"{label} 字段不合法")
-        inv_id = item.get("id")
-        if not isinstance(inv_id, str) or not INVARIANT_ID_RE.fullmatch(inv_id) or inv_id in seen:
-            raise RegistryError(f"{label}.id 不合法或重复: {inv_id!r}")
-        seen.add(inv_id)
-        cleaned_sql, used_params = scan_sql_statement(item.get("assert_sql"), label=f"{label}.assert_sql")
-        if used_params:
-            raise RegistryError(f"{label}.assert_sql 不能引用参数占位符: {sorted(used_params)}")
-        err_code = item.get("error_code", "INVARIANT_VIOLATION")
-        if not isinstance(err_code, str) or not err_code.strip():
-            raise RegistryError(f"{label}.error_code 必须是非空字符串")
-        msg = item.get("message")
-        if not isinstance(msg, str) or not msg.strip():
-            raise RegistryError(f"{label}.message 必须是非空字符串")
-        normalized.append(
-            {
-                "id": inv_id,
-                "assert_sql": cleaned_sql,
-                "error_code": err_code.strip(),
-                "message": msg.strip(),
-            }
-        )
-    return normalized
+def list_user_tables(conn: sqlite3.Connection) -> list[str]:
+    """Return ordinary user tables, excluding SQLite internal ``sqlite_*`` tables."""
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).fetchall()
+    return [str(row["name"]) for row in rows]
 
 
 def _explain_readonly(conn: sqlite3.Connection, sql: str, label: str) -> None:
@@ -436,16 +414,6 @@ def offline_schema_connection(database: dict[str, Any], template: Path) -> Itera
         conn.close()
 
 
-def verify_invariants_against_db(database: dict[str, Any], template: Path) -> None:
-    """Offline ``EXPLAIN`` check of declared SQL invariants against the template schema."""
-    invariants = list(database.get("invariants") or [])
-    if not invariants:
-        return
-    with offline_schema_connection(database, template) as conn:
-        for inv in invariants:
-            _explain_readonly(conn, inv["assert_sql"], f"world.database.invariants.{inv['id']}")
-
-
 @dataclass(frozen=True)
 class TableInfo:
     """Inspected SQLite table metadata."""
@@ -467,9 +435,6 @@ class SqliteStore:
         self.tables_policy: dict[str, dict[str, Any]] = {
             name: dict(policy) for name, policy in (database.get("tables") or {}).items()
         }
-        self.invariants: list[dict[str, Any]] = [
-            dict(inv) for inv in (database.get("invariants") or [])
-        ]
         self._py_invariants: list[dict[str, Any]] = []
         self.seed: Path | None = None
         if database.get("seed_sql"):
@@ -644,19 +609,11 @@ class SqliteStore:
         self._py_invariants.append(entry)
 
     def check_invariants(self, conn: sqlite3.Connection) -> None:
-        """Evaluate SQL and Python invariants against the uncommitted transaction."""
-        if not self.invariants and not self._py_invariants:
+        """Evaluate Python ``@invariant`` checks against the uncommitted transaction."""
+        if not self._py_invariants:
             return
         conn.set_authorizer(readonly_sql_authorizer)
         try:
-            for inv in self.invariants:
-                row = conn.execute(inv["assert_sql"]).fetchone()
-                if row is None or len(row) < 1 or not bool(row[0]):
-                    raise WorldError(
-                        inv.get("error_code") or "INVARIANT_VIOLATION",
-                        inv["message"],
-                        details={"invariant_id": inv["id"]},
-                    )
             for inv in self._py_invariants:
                 try:
                     ok = inv["fn"](conn)
@@ -698,7 +655,7 @@ class SqliteStore:
             yield conn
             if before_commit is not None:
                 before_commit(conn)
-            if check_invariants and (self.invariants or self._py_invariants):
+            if check_invariants and self._py_invariants:
                 self.check_invariants(conn)
             if conn.in_transaction:
                 conn.set_authorizer(_allow_all_authorizer)

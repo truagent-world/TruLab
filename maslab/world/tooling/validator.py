@@ -99,11 +99,11 @@ _CONSTANT_CLASSES = (
     "Groups",
     "Agents",
     "Channels",
-    "TaskStates",
     "Tables",
     "Columns",
     "Docs",
     "DocCollections",
+    "Workspaces",
 )
 _TASK_ANNOTATIONS = {"TaskView", "maslab.world_sdk.TaskView", "maslab.world.l2.types.TaskView", "maslab.world.l2.TaskView"}
 _ACTOR_ANNOTATIONS = {"Actor", "maslab.world_sdk.Actor", "maslab.world.l2.types.Actor", "maslab.world.l2.Actor"}
@@ -119,7 +119,6 @@ def main():
     from pathlib import Path
     from maslab.world.gateway import WorldGateway
     from maslab.world.l2.provider import fit_world_response
-    from maslab.world.l2.types import TaskView
     from maslab.world.l2.handler import WorldHandler
     gw = None
     checked_guards = []
@@ -127,34 +126,28 @@ def main():
     try:
         gw = WorldGateway.from_run(Path(payload["run_dir"]), payload["world_cfg"])
         gw.initialize()
-        if gw.store is not None and (gw.store.invariants or gw.store._py_invariants):
+        if gw.store is not None and gw.store._py_invariants:
             with gw.store.read_tx() as conn:
                 gw.store.check_invariants(conn)
-            invariants_checked = len(gw.store.invariants) + len(gw.store._py_invariants)
+            invariants_checked = len(gw.store._py_invariants)
         for actor in payload["actors"]:
             env, _audit = gw.call(actor, "help")
             fit_world_response(env)
         system = {"agent_id": None, "name": "system", "group_names": [], "is_system": True}
-        smoke_task = TaskView(
-            id="K_smoke",
-            channel=payload.get("first_channel") or "smoke",
-            title="smoke",
-            status=payload.get("initial_state") or "open",
-            phase="unassigned",
-        )
         for provider in gw.providers:
             handler = getattr(provider, "handler", None)
             if not isinstance(handler, WorldHandler):
                 continue
+            if gw.has_workspaces:
+                listed = handler.workspaces.list()
+                if not isinstance(listed, list):
+                    raise RuntimeError("workspaces.list did not return a list")
             for op_name, spec in handler._ops.items():
                 if spec.kind != "guard":
                     continue
                 if any(param.required for param in spec.params):
                     continue
-                if spec.inject_task and not spec.task_nullable:
-                    result = gw.check(system, op_name, {}, task=smoke_task)
-                else:
-                    result = gw.check(system, op_name, {})
+                result = gw.check(system, op_name, {})
                 if not isinstance(result, bool):
                     raise RuntimeError("guard %s did not return bool" % op_name)
                 checked_guards.append(op_name)
@@ -462,44 +455,39 @@ def _check_op_task_params(func: ast.FunctionDef, *, kind: str, op_name: str) -> 
             skipped_self = True
             continue
         is_task, _nullable = _annotation_task_info(arg.annotation)
-        if kind != "guard" and is_task:
-            _fail(
-                f"world/handler.py 操作 {op_name} 不能注入 task，TaskView 仅可用于 @guard (第 {arg.lineno} 行)"
-            )
-        is_actor = (not is_task) and (arg.arg == "actor" or _annotation_is_actor(arg.annotation))
-        named_bare_task = kind == "guard" and arg.arg == "task" and arg.annotation is None
-        taskish = is_task or named_bare_task
+        if is_task:
+            _fail(f"world/handler.py 操作 {op_name} 不能使用 TaskView (第 {arg.lineno} 行)")
+        is_actor = arg.arg == "actor" or _annotation_is_actor(arg.annotation)
         if kind == "action" and arg.arg == "dry_run":
             continue
         if not seen_regular and is_actor:
             continue
-        if kind == "guard" and not seen_regular and taskish:
-            continue
-        if kind == "guard" and taskish and seen_regular:
-            _fail(f"world/handler.py 操作 {op_name} 的 task 参数必须位于普通参数之前 (第 {arg.lineno} 行)")
         seen_regular = True
 
 
 def _guard_requires_task(func: ast.FunctionDef, *, op_name: str | None = None) -> bool:
-    """True when an injected ``task`` parameter is not nullable."""
+    """TaskView injection is gone. Still reject a leftover TaskView annotation."""
     if op_name is not None:
         _check_op_task_params(func, kind="guard", op_name=op_name)
-    positional = list(func.args.posonlyargs) + list(func.args.args)
-    defaults = list(func.args.defaults)
-    offset = len(positional) - len(defaults)
-    seen_regular = False
-    requires = False
-    for index, arg in enumerate(positional):
-        if index == 0 and arg.arg == "self":
-            continue
-        default = defaults[index - offset] if index >= offset else None
-        needs, seen_regular = _injected_task_requires(arg, default, seen_regular=seen_regular)
-        requires = requires or needs
-    if not seen_regular:
-        for arg, default in zip(func.args.kwonlyargs, func.args.kw_defaults):
-            needs, seen_regular = _injected_task_requires(arg, default, seen_regular=seen_regular)
-            requires = requires or needs
-    return requires
+    return False
+
+
+def _check_removed_apis(tree: ast.AST) -> None:
+    """Fail handlers that still call the removed channel/task facades."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+            if node.attr in {"files", "tasks"}:
+                _fail(
+                    f"world/handler.py 禁止使用 self.{node.attr} (第 {node.lineno} 行)；请改用 self.workspaces"
+                )
+        if isinstance(node, ast.Name) and node.id == "TaskView":
+            _fail(f"world/handler.py 禁止使用 TaskView (第 {node.lineno} 行)")
+        if isinstance(node, ast.Attribute) and node.attr == "TaskView":
+            _fail(f"world/handler.py 禁止使用 TaskView (第 {node.lineno} 行)")
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "TaskView" or alias.asname == "TaskView" or alias.name.endswith(".TaskView"):
+                    _fail(f"world/handler.py 禁止导入 TaskView (第 {node.lineno} 行)")
 
 
 def _collect_members(
@@ -702,10 +690,11 @@ def _check_constants(
     for const, (value, lineno) in (constants.get("DocCollections") or {}).items():
         if value not in collections:
             _fail(f"world/handler.py DocCollections.{const} 引用了不存在的文档集合: {value} (第 {lineno} 行)")
-    allowed_states = _allowed_task_states(task_machine)
-    for const, (value, lineno) in (constants.get("TaskStates") or {}).items():
-        if value not in allowed_states:
-            _fail(f"world/handler.py TaskStates.{const} 引用了未知任务状态: {value} (第 {lineno} 行)")
+    workspaces = world_cfg.get("workspaces") if isinstance(world_cfg.get("workspaces"), dict) else {}
+    workspace_ids = set(workspaces.keys()) if isinstance(workspaces, dict) else set()
+    for const, (value, lineno) in (constants.get("Workspaces") or {}).items():
+        if value not in workspace_ids:
+            _fail(f"world/handler.py Workspaces.{const} 引用了不存在的工作区: {value} (第 {lineno} 行)")
     if channel_names is not None:
         for const, (value, lineno) in (constants.get("Channels") or {}).items():
             if value not in channel_names:
@@ -714,7 +703,7 @@ def _check_constants(
 
 def _check_constant_references(tree: ast.AST, constants: dict[str, Any]) -> None:
     """Catch stale ``Tables.OLD`` / ``Docs.OLD`` / ``Columns.T.OLD`` references anywhere in the AST."""
-    flat_classes = {"Groups", "Agents", "Channels", "TaskStates", "Tables", "Docs", "DocCollections"}
+    flat_classes = {"Groups", "Agents", "Channels", "Tables", "Docs", "DocCollections", "Workspaces"}
     columns_map: dict[str, dict[str, tuple[str, int]]] | None = constants.get("Columns")
     for node in ast.walk(tree):
         if not isinstance(node, ast.Attribute):
@@ -799,7 +788,7 @@ def _check_role_selectors(
 def _external_namespaces(world_cfg: dict[str, Any]) -> set[str]:
     mounts = world_cfg.get("mounts") or {}
     names = set(mounts.keys()) if isinstance(mounts, dict) else set()
-    return {"db", "doc"} | {name for name in names if isinstance(name, str)}
+    return {"db", "doc", "ws"} | {name for name in names if isinstance(name, str)}
 
 
 def _is_external_op(op_name: str, external_namespaces: set[str]) -> bool:
@@ -863,10 +852,7 @@ def _check_cross_config(
                 if spec["kind"] not in {"guard", "query"}:
                     _fail(f"events.{event_id} 的 trigger 不能引用写操作 {op_name}，请改用 @guard 或 @query")
                 if spec.get("requires_task"):
-                    _fail(
-                        f"events.{event_id} 的 trigger 不能引用要求非空 task: TaskView 的 @guard {op_name}，"
-                        "请改为 task: TaskView | None = None 或使用 self.tasks"
-                    )
+                    _fail(f"events.{event_id} 的 trigger 不能引用需要额外上下文的 @guard {op_name}")
         for action in event.get("actions") or []:
             if not isinstance(action, dict) or action.get("type") != "world_call":
                 continue
@@ -1103,6 +1089,7 @@ def validate_handler_file(
         _fail("world/handler.py 只能定义一个 WorldHandler 子类")
     _check_imports(tree)
     _check_forbidden_nodes(tree, symbols)
+    _check_removed_apis(tree)
     handler = subclasses[0]
     class_name: str | None = handler.name
     ops, invariants = _collect_members(handler, _class_index(tree), symbols)

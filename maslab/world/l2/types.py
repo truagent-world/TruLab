@@ -140,6 +140,7 @@ class _OpSpec:
     params: tuple[_Param, ...]
     param_schemas: dict[str, Any]
     attr: str
+    actor_mode: str = "object"
     inject_task: bool = False
     task_param: str | None = None
     task_nullable: bool = True
@@ -223,157 +224,6 @@ def _coerce_actor(actor: Actor | dict[str, Any]) -> Actor:
     if isinstance(actor, dict):
         return Actor.from_dict(actor)
     raise WorldError("BAD_REQUEST", "actor 必须是对象")
-
-
-@dataclass(frozen=True)
-class TaskView:
-    """Read-only task snapshot injected into ``@guard`` or returned by ``self.tasks``."""
-
-    id: str
-    channel: str
-    title: str
-    status: str
-    phase: str
-    assignee: str | None = None
-    eligible: tuple[str, ...] = ()
-    thread_id: str | None = None
-
-    def __post_init__(self) -> None:
-        eligible = self.eligible
-        if eligible is None:
-            normalized: tuple[str, ...] = ()
-        elif isinstance(eligible, tuple) and all(isinstance(item, str) for item in eligible):
-            return
-        elif isinstance(eligible, (list, tuple)):
-            normalized = tuple(str(item) for item in eligible)
-        else:
-            normalized = ()
-        object.__setattr__(self, "eligible", normalized)
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "TaskView":
-        """Build a snapshot from the canonical TaskView keys."""
-        if not isinstance(raw, dict):
-            raise WorldError("BAD_REQUEST", "task 必须是对象")
-
-        def _text(key: str, default: str = "") -> str:
-            value = raw.get(key)
-            if value is None:
-                return default
-            return value if isinstance(value, str) else str(value)
-
-        def _optional(key: str) -> str | None:
-            if key not in raw or raw.get(key) is None:
-                return None
-            value = raw.get(key)
-            return value if isinstance(value, str) else str(value)
-
-        eligible = raw.get("eligible")
-        return cls(
-            id=_text("id"),
-            channel=_text("channel"),
-            title=_text("title"),
-            status=_text("status"),
-            phase=_text("phase"),
-            assignee=_optional("assignee"),
-            eligible=eligible if isinstance(eligible, (list, tuple)) else (),
-            thread_id=_optional("thread_id"),
-        )
-
-
-def _coerce_task_view(task: TaskView | dict[str, Any] | None) -> TaskView | None:
-    if task is None:
-        return None
-    if isinstance(task, TaskView):
-        return task
-    if isinstance(task, dict):
-        return TaskView.from_dict(task)
-    raise WorldError("BAD_REQUEST", "task 必须是对象", details={"reason": "invalid_task"})
-
-
-class TasksFacade:
-    """Read-only task board. Empty when the controller did not install a reader."""
-
-    def __init__(self, task_reader: Callable[[], Iterable[TaskView | dict[str, Any]]] | None = None) -> None:
-        self._task_reader = task_reader
-
-    def _load(self) -> list[TaskView]:
-        reader = self._task_reader
-        if reader is None:
-            return []
-        raw = reader()
-        if raw is None:
-            return []
-        views: list[TaskView] = []
-        for item in raw:
-            view = _coerce_task_view(item)
-            if view is not None:
-                views.append(view)
-        return views
-
-    def _matches(
-        self,
-        view: TaskView,
-        *,
-        channel: str | None,
-        state: str | None,
-        phase: str | None,
-        assignee: str | None,
-    ) -> bool:
-        if channel is not None and view.channel != channel:
-            return False
-        if state is not None and view.status != state:
-            return False
-        if phase is not None and view.phase != phase:
-            return False
-        if assignee is not None and view.assignee != assignee:
-            return False
-        return True
-
-    def all(self) -> list[TaskView]:
-        """Return every visible task snapshot."""
-        return self._load()
-
-    def list(
-        self,
-        *,
-        channel: str | None = None,
-        state: str | None = None,
-        phase: str | None = None,
-        assignee: str | None = None,
-    ) -> list[TaskView]:
-        """Filter snapshots. ``state`` matches ``TaskView.status``."""
-        return [
-            view
-            for view in self._load()
-            if self._matches(view, channel=channel, state=state, phase=phase, assignee=assignee)
-        ]
-
-    def count(
-        self,
-        *,
-        channel: str | None = None,
-        state: str | None = None,
-        phase: str | None = None,
-        assignee: str | None = None,
-    ) -> int:
-        return len(self.list(channel=channel, state=state, phase=phase, assignee=assignee))
-
-    def exists(
-        self,
-        *,
-        channel: str | None = None,
-        state: str | None = None,
-        phase: str | None = None,
-        assignee: str | None = None,
-    ) -> bool:
-        return self.count(channel=channel, state=state, phase=phase, assignee=assignee) > 0
-
-    def get(self, task_id: str) -> TaskView | None:
-        for view in self._load():
-            if view.id == task_id:
-                return view
-        return None
 
 
 def _roles_are_system_only(roles: tuple[str, ...] | None) -> bool:
@@ -471,8 +321,6 @@ def _task_ast_info(node: ast.AST, *, _depth: int = 0) -> tuple[bool, bool]:
 
 
 def _is_task_view_type(annotation: Any) -> bool:
-    if annotation is TaskView:
-        return True
     name = getattr(annotation, "__name__", None) or getattr(annotation, "__qualname__", None)
     module = getattr(annotation, "__module__", None)
     return name == "TaskView" and module in {"maslab.world_sdk", "maslab.world.l2", "maslab.world.l2.types"}
@@ -522,9 +370,43 @@ def _task_annotation_info(annotation: Any) -> tuple[bool, bool]:
 
 
 def _param_is_actor(param: inspect.Parameter) -> bool:
+    return _actor_inject_mode(param) is not None
+
+
+def _annotation_scalar_name(annotation: Any) -> str:
+    if annotation is str:
+        return "str"
+    if annotation is dict:
+        return "dict"
+    if isinstance(annotation, str):
+        head = annotation.strip().split("[", 1)[0].split("|", 1)[0].strip()
+        if head in {"str", "builtins.str"}:
+            return "str"
+        if head in {"dict", "Dict", "builtins.dict", "typing.Dict"}:
+            return "dict"
+        return ""
+    origin = getattr(annotation, "__origin__", None)
+    if origin is dict:
+        return "dict"
+    return ""
+
+
+def _actor_inject_mode(param: inspect.Parameter) -> str | None:
+    """Return how to inject ``actor``, or None when the parameter is ordinary."""
     if _task_annotation_info(param.annotation)[0]:
-        return False
-    return param.name == "actor" or _is_actor_annotation(param.annotation)
+        return None
+    if _is_actor_annotation(param.annotation):
+        return "object"
+    if param.name != "actor":
+        return None
+    if param.annotation is inspect.Parameter.empty:
+        return "object"
+    label = _annotation_scalar_name(param.annotation)
+    if label == "str":
+        return "str"
+    if label == "dict":
+        return "dict"
+    return None
 
 
 def _param_task_injection(param: inspect.Parameter) -> tuple[bool, bool]:

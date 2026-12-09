@@ -23,7 +23,7 @@ _CONTEXT_RE = re.compile(
     r"# === MASLAB SCENARIO CONTEXT[^\n]* ===\n.*?# === END MASLAB SCENARIO CONTEXT ===",
     re.DOTALL,
 )
-_EXTERNAL_PREFIXES = frozenset({"db", "doc"})
+_EXTERNAL_PREFIXES = frozenset({"db", "doc", "ws"})
 
 
 def to_const_name(name: str) -> str:
@@ -190,6 +190,13 @@ def _document_ids(world: dict[str, Any]) -> tuple[list[str], list[str]]:
     doc_ids = [key for key in items.keys() if isinstance(key, str)]
     col_ids = [key for key in collections.keys() if isinstance(key, str)]
     return doc_ids, col_ids
+
+
+def _workspace_ids(world: dict[str, Any]) -> list[str]:
+    raw = world.get("workspaces")
+    if not isinstance(raw, dict):
+        return []
+    return [key for key in raw if isinstance(key, str)]
 
 
 def _mount_names(world: dict[str, Any]) -> set[str]:
@@ -384,6 +391,7 @@ def build_context_block(template: Path, *, manifest: dict[str, Any] | None = Non
     public_files = _public_files(template)
     tables = _database_tables(template, world)
     doc_ids, collection_ids = _document_ids(world)
+    workspace_ids = _workspace_ids(world)
     table_pairs = _assign_const_names([table["name"] for table in tables])
     columns_by_table = {
         table["name"]: [col["name"] for col in table.get("columns") or [] if isinstance(col, dict) and isinstance(col.get("name"), str)]
@@ -393,11 +401,11 @@ def build_context_block(template: Path, *, manifest: dict[str, Any] | None = Non
         _emit_class("Groups", _assign_const_names(group_names), prefix="group:"),
         _emit_class("Agents", _assign_const_names(agent_names), prefix="agent:"),
         _emit_value_class("Channels", _assign_const_names(channel_names)),
-        _emit_value_class("TaskStates", _assign_const_names(_task_state_names(config))),
         _emit_value_class("Tables", table_pairs),
         _emit_columns(table_pairs, columns_by_table),
         _emit_value_class("Docs", _assign_const_names(doc_ids)),
         _emit_value_class("DocCollections", _assign_const_names(collection_ids)),
+        _emit_value_class("Workspaces", _assign_const_names(workspace_ids)),
         _emit_value_class("WorkspaceOutputs", _assign_const_names(output_paths)),
         _emit_value_class("WorkspaceFiles", _assign_const_names(public_files)),
     ]
@@ -463,7 +471,7 @@ def _fresh_source(block_text: str, class_name: str, guards: list[str], actions: 
         "\n"
         "from typing import Any\n"
         "\n"
-        "from maslab.world_sdk import Actor, TaskView, WorldHandler, WorldError, action, guard, invariant, query\n"
+        "from maslab.world_sdk import Actor, WorldHandler, WorldError, action, guard, invariant, query\n"
         "\n"
         f"{block_text}\n"
         "\n"
