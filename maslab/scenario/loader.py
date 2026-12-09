@@ -1,37 +1,35 @@
-"""Validate and initialize declarative v2 scenario templates."""
 from __future__ import annotations
 
-from hashlib import sha256
-import json
-import os
-from pathlib import Path, PurePosixPath
-import re
-import shutil
-import tempfile
+"""Validate, desugar, and initialize declarative v3 scenario templates."""
 
-from maslab.protocol.agents import expand_agents, validate_names
+from hashlib import sha256
+import copy
+import json
+from pathlib import Path
+import re
+
+from maslab.protocol.agents import collect_and_expand_agents, normalize_selectors
 from maslab.protocol.errors import RegistryError
+from maslab.protocol.ir import ADHOC_CHANNEL_MODES, WAKE_MODES, CoreIR
 from maslab.protocol.runtime_config import RuntimeConfig
-from maslab.protocol.task_machine import validate_selectors, validate_task_machine
-from maslab.protocol.task_templates import expand_task, validate_task
-from maslab.scenario.package import load_manifest, read_input_json, under_operator_home, validate_package
+from maslab.protocol.task_machine import validate_task_machine
+from maslab.protocol.task_templates import expand_task, validate_task, validate_template_definitions
+from maslab.scenario.package import (
+    ALLOWED_CONFIG_KEYS,
+    read_input_json,
+    under_operator_home,
+    validate_package,
+)
 from maslab.workflow.events import stage_events, validate_events
-from maslab.world.gateway import stage_world, validate_world_config
+from maslab.world.gateway import WorldGateway, stage_world, validate_world_config
 from maslab.world.tooling.validator import validate_handler_file
 
 
-ALLOWED_CONFIG_KEYS = {
-    "briefing",
-    "groups",
-    "agents",
-    "channels",
-    "tasks",
-    "task_templates",
-    "task_machine",
-    "events",
-    "world",
-}
-WAKE_MODES = {"all", "mention_only", "none"}
+_CHANNEL_INPUT = frozenset({"name", "members", "groups", "agents", "wake_mode"})
+_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+_WRITE_TABLE_KEYS = ("write_by", "insert_by", "update_by", "delete_by")
+_WRITE_DOC_KEYS = ("write_by", "append_by", "create_by")
+_SKIP_WAKE = frozenset({"assignee", "eligible"})
 
 
 def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
@@ -39,7 +37,7 @@ def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
         raise RegistryError("场景名只允许字母、数字、下划线和短横线")
     path = root / name
     if path.is_symlink() or not path.is_dir() or not (path / "scenario.json").is_file():
-        raise RegistryError(f"找不到 v2 场景: {name}")
+        raise RegistryError(f"找不到 v3 场景: {name}")
     if not path.resolve().is_relative_to(root.resolve()):
         raise RegistryError("场景必须位于 scenarios 内")
     return path
@@ -47,156 +45,588 @@ def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
 
 def _with_tasks_file(config: dict, source: Path) -> dict:
     overlay = read_input_json(source, "tasks-file", private_outside_home=True)
-    if not isinstance(overlay, dict) or overlay.keys() - {"mode", "tasks", "events"}:
+    if not isinstance(overlay, dict) or set(overlay) - {"mode", "tasks", "events"}:
         raise RegistryError("tasks-file 仅支持 mode、tasks、events")
     mode = overlay.get("mode", "append")
-    if mode not in ("append", "replace") or not overlay.keys() & {"tasks", "events"}:
+    if mode not in ("append", "replace") or not set(overlay) & {"tasks", "events"}:
         raise RegistryError("tasks-file 需要 tasks 或 events，mode 仅支持 append 或 replace")
     result = dict(config)
     for key in ("tasks", "events"):
         if key in overlay:
             if not isinstance(overlay[key], list):
                 raise RegistryError(f"tasks-file {key} 必须是列表")
-            result[key] = overlay[key] if mode == "replace" else config.get(key, []) + overlay[key]
+            result[key] = overlay[key] if mode == "replace" else list(config.get(key, [])) + overlay[key]
     if len(result.get("tasks", [])) > 256:
         raise RegistryError("本次 Run 的初始任务超过 256 项")
     return result
 
 
-def load_scenario(template: Path, *, tasks_file: Path | None = None) -> tuple[dict, str]:
-    config, fingerprint, _ = load_template(template, tasks_file=tasks_file)
-    return config, fingerprint
+def _agent_matches(agent: dict, selectors) -> bool:
+    if not selectors:
+        return False
+    if "*" in selectors:
+        return True
+    name = agent.get("name")
+    groups = set(agent.get("groups") or [])
+    for selector in selectors:
+        if not isinstance(selector, str):
+            continue
+        if selector in ("*", "agent:" + str(name)) or selector == name:
+            return True
+        if selector.startswith("group:") and selector[len("group:"):] in groups:
+            return True
+        if selector in groups:
+            return True
+    return False
 
 
-def load_template(
+def _covers_all(members, expanded: list) -> bool:
+    names = {agent["name"] for agent in expanded}
+    if not names:
+        return False
+    if "*" in members:
+        return True
+    resolved = {agent["name"] for agent in expanded if _agent_matches(agent, members)}
+    return resolved == names
+
+
+def _normalize_author_channels(raw, groups: set, agent_names: set) -> list:
+    if not isinstance(raw, list):
+        raise RegistryError("channels 必须是列表")
+    channels = []
+    seen = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) - _CHANNEL_INPUT:
+            raise RegistryError("Channel 字段不合法")
+        name = item.get("name")
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+            raise RegistryError(f"Channel 名称不合法: {name!r}")
+        if name in seen:
+            raise RegistryError(f"Channel 名称重复: {name}")
+        wake_mode = item.get("wake_mode", "all")
+        if wake_mode not in WAKE_MODES:
+            raise RegistryError(f"Channel wake_mode 仅支持 {sorted(WAKE_MODES)}")
+        raw_members = []
+        if "members" in item:
+            if not isinstance(item["members"], list):
+                raise RegistryError(f"Channel {name} 的 members 必须是列表")
+            raw_members.extend(item["members"])
+        if "groups" in item:
+            if not isinstance(item["groups"], list):
+                raise RegistryError(f"Channel {name} 的 groups 必须是列表")
+            raw_members.extend(item["groups"])
+        if "agents" in item:
+            if not isinstance(item["agents"], list):
+                raise RegistryError(f"Channel {name} 的 agents 必须是列表")
+            raw_members.extend(item["agents"])
+        if not raw_members:
+            raise RegistryError(f"Channel {name} 必须声明 members、groups 或 agents")
+        members = normalize_selectors(
+            raw_members,
+            groups=groups,
+            agent_names=agent_names,
+            allow_wildcard=True,
+            label=f"Channel {name} members",
+        )
+        channels.append({"name": name, "members": members, "wake_mode": wake_mode})
+        seen.append(name)
+    return channels
+
+
+def _with_default_channel(channels: list, expanded: list, enabled: bool) -> list:
+    """D3.2: multi-agent scenarios gain #general unless the author already covered everyone."""
+    if not enabled or len(expanded) < 2:
+        return channels
+    if any(channel["name"] == "general" or _covers_all(channel["members"], expanded) for channel in channels):
+        return channels
+    derived = {"name": "general", "members": ["*"], "wake_mode": "all", "derived": True}
+    return list(channels) + [derived]
+
+
+def _iter_world_guards(guard):
+    if not isinstance(guard, dict):
+        return
+    if "all_of" in guard or "any_of" in guard:
+        key = "all_of" if "all_of" in guard else "any_of"
+        items = guard.get(key) or []
+        if isinstance(items, list):
+            for item in items:
+                yield from _iter_world_guards(item)
+        return
+    if guard.get("type") == "world":
+        yield guard
+
+
+def _warning(code: str, message: str, context: dict) -> dict:
+    return {"code": code, "severity": "warning", "message": message, "context": context}
+
+
+def _scope_agents(data: dict) -> tuple:
+    agents = [agent for agent in (data.get("agents") or []) if isinstance(agent, dict)]
+    world = data.get("world") if isinstance(data.get("world"), dict) else {}
+    has_handler = bool(world.get("handler"))
+    if not has_handler:
+        return agents, False
+    tasks = data.get("tasks") or []
+    if not tasks:
+        return agents, True
+    selected = []
+    seen = set()
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        if task.get("assignee"):
+            matched = [agent for agent in agents if agent.get("name") == task["assignee"]]
+        elif task.get("eligible"):
+            matched = [agent for agent in agents if _agent_matches(agent, task.get("eligible"))]
+        else:
+            matched = []
+        for agent in matched:
+            if agent.get("name") not in seen:
+                seen.add(agent.get("name"))
+                selected.append(agent)
+    return (selected or agents), True
+
+
+def _can_mutate(agents: list, selectors_by_key: dict, keys: tuple) -> bool:
+    for agent in agents:
+        for key in keys:
+            if _agent_matches(agent, selectors_by_key.get(key) or []):
+                return True
+    return False
+
+
+def _doc_policies(documents: dict, doc_id, collection) -> list:
+    items = documents.get("items") if isinstance(documents.get("items"), dict) else {}
+    collections = documents.get("collections") if isinstance(documents.get("collections"), dict) else {}
+    found = []
+    concrete = isinstance(doc_id, str) and doc_id and "$" not in doc_id
+    if concrete and doc_id in items:
+        found.append(items[doc_id])
+    if concrete:
+        for spec in collections.values():
+            prefix = spec.get("prefix") if isinstance(spec, dict) else ""
+            if isinstance(prefix, str) and prefix and (doc_id == prefix.rstrip("/") or doc_id.startswith(prefix)):
+                found.append(spec)
+    if isinstance(collection, str) and collection in collections:
+        found.append(collections[collection])
+    if not found and not concrete:
+        found.extend(items.values())
+        found.extend(collections.values())
+    return [spec for spec in found if isinstance(spec, dict)]
+
+
+def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
+    machine = data.get("task_machine") if isinstance(data.get("task_machine"), dict) else {}
+    transitions = machine.get("transitions") if isinstance(machine.get("transitions"), dict) else {}
+    world = data.get("world") if isinstance(data.get("world"), dict) else {}
+    database = world.get("database") if isinstance(world.get("database"), dict) else {}
+    tables = database.get("tables") if isinstance(database.get("tables"), dict) else {}
+    documents = world.get("documents") if isinstance(world.get("documents"), dict) else {}
+    workspaces = world.get("workspaces") if isinstance(world.get("workspaces"), dict) else {}
+    warnings = []
+    for action, transition in transitions.items():
+        if not isinstance(transition, dict):
+            continue
+        for guard in _iter_world_guards(transition.get("guard")):
+            op = guard.get("op")
+            params = guard.get("params") if isinstance(guard.get("params"), dict) else {}
+            if not isinstance(op, str) or not op:
+                continue
+            if not (op.startswith("db.") or op.startswith("doc.") or op.startswith("ws.")):
+                if has_handler:
+                    continue
+                warnings.append(_warning(
+                    "WORKFLOW_DEADLOCK_RISK",
+                    "任务转换 %s 的世界门禁 %s 没有 L2 handler，参与者无法满足该谓词" % (action, op),
+                    {"transition": action, "op": op, "resource": {"kind": "custom", "name": op}},
+                ))
+                continue
+            if op.startswith("db."):
+                table = params.get("table")
+                policy = tables.get(table) if isinstance(table, str) else None
+                if has_handler and isinstance(policy, dict):
+                    continue
+                if isinstance(policy, dict) and _can_mutate(agents, policy, _WRITE_TABLE_KEYS):
+                    continue
+                warnings.append(_warning(
+                    "WORKFLOW_DEADLOCK_RISK",
+                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可写的表 %s" % (action, op, table),
+                    {"transition": action, "op": op, "resource": {"kind": "table", "name": table}},
+                ))
+                continue
+            if op.startswith("doc."):
+                policies = _doc_policies(documents, params.get("doc_id"), params.get("collection"))
+                if policies and any(_can_mutate(agents, policy, _WRITE_DOC_KEYS) for policy in policies):
+                    continue
+                warnings.append(_warning(
+                    "WORKFLOW_DEADLOCK_RISK",
+                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可写或可创建的文档" % (action, op),
+                    {
+                        "transition": action,
+                        "op": op,
+                        "resource": {
+                            "kind": "document",
+                            "name": params.get("doc_id") or params.get("collection"),
+                        },
+                    },
+                ))
+                continue
+            if op.startswith("ws."):
+                workspace = params.get("workspace")
+                spec = workspaces.get(workspace) if isinstance(workspace, str) else None
+                artifacts = spec.get("artifacts") if isinstance(spec, dict) else None
+                submit_by = artifacts.get("submit_by") if isinstance(artifacts, dict) else []
+                if isinstance(spec, dict) and _can_mutate(agents, {"submit_by": submit_by}, ("submit_by",)):
+                    continue
+                warnings.append(_warning(
+                    "WORKFLOW_DEADLOCK_RISK",
+                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可提交的工作区 %s" % (action, op, workspace),
+                    {"transition": action, "op": op, "resource": {"kind": "workspace", "name": workspace}},
+                ))
+    return warnings
+
+
+def _review_selectors(machine: dict) -> tuple:
+    states = machine.get("states") if isinstance(machine.get("states"), dict) else {}
+    selectors = []
+    state_names = []
+    for name, state in states.items():
+        if not isinstance(state, dict) or state.get("phase") != "active":
+            continue
+        wake = state.get("wake") or []
+        if not isinstance(wake, list):
+            continue
+        reviewers = [item for item in wake if isinstance(item, str) and item not in _SKIP_WAKE]
+        if not reviewers:
+            continue
+        state_names.append(name)
+        for item in reviewers:
+            if item not in selectors:
+                selectors.append(item)
+    return state_names, selectors
+
+
+def _submit_targets(world: dict) -> list:
+    targets = []
+    workspaces = world.get("workspaces") if isinstance(world.get("workspaces"), dict) else {}
+    for ws_id, spec in workspaces.items():
+        artifacts = spec.get("artifacts") if isinstance(spec, dict) else None
+        if not isinstance(artifacts, dict) or not artifacts.get("submit_by"):
+            continue
+        targets.append({
+            "kind": "workspace",
+            "name": ws_id,
+            "read_by": list(artifacts.get("read_by") or []),
+        })
+    documents = world.get("documents") if isinstance(world.get("documents"), dict) else {}
+    collections = documents.get("collections") if isinstance(documents.get("collections"), dict) else {}
+    for col_id, spec in collections.items():
+        if not isinstance(spec, dict) or not spec.get("create_by"):
+            continue
+        targets.append({
+            "kind": "collection",
+            "name": col_id,
+            "read_by": list(spec.get("read_by") or []),
+        })
+    return targets
+
+
+def _selector_can_read(selector: str, read_by, agents: list) -> bool:
+    if not read_by:
+        return False
+    if "*" in read_by or selector in read_by:
+        return True
+    covered = [agent for agent in agents if _agent_matches(agent, [selector])]
+    return any(_agent_matches(agent, read_by) for agent in covered)
+
+
+def _blind_review_warnings(data: dict, agents: list) -> list:
+    machine = data.get("task_machine") if isinstance(data.get("task_machine"), dict) else {}
+    state_names, reviewers = _review_selectors(machine)
+    world = data.get("world") if isinstance(data.get("world"), dict) else {}
+    targets = _submit_targets(world)
+    if not reviewers or not targets:
+        return []
+    if any(
+        _selector_can_read(selector, target["read_by"], agents)
+        for selector in reviewers
+        for target in targets
+    ):
+        return []
+    return [_warning(
+        "BLIND_REVIEW_RISK",
+        "审签状态唤醒了审阅者，但他们没有被提交产物或文档集合的 read_by 覆盖",
+        {"states": state_names, "wake": reviewers, "targets": targets},
+    )]
+
+
+def _shared_channels(channels: list, agents: list) -> list:
+    shared = []
+    for channel in channels:
+        if not isinstance(channel, dict) or channel.get("task_id"):
+            continue
+        members = channel.get("members") or []
+        if "*" in members:
+            people = list(agents) if len(agents) >= 2 else []
+        else:
+            people = [agent for agent in agents if _agent_matches(agent, members)]
+        if len(people) >= 2:
+            shared.append((channel, people))
+    return shared
+
+
+def _private_doc_warnings(data: dict, agents: list) -> list:
+    world = data.get("world") if isinstance(data.get("world"), dict) else {}
+    documents = world.get("documents") if isinstance(world.get("documents"), dict) else {}
+    items = documents.get("items") if isinstance(documents.get("items"), dict) else {}
+    channels = data.get("channels") or []
+    shared = _shared_channels(channels, agents)
+    if not shared:
+        return []
+    by_agent = {}
+    for doc_id, spec in items.items():
+        if not isinstance(doc_id, str) or not doc_id.startswith("private/") or not isinstance(spec, dict):
+            continue
+        read_by = spec.get("read_by") or []
+        if "*" in read_by:
+            continue
+        owners = [agent for agent in agents if _agent_matches(agent, read_by)]
+        for agent in owners:
+            name = agent.get("name")
+            joined = [
+                channel.get("name")
+                for channel, people in shared
+                if any(person.get("name") == name for person in people)
+            ]
+            if not joined:
+                continue
+            bucket = by_agent.setdefault(name, {"documents": [], "channels": []})
+            if doc_id not in bucket["documents"]:
+                bucket["documents"].append(doc_id)
+            for channel_name in joined:
+                if channel_name not in bucket["channels"]:
+                    bucket["channels"].append(channel_name)
+    warnings = []
+    for name in sorted(by_agent):
+        bucket = by_agent[name]
+        warnings.append(_warning(
+            "PRIVATE_DOC_IN_SHARED_CHANNEL",
+            "Agent %s 拥有私有文档，同时参与多人协作频道；平台只隔离 WorldGateway，不审查聊天转述" % name,
+            {"agent": name, "documents": bucket["documents"], "channels": bucket["channels"]},
+        ))
+    return warnings
+
+
+def check_coherence_warnings(ir_dict) -> list:
+    """Return D2.5 cross-plane warnings. Warnings never block and never change permissions."""
+    if not isinstance(ir_dict, dict):
+        raise RegistryError("Core IR 必须是对象")
+    data = copy.deepcopy({key: value for key, value in ir_dict.items() if key != "ir"})
+    agents, has_handler = _scope_agents(data)
+    warnings = []
+    warnings.extend(_deadlock_warnings(data, agents, has_handler))
+    warnings.extend(_blind_review_warnings(data, agents))
+    warnings.extend(_private_doc_warnings(data, agents))
+    return warnings
+
+
+def _fingerprint(ir: CoreIR, template: Path) -> str:
+    digest = sha256(json.dumps(ir.to_dict(), ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    for file in sorted(template.rglob("*")):
+        if not file.is_file() or file.is_symlink():
+            continue
+        if "__pycache__" in file.parts or file.suffix == ".pyc" or file.name == ".DS_Store":
+            continue
+        digest.update(str(file.relative_to(template)).encode("utf-8"))
+        with file.open("rb") as reader:
+            for block in iter(lambda: reader.read(1024 * 1024), b""):
+                digest.update(block)
+    return digest.hexdigest()
+
+
+def desugar_scenario(
     template: Path,
     *,
-    tasks_file: Path | None = None,
-    handler_report_out: list | None = None,
+    tasks_file=None,
+    handler_report_out=None,
     run_handler_smoke: bool = True,
-) -> tuple[dict, str, dict]:
-    """Load and validate a v2 declarative scenario package."""
+) -> tuple:
+    """Apply the five v3 desugaring rules and return ``(CoreIR, fingerprint, manifest)``."""
     template = Path(template)
     for entry in [template, *template.rglob("*")]:
         if entry.is_symlink():
             raise RegistryError(f"场景模板不允许符号链接: {entry.name}")
     manifest = validate_package(template)
-    config = manifest["config"]
+    config = copy.deepcopy(manifest["config"])
     if tasks_file is not None:
         tasks_file = Path(tasks_file)
         config = _with_tasks_file(config, tasks_file)
-    if not isinstance(config, dict) or set(config) - ALLOWED_CONFIG_KEYS:
+    if "groups" in config:
+        raise RegistryError(
+            "v3 不再支持 config.groups（D3.1）；Group 由 agents[].groups 与 count > 1 的同质池自动衍生"
+        )
+    if "workflow" in config:
+        raise RegistryError("v3 不再支持 config.workflow（D3.3）；请只声明 task_machine")
+    if set(config) - ALLOWED_CONFIG_KEYS:
         raise RegistryError("SCENARIO 字段不合法")
-    if "briefing" in config and not isinstance(config["briefing"], str):
+    briefing = config.get("briefing", "")
+    if not isinstance(briefing, str):
         raise RegistryError("briefing 必须是字符串")
-    for key in ("groups", "agents", "channels", "tasks", "events"):
+    for key in ("agents", "channels", "tasks", "events"):
         if not isinstance(config.get(key, []), list):
             raise RegistryError(f"{key} 必须是列表")
 
-    groups = validate_names(config.get("groups", []), "Group")
-    expanded_agents, agent_names, raw_agent_names = expand_agents(config.get("agents", []), groups)
-    norm_world = validate_world_config(config.get("world"), template, groups=groups, agent_names=agent_names)
+    expanded_agents, agent_names, _pool_names, all_groups = collect_and_expand_agents(config.get("agents", []))
+    # Pools are already groups, so private/<pool>/ resolves without a separate pool_names argument.
+    world_cfg = config.get("world")
+    world_root = template / "world"
+    if world_cfg is None and ((world_root / "public").exists() or (world_root / "private").exists()):
+        world_cfg = {}
+    norm_world = validate_world_config(
+        world_cfg,
+        template,
+        groups=all_groups,
+        agent_names=agent_names,
+    )
 
-    channels = config.get("channels", [])
-    for ch in channels:
-        if not isinstance(ch, dict) or set(ch) - {"name", "groups", "agents", "wake_mode"}:
-            raise RegistryError("Channel 字段不合法")
-    channel_names = validate_names([c.get("name") for c in channels], "Channel")
-    for ch in channels:
-        ch_groups = ch.get("groups", [])
-        ch_agents = ch.get("agents", [])
-        wake_mode = ch.get("wake_mode", "all")
-        if not isinstance(ch_groups, list) or not validate_names(ch_groups, "Channel groups") <= groups:
-            raise RegistryError("Channel 引用了不存在的 Group")
-        if not isinstance(ch_agents, list) or not validate_names(ch_agents, "Channel agents") <= agent_names:
-            raise RegistryError("Channel 引用了不存在的 Agent")
-        if wake_mode not in WAKE_MODES:
-            raise RegistryError(f"Channel wake_mode 仅支持 {sorted(WAKE_MODES)}")
+    default_channel = config.get("default_channel", True)
+    if not isinstance(default_channel, bool):
+        raise RegistryError("default_channel 必须是布尔值")
+    adhoc = config.get("adhoc_channels", "off")
+    if not isinstance(adhoc, str) or adhoc not in ADHOC_CHANNEL_MODES:
+        raise RegistryError("adhoc_channels 仅支持 off、shared_peers、any")
+    channels = _normalize_author_channels(config.get("channels", []), all_groups, agent_names)
+    if len(expanded_agents) == 1 and not channels:
+        channels = []
+    channels = _with_default_channel(channels, expanded_agents, default_channel)
+    ir_channels = [
+        {"name": channel["name"], "members": list(channel["members"]), "wake_mode": channel["wake_mode"]}
+        for channel in channels
+    ]
 
     norm_tm = validate_task_machine(
         config.get("task_machine"),
-        groups=groups,
+        groups=all_groups,
         agent_names=agent_names,
-        channel_names=channel_names,
-        has_world=bool(config.get("world")),
+        has_world=bool(norm_world),
     )
-
     templates = config.get("task_templates", {})
-    for name, definition in templates.items():
-        if "channel" in definition:
-            channel = definition["channel"]
-            if not isinstance(channel, str) or channel not in channel_names:
-                raise RegistryError(f"Task 模板 {name} 引用了未知 Channel")
-        validate_selectors(definition.get("eligible"), groups=groups,
-                           agent_names=agent_names, label=f"Task 模板 {name} eligible")
-    tasks = [expand_task(task, templates) for task in config.get("tasks", [])]
-    for task in tasks:
-        validate_task(task, groups=groups, channel_names=channel_names, agent_names=agent_names)
+    if not isinstance(templates, dict):
+        raise RegistryError("config.task_templates 必须是对象")
+    validate_template_definitions(templates, groups=all_groups, agent_names=agent_names)
+    tasks = []
+    for declaration in config.get("tasks", []):
+        task = expand_task(declaration, templates)
+        validate_task(
+            task,
+            groups=all_groups,
+            agent_names=agent_names,
+        )
+        tasks.append(task)
 
-    if (template / "groups").exists():
-        raise RegistryError("v2 场景已移除 groups/ 目录，请将共享文件放入 channels/<name>/")
-    for bucket, allowed in [("channels", channel_names), ("sources", agent_names | raw_agent_names)]:
-        folder = template / bucket
-        if folder.exists():
-            if not folder.is_dir():
-                raise RegistryError(f"{bucket} 必须是目录")
-            for entry in folder.iterdir():
-                if not entry.is_dir() or entry.name not in allowed:
-                    raise RegistryError(f"未知的资料范围目录: {bucket}/{entry.name}")
-    if (template / "public").exists() and not (template / "public").is_dir():
-        raise RegistryError("public 必须是目录")
-    if (template / "events").exists() and not (template / "events").is_dir():
-        raise RegistryError("events 必须是目录")
-
+    channel_names = {channel["name"] for channel in ir_channels}
     events = validate_events(
         config.get("events", []),
         template,
-        groups=groups,
+        groups=all_groups,
         channel_names=channel_names,
         agent_names=agent_names,
         task_states=set(norm_tm["states"]),
-        package_limits=True,
-        has_world=bool(config.get("world")),
-        message_max_bytes=RuntimeConfig().message_max_bytes,
+        has_world=bool(norm_world),
         task_templates=templates,
+        package_limits=True,
+        message_max_bytes=RuntimeConfig().message_max_bytes,
     )
     if norm_world is not None and norm_world.get("handler"):
         report = validate_handler_file(
             template / norm_world["handler"],
             template=template,
             world_cfg=norm_world,
-            groups=groups,
+            groups=all_groups,
             agent_names=agent_names,
             expanded_agents=expanded_agents,
             task_machine=norm_tm,
             events=events,
-            channels=channels,
+            channels=ir_channels,
             run_smoke=run_handler_smoke,
         )
         if handler_report_out is not None:
             handler_report_out.append(report)
 
-    fingerprint = sha256(json.dumps(config, ensure_ascii=False, sort_keys=True).encode())
-    for file in sorted(template.rglob("*")):
-        if file.is_file() and "__pycache__" not in file.parts and file.suffix != ".pyc" and file.name != ".DS_Store":
-            fingerprint.update(str(file.relative_to(template)).encode())
-            with file.open("rb") as reader:
-                for block in iter(lambda: reader.read(1024 * 1024), b""):
-                    fingerprint.update(block)
-
-    normalized_config = {
-        **config,
+    provisional = {
+        "schema_version": "3.0",
+        "briefing": briefing,
+        "groups": sorted(all_groups),
+        "agents": expanded_agents,
+        "channels": ir_channels,
+        "adhoc_channels": adhoc,
+        "task_machine": norm_tm,
+        "task_templates": templates,
         "tasks": tasks,
         "events": events,
-        "expanded_agents": expanded_agents,
-        "task_machine": norm_tm,
+        "world": norm_world,
     }
-    if norm_world is not None:
-        normalized_config["world"] = norm_world
+    warnings = check_coherence_warnings(provisional)
+    ir = CoreIR(
+        schema_version="3.0",
+        briefing=briefing,
+        groups=tuple(sorted(all_groups)),
+        agents=tuple(expanded_agents),
+        channels=tuple(ir_channels),
+        adhoc_channels=adhoc,
+        task_machine=norm_tm,
+        task_templates=templates,
+        tasks=tuple(tasks),
+        events=tuple(events),
+        world=norm_world,
+        warnings=tuple(warnings),
+    )
+    return ir, _fingerprint(ir, template), manifest
+
+
+def load_ir(
+    template: Path,
+    *,
+    tasks_file=None,
+    handler_report_out=None,
+    run_handler_smoke: bool = True,
+) -> tuple:
+    """Return ``(CoreIR, fingerprint, manifest)`` for ``maslab validate --resolved``."""
+    return desugar_scenario(
+        template,
+        tasks_file=tasks_file,
+        handler_report_out=handler_report_out,
+        run_handler_smoke=run_handler_smoke,
+    )
+
+
+def load_template(
+    template: Path,
+    *,
+    tasks_file=None,
+    handler_report_out=None,
+    run_handler_smoke: bool = True,
+) -> tuple:
+    """Return ``(ir.to_dict() plus ir, fingerprint, manifest)``."""
+    ir, fingerprint, manifest = desugar_scenario(
+        template,
+        tasks_file=tasks_file,
+        handler_report_out=handler_report_out,
+        run_handler_smoke=run_handler_smoke,
+    )
+    payload = ir.to_dict()
+    payload["ir"] = ir
+    payload["expanded_agents"] = payload["agents"]
+    payload["warnings"] = list(ir.warnings)
     if tasks_file is not None:
-        # Protect the external original under the same OS-UID check as hidden package files.
-        normalized_config["_tasks_file_path"] = str(tasks_file.absolute())
-    return normalized_config, fingerprint.hexdigest(), manifest
+        payload["_tasks_file_path"] = str(Path(tasks_file).absolute())
+    return payload, fingerprint, manifest
+
+
+def load_scenario(template: Path, *, tasks_file=None) -> tuple:
+    config, fingerprint, _manifest = load_template(template, tasks_file=tasks_file)
+    return config, fingerprint
 
 
 def check_binding(state: dict, name: str) -> None:
@@ -204,93 +634,47 @@ def check_binding(state: dict, name: str) -> None:
         raise RegistryError("Run 已绑定其他场景，拒绝恢复或覆盖")
 
 
-def _copy_tree(source: Path, destination: Path, run_root: Path, *, personal: bool = False) -> None:
-    if not source.exists():
-        return
-    run_root = run_root.resolve()
-
-    def check(path: Path) -> None:
-        if not path.resolve().is_relative_to(run_root):
-            raise RegistryError("模板目标越出 Run 目录")
-        for part in [path, *path.parents]:
-            if part == run_root:
-                break
-            if part.is_symlink():
-                raise RegistryError("模板目标不允许符号链接")
-
-    for file in sorted(source.rglob("*")):
-        if file.is_symlink():
-            raise RegistryError("模板源不允许符号链接")
-        target = destination / file.relative_to(source)
-        check(target)
-        if file.is_dir():
-            if not target.exists():
-                target.mkdir(parents=True)
-                target.chmod(0o755 if personal else 0o2770)
-        elif file.is_file() and not target.exists():
-            check(target.parent)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(prefix=".seed-", dir=target.parent)
-            try:
-                with os.fdopen(fd, "wb") as output, file.open("rb") as input_file:
-                    shutil.copyfileobj(input_file, output)
-                    output.flush()
-                    os.fsync(output.fileno())
-                    os.fchmod(output.fileno(), 0o644 if personal else 0o660)
-                try:
-                    os.link(temporary, target)
-                except FileExistsError:
-                    pass
-            finally:
-                Path(temporary).unlink(missing_ok=True)
+def _hidden_roots(run_root: Path, tasks_file, prepared_config) -> list:
+    roots = []
+    world_root = run_root / "world"
+    events_root = run_root / ".events"
+    if world_root.exists():
+        roots.append(world_root)
+    if events_root.exists():
+        roots.append(events_root)
+    external = None
+    if tasks_file is not None:
+        external = Path(tasks_file).absolute()
+    elif isinstance(prepared_config, dict) and prepared_config.get("_tasks_file_path"):
+        external = Path(prepared_config["_tasks_file_path"])
+    if external is not None and (under_operator_home(external) or external.exists()):
+        roots.append(external)
+    return roots
 
 
-def _ensure_output_dirs(outputs: list[dict], env, channels: dict[str, str], run_root: Path) -> None:
-    """Create declared scenario ``outputs`` directories under ``public/`` or ``channels/<cid>/``."""
-    run_root = run_root.resolve()
-
-    def check(path: Path) -> None:
-        if not path.resolve().is_relative_to(run_root):
-            raise RegistryError("模板目标越出 Run 目录")
-        for part in [path, *path.parents]:
-            if part == run_root:
-                break
-            if part.is_symlink():
-                raise RegistryError("模板目标不允许符号链接")
-
-    for item in outputs:
-        parts = PurePosixPath(item["path"]).parts
-        if parts[0] == "public":
-            current = env.data_root / "public"
-            rel_parts = parts[1:]
-        elif parts[0] == "channels":
-            current = env.paths(channels[parts[1]]).channel_dir
-            rel_parts = parts[2:]
-        else:
-            continue
-        check(current)
-        if not current.exists():
-            current.mkdir(parents=True, exist_ok=True)
-            current.chmod(0o2770)
-        for seg in rel_parts:
-            current = current / seg
-            check(current)
-            if not current.exists():
-                current.mkdir()
-                current.chmod(0o2770)
-
-
-def initialize(controller, template: Path, api_key=None, *, prepared=None) -> None:
+def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=None) -> None:
+    """Stage a v3 scenario: sandboxes, world projections, collaboration channels, and tasks."""
     template = Path(template)
+    prepared_config = None
+    if prepared is not None:
+        prepared_config = prepared[0]
+        fingerprint = prepared[1]
+        ir = prepared_config.get("ir") if isinstance(prepared_config, dict) else None
+        if not isinstance(ir, CoreIR):
+            ir, fingerprint, _manifest = load_ir(template, tasks_file=tasks_file, run_handler_smoke=False)
+    else:
+        ir, fingerprint, _manifest = load_ir(template, tasks_file=tasks_file, run_handler_smoke=False)
+        if tasks_file is not None:
+            prepared_config = {"_tasks_file_path": str(Path(tasks_file).absolute())}
+
     state = controller.registry.read()
     check_binding(state, template.name)
     if state.get("scenario_initialized"):
-        if prepared is not None and state.get("scenario_fingerprint") != prepared[1]:
+        if prepared is not None and state.get("scenario_fingerprint") != fingerprint:
             raise RegistryError("已初始化 Run 的任务编排或场景指纹不匹配")
         return
-    if not state.get("scenario") and (state["agents"] or state["channels"] or state["groups"]):
+    if not state.get("scenario") and (state.get("agents") or state.get("channels") or state.get("groups")):
         raise RegistryError("只能给空 Run 初始化场景")
-    config, fingerprint = prepared or load_scenario(template)
     if state.get("scenario_fingerprint") not in (None, fingerprint):
         raise RegistryError("未完成初始化的场景模板已改变，拒绝混合配置；请恢复模板或使用新 Run")
     if state.get("scenario") and not state.get("scenario_fingerprint"):
@@ -299,121 +683,113 @@ def initialize(controller, template: Path, api_key=None, *, prepared=None) -> No
     with controller.registry.transaction() as data:
         data["scenario"] = template.name
         data["scenario_fingerprint"] = fingerprint
-        data["config"]["briefing"] = config.get("briefing", "")
-        data["config"]["task_machine"] = config["task_machine"]
+        data["config"]["briefing"] = ir.briefing
+        data["config"]["task_machine"] = copy.deepcopy(ir.task_machine)
+        data["config"]["adhoc_channels"] = ir.adhoc_channels
+        data["config"]["groups"] = list(ir.groups)
 
-    groups: dict[str, str] = {}
-    for name in config.get("groups", []):
-        groups[name] = controller.create_group(name)
+    group_ids = {}
+    create_group = getattr(controller, "create_group", None)
+    join_group = getattr(controller, "join_group", None)
+    if create_group is not None:
+        for group_name in ir.groups:
+            group_ids[group_name] = create_group(group_name)
 
-    agents: dict[str, str] = {}
-    source_owners: dict[str, set[str]] = {}
-    expanded_agents = config.get("expanded_agents") or config.get("agents", [])
-    for item in expanded_agents:
-        aname = item["name"]
-        base_name = item.get("base_name", aname)
-        source_owners[aname] = {aname, base_name}
-        aid = next((aid for aid, a in controller.registry.read()["agents"].items() if a["name"] == aname), None)
-        agents[aname] = aid or controller.create_agent(aname, item.get("role", ""), api_key=api_key)
-        for group in item.get("groups", []):
-            controller.join_group(agents[aname], groups[group])
+    agent_map = {}
+    actors = []
+    for item in ir.agents:
+        kwargs = {"api_key": api_key} if api_key else {}
+        aid = controller.create_agent(item["name"], item.get("role", ""), **kwargs)
+        controller.env.ensure_agent(aid)
+        agent_map[item["name"]] = aid
+        if join_group is not None:
+            for group_name in item.get("groups") or []:
+                gid = group_ids.get(group_name)
+                if gid is not None:
+                    join_group(aid, gid)
+        actors.append({
+            "name": item["name"],
+            "agent_id": aid,
+            "group_names": list(item.get("groups") or []),
+        })
 
-    channels: dict[str, str] = {}
-    for item in config.get("channels", []):
-        cid = next((cid for cid, c in controller.registry.read()["channels"].items() if c["name"] == item["name"]), None)
-        ch_gids = [groups[g] for g in item.get("groups", [])]
-        channels[item["name"]] = cid or controller.create_channel(
-            item["name"],
-            groups=ch_gids,
-            wake_mode=item.get("wake_mode", "all"),
-        )
-        for aname in item.get("agents", []):
-            controller.set_member(agents[aname], channels[item["name"]], True)
-
-    directories = {"public": controller.env.data_root / "public"}
-    directories.update(
-        {f"channels/{item['name']}": controller.env.paths(channels[item["name"]]).channel_dir for item in config.get("channels", [])}
-    )
-    for source, destination in directories.items():
-        _copy_tree(template / source, destination, controller.registry.directory)
-    _ensure_output_dirs(load_manifest(template)["outputs"], controller.env, channels, controller.registry.directory)
-
-    resolved_template = template.resolve()
-    allowed_top = {"public", "channels", "sources"}
-    hidden_roots = [
-        entry
-        for entry in sorted(resolved_template.iterdir())
-        if entry.name not in allowed_top
-        and entry.name not in {"__pycache__", ".DS_Store"}
-        and not entry.name.startswith(".")
-        and (entry.is_dir() or entry.name == "scenario.json")
-    ]
-    external = config.get("_tasks_file_path")
-    if external and under_operator_home(Path(external)):
-        hidden_roots.append(Path(external))
-    if (template / "sources").is_dir() or hidden_roots:
-        controller.env.check_source_originals(
-            template / "sources",
-            agents,
-            extra_hidden_roots=hidden_roots,
-            source_owners=source_owners,
-        )
-
-    for item in expanded_agents:
-        aname = item["name"]
-        base_name = item.get("base_name", aname)
-        aid = agents[aname]
-        src_specific = template / "sources" / aname
-        src_base = template / "sources" / base_name
-        source = src_specific if src_specific.is_dir() else src_base
-        if source.is_dir():
-            destination = controller.env.prepare_sources(aid)
-            _copy_tree(source, destination, controller.registry.directory, personal=True)
-
-    if config.get("world"):
-        reg_state = controller.registry.read()
-        groups_set = {g["name"] for g in reg_state["groups"].values()}
-        agents_set = {a["name"] for a in reg_state["agents"].values()}
+    gateway = None
+    if ir.world:
         staged_world = stage_world(
             template,
             controller.registry.directory,
-            config["world"],
-            groups=groups_set,
-            agent_names=agents_set,
+            copy.deepcopy(ir.world),
+            groups=set(ir.groups),
+            agent_names=set(agent_map),
         )
-        # Persist the teardown plan before any external resource can be created.
         with controller.registry.transaction() as data:
             data["config"]["world"] = staged_world
-        gateway = controller._build_world_gateway(staged_world)
+        gateway = WorldGateway.from_run(
+            controller.registry.directory,
+            staged_world,
+            sandbox_root_resolver=controller.env.sandbox_root,
+        )
         try:
             gateway.initialize()
         except BaseException:
             gateway.close()
             raise
         controller.world = gateway
+        if gateway.has_workspaces:
+            projections = gateway.workspace_projections_for(actors)
+            readonly = {}
+            for name, spec in projections.items():
+                aid = agent_map.get(name)
+                if aid is None:
+                    continue
+                for ws_id, seed in spec.get("readonly") or []:
+                    bucket = readonly.setdefault(ws_id, {"seed": seed, "agents": []})
+                    bucket["agents"].append(aid)
+                for ws_id, seed in spec.get("isolated_copy") or []:
+                    controller.env.stage_workspace_copy(ws_id, seed, aid)
+            for ws_id, bucket in readonly.items():
+                controller.env.stage_workspace_ro(ws_id, bucket["seed"], bucket["agents"])
 
+    channel_ids = {}
+    for channel in ir.channels:
+        channel_ids[channel["name"]] = controller.create_channel(
+            channel["name"],
+            members=list(channel["members"]),
+            wake_mode=channel.get("wake_mode", "all"),
+        )
+
+    run_root = Path(controller.registry.directory)
     staged_events = stage_events(
         template,
-        controller.registry.directory,
-        config.get("events", []),
-        channels=channels,
-        agents=agents,
+        run_root,
+        list(ir.events),
+        channels=channel_ids,
+        agents=agent_map,
     )
     if staged_events:
         with controller.registry.transaction() as data:
             data["config"]["events"] = staged_events
             data.setdefault("schedule", {"elapsed_seconds": 0.0, "fired": {}})
 
-    for index, task in enumerate(config.get("tasks", [])):
-        request_id = f"scenario-{controller.registry.directory.name}-{index}"
+    for index, task in enumerate(ir.tasks):
+        assignee_agent_id = None
+        eligible = None
+        if task.get("assignee"):
+            assignee_agent_id = agent_map[task["assignee"]]
+        elif task.get("eligible"):
+            eligible = list(task["eligible"])
         controller.tasks.create(
-            channels[task["channel"]],
             task["title"],
             task["instruction"],
-            request_id=request_id,
-            eligible=task.get("eligible"),
+            request_id="scenario-%s-%s" % (run_root.name, index),
+            assignee_agent_id=assignee_agent_id,
+            eligible=eligible,
+            template=task.get("template"),
+            tags=list(task.get("tags") or []),
         )
 
+    controller.env.check_hidden_roots(agent_map, _hidden_roots(run_root, tasks_file, prepared_config))
     with controller.registry.transaction() as data:
         data["scenario_initialized"] = True
-    controller.current = next(iter(channels.values()), None)
+    if channel_ids and hasattr(controller, "current"):
+        controller.current = next(iter(channel_ids.values()))

@@ -9,15 +9,13 @@ from pathlib import Path, PurePosixPath
 
 from maslab.protocol.errors import RegistryError
 from maslab.scenario.loader import load_template
-from maslab.scenario.package import MAX_BYTES, MAX_FILES, catalog_key, safe_path
+from maslab.scenario.package import MAX_BYTES, MAX_FILES, catalog_key, load_manifest, safe_path
 from maslab.world.gateway import SQLITE_DB_SUFFIXES
 from maslab.world.store import safe_world_rel
 
 
 def _finalize_staged_package(stage: Path, destination: Path) -> Path:
-    _, _, manifest = load_template(stage)
-    for item in manifest["outputs"]:
-        (stage / item["path"]).mkdir(parents=True, exist_ok=True)
+    _config, _fingerprint, manifest = load_template(stage)
     target = destination / catalog_key(manifest)
     if target.exists():
         raise RegistryError("该场景版本已经存在；请提交新版本，不覆盖已有模板")
@@ -204,3 +202,82 @@ def import_zip(archive: Path, destination: Path) -> Path:
                 if count != info.file_size:
                     raise RegistryError("ZIP 实际文件大小不一致")
         return _finalize_staged_package(stage, destination)
+
+
+def _import_directory(source: Path, destination: Path) -> Path:
+    source = Path(source)
+    if source.is_symlink() or not source.is_dir():
+        raise RegistryError("场景目录必须是真实目录")
+    if not (source / "scenario.json").is_file() or (source / "scenario.json").is_symlink():
+        raise RegistryError("场景包根目录缺少 scenario.json")
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".scenario-upload-", dir=destination) as temp:
+        stage = Path(temp) / "package"
+        stage.mkdir(mode=0o700)
+        file_count = 0
+        total_bytes = 0
+        for path in sorted(source.rglob("*")):
+            if path.is_symlink():
+                raise RegistryError("场景包不允许符号链接")
+            rel = path.relative_to(source)
+            if "__pycache__" in rel.parts or path.suffix == ".pyc" or path.name == ".DS_Store":
+                continue
+            rel_str = str(safe_path(rel.as_posix()))
+            if path.is_dir():
+                (stage / rel_str).mkdir(parents=True, exist_ok=True)
+                continue
+            if not path.is_file():
+                raise RegistryError("场景包不允许特殊文件")
+            if file_count + 1 > MAX_FILES:
+                raise RegistryError("场景文件数量或总大小超过上限")
+            written = _copy_bounded_regular_file(
+                path,
+                stage / rel_str,
+                remaining_bytes=MAX_BYTES - total_bytes,
+                label="场景文件",
+            )
+            file_count += 1
+            total_bytes += written
+        return _finalize_staged_package(stage, destination)
+
+
+def import_scenario(source: Path, destination: Path, *, db_path: Path | None = None) -> Path:
+    """Import a v3 scenario directory, ZIP, or scenario.json (optional ``--db`` packaged under world/)."""
+    source = Path(source)
+    if source.is_symlink():
+        raise RegistryError("场景包路径不能是符号链接")
+    if source.is_dir():
+        if db_path is not None:
+            raise RegistryError("目录场景包不支持与数据库文件同用")
+        return _import_directory(source, destination)
+    if source.is_file() and source.suffix.lower() == ".json":
+        return import_files(source, destination, db_path=db_path)
+    if source.is_file() and source.suffix.lower() == ".zip":
+        if db_path is not None:
+            raise RegistryError("ZIP 场景包不支持与数据库文件同用")
+        return import_zip(source, destination)
+    raise RegistryError("import_scenario 仅接受场景目录、ZIP 或 scenario.json")
+
+
+def list_scenarios(root: Path = Path("scenarios")) -> list:
+    """List validated v3 scenario packages directly under ``root``."""
+    root = Path(root)
+    if root.is_symlink() or not root.is_dir():
+        raise RegistryError("场景目录不存在")
+    found = []
+    for child in sorted(root.iterdir(), key=lambda item: item.name):
+        if child.is_symlink() or not child.is_dir() or not (child / "scenario.json").is_file():
+            continue
+        try:
+            manifest = load_manifest(child)
+        except RegistryError:
+            continue
+        found.append({
+            "name": child.name,
+            "id": manifest["id"],
+            "version": manifest["version"],
+            "title": manifest["title"],
+            "path": str(child),
+        })
+    return found
