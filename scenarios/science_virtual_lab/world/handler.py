@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=2d9d1794a93f) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=323c8620c90d) ===
 class Groups:
-    PI = "group:pi"
     CRITIC = "group:critic"
-    SCIENTISTS = "group:scientists"
     EXPERIMENTALISTS = "group:experimentalists"
+    PI = "group:pi"
+    SCIENTISTS = "group:scientists"
 
 class Agents:
     PI = "agent:PI"
@@ -18,13 +18,6 @@ class Channels:
     TEAM_MEETING = "team-meeting"
     LAB_BENCH = "lab-bench"
     REVIEW_DESK = "review-desk"
-
-class TaskStates:
-    OPEN = "open"
-    TEAM_MEETING = "team_meeting"
-    EXPERIMENTING = "experimenting"
-    CRITIQUE_REVIEW = "critique_review"
-    CONCLUDED = "concluded"
 
 class Tables:
     COMPUTE_POOLS = "compute_pools"
@@ -109,17 +102,16 @@ class Docs:
 
 class DocCollections:
     STUDY_REPORTS = "study_reports"
+    REVIEW_NOTES = "review_notes"
+
+class Workspaces:
+    DKPES = "dkpes"
 
 class WorkspaceOutputs:
-    CHANNELS_TEAM_MEETING_OUTPUT = "channels/team-meeting/output"
-    CHANNELS_LAB_BENCH_OUTPUT = "channels/lab-bench/output"
-    CHANNELS_REVIEW_DESK_OUTPUT = "channels/review-desk/output"
+    pass
 
 class WorkspaceFiles:
-    PUBLIC_DATA_DKPES_DKPES_MMFF_ROCS_TXT = "public/data/dkpes/dkpes_mmff_rocs.txt"
-    PUBLIC_DATA_DKPES_DKPES_TEST_CSV = "public/data/dkpes/dkpes_test.csv"
-    PUBLIC_DATA_DKPES_DKPES_TRAIN_CSV = "public/data/dkpes/dkpes_train.csv"
-    PUBLIC_LAB_GUIDELINES_MD = "public/lab-guidelines.md"
+    pass
 # === END MASLAB SCENARIO CONTEXT ===
 
 import json
@@ -183,12 +175,13 @@ def _int_range(name: str, value: int, *, minimum: int, maximum: int | None = Non
 
 
 def _safe_script_path(path: str) -> bool:
-    if not path or path.startswith("/") or "\\" in path or ":" in path:
+    """Accept a relative artifact id such as ``study01_similarity_eda.py`` or ``scripts/study01.py``."""
+    if not path or path.startswith(("/", ".")) or "\\" in path or ":" in path:
         return False
     parts = path.split("/")
-    if any(part in ("", ".", "..") for part in parts):
+    if any(not part or part in {".", ".."} or part.startswith(".") for part in parts):
         return False
-    return len(parts) >= 2 and parts[0] in {"public", "channels"}
+    return True
 
 
 class ScienceVirtualLabHandler(WorldHandler):
@@ -501,7 +494,9 @@ class ScienceVirtualLabHandler(WorldHandler):
         if not isinstance(metrics, dict):
             _fail("VALIDATION_ERROR", "参数 metrics 必须是对象", param="metrics", rule="type")
         metrics_json = json.dumps(metrics, ensure_ascii=False)
-        script_exists = self.files.exists(script_path) if _safe_script_path(script_path) else False
+        script_exists = (
+            self.workspaces.exists("dkpes", script_path) if _safe_script_path(script_path) else False
+        )
         with self.tx(tables=[Tables.EXPERIMENTS, Tables.LAB_AUDIT_LOG]) as tx:
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
                 _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)

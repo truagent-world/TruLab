@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=b9784bcc9de3) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=a76074165541) ===
 class Groups:
     CONTRIBUTORS = "group:contributors"
+    DATA_ENG = "group:data_eng"
+    IMPORT_OPS = "group:import_ops"
     LIBRARIANS = "group:librarians"
     SUPER_LIBRARIANS = "group:super_librarians"
-    IMPORT_OPS = "group:import_ops"
-    DATA_ENG = "group:data_eng"
 
 class Agents:
     CONTRIBUTOR = "agent:Contributor"
@@ -22,12 +22,6 @@ class Channels:
     LIBRARIANS = "librarians"
     SUPER_LIBRARIANS = "super_librarians"
     DATA_ENG = "data_eng"
-
-class TaskStates:
-    OPEN = "open"
-    CLAIMED = "claimed"
-    IN_REVIEW = "in_review"
-    DONE = "done"
 
 class Tables:
     AUTHORS = "authors"
@@ -90,19 +84,23 @@ class Columns:
         RAW_JSON = "raw_json"
 
 class Docs:
-    pass
+    COMMUNITY_TRIAGE_LOG = "community_triage_log"
+    CURATION_NOTES = "curation_notes"
+    CATALOG_CHANGELOG = "catalog_changelog"
+    IMPORT_INCIDENT_REPORT = "import_incident_report"
+    SCHEMA_FIX_PROPOSAL = "schema_fix_proposal"
 
 class DocCollections:
+    INCOMING_REPORTS = "incoming_reports"
+
+class Workspaces:
     pass
 
 class WorkspaceOutputs:
-    CHANNELS_OPENLIBRARY_GENERAL_OUTPUT = "channels/openlibrary-general/output"
-    CHANNELS_LIBRARIANS_OUTPUT = "channels/librarians/output"
-    CHANNELS_SUPER_LIBRARIANS_OUTPUT = "channels/super_librarians/output"
-    CHANNELS_DATA_ENG_OUTPUT = "channels/data_eng/output"
+    pass
 
 class WorkspaceFiles:
-    PUBLIC_CATALOGING_GUIDELINES_MD = "public/cataloging-guidelines.md"
+    pass
 # === END MASLAB SCENARIO CONTEXT ===
 
 import json
@@ -250,10 +248,6 @@ def _normalize_work_authors_patch(value: Any) -> tuple[list[dict], list[str]]:
 def _stamp(raw: dict, revision: int, now: str) -> None:
     raw["revision"] = revision
     raw["last_modified"] = {"type": "/type/datetime", "value": now}
-
-
-def _jsonl_items(text: str) -> list[Any]:
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
 class OpenLibraryWorldHandler(WorldHandler):
@@ -747,24 +741,16 @@ class OpenLibraryWorldHandler(WorldHandler):
             "last_modified": now,
         }
 
-    def _event_items(self, inline: list[dict[str, Any]] | None, payload_path: str | None) -> list[Any]:
-        items: list[Any] = list(inline or [])
-        if payload_path:
-            items.extend(_jsonl_items(self.files.read_event_payload(payload_path)))
-        return items
-
     @action(roles=["system"], dry_run=False, summary="系统事件定时注入关联书目实体")
     def ingest_entities(
         self,
         actor: Actor,
-        entities: list[dict[str, Any]] | None = None,
-        payload_path: str | None = None,
+        entities: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        items = self._event_items(entities, payload_path)
         inserted = {Tables.AUTHORS: 0, Tables.WORKS: 0, Tables.EDITIONS: 0}
         inserted_keys: list[str] = []
         with self.tx(tables=[Tables.AUTHORS, Tables.WORKS, Tables.EDITIONS, Tables.REDIRECTS]) as tx:
-            for rec in items:
+            for rec in entities:
                 if not isinstance(rec, dict) or not rec.get("key"):
                     continue
                 key, table = _normalize_key(str(rec["key"]))
@@ -837,14 +823,12 @@ class OpenLibraryWorldHandler(WorldHandler):
     def ingest_recentchanges(
         self,
         actor: Actor,
-        records: list[dict[str, Any]] | None = None,
-        payload_path: str | None = None,
+        records: list[dict[str, Any]],
     ) -> dict[str, Any]:
         del actor
-        items = self._event_items(records, payload_path)
         inserted = 0
         with self.tx(tables=[Tables.RECENTCHANGES]) as tx:
-            for rec in items:
+            for rec in records:
                 if not isinstance(rec, dict):
                     continue
                 author = rec.get("author")

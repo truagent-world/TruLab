@@ -10,7 +10,7 @@
 
 ## 一、数据底座与课题体系
 
-原始 DKPES 数据包含 56 个已测定小分子化合物（`Signal-inhibition` 活性值、11 种官能团计数与 13 项 3D ROCS 形状/静电相似度指标）以及配套 3D ROCS 筛选打分表 `dkpes_mmff_rocs.txt`。`scripts/sample_science_virtual_lab.py` 按 `Signal-inhibition` 四分位做确定性分层切分（`seed=42`），生成 44 条公开训练集（`public/data/dkpes/dkpes_train.csv`）与 12 条隐藏目标列的留出测试集（`public/data/dkpes/dkpes_test.csv`）。
+原始 DKPES 数据包含 56 个已测定小分子化合物（`Signal-inhibition` 活性值、11 种官能团计数与 13 项 3D ROCS 形状/静电相似度指标）以及配套 3D ROCS 筛选打分表 `dkpes_mmff_rocs.txt`。`scripts/sample_science_virtual_lab.py` 按 `Signal-inhibition` 四分位做确定性分层切分（`seed=42`），生成 44 条公开训练集（`world/workspaces/dkpes/dkpes_train.csv`）与 12 条隐藏目标列的留出测试集（`world/workspaces/dkpes/dkpes_test.csv`）。运行期只读挂载出现在代理上下文的 `workspaces_ro/dkpes/`。
 
 四项研究课题直接对应 ScienceAgentBench 同一论文来源的 4 个真实任务，按探索到建模的自然科研节拍展开：
 
@@ -36,43 +36,44 @@ flowchart LR
     REV -->|conclude<br/>PI · guard: Critic 已 APPROVED| DONE["concluded<br/>(terminal)"]
 ```
 
-状态机使用 v2 节点唤醒：`team_meeting`、`experimenting`、`critique_review` 在节点上声明 `wake`，转换上的 `guard` 写成操作名字符串（`has_approved_hypothesis`、`has_verified_experiment`、`has_approved_review`）。两条 `at` 事件省略默认的 `blocking: true` 与 `max_fires: 1`，运行时仍按定时事件阻塞直到触发。
+状态机使用 v3 节点唤醒：清单里的 `wake` / `by` 是无前缀选择器，加载后解析为 `group:`。`team_meeting`、`experimenting`、`critique_review` 在节点上声明 `wake`，转换上的 `guard` 写成操作名字符串（`has_approved_hypothesis`、`has_verified_experiment`、`has_approved_review`）。任务首次进入 active 后使用 Task Channel。两条 `at` 事件省略默认的 `blocking: true` 与 `max_fires: 1`，运行时仍按定时事件阻塞直到触发。
 
-### 1. 五角色分工与私有参考资料（`sources/<Agent>/`）
+### 1. 五角色分工与私有参考资料（`world doc.read` `private/<Agent>/...`）
 
 | Agent | Group | 职责 | 私有只读材料 |
 | :--- | :--- | :--- | :--- |
-| `PI` | `pi` | 主持 `team-meeting` 全体组会、审批假设立项（`approve_hypothesis` / `start_experiments`）、跨课题统筹与终稿结题（`conclude`） | `sources/PI/lab_charter.md` |
-| `Critic` | `critic` | 独立科学批评者，把关阈值依据、交叉验证严谨性与复现质量，在 `review-desk` 提交 `submit_review` 并按需触发 `request_rerun` 或 `escalate_meeting` | `sources/Critic/review_checklist.md` |
-| `DomainScientist` | `scientists` | 化学信息学与 SAR 研究科学家，结合领域先验开展 Discovery 探索、提出假设（`propose_hypothesis`）并解读化学机制 | `sources/DomainScientist/domain_brief.md` |
-| `DataAnalyst` | `experimentalists` | 统计与数据分析专家，编写并执行 EDA、相关性/富集检验与后向特征选择 Python 脚本，管理算力槽位并交叉复核同事实验 | `sources/DataAnalyst/analysis_notes.md` |
-| `CompEngineer` | `experimentalists` | 计算建模与复现工程师，编写并执行随机森林建模、消融与留出集推理脚本，管理算力槽位并独立复现核验同事实验 | `sources/CompEngineer/modeling_notes.md` |
+| `PI` | `pi` | 主持 `team-meeting` 全体组会、审批假设立项（`approve_hypothesis` / `start_experiments`）、跨课题统筹与终稿结题（`conclude`） | `private/PI/lab_charter.md` |
+| `Critic` | `critic` | 独立科学批评者，把关阈值依据、交叉验证严谨性与复现质量，用 `world doc.create`（集合 `review_notes`）写下评审记录，并按需触发 `request_rerun` 或 `escalate_meeting` | `private/Critic/review_checklist.md` |
+| `DomainScientist` | `scientists` | 化学信息学与 SAR 研究科学家，结合领域先验开展 Discovery 探索、提出假设（`propose_hypothesis`）并解读化学机制 | `private/DomainScientist/domain_brief.md` |
+| `DataAnalyst` | `experimentalists` | 统计与数据分析专家，在私有 sandbox 编写并执行 EDA 脚本，再经 `world ws.submit` 提交到 `dkpes` 工作区 | `private/DataAnalyst/analysis_notes.md` |
+| `CompEngineer` | `experimentalists` | 计算建模与复现工程师，在私有 sandbox 运行建模脚本，提交 `dkpes` 产物，并用 `world ws.artifacts` / `ws.read` / `ws.fetch` 独立复现同事实验 | `private/CompEngineer/modeling_notes.md` |
 
 ### 2. 频道拓扑（`Channel` × `wake_mode`）
 
-| Channel | 成员组 | `wake_mode` | 产出目录（`outputs`） | 用途 |
-| :--- | :--- | :---: | :--- | --- |
-| `team-meeting` | 全员 5 人 | `all` | `channels/team-meeting/output` | Virtual Lab 全体组会、任务认领、假设辩论与课题总结 |
-| `lab-bench` | `scientists`、`experimentalists` | `all` | `channels/lab-bench/output` | Python 探索/建模脚本、图表、`dkpes_test_pred.csv` 与交叉复现 |
-| `review-desk` | `pi`、`critic`、`scientists` | `mention_only` | `channels/review-desk/output` | Scientific Critic 正式审稿与方法论反馈 |
+| Channel | 成员 | `wake_mode` | 用途 |
+| :--- | :--- | :---: | --- |
+| `team-meeting` | `*`（全员） | `all` | Virtual Lab 全体组会、假设辩论与课题总结；认领后的执行记录在 Task Channel |
+| `lab-bench` | `scientists`、`experimentalists` | `all` | 实验讨论；脚本、图表与 `dkpes_test_pred.csv` 经 `world ws.submit` 进入 `dkpes` 产物库 |
+| `review-desk` | `pi`、`critic`、`scientists` | `mention_only` | Scientific Critic 正式审稿；书面评审写入集合 `review_notes` |
 
 ---
 
 ## 三、受控实验室世界（L1 表与文档 + L2 handler + POSIX 数据）
 
-`config.world` 使用 `world/seed.sql`、`world/docs/lab_guidelines.md` 与 `world/handler.py`。DKPES 原始文件留在 `public/data/dkpes/`，不进入受控文档。
+`config.world` 使用 `world/seed.sql`、`world/docs/lab_guidelines.md`、`world/handler.py` 与只读工作区 `world/workspaces/dkpes`。数据集不进入受控文档；代理从 `workspaces_ro/dkpes/` 读取 CSV，把可复现脚本经 `world ws.submit`（`src_path` 为 sandbox 内相对路径）提交为 `dkpes` 产物。
 
-- **L1 表**：七张表均可 `db.get` / `db.query`（四组 `read_by`，乐观锁 `rev`；`lab_audit_log` 为 `mode: none`）。
-- **L1 文档**：`lab_guidelines`（`doc.read`，仅 PI 可写）、`lab_changelog`（全员 `doc.append`）、集合 `study_reports`（`doc.create` / `doc.append`）。
+- **L1 表**：七张表均可 `db.get` / `db.query`（`defaults.read_by` 为 `["*"]`，乐观锁 `rev`；`lab_audit_log` 为 `mode: none`）。
+- **L1 文档**：`lab_guidelines`（`doc.read`，仅 PI 可写）、`lab_changelog`（全员 `doc.append`）、集合 `study_reports`（`doc.create` / `doc.append`）、集合 `review_notes`（`critic` / `pi` 可创建与改写）。私有笔记为 `private/<Agent>/...`。
+- **L1 工作区 `dkpes`**：`mode: readonly`，`access_by: ["*"]`，产物 `submit_by` 为 `scientists`、`experimentalists`、`pi`、`critic`，`read_by: ["*"]`。`log_experiment` 用 `self.workspaces.exists("dkpes", script_path)` 记录产物是否已提交。
 - **L2 `ScienceVirtualLabHandler`**：`propose_hypothesis` → PI `approve_hypothesis` → `reserve_compute` / `release_compute` → `log_experiment` → 非作者 `verify_experiment` → Critic `submit_review`。槽位守恒与 `verified_by != author` 写在 `@invariant` 中。`submit_review` 在 SQL 提交后追加 `lab_changelog`；若决议为 `APPROVED` 且给出 `report_doc_id`，则锁定该报告。`dry_run: true` 会同时回滚数据库与文档。
 
 ---
 
 ## 四、目录结构
 
-- `scenario.json`：`schema_version: "2.0"` 场景清单（5 角色、3 频道、Virtual Lab 状态机、2 项初始课题 + 2 项定时后续课题）
-- `public/`：实验室协作手册（`lab-guidelines.md`）与 DKPES 公开数据集（`data/dkpes/`，保持离线原件）
-- `sources/<Agent>/`：五位角色各自只读参考笔记
+- `scenario.json`：`schema_version: "3.0"` 场景清单（5 角色、3 频道、Virtual Lab 状态机、2 项初始课题 + 2 项定时后续课题）
+- `world/workspaces/dkpes/`：只读 DKPES 数据集（`dkpes_train.csv`、`dkpes_test.csv`、`dkpes_mmff_rocs.txt`）与产物库种子目录
+- `world/private/<Agent>/`：五位角色各自只读参考笔记
 - `world/`：`seed.sql`、`handler.py`（L2 SDK）与 `docs/lab_guidelines.md`（受控文档 `lab_guidelines` 的种子）
 - `scripts/`：离线分层切分生成器（`sample_science_virtual_lab.py`）与上游 Apache-2.0 / CC BY 4.0 归档原件（`upstream_dkpes/`，经 `hidden_roots` 隔离，不对 Agent 可见）
 - `reports/`：采样溯源与分布对照报告（`sampling_report.{json,md}`，仅实验者可见）
@@ -84,7 +85,7 @@ flowchart LR
 
 ```bash
 # 1. 离线校验场景包，并严格检查 L2 handler
-python3 -m maslab validate scenarios/science_virtual_lab
+python3 -m maslab validate scenarios/science_virtual_lab --resolved
 python3 -m maslab world validate-handler scenarios/science_virtual_lab
 
 # 2. 运行场景单测
