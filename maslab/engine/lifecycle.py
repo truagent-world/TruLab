@@ -1,5 +1,6 @@
-"""Bind each Run to one Raft server and manage its lifecycle."""
 from __future__ import annotations
+
+"""Bind each Run to one Raft server and manage its lifecycle."""
 
 from pathlib import Path
 import shutil
@@ -95,9 +96,9 @@ def bind_existing(directory, client, server_id):
         if agents != set(state["agents"]) or channels != set(state["channels"]):
             raise RegistryError("server 对象与旧 Run 不一致；先拆分共享实验，不能整体绑定")
         for task in state["tasks"].values():
-            thread = scoped.get_channel(task["thread_id"])
-            if thread.get("parentChannelId") != task["channel_id"]:
-                raise RegistryError("Task Thread 不属于记录的父频道")
+            channel_id = task.get("channel_id") if isinstance(task, dict) else None
+            if channel_id is not None and channel_id not in state["channels"]:
+                raise RegistryError("Task 的 channel_id 不在本 Run 的频道中")
         with registry.transaction() as current:
             current.update(server_id=server_id, server_slug=server["slug"])
     finally:

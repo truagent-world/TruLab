@@ -1,5 +1,6 @@
-"""Run commands, task scheduling and durable Agent conversations."""
 from __future__ import annotations
+
+"""Run commands, flat channel scheduling, and durable Agent conversations."""
 
 from contextlib import nullcontext
 import getpass
@@ -11,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from maslab.engine.prompt import (
+    build_claim_prompt,
     build_turn_prompt,
     explicit_send,
     is_system,
@@ -21,8 +23,10 @@ from maslab.engine.prompt import (
 )
 from maslab.engine.repl import _loop, connect, execute_command, local_server_generation
 import maslab.engine.tool_router as tool_router
+from maslab.engine.tool_router import CLAIM_TARGET_ID
 from maslab.observability.observer import Observer, observed_reply
 from maslab.observability.trace import Trace
+from maslab.protocol.agents import normalize_selector
 from maslab.protocol.errors import RegistryError
 from maslab.protocol.policy import ContextPolicy
 from maslab.protocol.runtime_config import RuntimeConfig
@@ -32,7 +36,7 @@ from maslab.runtime.harness import DshHarness, HarnessError
 from maslab.runtime.key_store import load_keys, save_keys
 from maslab.runtime.registry import RunRegistry
 from maslab.runtime.tools import TaskServer
-from maslab.workflow.events import evaluate_file_predicate, has_pending_blocking_events, persist_clock, tick_events
+from maslab.workflow.events import has_pending_blocking_events, persist_clock, tick_events
 from maslab.workflow.tasks import Tasks
 from maslab.world.gateway import WorldGateway
 
@@ -66,15 +70,12 @@ class RunController:
             raise
         self.lock = threading.RLock()
         self._poll_lock = threading.Lock()
-        self._sync_lock = threading.Lock()
         self._key_lock = threading.Lock()
         self._world_lock = threading.RLock()
         self.world = None
         self._notes = queue.Queue()
         self._thinking_agents = set()
         self._retry_after = {}
-        self._last_file_sync = 0.0
-        self._sync_thread_active = False
         self._schedule_elapsed = None
         self._schedule_last_tick = None
         self._schedule_last_saved = 0.0
@@ -94,15 +95,14 @@ class RunController:
         self.raft_keys = {}
         self._agent_tool_send_count = {}
         self._active_prompt_seen = {}
+        self._active_claim_turns = {}
         self.socket = None
         self.tasks = Tasks(
             self.registry,
             self.client,
-            self.require_member,
             self.trace,
             actor_resolver=self._actor_for,
             world_checker=self.check_world,
-            file_checker=self.check_file_guard,
         )
         self.agents = []
         self.reload()
@@ -113,13 +113,13 @@ class RunController:
 
     def reload(self):
         state = self.registry.read()
-        self.agents = [dict(id=aid, **a) for aid, a in state["agents"].items()]
-        self.channels = [dict(id=cid, **c) for cid, c in state["channels"].items()]
+        self.agents = [{**agent, "id": aid} for aid, agent in state["agents"].items()]
+        self.channels = [{**channel, "id": cid} for cid, channel in state["channels"].items()]
         self._ensure_world_loaded(state)
 
     def _ensure_world_loaded(self, state=None):
-        lock = getattr(self, "_world_lock", None) or nullcontext()
-        with lock:
+        lock = getattr(self, "_world_lock", None)
+        with lock if lock is not None else nullcontext():
             if getattr(self, "world", None) is not None:
                 return self.world
             data = state if state is not None else self.registry.read()
@@ -129,55 +129,24 @@ class RunController:
             self.world = self._build_world_gateway(world_cfg)
             return self.world
 
-    def _resolve_channel_dir(self, channel_name: str) -> Path | None:
-        channels = self.registry.read().get("channels", {})
-        for cid, info in channels.items():
-            if isinstance(info, dict) and info.get("name") == channel_name:
-                env = getattr(self, "env", None)
-                if env is None:
-                    return None
-                return env.paths(cid).channel_dir
-        return None
-
-    def _resolve_public_dir(self) -> Path | None:
-        env = getattr(self, "env", None)
-        if env is not None and getattr(env, "data_root", None):
-            return env.data_root / "public"
-        return None
-
-    def _read_task_views(self) -> list[dict]:
-        state = self.registry.read()
-        channels = state.get("channels") or {}
-        agents = state.get("agents") or {}
-        views = []
-        for t in (state.get("tasks") or {}).values():
-            views.append(
-                {
-                    "id": t["id"],
-                    "channel": channels.get(t["channel_id"], {}).get("name", ""),
-                    "title": t["title"],
-                    "status": t["status"],
-                    "phase": t["phase"],
-                    "assignee": agents.get(t["assignee_agent_id"], {}).get("name") if t.get("assignee_agent_id") else None,
-                    "eligible": tuple(t["eligible"]) if t.get("eligible") else (),
-                    "thread_id": t["thread_id"],
-                }
-            )
-        return views
-
     def _build_world_gateway(self, world_cfg: dict) -> WorldGateway:
         return WorldGateway.from_run(
             self.registry.directory,
             world_cfg,
             runtime=getattr(self, "runtime", None),
-            channel_dir_resolver=self._resolve_channel_dir,
-            public_dir_resolver=self._resolve_public_dir,
-            task_reader=self._read_task_views,
+            sandbox_root_resolver=self.env.sandbox_root,
         )
 
     def _actor_for(self, aid, state=None, *, is_system=False):
         if is_system or aid is None:
-            return {"agent_id": None, "name": "system", "role": "system", "groups": [], "group_names": [], "is_system": True}
+            return {
+                "agent_id": None,
+                "name": "system",
+                "role": "system",
+                "groups": [],
+                "group_names": [],
+                "is_system": True,
+            }
         data = state if state is not None else self.registry.read()
         agent = data["agents"].get(aid)
         if not agent:
@@ -194,16 +163,13 @@ class RunController:
         }
 
     def check_world(self, op, params=None, *, task=None, actor=None) -> bool:
-        """Execute a silent predicate against World without refreshing activity timers or logs."""
+        """Run a silent World predicate without refreshing activity timers."""
         gateway = self._ensure_world_loaded()
         if gateway is None:
             raise RegistryError("当前场景未启用 World，无法执行世界谓词检查")
         if actor is None:
             actor = self._actor_for(None, is_system=True)
         return gateway.check(actor, op, params or {}, task=task)
-
-    def check_file_guard(self, guard: dict) -> bool:
-        return evaluate_file_predicate(self, guard)
 
     def dispatch_world(self, aid, op, params=None, *, is_system=False):
         gateway = self._ensure_world_loaded()
@@ -267,8 +233,20 @@ class RunController:
         return self.read_secret(prompt) if self.read_secret else getpass.getpass(prompt)
 
     @staticmethod
-    def _desired_channel_members(state: dict, cid: str) -> set[str]:
+    def _channel_kind(channel: dict) -> str:
+        kind = channel.get("kind") if isinstance(channel, dict) else None
+        if kind in {"task", "collab"}:
+            return kind
+        if isinstance(channel, dict) and channel.get("task_id"):
+            return "task"
+        return "collab"
+
+    @staticmethod
+    def _desired_channel_members(state: dict, cid: str) -> set:
         channel = state["channels"][cid]
+        selectors = channel.get("members_selectors") or ()
+        if channel.get("wildcard") or "*" in selectors:
+            return set(state["agents"].keys())
         explicit = {aid for aid in channel.get("agents", []) if aid in state["agents"]}
         bound_groups = set(channel.get("groups") or [])
         via_groups = {
@@ -278,24 +256,37 @@ class RunController:
         }
         return explicit | via_groups
 
+    def _raft_member_ids(self, cid) -> set:
+        found = set()
+        for row in self.client.agent_members(cid) or []:
+            if isinstance(row, dict):
+                if row.get("id"):
+                    found.add(row["id"])
+                elif row.get("agentId"):
+                    found.add(row["agentId"])
+            elif isinstance(row, str):
+                found.add(row)
+        return found
+
     def prepare_admin(self):
         try:
             self.env.ensure_admin()
             state = self.registry.read()
-            self.env.ensure_channels([(cid, cid) for cid in state["channels"]], force=True)
             for aid in state["agents"]:
                 self.env.ensure_agent(aid)
             self.reconcile_members()
             if self.socket is None:
                 self.socket = TaskServer(self.registry.directory / "tools.sock", self.identify, self.tool_dispatch)
-            self.tasks.recover()
             return ""
         except (OSError, EnvError, RaftError, RegistryError) as exc:
             return str(exc)
 
     def identify(self, uid):
         accounts = self.env._load_state().get("agents", {})
-        matches = [aid for aid, record in accounts.items() if record.get("uid") == uid and aid in self.registry.read()["agents"]]
+        matches = [
+            aid for aid, record in accounts.items()
+            if record.get("uid") == uid and aid in self.registry.read()["agents"]
+        ]
         if len(matches) != 1:
             raise RegistryError("这个进程身份不是本 Run 的 Agent")
         return matches[0]
@@ -306,7 +297,7 @@ class RunController:
             raise RegistryError("Agent/Channel 不属于本 Run")
         if aid not in self._desired_channel_members(state, cid):
             raise RegistryError("不是 Channel 的显式成员或绑定 Group 成员")
-        if aid not in {a["id"] for a in self.client.agent_members(cid)}:
+        if aid not in self._raft_member_ids(cid):
             raise RegistryError("只有 Channel 成员可以访问或操作")
 
     def _tool_target(self, aid, value):
@@ -322,14 +313,6 @@ class RunController:
     def _has_active_agents(self):
         with self.lock:
             return bool(getattr(self, "_thinking_agents", ()))
-
-    def _sync_files_safe(self):
-        if not hasattr(self.env, "sync_files"):
-            return
-        sync_lock = self.__dict__.setdefault("_sync_lock", threading.Lock())
-        with sync_lock:
-            self.env.sync_files()
-            self._last_file_sync = time.monotonic()
 
     def _advance_tool_seen(self, aid, target_id, seq):
         return tool_router.advance_tool_seen(self, aid, target_id, seq)
@@ -369,58 +352,157 @@ class RunController:
         raise RegistryError(f"找不到唯一的 {bucket}: {name}")
 
     def _server_name(self, kind, name):
-        # Keep handles within Raft's 32-character limit; the server identifies the Run.
         safe = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:23] or kind
         return f"{safe}-{uuid4().hex[:8]}"
 
     def create_agent(self, name, role="", api_key=None):
-        if any(a["name"] == name for a in self.registry.read()["agents"].values()):
+        if any(agent["name"] == name for agent in self.registry.read()["agents"].values()):
             raise RegistryError("已有同名 Agent")
-        agent = self.client.create_agent(self._server_name("agent", name), description=f"mas-context-lab run:{self.registry.directory.name}")
+        agent = self.client.create_agent(
+            self._server_name("agent", name),
+            description=f"mas-context-lab run:{self.registry.directory.name}",
+        )
         aid = agent["id"]
         with self.registry.transaction() as state:
             state["agents"][aid] = {"name": name, "raft_name": agent["name"], "role": role, "groups": []}
         self.env.ensure_agent(aid)
         if api_key:
             self.bind_key(aid, api_key)
+        self._enroll_agent(aid)
         self.reload()
         return aid
 
+    def _enroll_agent(self, aid):
+        state = self.registry.read()
+        for cid, channel in state["channels"].items():
+            if not isinstance(channel, dict) or channel.get("archived") or channel.get("archivedAt"):
+                continue
+            if aid not in self._desired_channel_members(state, cid):
+                continue
+            try:
+                actual = self._raft_member_ids(cid)
+            except Exception:
+                actual = set(channel.get("members") or [])
+            if aid not in actual:
+                self._sync_channel_member(aid, cid, True)
+
     def bind_key(self, aid, api_key):
-        if getattr(self,"observer",None):self.observer.trace.register_secret(api_key)
+        if getattr(self, "observer", None):
+            self.observer.trace.register_secret(api_key)
         self.api_keys[aid] = api_key
         self.harness.set_api_key(aid, api_key)
-        save_keys(self.key_path, self.generation, {key: value for key, value in self.api_keys.items() if key in self.registry.read()["agents"]})
+        save_keys(
+            self.key_path,
+            self.generation,
+            {key: value for key, value in self.api_keys.items() if key in self.registry.read()["agents"]},
+        )
 
-    def create_channel(self, name, *, groups=(), agents=(), wake_mode="all"):
+    def _resolve_binding(self, state, members, groups, agents):
+        wildcard = False
+        selectors = []
+        norm_groups = []
+        norm_agents = []
+        group_ids = {info["name"]: gid for gid, info in state["groups"].items() if isinstance(info, dict) and info.get("name")}
+        agent_ids = {info["name"]: aid for aid, info in state["agents"].items() if isinstance(info, dict) and info.get("name")}
+
+        def add_group(gid):
+            if gid not in norm_groups:
+                norm_groups.append(gid)
+
+        def add_agent(aid):
+            if aid not in norm_agents:
+                norm_agents.append(aid)
+
+        def take(token):
+            nonlocal wildcard
+            if not isinstance(token, str) or not token.strip():
+                raise RegistryError("Channel 成员选择器必须是非空字符串")
+            token = token.strip()
+            if token in state["groups"]:
+                add_group(token)
+                return
+            if token in state["agents"]:
+                add_agent(token)
+                return
+            selector = normalize_selector(
+                token,
+                groups=set(group_ids),
+                agent_names=set(agent_ids),
+                allow_wildcard=True,
+                label="channel.members",
+            )
+            if selector not in selectors:
+                selectors.append(selector)
+            if selector == "*":
+                wildcard = True
+            elif selector.startswith("group:"):
+                add_group(group_ids[selector[len("group:"):]])
+            elif selector.startswith("agent:"):
+                add_agent(agent_ids[selector[len("agent:"):]])
+
+        for token in list(members or []) + list(groups or []) + list(agents or ()):
+            take(token)
+        return wildcard, selectors, norm_groups, norm_agents
+
+    def create_channel(
+        self,
+        name,
+        *,
+        members=None,
+        groups=(),
+        agents=(),
+        wake_mode="all",
+        kind="collab",
+        task_id=None,
+        adhoc=False,
+        created_by=None,
+        topic=None,
+    ):
+        if not isinstance(name, str) or not name.strip():
+            raise RegistryError("Channel 名称不能为空")
+        name = name.strip()
+        if kind not in {"collab", "task"}:
+            raise RegistryError("Channel kind 必须是 collab 或 task")
+        if adhoc and kind != "collab":
+            raise RegistryError("临时频道只能是协作频道")
         if wake_mode not in {"all", "mention_only", "none"}:
             raise RegistryError("Channel wake_mode 必须是 all、mention_only 或 none")
+        if topic is not None:
+            if not isinstance(topic, str):
+                raise RegistryError("Channel topic 必须是字符串")
+            topic = topic.strip()[:200] or None
         state = self.registry.read()
-        if any(c["name"] == name for c in state["channels"].values()):
+        if any(channel.get("name") == name for channel in state["channels"].values() if isinstance(channel, dict)):
             raise RegistryError("已有同名 Channel")
-        norm_groups = list(dict.fromkeys(groups))
-        norm_agents = list(dict.fromkeys(agents))
-        if any(gid not in state["groups"] for gid in norm_groups):
-            raise RegistryError("Channel 引用了不存在的 Group")
-        if any(aid not in state["agents"] for aid in norm_agents):
-            raise RegistryError("Channel 引用了不存在的 Agent")
-        channel = self.client.create_channel(
-            self._server_name("channel", name),
-            visibility="private",
-            description=f"mas-context-lab run:{self.registry.directory.name}",
-        )
+        wildcard, selectors, norm_groups, norm_agents = self._resolve_binding(state, members, groups, agents)
+        raft_requested = self._server_name("channel", name)
+        kwargs = {
+            "visibility": "private",
+            "description": f"mas-context-lab run:{self.registry.directory.name}",
+        }
+        if task_id:
+            kwargs["task_id"] = task_id
+        channel = self.client.create_channel(raft_requested, **kwargs)
         cid = channel["id"]
+        raft_name = channel.get("name") or raft_requested
         with self.registry.transaction() as data:
             data["channels"][cid] = {
+                "id": cid,
                 "name": name,
-                "raft_name": channel["name"],
+                "raft_name": raft_name,
+                "kind": kind,
+                "task_id": task_id,
+                "adhoc": bool(adhoc),
+                "created_by": created_by,
+                "topic": topic,
+                "wildcard": wildcard,
+                "members_selectors": selectors,
                 "groups": norm_groups,
                 "agents": norm_agents,
                 "members": [],
                 "wake_mode": wake_mode,
             }
         self.reload()
-        self.env.ensure_channels([(cid, cid)], force=True)
         for aid in sorted(self._desired_channel_members(self.registry.read(), cid)):
             self._sync_channel_member(aid, cid, True)
         return cid
@@ -428,45 +510,47 @@ class RunController:
     def create_group(self, name):
         if not isinstance(name, str) or not name.strip():
             raise RegistryError("Group 名称不能为空")
-        existing = next((gid for gid, g in self.registry.read()["groups"].items() if g["name"] == name), None)
+        existing = next((gid for gid, group in self.registry.read()["groups"].items() if group["name"] == name), None)
         if existing is not None:
             return existing
         gid = "G" + uuid4().hex
         with self.registry.transaction() as state:
-            existing = next((k for k, g in state["groups"].items() if g["name"] == name), None)
+            existing = next((key for key, group in state["groups"].items() if group["name"] == name), None)
             if existing is not None:
                 return existing
             state["groups"][gid] = {"name": name}
         return gid
 
     def _sync_channel_member(self, aid, cid, joined):
-        # A durable desired membership repairs interrupted Raft/OS grant or revoke operations.
         with self.registry.transaction() as data:
             opkey = f"membership:{aid}:{cid}"
             data["operations"][opkey] = {"kind": "membership", "agent": aid, "channel": cid, "joined": joined}
         if joined:
-            if aid not in {a["id"] for a in self.client.agent_members(cid)}:
-                self.client.add_agent(cid, aid)
+            if aid not in self._raft_member_ids(cid):
+                self.client.add_member(cid, aid)
             self.env.ensure_agent(aid)
-            self.env.grant_channel(aid, cid, cid)
         else:
             self.env.stop_agent(aid)
-            if aid in {a["id"] for a in self.client.agent_members(cid)}:
-                self.client.remove_agent(cid, aid)
-            if getattr(self, "observer", None):
-                self.observer.trace.emit(
+            if aid in self._raft_member_ids(cid):
+                self.client.remove_member(cid, aid)
+            observer = getattr(self, "observer", None)
+            if observer:
+                observer.trace.emit(
                     "agent.channel_left",
                     agent_id=aid,
                     channel_id=cid,
                     data={"time_semantics": "successful_server_removal_confirmation_not_transition_time"},
                 )
-            self.env.revoke_channel(aid, cid)
-        if getattr(self, "observer", None):
-            self.observer.trace.emit(
+        observer = getattr(self, "observer", None)
+        if observer:
+            observer.trace.emit(
                 "channel.permission_applied",
                 agent_id=aid,
                 channel_id=cid,
-                data={"status": "granted" if joined else "revoked", "semantics": "permission_operation_not_proof_of_read"},
+                data={
+                    "status": "granted" if joined else "revoked",
+                    "semantics": "raft_membership_not_world_permission",
+                },
             )
         with self.registry.transaction() as data:
             members = data["channels"][cid]["members"]
@@ -482,6 +566,8 @@ class RunController:
             raise RegistryError("Agent/Channel 不属于本 Run")
         channel = state["channels"][cid]
         if not joined:
+            if channel.get("wildcard") or "*" in (channel.get("members_selectors") or ()):
+                raise RegistryError("全员频道不能单独移除成员")
             bound = set(channel.get("groups") or [])
             if bound & set(state["agents"][aid].get("groups") or []):
                 raise RegistryError("该 Agent 通过绑定 Group 拥有此 Channel 权限；请用 leave 从对应 Group 移除")
@@ -503,6 +589,8 @@ class RunController:
                 data["agents"][aid]["groups"].append(gid)
         state = self.registry.read()
         for cid, channel in state["channels"].items():
+            if channel.get("archived") or channel.get("archivedAt"):
+                continue
             if gid in (channel.get("groups") or []):
                 self._sync_channel_member(aid, cid, True)
         with self.registry.transaction() as data:
@@ -513,23 +601,29 @@ class RunController:
         if aid not in state["agents"] or gid not in state["groups"]:
             raise RegistryError("Agent 或 Group 不属于本 Run")
         self.env.stop_agent(aid)
-        # Persist removal intent before network calls; resume replays it.
         with self.registry.transaction() as data:
             data["operations"][f"leave:{aid}:{gid}"] = {"kind": "leave_group", "agent": aid, "group": gid}
             groups = data["agents"][aid]["groups"]
             if gid in groups:
                 groups.remove(gid)
         state = self.registry.read()
-        for cid in state["channels"]:
+        for cid, channel in state["channels"].items():
+            if channel.get("archived") or channel.get("archivedAt"):
+                continue
             if aid not in self._desired_channel_members(state, cid):
-                actual = {a["id"] for a in self.client.agent_members(cid)}
-                if aid in actual or aid in state["channels"][cid].get("members", []):
+                try:
+                    actual = self._raft_member_ids(cid)
+                except Exception:
+                    actual = set()
+                if aid in actual or aid in channel.get("members", []):
                     self._sync_channel_member(aid, cid, False)
         with self.registry.transaction() as data:
             data["operations"].pop(f"leave:{aid}:{gid}", None)
 
     def reconcile_members(self):
         state = self.registry.read()
+        for aid in list(state.get("agents") or {}):
+            self.env.ensure_agent(aid)
         for op in list(state["operations"].values()):
             if op.get("kind") == "membership":
                 self._sync_channel_member(op["agent"], op["channel"], op["joined"])
@@ -539,43 +633,67 @@ class RunController:
                 self.join_group(op["agent"], op["group"])
         state = self.registry.read()
         for cid, channel in state["channels"].items():
-            actual = {a["id"] for a in self.client.agent_members(cid)}
+            if not isinstance(channel, dict) or channel.get("archived") or channel.get("archivedAt"):
+                continue
+            try:
+                actual = self._raft_member_ids(cid)
+            except Exception:
+                actual = set()
             desired = self._desired_channel_members(state, cid)
-            for aid in sorted(desired):
-                if aid in actual:
-                    self.env.ensure_agent(aid)
-                    self.env.grant_channel(aid, cid, cid)
-                else:
-                    self._sync_channel_member(aid, cid, True)
-            for aid in sorted((actual | set(channel.get("members", []))) - desired):
+            for aid in sorted(desired - actual):
+                self._sync_channel_member(aid, cid, True)
+            extras = (actual | set(channel.get("members") or [])) - desired
+            for aid in sorted(extras):
                 if aid in state["agents"]:
                     self._sync_channel_member(aid, cid, False)
                 elif aid in actual:
-                    self.client.remove_agent(cid, aid)
+                    self.client.remove_member(cid, aid)
             with self.registry.transaction() as data:
-                data["channels"][cid]["members"] = sorted(desired)
+                if cid in data["channels"]:
+                    data["channels"][cid]["members"] = sorted(desired)
 
     def target(self, target_id=None):
         tid = target_id or self.current
         if not tid:
-            raise RegistryError("先 use 频道或 Thread")
-        info = self.client.get_channel(tid)
-        parent = info.get("parentChannelId") if info.get("type") == "thread" else tid
-        if parent not in self.registry.read()["channels"]:
+            raise RegistryError("先 use 频道")
+        state = self.registry.read()
+        if tid not in state["channels"]:
             raise RegistryError("目标不属于本 Run")
-        return info, parent
+        stored = state["channels"][tid]
+        info = None
+        try:
+            info = self.client.get_channel(tid)
+        except Exception:
+            info = None
+        if not isinstance(info, dict):
+            info = {}
+        merged = dict(info)
+        merged["id"] = tid
+        merged["name"] = stored.get("name") or merged.get("name") or tid
+        merged["raft_name"] = stored.get("raft_name") or merged.get("name")
+        merged["kind"] = self._channel_kind(stored)
+        merged["task_id"] = stored.get("task_id")
+        merged["wake_mode"] = stored.get("wake_mode", "all")
+        return merged, tid
 
-    def board(self, cid):
+    def board(self):
         state = self.registry.read()
         fsm = self.tasks.machine(state)
-        tasks = self.tasks.list(cid)
+        agents = state.get("agents") or {}
+        tasks = [task for task in (state.get("tasks") or {}).values() if isinstance(task, dict)]
         sections = []
         for status in fsm.states:
-            lines = [
-                f"  {t['id']}  [{t['phase']}]  {t['title']}  {t['assignee_agent_id'] or '-'}  Thread={t['thread_id']}"
-                for t in tasks
-                if t["status"] == status
-            ]
+            lines = []
+            for task in tasks:
+                if task.get("status") != status:
+                    continue
+                owner = task.get("assignee_agent_id")
+                if owner and owner in agents:
+                    assignee = agents[owner].get("name") or owner
+                else:
+                    assignee = "-"
+                channel_id = task.get("channel_id") or "-"
+                lines.append(f"  {task['id']}  [{task.get('phase')}]  {task.get('title')}  {assignee}  {channel_id}")
             sections.append(f"[{status}]\n" + "\n".join(lines))
         return "\n".join(sections)
 
@@ -583,73 +701,70 @@ class RunController:
         return execute_command(self, line)
 
     def _targets(self):
-        # ponytail: polling scans Run history; use incremental target discovery
-        # if experiments grow beyond a few channels and Threads.
         state = self.registry.read()
-        targets = [self.client.get_channel(cid) for cid in state["channels"]]
-        known = {t["id"] for t in targets}
-        for cid in state["channels"]:
-            for info in self.client.threads(cid):
-                if info["id"] not in known:
-                    targets.append(info)
-                    known.add(info["id"])
-        return [t for t in targets if not t.get("archivedAt")]
+        targets = []
+        for cid, stored in state["channels"].items():
+            if not isinstance(stored, dict) or stored.get("archived") or stored.get("archivedAt"):
+                continue
+            live = None
+            try:
+                live = self.client.get_channel(cid)
+            except Exception:
+                live = None
+            if isinstance(live, dict) and (live.get("archivedAt") or live.get("archived")):
+                continue
+            targets.append({
+                "id": cid,
+                "name": stored.get("name") or (live or {}).get("name") or cid,
+                "raft_name": stored.get("raft_name") or stored.get("name") or cid,
+                "kind": self._channel_kind(stored),
+                "task_id": stored.get("task_id"),
+                "wake_mode": stored.get("wake_mode", "all"),
+            })
+        return targets
 
-    def _board_check(self, aid, cid, state):
-        fsm = self.tasks.machine(state)
-        actor = self._actor_for(aid, state)
-        opened = [
-            t for t in state['tasks'].values()
-            if t['channel_id'] == cid
-            and fsm.is_unassigned(t['status'])
-            and fsm.is_eligible(actor, t, is_member=True)
-        ]
-        revision = state.get('board_revisions', {}).get(cid, 1 if opened else 0)
-        session = state['sessions'].get(f'{aid}:{cid}', {})
-        checked = int(session.get('board_seen', 0))
-        recheck_rev = int(session.get('board_recheck_rev', 0))
-        recheck_seen = int(session.get('board_recheck_seen', 0))
-        if opened and (revision > checked or recheck_rev > recheck_seen):
-            return revision, recheck_rev, opened
-        return revision, recheck_rev, []
-
-    def _has_triggering_messages(self, aid, tid, target, state, task, seen_floor):
-        rows = self.client.messages(tid, seen_floor)
-        fresh = [r for r in rows if not is_system(r) and r.get("senderId") != aid and message_text(r)]
+    def _has_triggering_messages(self, aid, cid, target, state, task, seen_floor):
+        rows = self.client.messages(cid, seen_floor)
+        fresh = [row for row in rows if not is_system(row) and row.get("senderId") != aid and message_text(row)]
         if not fresh:
             return False
-        if target.get("type") != "thread":
-            channel_cfg = state["channels"].get(tid, {})
-            wake_mode = channel_cfg.get("wake_mode", "all")
-            if wake_mode == "none":
-                return False
-            # Task roots are bulletin entries, not a broadcast to every member.
-            roots = {op.get("root_id") for op in state["operations"].values() if op.get("kind") == "create_task"}
-            non_root = [r for r in fresh if r["id"] not in roots]
-            if not non_root:
-                return False
-            if wake_mode == "mention_only":
-                agent = state["agents"][aid]
-                return any(mentions_agent(row, aid, agent["raft_name"]) for row in non_root)
-            return True
-        if task and task["assignee_agent_id"] == aid:
-            return True
-        if aid in {a["id"] for a in self.client.thread_followers(tid)}:
-            return True
+        channel = state["channels"].get(cid) or {}
+        kind = self._channel_kind(channel or target)
         agent = state["agents"][aid]
-        return any(mentions_agent(row, aid, agent["raft_name"]) for row in fresh)
+        handle = agent["raft_name"]
+        mentioned = any(mentions_agent(row, aid, handle) for row in fresh)
+        if kind == "task":
+            if task is None:
+                return mentioned
+            fsm = self.tasks.machine(state)
+            if fsm.is_terminal(task.get("status")):
+                return False
+            if aid in (task.get("active_members") or []):
+                return True
+            return mentioned
+        wake_mode = channel.get("wake_mode", target.get("wake_mode", "all"))
+        if wake_mode == "none":
+            return False
+        if wake_mode == "mention_only":
+            return mentioned
+        return True
 
     def _eligible(self, aid, target, state):
-        tid = target["id"]
-        cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
+        cid = target["id"]
         try:
             self.require_member(aid, cid)
         except RegistryError:
             return False
+        channel = state["channels"].get(cid) or {}
+        kind = self._channel_kind(channel or target)
+        task = None
+        if kind == "task":
+            task_id = channel.get("task_id") or target.get("task_id")
+            if task_id:
+                task = (state.get("tasks") or {}).get(task_id)
         fsm = self.tasks.machine(state)
-        progress = state["sessions"].get(f"{aid}:{tid}", {})
+        progress = (state.get("sessions") or {}).get(f"{aid}:{cid}", {})
         pending = progress.get("pending")
-        task = next((t for t in state["tasks"].values() if t["thread_id"] == tid), None)
         if isinstance(pending, dict):
             if not pending.get("held"):
                 return True
@@ -657,41 +772,62 @@ class RunController:
                 return False
             if pending.get("held_needs_review") or progress.get("wake"):
                 return True
-            seen_floor = max(int(progress.get("seen", 0)), int(pending.get("held_at_seq", pending.get("seen", 0))))
-            return self._has_triggering_messages(aid, tid, target, state, task, seen_floor)
+            seen_floor = max(int(progress.get("seen", 0) or 0), int(pending.get("held_at_seq", pending.get("seen", 0)) or 0))
+            return self._has_triggering_messages(aid, cid, target, state, task, seen_floor)
         if pending:
             return True
         if task and fsm.is_terminal(task["status"]):
             return False
         if progress.get("wake"):
             return True
-        if target.get('type') != 'thread' and self._board_check(aid, cid, state)[2]:
-            return True
-        return self._has_triggering_messages(aid, tid, target, state, task, int(progress.get("seen", 0)))
+        return self._has_triggering_messages(aid, cid, target, state, task, int(progress.get("seen", 0) or 0))
+
+    def _claim_queue_check(self, aid, state):
+        fsm = self.tasks.machine(state)
+        actor = self._actor_for(aid, state)
+        opened = []
+        for task in (state.get("tasks") or {}).values():
+            if not isinstance(task, dict):
+                continue
+            try:
+                if fsm.is_unassigned(task.get("status")) and fsm.is_eligible(actor, task, is_member=True):
+                    opened.append(task)
+            except RegistryError:
+                continue
+        sessions = state.get("sessions") or {}
+        claim_sess = sessions.get(f"{aid}:{CLAIM_TARGET_ID}") or {}
+        if not opened:
+            rev = int(state.get("task_queue_revision") or 0)
+            recheck_rev = int(claim_sess.get("recheck_rev") or 0)
+            return rev, recheck_rev, []
+        rev = int(state.get("task_queue_revision") or 1)
+        prefix = f"{aid}:"
+        recheck_rev = int(claim_sess.get("recheck_rev") or 0)
+        for key, sess in sessions.items():
+            if isinstance(key, str) and key.startswith(prefix) and isinstance(sess, dict):
+                recheck_rev = max(recheck_rev, int(sess.get("recheck_rev") or 0))
+        checked = int(claim_sess.get("queue_seen") or 0)
+        recheck_seen = int(claim_sess.get("recheck_seen") or 0)
+        if rev > checked or recheck_rev > recheck_seen:
+            return rev, recheck_rev, opened
+        return rev, recheck_rev, []
 
     def poll(self):
-        poll_lock = self.__dict__.setdefault('_poll_lock', threading.Lock())
+        poll_lock = self.__dict__.setdefault("_poll_lock", threading.Lock())
         with poll_lock:
-            if time.monotonic() - getattr(self, '_native_tasks_polled_at', 0) > 15:
-                self.tasks.sync_native()
-                self._native_tasks_polled_at = time.monotonic()
-            if time.monotonic() - getattr(self, '_receipts_polled_at', 0) > 2:
+            if time.monotonic() - getattr(self, "_receipts_polled_at", 0) > 2:
                 self._task_receipts()
                 self._receipts_polled_at = time.monotonic()
-            if getattr(self, 'observer', None) and time.monotonic() - getattr(self, '_trace_polled_at', 0) > 2:
+            if getattr(self, "observer", None) and time.monotonic() - getattr(self, "_trace_polled_at", 0) > 2:
                 self.observer.scan_messages(self.client, self._targets())
                 self._trace_polled_at = time.monotonic()
-            if not getattr(self, '_sync_thread_active', False) and self._has_active_agents() and time.monotonic() - getattr(self, '_last_file_sync', 0.0) > 2:
-                self._sync_files_safe()
             if tick_events(self):
                 self._last_activity_at = time.monotonic()
             self._spawn_thinkers()
             self._poll_count = getattr(self, "_poll_count", 0) + 1
         return ""
 
-    def is_quiescent(self, now: float | None = None) -> bool:
-        """Return True only when all blocking events fired, no turns/retries are active,
-        no task completion receipts are pending, and no agent has eligible unread/board work."""
+    def is_quiescent(self, now=None) -> bool:
         now = time.monotonic() if now is None else float(now)
         if getattr(self, "_poll_count", 0) < 1:
             return False
@@ -707,10 +843,13 @@ class RunController:
         fsm = self.tasks.machine(state)
         tasks = state.get("tasks") or {}
         for op in (state.get("operations") or {}).values():
-            if isinstance(op, dict) and op.get("kind") == "create_task" and op.get("handoff"):
-                task = tasks.get(op.get("id"))
-                if task and fsm.is_terminal(task.get("status")) and not op.get("receipt_sent"):
-                    return False
+            if not isinstance(op, dict) or op.get("kind") != "create_task" or not op.get("requester_agent_id"):
+                continue
+            task = tasks.get(op.get("id"))
+            if not task or not fsm.is_terminal(task.get("status")):
+                continue
+            if not op.get("receipt_sent") and not op.get("receipt_skipped"):
+                return False
         targets = self._targets()
         keys = getattr(self, "api_keys", {})
         for aid in (state.get("agents") or {}):
@@ -719,14 +858,15 @@ class RunController:
             for target in targets:
                 if self._eligible(aid, target, state):
                     return False
+            if self._claim_queue_check(aid, state)[2]:
+                return False
         return True
 
     def _spawn_thinkers(self, force=False):
         if self.stop_runs.is_set() or (not force and not self.auto_run):
             return
         targets = self._targets()
-        agent_ids = list(self.registry.read()["agents"])
-        for aid in agent_ids:
+        for aid in list(self.registry.read()["agents"]):
             with self.lock:
                 if aid in self._thinking_agents or self._retry_after.get(aid, 0) > time.monotonic():
                     continue
@@ -735,83 +875,127 @@ class RunController:
             state = self.registry.read()
             if aid not in state["agents"]:
                 continue
-            thread_targets = []
-            channel_targets = []
+            task_targets = []
+            collab_targets = []
             held_targets = []
             for target in targets:
-                pending = state["sessions"].get(f"{aid}:{target['id']}", {}).get("pending")
+                pending = (state.get("sessions") or {}).get(f"{aid}:{target['id']}", {}).get("pending")
                 if isinstance(pending, dict) and pending.get("held"):
                     held_targets.append(target)
-                elif target.get("type") == "thread":
-                    thread_targets.append(target)
+                    continue
+                if target.get("kind") == "task":
+                    task_targets.append(target)
                 else:
-                    channel_targets.append(target)
-            for target in (*thread_targets, *channel_targets, *held_targets):
+                    collab_targets.append(target)
+            chosen = None
+            mode = None
+            for target in task_targets:
                 if self._eligible(aid, target, state):
-                    with self.lock:
-                        if self.stop_runs.is_set() or aid in self._thinking_agents:
-                            break
-                        self._thinking_agents.add(aid)
-                        self._last_activity_at = time.monotonic()
-                    threading.Thread(target=self._work, args=(aid, target), daemon=True).start()
+                    chosen, mode = target, "channel"
                     break
+            if mode is None:
+                for target in collab_targets:
+                    if self._eligible(aid, target, state):
+                        chosen, mode = target, "channel"
+                        break
+            if mode is None and self._claim_queue_check(aid, state)[2]:
+                mode = "claim"
+            if mode is None:
+                for target in held_targets:
+                    if self._eligible(aid, target, state):
+                        chosen, mode = target, "channel"
+                        break
+            if mode is None:
+                continue
+            with self.lock:
+                if self.stop_runs.is_set() or aid in self._thinking_agents:
+                    continue
+                self._thinking_agents.add(aid)
+                self._last_activity_at = time.monotonic()
+            if mode == "claim":
+                threading.Thread(target=self._work_claim, args=(aid,), daemon=True).start()
+            else:
+                threading.Thread(target=self._work, args=(aid, chosen), daemon=True).start()
+
+    def _fail_work(self, aid, target_id, exc):
+        error_event = {"op": "work_failed", "agent_id": aid, "target_id": target_id, "error_type": type(exc).__name__}
+        if getattr(exc, "code", None):
+            error_event["error_code"] = exc.code
+        if getattr(exc, "status", None) is not None:
+            error_event["http_status"] = exc.status
+        if getattr(self, "trace", None):
+            self.trace.append(error_event)
+        try:
+            name = self.registry.read()["agents"][aid]["name"]
+        except Exception:
+            name = aid
+        self._note(f"{name}: {exc}")
+        runtime = getattr(self, "runtime", RuntimeConfig())
+        delay = runtime.held_backoff_seconds if getattr(exc, "code", None) == "send_held" else runtime.error_backoff_seconds
+        with self.lock:
+            self._retry_after[aid] = time.monotonic() + delay
 
     def _work(self, aid, target):
         try:
             self.reply_once(aid, target)
         except Exception as exc:
-            error_event = {'op': 'work_failed', 'agent_id': aid, 'target_id': target['id'], 'error_type': type(exc).__name__}
-            if getattr(exc, 'code', None):
-                error_event['error_code'] = exc.code
-            if getattr(exc, 'status', None) is not None:
-                error_event['http_status'] = exc.status
-            self.trace.append(error_event)
-            self._note(f"{self.registry.read()['agents'][aid]['name']}: {exc}")
-            runtime = getattr(self, "runtime", RuntimeConfig())
-            delay = runtime.held_backoff_seconds if getattr(exc, 'code', None) == 'send_held' else runtime.error_backoff_seconds
+            self._fail_work(aid, target["id"], exc)
+        finally:
             with self.lock:
-                self._retry_after[aid] = time.monotonic() + delay
+                self._thinking_agents.discard(aid)
+                self._last_activity_at = time.monotonic()
+
+    def _work_claim(self, aid):
+        try:
+            self.claim_once(aid)
+        except Exception as exc:
+            self._fail_work(aid, CLAIM_TARGET_ID, exc)
         finally:
             with self.lock:
                 self._thinking_agents.discard(aid)
                 self._last_activity_at = time.monotonic()
 
     def _raft_key(self, aid):
-        key_lock = self.__dict__.setdefault('_key_lock', threading.Lock())
+        key_lock = self.__dict__.setdefault("_key_lock", threading.Lock())
         with key_lock:
             if aid not in self.raft_keys:
                 self.raft_keys[aid] = self.client.mint_agent_key(aid)
             return self.raft_keys[aid]
 
     def _publish(self, aid, target, pending, continue_anyway=False):
-        cid = target.get("parentChannelId") if target.get("type") == "thread" else target["id"]
-        name = self.registry.read()["channels"][cid]["raft_name"]
-        ref = f"#{name}" + (":" + target["parentMessageId"][:8] if target.get("type") == "thread" else "")
-        self._sync_files_safe()
+        cid = target["id"]
+        channel = self.registry.read()["channels"][cid]
+        raft_name = channel.get("raft_name") or channel["name"]
         observer = getattr(self, "observer", None)
         receipt = None
         if pending["body"]:
             with observer.submission(aid, target, pending) if observer else nullcontext():
-                receipt = self.client.send_as_agent(self._raft_key(aid), name, pending['body'], pending['seen'],
-                    target=ref, idempotency_key=pending['id'], continue_anyway=continue_anyway)
+                receipt = self.client.send_as_agent(
+                    self._raft_key(aid),
+                    raft_name,
+                    pending["body"],
+                    pending["seen"],
+                    target=f"#{raft_name}",
+                    idempotency_key=pending["id"],
+                    continue_anyway=continue_anyway,
+                )
         if observer:
             observer.delivered(aid, target, pending, receipt)
         return receipt
 
     def _deliver(self, aid, target, pending, continue_anyway=False):
-        tid = target["id"]
-        cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
+        cid = target["id"]
         self.require_member(aid, cid)
         try:
             self._publish(aid, target, pending, continue_anyway)
         except RaftError as exc:
             if not continue_anyway and getattr(exc, "code", None) == "send_held":
                 held_count = int(pending.get("held_count", 0)) + 1
-                seen_seq = int(pending.get("seen", 0))
+                seen_seq = int(pending.get("seen", 0) or 0)
                 held_at_seq = seen_seq
                 try:
-                    rows = self.client.messages(tid, seen_seq)
-                    held_at_seq = max((int(r.get("seq", 0)) for r in rows), default=seen_seq)
+                    rows = self.client.messages(cid, seen_seq)
+                    held_at_seq = max((int(row.get("seq") or 0) for row in rows), default=seen_seq)
                 except Exception:
                     pass
                 max_rereviews = getattr(getattr(self, "runtime", None), "max_held_rereviews", MAX_HELD_REREVIEWS)
@@ -822,161 +1006,258 @@ class RunController:
                     "held_needs_review": held_count <= max_rereviews,
                     "held_at_seq": held_at_seq,
                 }
-                self.registry.update_progress(aid, tid, pending=held_pending)
-                self.trace.append({
-                    "op": "result_held",
-                    "agent_id": aid,
-                    "target_id": tid,
-                    "result_id": pending["id"],
-                    "seen": seen_seq,
-                    "held_count": held_count,
-                    "error_code": exc.code,
-                })
+                self.registry.update_progress(aid, cid, pending=held_pending)
+                if getattr(self, "trace", None):
+                    self.trace.append({
+                        "op": "result_held",
+                        "agent_id": aid,
+                        "target_id": cid,
+                        "result_id": pending["id"],
+                        "seen": seen_seq,
+                        "held_count": held_count,
+                        "error_code": exc.code,
+                    })
             raise
-        board = {}
-        if 'board_seen' in pending:
-            board['board_seen'] = pending['board_seen']
-        if 'board_recheck_seen' in pending:
-            board['board_recheck_seen'] = pending['board_recheck_seen']
-        self.registry.update_progress(aid, tid, pending=None, seen=pending["seen"], wake=False, **board)
-        self.trace.append({"op": "delivered", "agent_id": aid, "target_id": tid,
-                           "result_id": pending["id"], "seen": pending["seen"], 'published': bool(pending['body'])})
-        self._note(f"{self.registry.read()['agents'][aid]['name']} → {tid}: {pending['body'] or '(无需公开回复)'}")
+        self.registry.update_progress(aid, cid, pending=None, seen=pending["seen"], wake=False)
+        if getattr(self, "trace", None):
+            self.trace.append({
+                "op": "delivered",
+                "agent_id": aid,
+                "target_id": cid,
+                "result_id": pending["id"],
+                "seen": pending["seen"],
+                "published": bool(pending["body"]),
+            })
+        try:
+            name = self.registry.read()["agents"][aid]["name"]
+        except Exception:
+            name = aid
+        self._note(f"{name} → {cid}: {pending['body'] or '(无需公开回复)'}")
+
+    def _readonly_workspace_dirs(self, actor):
+        gateway = self._ensure_world_loaded()
+        if gateway is None or not getattr(gateway, "has_workspaces", False):
+            return ()
+        try:
+            projections = gateway.workspace_projections_for([actor]) or {}
+        except Exception:
+            return ()
+        spec = projections.get(actor.get("name")) or projections.get(actor.get("agent_id")) or {}
+        found = []
+        for pair in spec.get("readonly") or []:
+            ws_id = pair[0] if isinstance(pair, (list, tuple)) and pair else pair
+            if not isinstance(ws_id, str) or not ws_id:
+                continue
+            candidates = []
+            if hasattr(self.env, "readonly_workspace_path"):
+                try:
+                    candidates.append(self.env.readonly_workspace_path(ws_id))
+                except Exception:
+                    pass
+            data_root = getattr(self.env, "data_root", None)
+            if data_root is not None:
+                candidates.append(Path(data_root) / "workspaces_ro" / ws_id)
+            for path in candidates:
+                try:
+                    if Path(path).exists():
+                        found.append(Path(path))
+                        break
+                except OSError:
+                    continue
+        return tuple(found)
 
     @observed_reply
     def reply_once(self, aid, target):
-        tid = target["id"]
-        cid = target.get("parentChannelId") if target.get("type") == "thread" else tid
+        cid = target["id"]
         self.require_member(aid, cid)
-        progress = self.registry.progress(aid, tid)
+        progress = self.registry.progress(aid, cid)
         pending_existing = progress.get("pending")
         held_pending = None
         if isinstance(pending_existing, dict) and pending_existing.get("held"):
             held_pending = pending_existing
         elif pending_existing:
-            # Never run tools again merely because the result could not send.
             self._deliver(aid, target, pending_existing)
             return
         state = self.registry.read()
         fsm = self.tasks.machine(state)
-        task = next((t for t in state["tasks"].values() if t["thread_id"] == tid), None)
+        channel = state["channels"][cid]
+        task = None
+        if self._channel_kind(channel) == "task" and channel.get("task_id"):
+            task = (state.get("tasks") or {}).get(channel["task_id"])
         if task and fsm.is_terminal(task["status"]) and not (held_pending and held_pending.get("held_needs_review")):
             return
-        rows = self.client.messages(tid)
-        if getattr(self,"observer",None):self.observer.observe_messages(rows,tid,cid)
-        if target.get('type') != 'thread':
-            board_revision, board_recheck_rev, opened = self._board_check(aid, cid, state)
-        else:
-            board_revision, board_recheck_rev, opened = None, None, []
-        # Scheduling filters task announcements; rendering must include them so
-        # the Agent actually reads every message acknowledged to Raft.
-        effective_seen = int(progress.get("seen", 0))
+        rows = self.client.messages(cid)
+        observer = getattr(self, "observer", None)
+        if observer:
+            observer.observe_messages(rows, cid)
+        effective_seen = int(progress.get("seen", 0) or 0)
         if held_pending:
-            effective_seen = max(effective_seen, int(held_pending.get("seen", 0)))
-        unread = [r for r in rows if int(r.get("seq", 0)) > effective_seen]
-        batch = self.policy.pending_batch(rows_to_messages(unread, tid))
-        consumed = max((m.seq for m in batch), default=effective_seen)
-        if held_pending and unread and len(batch) == sum(1 for r in unread if message_text(r)):
-            consumed = max(consumed, max(int(r.get("seq", 0)) for r in unread))
-        fresh = [r for r in unread if int(r.get("seq", 0)) <= consumed]
-        context_rows = [r for r in rows if int(r.get("seq", 0)) <= consumed]
-        root = None
-        if target.get("type") == "thread":
-            root = next((r for r in self.client.messages(cid) if r["id"] == target["parentMessageId"]), None)
-            if root is None:
-                raise RegistryError("读不到 Thread 根消息，拒绝用不完整上下文执行")
-            budget = getattr(self.policy, "max_bytes", getattr(getattr(self, "runtime", None), "context_max_bytes", 100_000))
-            if len(message_text(root).encode("utf-8")) > budget:
-                raise ValueError("Thread 根消息超过上下文预算；本轮未消费")
-        member_map = {c: {a["id"] for a in self.client.agent_members(c)} for c in state["channels"]}
-        accessible = [
-            c for c in state["channels"]
-            if aid in member_map[c] and aid in self._desired_channel_members(state, c)
-        ]
+            effective_seen = max(effective_seen, int(held_pending.get("seen", 0) or 0))
+        unread = [row for row in rows if int(row.get("seq") or 0) > effective_seen]
+        channel_name = channel.get("name") or cid
+        batch = self.policy.pending_batch(rows_to_messages(unread, channel_name))
+        consumed = max((message.seq for message in batch), default=effective_seen)
+        if held_pending and unread and len(batch) == sum(1 for row in unread if message_text(row)):
+            consumed = max(consumed, max(int(row.get("seq") or 0) for row in unread))
+        fresh = [row for row in unread if int(row.get("seq") or 0) <= consumed]
+        context_rows = [row for row in rows if int(row.get("seq") or 0) <= consumed]
+        actor = self._actor_for(aid, state)
         self.env.ensure_agent(aid)
-        for channel_id in accessible:
-            self.env.grant_channel(aid, channel_id, channel_id)
-        self._sync_files_safe()  # Seeded inputs and atomic outputs must have the shared scope group before execution.
-        run = self.env.agent_run(cid, tid, aid, accessible)
-        header, rendered, is_claim_check_only = build_turn_prompt(
+        readonly_dirs = self._readonly_workspace_dirs(actor)
+        run = self.env.agent_run(aid, cid, readonly_workspace_dirs=readonly_dirs)
+        session_id = progress.get("id")
+        if observer:
+            observer.observe_turn_prepared(
+                aid,
+                cid,
+                sandbox_root=run.cwd,
+                workspace_roots=run.add_dirs,
+                session_id=session_id,
+                platform_task_id=task["id"] if task else None,
+            )
+        header, rendered = build_turn_prompt(
             self, aid, target, state,
-            task=task, root=root, run=run, fresh=fresh, opened=opened, held_pending=held_pending, fsm=fsm,
+            task=task, run=run, fresh=fresh, held_pending=held_pending, fsm=fsm,
         )
-        full_text,full_manifest = rendered(rows_to_messages(context_rows, tid))
-        fresh_text,fresh_manifest = rendered(rows_to_messages(fresh, tid))
-        if root:
-            root_ref={'message_id':root['id'],'source_channel_id':cid,'content_sha256':__import__('hashlib').sha256(message_text(root).encode()).hexdigest()}
-            full_manifest['thread_root']=root_ref;fresh_manifest['thread_root']=root_ref
+        full_text, full_manifest = rendered(rows_to_messages(context_rows, channel_name))
+        fresh_text, fresh_manifest = rendered(rows_to_messages(fresh, channel_name))
         full = header + "\n完整讨论：\n" + full_text
         prompt = header + "\n新增消息：\n" + fresh_text if progress.get("id") else full
-        session_id = progress.get("id")
         self.harness.set_api_key(aid, self.api_keys[aid])
         key = self.env.write_key(self.api_keys[aid])
-        def turn(prompt, session_id):
-            self.trace.append({'op': 'model_start', 'agent_id': aid, 'target_id': tid, 'resume': bool(session_id), 'claim_check': bool(opened)})
+
+        def turn(prompt_text, resume_id):
+            if getattr(self, "trace", None):
+                self.trace.append({
+                    "op": "model_start",
+                    "agent_id": aid,
+                    "target_id": cid,
+                    "resume": bool(resume_id),
+                    "claim_check": False,
+                })
             try:
-                observer=getattr(self,'observer',None)
                 if observer:
-                    with observer.attempt(aid,target,prompt,session_id,run,full_manifest if prompt==full else fresh_manifest,task) as (sink,observed):
-                        options={'event_sink':sink} if isinstance(self.harness,DshHarness) else {}
-                        result=self.harness.turn(aid,prompt,run.cwd,run=run,key_file=key,session_id=session_id,**options)
-                        observed[0]=result
+                    manifest = full_manifest if prompt_text == full else fresh_manifest
+                    with observer.attempt(aid, target, prompt_text, resume_id, run, manifest, task) as (sink, observed):
+                        options = {"event_sink": sink} if isinstance(self.harness, DshHarness) else {}
+                        result = self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id, **options)
+                        observed[0] = result
                         return result
-                return self.harness.turn(aid, prompt, run.cwd, run=run, key_file=key, session_id=session_id)
+                return self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id)
             except Exception as exc:
-                self.trace.append({'op': 'model_failed', 'agent_id': aid, 'target_id': tid, 'error_type': type(exc).__name__})
+                if getattr(self, "trace", None):
+                    self.trace.append({"op": "model_failed", "agent_id": aid, "target_id": cid, "error_type": type(exc).__name__})
                 raise
+
         try:
             with self.lock:
-                tool_sends_before = self.__dict__.setdefault('_agent_tool_send_count', {}).get(aid, 0)
-                self.__dict__.setdefault('_active_prompt_seen', {})[(aid, tid)] = consumed
-                if opened:
-                    self.__dict__.setdefault('_active_claim_checks', {})[aid] = {
-                        'claimed_ids': [],
-                        'in_flight_ids': set(),
-                    }
+                tool_sends_before = self.__dict__.setdefault("_agent_tool_send_count", {}).get(aid, 0)
+                self.__dict__.setdefault("_active_prompt_seen", {})[(aid, cid)] = consumed
             try:
                 result = turn(prompt, session_id)
             except HarnessError as exc:
                 if not (session_id and session_rejected(str(exc))):
-                    # A failed run may have partially executed tools. Keep its
-                    # session for inspection/retry, but never advance seen.
                     if exc.session_id:
-                        self.registry.update_progress(aid, tid, id=exc.session_id)
+                        self.registry.update_progress(aid, cid, id=exc.session_id)
                     raise
-                self.registry.update_progress(aid, tid, id=None)
+                self.registry.update_progress(aid, cid, id=None)
                 key.unlink(missing_ok=True)
                 key = self.env.write_key(self.api_keys[aid])
                 result = turn(full, None)
             with self.lock:
-                used_tool_send = self.__dict__.setdefault('_agent_tool_send_count', {}).get(aid, 0) > tool_sends_before
+                used_tool_send = self.__dict__.setdefault("_agent_tool_send_count", {}).get(aid, 0) > tool_sends_before
             body = explicit_send(result.text)
             if (
                 body is None
                 and "```raft-send" not in result.text
-                and result.text.strip() != 'NO_REPLY'
+                and result.text.strip() != "NO_REPLY"
                 and not used_tool_send
-                and not is_claim_check_only
             ):
                 body = result.text.strip()
             pending = {"id": str(uuid4()), "body": body or "", "seen": consumed}
             if held_pending:
                 pending["held_count"] = int(held_pending.get("held_count", 0))
-            if board_revision is not None:
-                pending['board_seen'] = board_revision
-            if board_recheck_rev is not None:
-                pending['board_recheck_seen'] = board_recheck_rev
-            self.registry.update_progress(aid, tid, id=result.session_id or session_id, pending=pending)
-            if getattr(self,"observer",None):self.observer.saved(pending["id"])
-            self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": tid, "result_id": pending["id"]})
+            self.registry.update_progress(aid, cid, id=result.session_id or session_id, pending=pending)
+            if observer:
+                observer.saved(pending["id"])
+            if getattr(self, "trace", None):
+                self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": cid, "result_id": pending["id"]})
             self._deliver(aid, target, pending)
         finally:
             with self.lock:
-                self.__dict__.setdefault('_active_prompt_seen', {}).pop((aid, tid), None)
-                if opened:
-                    self.__dict__.setdefault('_active_claim_checks', {}).pop(aid, None)
+                self.__dict__.setdefault("_active_prompt_seen", {}).pop((aid, cid), None)
             key.unlink(missing_ok=True)
-            self._sync_files_safe()
+
+    def claim_once(self, aid):
+        state = self.registry.read()
+        rev, recheck_rev, opened = self._claim_queue_check(aid, state)
+        if not opened:
+            return
+        if aid not in getattr(self, "api_keys", {}):
+            raise RegistryError("领取检查需要已绑定的模型 key")
+        fsm = self.tasks.machine(state)
+        prompt = build_claim_prompt(self, aid, state, opened=opened, fsm=fsm)
+        progress = self.registry.progress(aid, CLAIM_TARGET_ID)
+        session_id = progress.get("id")
+        self.env.ensure_agent(aid)
+        run = self.env.agent_run(aid, "claim_queue")
+        self.harness.set_api_key(aid, self.api_keys[aid])
+        key = self.env.write_key(self.api_keys[aid])
+        token = uuid4().hex
+        slot = {"token": token, "claimed_ids": [], "in_flight_ids": set()}
+        with self.lock:
+            self.__dict__.setdefault("_active_claim_turns", {})[aid] = slot
+
+        def turn(prompt_text, resume_id):
+            if getattr(self, "trace", None):
+                self.trace.append({
+                    "op": "model_start",
+                    "agent_id": aid,
+                    "target_id": CLAIM_TARGET_ID,
+                    "resume": bool(resume_id),
+                    "claim_check": True,
+                })
+            try:
+                return self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id)
+            except Exception as exc:
+                if getattr(self, "trace", None):
+                    self.trace.append({
+                        "op": "model_failed",
+                        "agent_id": aid,
+                        "target_id": CLAIM_TARGET_ID,
+                        "error_type": type(exc).__name__,
+                    })
+                raise
+
+        try:
+            try:
+                result = turn(prompt, session_id)
+            except HarnessError as exc:
+                if exc.session_id:
+                    self.registry.update_progress(aid, CLAIM_TARGET_ID, id=exc.session_id)
+                if not (session_id and session_rejected(str(exc))):
+                    raise
+                self.registry.update_progress(aid, CLAIM_TARGET_ID, id=None)
+                key.unlink(missing_ok=True)
+                key = self.env.write_key(self.api_keys[aid])
+                result = turn(prompt, None)
+            self.registry.update_progress(
+                aid,
+                CLAIM_TARGET_ID,
+                id=result.session_id or session_id,
+                queue_seen=rev,
+                recheck_seen=recheck_rev,
+            )
+            if getattr(self, "trace", None):
+                self.trace.append({
+                    "op": "claim_turn_completed",
+                    "agent_id": aid,
+                    "claimed_ids": list(slot.get("claimed_ids") or []),
+                })
+        finally:
+            with self.lock:
+                self.__dict__.setdefault("_active_claim_turns", {}).pop(aid, None)
+            key.unlink(missing_ok=True)
 
     def _note(self, text):
         if text:
@@ -1000,7 +1281,6 @@ class RunController:
         self.stop_runs.set()
         self.auto_run = False
         self.harness.cancel_all()
-        # Do not close the state lease while worker completion is still writing.
         deadline = time.monotonic() + 10
         while self._thinking_agents and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -1013,7 +1293,8 @@ class RunController:
                     self.world.close()
                 finally:
                     self.world = None
-            if getattr(self,"observer",None):self.observer.close()
+            if getattr(self, "observer", None):
+                self.observer.close()
             self.registry.close()
 
 

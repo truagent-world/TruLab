@@ -1,7 +1,9 @@
-"""Offline scenario validate and import commands."""
 from __future__ import annotations
 
+"""Offline scenario validate and import commands."""
+
 import argparse
+import json
 import sys
 import tempfile
 import zipfile
@@ -34,6 +36,7 @@ def add_scenario(sub: argparse._SubParsersAction) -> None:
     check = package_actions.add_parser("validate")
     check.add_argument("path", type=Path)
     check.add_argument("--db", type=Path, default=None, help="Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json")
+    check.add_argument("--resolved", action="store_true", help="Print canonical resolved v3 CoreIR JSON")
     upload = package_actions.add_parser("import")
     upload.add_argument("path", type=Path)
     upload.add_argument("--destination", type=Path, default=Path("scenarios"))
@@ -44,6 +47,7 @@ def add_validate(sub: argparse._SubParsersAction) -> None:
     validate = sub.add_parser("validate", help="Validate a scenario directory, ZIP, or scenario.json (+ --db) offline")
     validate.add_argument("path", type=Path)
     validate.add_argument("--db", type=Path, default=None, help="Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json")
+    validate.add_argument("--resolved", action="store_true", help="Print canonical resolved v3 CoreIR JSON")
 
 
 def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -79,25 +83,41 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 raise RegistryError("目录场景包不支持与 --db 同用")
             config, fingerprint, manifest = load_template(path)
         print(f"VALID {catalog_key(manifest)}; fingerprint={fingerprint}")
-        if args.command == "validate":
-            world = config.get("world") or {}
-            print(f"groups={len(config.get('groups', []))} agents={len(config['expanded_agents'])} "
-                  f"channels={len(config.get('channels', []))} tasks={len(config.get('tasks', []))} "
-                  f"task_templates={len(config.get('task_templates', {}))} events={len(config.get('events', []))}")
-            database = world.get("database") or {}
-            documents = world.get("documents") or {}
-            tables = database.get("tables") if isinstance(database, dict) else {}
-            doc_items = documents.get("items") if isinstance(documents, dict) else {}
-            doc_collections = documents.get("collections") if isinstance(documents, dict) else {}
-            table_count = len(tables) if isinstance(tables, dict) else 0
-            doc_count = (len(doc_items) if isinstance(doc_items, dict) else 0) + (
-                len(doc_collections) if isinstance(doc_collections, dict) else 0
-            )
-            print(f"database={int(world.get('database') is not None)} "
-                  f"tables={table_count} "
-                  f"docs={doc_count} "
-                  f"invariants={len((world.get('database') or {}).get('invariants') or [])} "
-                  f"handler={int(bool(world.get('handler')))} "
-                  f"mounts={len(world.get('mounts') or {})}")
+        world = config.get("world") or {}
+        agents = config.get("expanded_agents") or config.get("agents") or []
+        adhoc = config.get("adhoc_channels", "off")
+        print(
+            f"groups={len(config.get('groups', []))} agents={len(agents)} "
+            f"channels={len(config.get('channels', []))} tasks={len(config.get('tasks', []))} "
+            f"task_templates={len(config.get('task_templates', {}))} events={len(config.get('events', []))} "
+            f"adhoc_channels={adhoc}"
+        )
+        database = world.get("database") or {}
+        documents = world.get("documents") or {}
+        tables = database.get("tables") if isinstance(database, dict) else {}
+        doc_items = documents.get("items") if isinstance(documents, dict) else {}
+        doc_collections = documents.get("collections") if isinstance(documents, dict) else {}
+        workspaces = world.get("workspaces") if isinstance(world, dict) else {}
+        mounts = world.get("mounts") if isinstance(world, dict) else {}
+        table_count = len(tables) if isinstance(tables, dict) else 0
+        doc_count = (len(doc_items) if isinstance(doc_items, dict) else 0) + (
+            len(doc_collections) if isinstance(doc_collections, dict) else 0
+        )
+        print(
+            f"database={int(isinstance(world, dict) and world.get('database') is not None)} "
+            f"tables={table_count} "
+            f"docs={doc_count} "
+            f"workspaces={len(workspaces) if isinstance(workspaces, dict) else 0} "
+            f"handler={int(bool(isinstance(world, dict) and world.get('handler')))} "
+            f"mounts={len(mounts) if isinstance(mounts, dict) else 0}"
+        )
+        for warning in config.get("warnings") or []:
+            if isinstance(warning, dict):
+                print(f"WARNING [{warning.get('code')}]: {warning.get('message')}")
+        if getattr(args, "resolved", False):
+            ir = config.get("ir")
+            if ir is None or not hasattr(ir, "to_dict"):
+                raise RegistryError("resolved CoreIR 缺失")
+            print(json.dumps(ir.to_dict(), ensure_ascii=False, indent=2))
     except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
         parser.error(str(exc))

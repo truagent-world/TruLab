@@ -1,5 +1,6 @@
-"""Offline trace export, viewer, and report commands."""
 from __future__ import annotations
+
+"""Offline trace export, viewer, and report commands."""
 
 import argparse
 from pathlib import Path

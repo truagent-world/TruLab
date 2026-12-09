@@ -1,5 +1,6 @@
-"""Run controller, lifecycle, and batch scheduling."""
 from __future__ import annotations
+
+"""Run controller, lifecycle, and batch scheduling."""
 
 from maslab.engine.batch import prepare_run, run_batch
 from maslab.engine.controller import RunController, run_experiment

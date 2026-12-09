@@ -1,5 +1,6 @@
-"""World inspect, scaffold, and handler validation commands."""
 from __future__ import annotations
+
+"""World inspect, scaffold, and handler validation commands."""
 
 import argparse
 import json

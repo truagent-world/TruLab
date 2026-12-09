@@ -1,5 +1,6 @@
-"""Interactive Run commands, local Raft connect, and the watch loop."""
 from __future__ import annotations
+
+"""Interactive Run commands, local Raft connect, and the watch loop."""
 
 import json
 import queue
@@ -116,9 +117,7 @@ def _loop(
         if admin_note:
             writer.write(admin_note + "\n")
         writer.flush()
-        session._sync_thread_active = True
         threading.Thread(target=_watch, args=(session, writer, stop, interactive), daemon=True).start()
-        threading.Thread(target=_file_sync_loop, args=(session, stop), daemon=True).start()
     try:
         if headless:
             try:
@@ -154,10 +153,6 @@ def _loop(
                     if converged:
                         try:
                             persist_clock(session)
-                        except Exception:
-                            pass
-                        try:
-                            session._sync_files_safe()
                         except Exception:
                             pass
                         status_counts = {}
@@ -201,19 +196,7 @@ def _loop(
                 writer.flush()
     finally:
         stop.set()
-        session._sync_thread_active = False
         session._halt_agents()
-
-
-def _file_sync_loop(session, stop: threading.Event, interval: float | None = None) -> None:
-    wait_s = interval if interval is not None else session.runtime.file_sync_interval_seconds
-    while not stop.wait(wait_s):
-        if session.stop_runs.is_set() or not session._has_active_agents():
-            continue
-        try:
-            session._sync_files_safe()
-        except Exception:
-            pass
 
 
 def _watch(session, writer, stop: threading.Event, show_prompt: bool = True) -> None:
@@ -249,21 +232,19 @@ Run 命令:
   group <名字>                           创建纯角色标签 Group
   agent <名字> dsh                       创建 Run Agent（模型 key 仅保存在本机）
   key <agent>                            绑定/更新已有 Agent 的本机模型 key
-  create <频道> [group...]               创建频道，可绑定多个 Group
+  create <频道> [group...]               创建协作频道，可绑定多个 Group
   join <agent> <group> / leave <agent> <group>
-  allow <agent> / deny <agent>           当前父频道的显式成员授权操作
+  allow <agent> / deny <agent>           当前频道的显式成员
   channels / groups / agents / who
-  use <频道名或 Thread ID>
-  thread <说明>                         在当前频道创建闲聊 Thread
-  threads                               列出当前父频道原生 Thread
-  task create "标题" "详细说明"          创建八字段 Task 和原生 Thread
-  tasks                                 当前父频道公告栏
+  use <频道名或ID>
+  task create "标题" "说明" (--assignee <Agent> | --eligible <选择器>)
+  tasks                                 全局任务板
   task schema [agent]                   查看当前 Task 状态机定义
   task transition <K-ID> <动作> <agent>
   task retry <创建请求 ID>               恢复中断的创建
   send <文本> / log / run / auto on|off
   flush <agent> <target-id>              明确发送已保存结果（即使期间有新消息）
-  env / doc <名字> / events
+  env / events
   quit                                  保留 Run、文件和私有 Session
 """
 
@@ -301,15 +282,78 @@ def execute_command(controller, line):
             if cmd in {"join", "leave"} and len(args) == 2:
                 aid, gid = controller._named("agents", args[0]), controller._named("groups", args[1])
                 (controller.join_group if cmd == "join" else controller.leave_group)(aid, gid)
-                return "成员与文件权限已同步"
+                return "成员已同步"
             if cmd == "use" and len(args) == 1:
                 try:
                     tid = controller._named("channels", args[0])
                 except RegistryError:
                     tid = args[0]
                 info, _cid = controller.target(tid)
-                controller.current = tid
-                return f"当前目标: {info['id']} ({info.get('type')})"
+                controller.current = info["id"]
+                return f"当前目标: {info['id']} ({info.get('kind') or 'collab'})"
+            if cmd == "tasks":
+                return controller.board()
+            if cmd == "env":
+                sandboxes = controller.env.data_root / "sandboxes"
+                gateway = None
+                try:
+                    gateway = controller._ensure_world_loaded()
+                except Exception:
+                    gateway = getattr(controller, "world", None)
+                if gateway is None:
+                    summary = "（未启用）"
+                else:
+                    try:
+                        summary = gateway.prompt_summary(controller._actor_for(None, is_system=True)) or "已启用"
+                    except Exception:
+                        summary = "已启用"
+                return f"sandboxes: {sandboxes}\nworld: {summary}"
+            if cmd == "task" and args and args[0] == "retry" and len(args) == 2:
+                op = controller.registry.read()["operations"][args[1]]
+                return str(controller.tasks.create(
+                    op["title"],
+                    op["instruction"],
+                    request_id=args[1],
+                    assignee_agent_id=op.get("assignee_agent_id"),
+                    eligible=op.get("eligible"),
+                    template=op.get("template"),
+                    tags=op.get("tags") or (),
+                    requester_agent_id=op.get("requester_agent_id"),
+                ))
+            if cmd == "task" and args and args[0] == "create" and len(args) >= 3:
+                title, instruction, rest = args[1], args[2], args[3:]
+                assignee = None
+                eligible = []
+                index = 0
+                while index < len(rest):
+                    token = rest[index]
+                    if token == "--assignee" and index + 1 < len(rest):
+                        assignee = controller._named("agents", rest[index + 1])
+                        index += 2
+                        continue
+                    if token == "--eligible" and index + 1 < len(rest):
+                        eligible.append(rest[index + 1])
+                        index += 2
+                        continue
+                    if token.startswith("--"):
+                        raise RegistryError(f"无法识别的 task create 参数: {token}")
+                    if assignee is not None or eligible:
+                        raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+                    assignee = controller._named("agents", token)
+                    index += 1
+                if assignee and eligible:
+                    raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+                if not assignee and not eligible:
+                    raise RegistryError("Task 必须指定 assignee 或 eligible")
+                rid = str(uuid4())
+                controller._note(f"Task 创建请求: {rid}（失败时 task retry {rid}）")
+                return str(controller.tasks.create(
+                    title,
+                    instruction,
+                    request_id=rid,
+                    assignee_agent_id=assignee,
+                    eligible=eligible or None,
+                ))
             if cmd == "auto" and args in (["on"], ["off"]):
                 controller.auto_run = args[0] == "on"
                 return "自动调度已" + ("开启" if controller.auto_run else "关闭")
@@ -324,9 +368,6 @@ def execute_command(controller, line):
                     return "没有待发送结果"
                 controller._deliver(aid, target, pending, continue_anyway=True)
                 return "保存的结果已发送；新消息仍会在下一轮处理"
-            if cmd == "task" and args and args[0] == "retry" and len(args) == 2:
-                op = controller.registry.read()["operations"][args[1]]
-                return str(controller.tasks.create(op["channel_id"], op["title"], op["instruction"], request_id=args[1], handoff=op.get("handoff"), eligible=op.get("eligible")))
             if cmd == "task" and args and args[0] == "schema" and len(args) in {1, 2}:
                 state = controller.registry.read()
                 actor = controller._actor_for(controller._named("agents", args[1]) if len(args) == 2 else None, state, is_system=(len(args) == 1))
@@ -338,22 +379,9 @@ def execute_command(controller, line):
             if cmd in {"allow", "deny"} and args:
                 for name in args:
                     controller.set_member(controller._named("agents", name), cid, cmd == "allow")
-                return "父 Channel 成员与文件权限已同步"
+                return "Channel 成员已同步"
             if cmd == "who":
                 return str(controller.client.agent_members(cid))
-            if cmd == "tasks":
-                return controller.board(cid)
-            if cmd == "threads":
-                return json.dumps(controller.client.threads(cid), ensure_ascii=False, indent=2)
-            if cmd == "task" and len(args) == 3 and args[0] == "create":
-                rid = str(uuid4())
-                controller._note(f"Task 创建请求: {rid}（失败时 task retry {rid}）")
-                return str(controller.tasks.create(cid, args[1], args[2], request_id=rid))
-            if cmd == "thread" and args:
-                root = controller.client.post_message(cid, " ".join(args), random_id=str(uuid4()))
-                result = controller.client.create_thread(cid, root["id"])
-                controller.current = result["threadChannelId"]
-                return f"当前 Thread: {controller.current}"
             if cmd == "send" and args:
                 body = " ".join(args)
                 receipt = controller.client.post_message(info["id"], body, random_id=str(uuid4()))
@@ -362,10 +390,6 @@ def execute_command(controller, line):
                 return str(receipt["id"])
             if cmd == "log":
                 return "\n".join(f"{message_sender(r)}: {message_text(r)}" for r in controller.client.messages(info["id"]))
-            if cmd == "doc" and len(args) == 1:
-                return str(controller.env.place_document(controller.env.paths(cid).channel_dir, args[0]))
-            if cmd == "env":
-                return f"public: {controller.env.data_root / 'public'}\n当前 cwd: {controller.env.paths(cid).channel_dir}"
             return HELP
         except (ValueError, KeyError, CredentialError, RegistryError, RaftError, EnvError) as exc:
             return str(exc)

@@ -1,5 +1,6 @@
-"""Top-level argument parser and command dispatch."""
 from __future__ import annotations
+
+"""Top-level argument parser and command dispatch."""
 
 import argparse
 import re

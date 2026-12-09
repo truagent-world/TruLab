@@ -1,5 +1,6 @@
-"""Run, chat, batch, delete, and bind commands."""
 from __future__ import annotations
+
+"""Run, chat, batch, delete, and bind commands."""
 
 import argparse
 import json

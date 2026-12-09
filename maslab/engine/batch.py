@@ -1,5 +1,6 @@
-"""Validate Run inputs and schedule independent, non-interactive CLI processes."""
 from __future__ import annotations
+
+"""Validate Run inputs and schedule independent, non-interactive CLI processes."""
 
 from collections import deque
 import math
