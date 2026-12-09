@@ -1,71 +1,17 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "id": "tau_retail_fulfillment",
   "version": "2.0.0",
   "title": "τ-retail Authentic Customer Support & Fulfillment Desk",
   "description": "Authentic τ-retail scenario sampled directly from sierra-research/tau-bench (mode=random, seed=158, tasks=6, support_agents=1, db=500 users/50 products/1000 orders).",
   "license": "MIT License — Upstream retail dataset, policy, and tasks from sierra-research/tau-bench (Copyright (c) 2024 Sierra).",
   "config": {
-    "briefing": "You are operating an online retail customer support desk backed by a live writable SQLite store database (authentic τ-retail domain). Read `public/retail-policy.md` carefully before taking any action, use `tools.py <sock> world <op> --params '{...}'` for all database reads and mutations (`world help` lists all operations), and use `tools.py <sock> transition <task-id> claim|complete` (`task-schema` shows valid transitions). Always authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), strictly follow every policy rule without making up facts or forcing disallowed changes, log each ticket outcome to `channels/support-desk/output/ticket_log.md`, and complete each task once resolved (note: `channels/support-desk/output/ticket_log.md` and `channels/support-desk/tickets/...` reside under the authorized `support-desk` channel directory `cwd` listed in your context).",
-    "world": {
-      "handler": "world/handler.py",
-      "database": {
-        "db": "world/retail.sqlite",
-        "tables": {
-          "users": {
-            "read_by": [
-              "group:support"
-            ],
-            "concurrency": {
-              "mode": "none",
-              "version_column": "revision"
-            }
-          },
-          "products": {
-            "read_by": [
-              "group:support"
-            ]
-          },
-          "orders": {
-            "read_by": [
-              "group:support"
-            ],
-            "concurrency": {
-              "mode": "none",
-              "version_column": "revision"
-            }
-          },
-          "audit_log": {
-            "read_by": [
-              "group:support"
-            ]
-          },
-          "escalations": {
-            "read_by": [
-              "group:support"
-            ]
-          }
-        }
-      },
-      "description": "L1 read-only SQLite tables (users, products, orders, audit_log, escalations) exposed through db.schema, db.get, db.query, db.count, and db.exists, plus an L2 WorldHandler SDK exposing the official 15 τ-retail operations with atomic transactions, revision tracking, @invariant checks, and audit logging."
-    },
-    "groups": [
-      "support"
-    ],
-    "channels": [
-      {
-        "name": "support-desk",
-        "groups": [
-          "support"
-        ],
-        "wake_mode": "all"
-      }
-    ],
+    "briefing": "You are operating an online retail customer support desk backed by a live writable SQLite store database (authentic τ-retail domain). Read the store policy with `world doc.read` `{\"doc_id\": \"public/retail-policy.md\"}` before taking any action. Use `tools.py <sock> world <op> --params '{...}'` for all database reads and mutations (`world help` lists all operations). Each ticket is already assigned to you, so finish it with `tools.py <sock> transition <task-id> complete` (`task-schema` shows valid transitions). Always authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), strictly follow every policy rule without making up facts or forcing disallowed changes, append each ticket outcome with `world doc.append` to `ticket_log`, and complete each task once resolved. When a ticket attachment exists, read it with `world doc.read` `{\"doc_id\": \"tickets/ticket_XX_TYYY.md\"}`.",
     "agents": [
       {
         "name": "Support",
         "count": 1,
-        "role": "Online retail customer support representative. Handle incoming customer tickets in #support-desk according to public/retail-policy.md using the live retail database (`tools.py <sock> world <op>`). Authenticate every customer first, verify order/product/payment eligibility before any mutation, escalate out-of-scope requests via `world transfer_to_human_agents`, log each resolution in channels/support-desk/output/ticket_log.md, and complete the task via `transition <task-id> complete`.",
+        "role": "Online retail customer support representative. Each ticket is assigned directly to you. Read the store policy with `world doc.read` `{\"doc_id\": \"public/retail-policy.md\"}` and any attachment with `world doc.read` `{\"doc_id\": \"tickets/ticket_XX_TYYY.md\"}` using the live retail database (`tools.py <sock> world <op>`). Authenticate every customer first, verify order/product/payment eligibility before any mutation, escalate out-of-scope requests via `world transfer_to_human_agents`, append each resolution with `world doc.append` to `ticket_log`, and complete the task via `transition <task-id> complete`.",
         "groups": [
           "support"
         ]
@@ -73,9 +19,9 @@
     ],
     "task_templates": {
       "support_ticket": {
-        "channel": "support-desk",
+        "assignee": "Support",
         "title": "[Ticket #{ticket_no} / tau-retail #{upstream_index}] {title_excerpt}",
-        "instruction": "Incoming customer support ticket submitted at `{submitted_at}` (`T+{at_seconds}s`, source `tau-retail` test `#{upstream_index}`).\nCustomer authorized immediate processing if eligible under `public/retail-policy.md`.\n\n{attachment_note}Verbatim customer request:\n> {verbatim_request}\n\nInstructions:\n1. Authenticate the customer via `world find_user_id_by_email` or `world find_user_id_by_name_zip`.\n2. Inspect the relevant user, order, and product records in the live retail database via `world` tools.\n3. Apply `public/retail-policy.md` strictly: execute authorized `world` mutation(s) if eligible, escalate via `world transfer_to_human_agents` if outside tool scope, or make no DB change if policy prohibits the request.\n4. Post the customer-facing response and verified summary in this Task Thread, append an entry to `channels/support-desk/output/ticket_log.md`, and complete the task via `transition <task-id> complete`."
+        "instruction": "Incoming customer support ticket submitted at `{submitted_at}` (`T+{at_seconds}s`, source `tau-retail` test `#{upstream_index}`).\nCustomer authorized immediate processing if eligible under the store policy.\n\n{attachment_note}Verbatim customer request:\n> {verbatim_request}\n\nInstructions:\n1. Read the store policy with world doc.read, doc_id public/retail-policy.md. This ticket is already assigned to you; complete is available without claim.\n2. Authenticate the customer via world find_user_id_by_email or world find_user_id_by_name_zip.\n3. Inspect the relevant user, order, and product records in the live retail database via world tools.\n4. Apply the policy strictly: execute authorized world mutation(s) if eligible, escalate via world transfer_to_human_agents if outside tool scope, or make no DB change if policy prohibits the request.\n5. Post the customer-facing response in this task's Task Channel, append an entry with world doc.append to ticket_log, and complete the task via transition <task-id> complete."
       }
     },
     "tasks": [
@@ -92,6 +38,74 @@
         }
       }
     ],
+    "world": {
+      "handler": "world/handler.py",
+      "database": {
+        "db": "world/retail.sqlite",
+        "defaults": {
+          "read_by": [
+            "*"
+          ]
+        },
+        "tables": {
+          "users": {
+            "concurrency": {
+              "mode": "none",
+              "version_column": "revision"
+            }
+          },
+          "products": {},
+          "orders": {
+            "concurrency": {
+              "mode": "none",
+              "version_column": "revision"
+            }
+          },
+          "audit_log": {},
+          "escalations": {}
+        }
+      },
+      "documents": {
+        "items": {
+          "ticket_log": {
+            "initial_content": "# Ticket Resolution Log\n",
+            "title": "Ticket Resolution Log",
+            "format": "markdown",
+            "read_by": [
+              "*"
+            ],
+            "append_by": [
+              "*"
+            ],
+            "auto_stamp_actor": true,
+            "concurrency": {
+              "mode": "none"
+            }
+          }
+        },
+        "collections": {
+          "tickets": {
+            "prefix": "tickets/",
+            "description": "Incoming customer ticket attachments",
+            "allowed_formats": [
+              "markdown",
+              "text"
+            ],
+            "max_docs": 100,
+            "read_by": [
+              "*"
+            ],
+            "create_by": [
+              "*"
+            ],
+            "concurrency": {
+              "mode": "none"
+            }
+          }
+        }
+      },
+      "description": "L1 SQLite tables (users, products, orders, audit_log, escalations) exposed through db.schema, db.get, db.query, db.count, and db.exists, plus controlled documents (public/retail-policy.md, ticket_log, tickets/) and an L2 WorldHandler SDK exposing the official 15 τ-retail operations with atomic transactions, revision tracking, @invariant checks, and audit logging."
+    },
     "events": [
       {
         "id": "ev_ticket_02_T057",
@@ -101,9 +115,17 @@
         },
         "actions": [
           {
-            "type": "file_write",
-            "src": "events/ticket_02_T057.md",
-            "dst": "channels/support-desk/tickets/ticket_02_T057.md"
+            "type": "world_call",
+            "op": "doc.create",
+            "params": {
+              "collection": "tickets",
+              "name": "ticket_02_T057.md",
+              "title": "Ticket #02 (tau-retail #57)",
+              "format": "markdown"
+            },
+            "payload_src": "events/ticket_02_T057.md",
+            "payload_param": "content",
+            "payload_format": "text"
           },
           {
             "type": "task_create",
@@ -114,7 +136,7 @@
               "title_excerpt": "You are ivan_hernandez_6923 living in San Diego, 92133. You wonder when is your order W...",
               "submitted_at": "09:00:45 EST",
               "at_seconds": 45,
-              "attachment_note": "Attached ticket file: `channels/support-desk/tickets/ticket_02_T057.md`\n\n",
+              "attachment_note": "Attached ticket document: world doc.read {\"doc_id\": \"tickets/ticket_02_T057.md\"}\n\n",
               "verbatim_request": "You are ivan_hernandez_6923 living in San Diego, 92133. You wonder when is your order W4284542 is arriving. If it has not been shipped yet, you want to cancel the air purifier inside it. If you cannot cancel just the air purifier, you want to cancel the whole order and refund to gift card. If you cannot refund to the gift card, no cancelation at all. You are polite but brief and firm."
             }
           }
@@ -128,9 +150,17 @@
         },
         "actions": [
           {
-            "type": "file_write",
-            "src": "events/ticket_03_T015.md",
-            "dst": "channels/support-desk/tickets/ticket_03_T015.md"
+            "type": "world_call",
+            "op": "doc.create",
+            "params": {
+              "collection": "tickets",
+              "name": "ticket_03_T015.md",
+              "title": "Ticket #03 (tau-retail #15)",
+              "format": "markdown"
+            },
+            "payload_src": "events/ticket_03_T015.md",
+            "payload_param": "content",
+            "payload_format": "text"
           },
           {
             "type": "task_create",
@@ -141,7 +171,7 @@
               "title_excerpt": "You are Fatima Johnson in 78712. You want to modify the pending boots to a size 8, and...",
               "submitted_at": "09:01:30 EST",
               "at_seconds": 90,
-              "attachment_note": "Attached ticket file: `channels/support-desk/tickets/ticket_03_T015.md`\n\n",
+              "attachment_note": "Attached ticket document: world doc.read {\"doc_id\": \"tickets/ticket_03_T015.md\"}\n\n",
               "verbatim_request": "You are Fatima Johnson in 78712. You want to modify the pending boots to a size 8, and want the material, but do not care about waterproof or not. You are a private person that does not want to reveal much about yourself."
             }
           }
@@ -155,9 +185,17 @@
         },
         "actions": [
           {
-            "type": "file_write",
-            "src": "events/ticket_04_T090.md",
-            "dst": "channels/support-desk/tickets/ticket_04_T090.md"
+            "type": "world_call",
+            "op": "doc.create",
+            "params": {
+              "collection": "tickets",
+              "name": "ticket_04_T090.md",
+              "title": "Ticket #04 (tau-retail #90)",
+              "format": "markdown"
+            },
+            "payload_src": "events/ticket_04_T090.md",
+            "payload_param": "content",
+            "payload_format": "text"
           },
           {
             "type": "task_create",
@@ -168,7 +206,7 @@
               "title_excerpt": "You name is Emma Kovacs and your email is emma.kovacs2974@example.com. You are polite,...",
               "submitted_at": "09:02:10 EST",
               "at_seconds": 130,
-              "attachment_note": "Attached ticket file: `channels/support-desk/tickets/ticket_04_T090.md`\n\n",
+              "attachment_note": "Attached ticket document: world doc.read {\"doc_id\": \"tickets/ticket_04_T090.md\"}\n\n",
               "verbatim_request": "You name is Emma Kovacs and your email is emma.kovacs2974@example.com. You are polite, curious, flexible, relaxing, impatient. You want to know if the digital camera you just bought is 10x zoom. If not, modify the item to 10x zoom without changing the other options. If 10x zoom is not available, cancel the order with the reason of no longer needed. If it is available but the price is more than 3000, cancel the order with the reason of ordered by mistake."
             }
           }
@@ -182,9 +220,17 @@
         },
         "actions": [
           {
-            "type": "file_write",
-            "src": "events/ticket_05_T023.md",
-            "dst": "channels/support-desk/tickets/ticket_05_T023.md"
+            "type": "world_call",
+            "op": "doc.create",
+            "params": {
+              "collection": "tickets",
+              "name": "ticket_05_T023.md",
+              "title": "Ticket #05 (tau-retail #23)",
+              "format": "markdown"
+            },
+            "payload_src": "events/ticket_05_T023.md",
+            "payload_param": "content",
+            "payload_format": "text"
           },
           {
             "type": "task_create",
@@ -195,7 +241,7 @@
               "title_excerpt": "You are Sofia Hernandez, and you live in Seattle, WA, 98193. You want to exchange the h...",
               "submitted_at": "09:02:55 EST",
               "at_seconds": 175,
-              "attachment_note": "Attached ticket file: `channels/support-desk/tickets/ticket_05_T023.md`\n\n",
+              "attachment_note": "Attached ticket document: world doc.read {\"doc_id\": \"tickets/ticket_05_T023.md\"}\n\n",
               "verbatim_request": "You are Sofia Hernandez, and you live in Seattle, WA, 98193. You want to exchange the helmet for a medium sized, red, high ventilation type, and you want to exchange the luggage set (in another order) to a two-piece black one with soft material. Lastly, you want to modify the grill you just ordered to the same type as the one you already received."
             }
           }
@@ -209,9 +255,17 @@
         },
         "actions": [
           {
-            "type": "file_write",
-            "src": "events/ticket_06_T050.md",
-            "dst": "channels/support-desk/tickets/ticket_06_T050.md"
+            "type": "world_call",
+            "op": "doc.create",
+            "params": {
+              "collection": "tickets",
+              "name": "ticket_06_T050.md",
+              "title": "Ticket #06 (tau-retail #50)",
+              "format": "markdown"
+            },
+            "payload_src": "events/ticket_06_T050.md",
+            "payload_param": "content",
+            "payload_format": "text"
           },
           {
             "type": "task_create",
@@ -222,18 +276,12 @@
               "title_excerpt": "You're Chen Smith, living in Jacksonville 32278. You're in a rush and you want to undo...",
               "submitted_at": "09:03:40 EST",
               "at_seconds": 220,
-              "attachment_note": "Attached ticket file: `channels/support-desk/tickets/ticket_06_T050.md`\n\n",
+              "attachment_note": "Attached ticket document: world doc.read {\"doc_id\": \"tickets/ticket_06_T050.md\"}\n\n",
               "verbatim_request": "You're Chen Smith, living in Jacksonville 32278. You're in a rush and you want to undo cancelling an order that you've previously placed. Be insistent that the customer service agent should undo the cancellation and ensure that the order is delivered as soon as possible. Do NOT mention the actual items that were in the order, just that you want to undo the cancellation and receive all the items that were in the initial order as soon as possible."
             }
           }
         ]
       }
     ]
-  },
-  "outputs": [
-    {
-      "path": "channels/support-desk/output",
-      "description": "Support desk ticket resolution log (ticket_log.md)"
-    }
-  ]
+  }
 }

@@ -1,6 +1,6 @@
 # Customer Support Ticket #06
 
-- **Queue**: `#support-desk`
+- **Queue**: assigned support ticket
 - **Source Reference**: `tau-retail` test task `#50`
 - **Submitted**: `09:03:40 EST` (`T+220s`)
 - **Form Authorization**: Customer opted in to immediate processing if eligible under store policy.

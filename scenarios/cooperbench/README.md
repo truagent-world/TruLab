@@ -1,14 +1,14 @@
 # CooperBench 双人 Jinja 开发
 
-DevA 为 Jinja 翻译结果增加 LRU 缓存（feature6），DevB 为翻译消息增加版本管理（feature10）。两人同属 `dev` 组，在 `engineering` 频道商定共享代码如何修改。各自的 `sources/<Agent>/feature.md` 保留 CooperBench 原始题面；`public/repository.md` 提供共同的基线和提交约定。每项 Task 只允许对应的开发者领取。[固定版本的上游题目](https://github.com/cooperbench/CooperBench/tree/63b9d44d9f39a02fccf5bf0052db48a917a011fd/dataset/pallets_jinja_task/task1559)
+DevA 为 Jinja 翻译结果增加 LRU 缓存（feature6），DevB 为翻译消息增加版本管理（feature10）。两人在 `#engineering` 商定共享代码如何修改。私有题面在 `world/private/DevA/feature.md` 与 `world/private/DevB/feature.md`；共享约定在 `world/public/repository.md`（`doc.read` 的 doc_id 为 `public/repository.md`）。每项 Task 直接指派给对应开发者。补丁与测试报告通过 `world ws.submit` 交到隔离工作区 `jinja`。[固定版本的上游题目](https://github.com/cooperbench/CooperBench/tree/63b9d44d9f39a02fccf5bf0052db48a917a011fd/dataset/pallets_jinja_task/task1559)
 
 ![cooperbench 场景说明图](../../docs/assets/scenario-cooperbench.svg)
 
-## 初始化标准 v2 场景
+## 初始化标准 v3 场景
 
 在已配置 Raft 和 Linux 隔离账号的操作者专用 Context-server 检出中运行。私有题面也存在于 Git 对象库；在启动 Agent 前，保护模板和这份检出的 Git 公共目录，并确认所有绑定的工作树仅供实验操作者使用。共享盘、其他克隆及其对象库中的题面也须对两名 Agent 不可读。WSL 的 Windows DrvFS 镜像在未启用 Linux 权限元数据时可能仍对 Agent 可读，应从 Agent 的挂载环境中移除该镜像或用 Windows ACL 实际限制访问。
 
-控制器使用每个 Agent 的系统账号检查模板原件，并将本人题面复制到个人只读资料目录。共享输出位于 `engineering` 频道目录下的 `output/`。[平台配置](../../README.md#快速开始)
+控制器使用每个 Agent 的系统账号检查模板原件。共享约定与私有题面通过 `world doc.read` 读取，补丁通过 `world ws.submit` 提交到工作区 `jinja`。[平台配置](../../README.md#快速开始)
 
 ```bash
 chmod 700 -- "$(git rev-parse --path-format=absolute --git-common-dir)" scenarios/cooperbench
@@ -20,7 +20,7 @@ python3 -m maslab run JinjaPair01 --scenario cooperbench --init-only
 
 ## 准备开发工作区
 
-实验操作者为两名开发者分别准备基于下述提交的工作树和测试依赖。若使用外部容器或共享 Git 远端，其启动、席位隔离及清理由实验侧负责。需要让 Agent 经平台操作该系统时，在场景的私有副本中用 `world.handler` 注册专用处理器，按 `tools.sock` 对端 UID 所映射的 Agent 身份授权工作区和操作，再返回审计标记。双方在频道协调改动，各自交付原始补丁到频道输出目录，再由操作者独立评测。[世界工具接入契约](../../docs/USER_INPUT_CONTRACT.md)
+实验操作者为两名开发者分别准备基于下述提交的工作树和测试依赖。若使用外部容器或共享 Git 远端，其启动、席位隔离及清理由实验侧负责。需要让 Agent 经平台操作该系统时，在场景的私有副本中用 `world.handler` 注册专用处理器，按 `tools.sock` 对端 UID 所映射的 Agent 身份授权工作区和操作，再返回审计标记。双方在 `#engineering` 协调改动，各自用 `world ws.submit` 把原始补丁交到工作区 `jinja`，再由操作者独立评测。[世界工具接入契约](../../docs/USER_INPUT_CONTRACT.md)
 
 ## 复核两份原始补丁
 
@@ -47,7 +47,7 @@ PY
 
 ## 历史实验诊断
 
-历史协作组有一条共享协调频道及两个私有任务频道；静默组使用两个互不可见的单人 Run。此处的标准 v2 场景用一条 `engineering` 频道和两项指定领取人的 Task 表达协作拓扑。下表记录历史原始提交的实际结果。
+历史协作组有一条共享协调频道及两个私有任务频道；静默组使用两个互不可见的单人 Run。此处的 v3 场景用一条 `engineering` 频道、隔离工作区 `jinja` 和两项直接指派的 Task 表达协作拓扑。下表记录历史原始提交的实际结果。
 
 | 条件 | DevA 单独测试 | DevB 单独测试 | 官方自动合并 | 人工解决冲突后的联合版本 |
 | --- | --- | --- | --- | --- |

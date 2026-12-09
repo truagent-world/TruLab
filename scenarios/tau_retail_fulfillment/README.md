@@ -8,16 +8,13 @@
 
 ## 环境对象与弹性客服分工
 
-`tau_retail_fulfillment`（`schema_version: 2.0`）使用正交的 v2 核心原语表达单队列/并发客服场景：
+`tau_retail_fulfillment`（`schema_version: "3.0"`）是单客服履约台。默认不声明协作频道：每张工单在自己的 1:1 Task Channel 里处理。
 
-- **身份组（`Group`）**：`support`（纯角色标签），与 `support-desk` 频道权限绑定；
-- **工作空间（`Workspace / Channel`）**：`support-desk`（实现层由 Raft `Channel` 与 `channels/support-desk/` 承载，`wake_mode: "all"`），汇聚客户工单公告栏、事件投递的原始工单文件（`tickets/*.md`）与结案台账（`output/ticket_log.md`）；
-- **公共政策文档**：`public/retail-policy.md` 完整保留原版 `τ-retail` `wiki.md` 客服政策（仅附录补充异步工单、`transition` 状态机与 `world` 工具调用方式）；
-- **同质客服池（`Agent.count`）**：默认配置 `"name": "Support", "count": 1`（自动展开为 `Support_1`），可一键调整 `count`（或 `--num-agents N`）扩展为 `Support_1 … Support_N` 并发值班；
-- **任务模板与状态机**：全部 6 张工单统一复用 `task_templates.support_ticket`。`support-desk` 只有 `group:support`，模板不再重复写 `eligible`，频道成员均可认领。默认三态机 `open -> claimed -> done` 已省略，内核仍限制每轮最多认领 1 张：
-  - 每次 `CLAIM_CHECK` 最多领取 **1** 张工单（防单个客服囤积积压队列，确保多客服公平负载分担）；
-  - 每张工单在独立 Raft `Thread` 与独立 `dsh Session` 中闭环处理，互不污染上下文；
-  - 调用 `transition <task-id> complete` 结案后，若 `support-desk` 仍有 `open` 工单，通过同空间 `board_recheck_rev` 自动唤醒完成者续领。
+- **身份组（`Group`）**：`agents[].groups` 保留 `support`，供 `world/handler.py` 的 `Groups.SUPPORT` 使用。`count: 1` 不展开名称，Agent 仍叫 `Support`。
+- **政策文档**：`world/public/retail-policy.md` 自动发现为只读文档，`doc_id` 为 `public/retail-policy.md`。
+- **工单文档**：结案台账是文档项 `ticket_log`（`world doc.append`）。迟到工单附件由事件 `doc.create` 写入集合 `tickets`（doc_id `tickets/ticket_XX_TYYY.md`）。
+- **同质客服池（`Agent.count`）**：默认 `"name": "Support", "count": 1`，模板 `assignee` 为 `Support`，工单到达时已处于 `claimed`，直接 `transition <task-id> complete`。`--num-agents N`（N>1）展开为 `Support_1` … `Support_N`，模板改为 `eligible: ["Support"]`。
+- **任务模板**：6 张工单复用 `task_templates.support_ticket`，不再写 `channel`。
 
 ---
 
@@ -25,12 +22,12 @@
 
 零售数据库 `world/retail.sqlite` 独占于 `runs/<Run>/world/`（`0700`），包含原始全量 **`500` Users · `50` Products（591 Variants）· `1,000` Orders**（`pending` 423 · `delivered` 373 · `processed` 102 · `cancelled` 102）以及 `audit_log`、`escalations` 两张审计升级表。
 
-- **L1 只读表**：`users`、`products`、`orders`、`audit_log`、`escalations` 全部以 `read_by: ["group:support"]` 暴露，只允许 `db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`。`users` 与 `orders` 声明 `concurrency.mode: "none"` 且 `version_column: "revision"`。没有 `write_by` / `insert_by` / `update_by` / `delete_by`，因此 `db.update` 返回 `FORBIDDEN`。审计与升级记录用 `db.query` 读取 `audit_log` 和 `escalations`。
+- **L1 只读表**：`database.defaults.read_by` 为 `["*"]`，五张表不再重复 `read_by`。只允许 `db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`。`users` 与 `orders` 声明 `concurrency.mode: "none"` 且 `version_column: "revision"`。没有写权限，因此 `db.update` 返回 `FORBIDDEN`。审计与升级记录用 `db.query` 读取 `audit_log` 和 `escalations`。
 - **L2 `WorldHandler` SDK**：`world/handler.py` 的 `RetailWorldHandler` 暴露官方 15 个 `τ-retail` 工具（7 个 `@query` + 8 个 `@action`）。写操作在原子事务中递增 `revision`、支持可选 `expected_rev`，并追加 `audit_log`（转人工同时写入 `escalations`）。3 个 `@invariant`（`valid_order_status`、`orders_reference_existing_users`、`positive_revisions`）在提交前检查，违规整事务回滚并报 `INVARIANT_VIOLATION`。
 
 | 工具类别 | 操作名（`world <op>`） | 说明 |
 | --- | --- | --- |
-| **L1 只读** | `db.schema` · `db.get` · `db.query` · `db.count` · `db.exists` | 五张表对 `group:support` 只读；查审计用 `db.query`，table 为 `audit_log` 或 `escalations` |
+| **L1 只读** | `db.schema` · `db.get` · `db.query` · `db.count` · `db.exists` | 五张表按 `read_by: ["*"]` 只读；查审计用 `db.query`，table 为 `audit_log` 或 `escalations` |
 | **L2 查询（7）** | `find_user_id_by_email` · `find_user_id_by_name_zip` · `get_user_details` · `get_order_details` · `get_product_details` · `list_all_product_types` · `calculate` | 订单号须带前导 `#`（如 `#W1679211`）；`calculate` 只接受四则运算 |
 | **L2 写操作（7）** | `cancel_pending_order` · `modify_pending_order_address` · `modify_pending_order_items` · `modify_pending_order_payment` · `modify_user_address` · `return_delivered_order_items` · `exchange_delivered_order_items` | 原子事务；自动递增 `revision` 并支持 `expected_rev`；校验状态、库存、支付方式与礼品卡余额 |
 | **转人工升级（1）** | `transfer_to_human_agents` | 超出工具/政策范围时使用，写入 `escalations` 与 `audit_log`，不篡改原订单状态 |
@@ -39,7 +36,7 @@
 
 ## 默认采样工单流（`--mode random --seed 158`）
 
-从官方 `tasks_test` 直接抽取 6 条唯一客户工单（保留原始英文表述，不经人工改写）；第 1 条在 `T+0s` 开班时待处理，其余 5 条按工作量自然错峰通过 `config.events` 注入 `support-desk`：
+从官方 `tasks_test` 直接抽取 6 条唯一客户工单（保留原始英文表述，不经人工改写）；第 1 条在 `T+0s` 开班时待处理，其余 5 条按工作量自然错峰通过 `config.events` 创建 `tickets/` 文档并 `task_create`：
 
 | Ticket | 到达时刻 | 上游来源 | Customer (`user_id`) | 业务类型与核验要点 |
 | :---: | :---: | :---: | :--- | --- |
@@ -56,8 +53,8 @@
 
 - `world/retail.sqlite`：单一真相源 SQLite 零售库（运行期拷贝至 `runs/<Run>/world/`，`0700`）
 - `world/handler.py`：L2 `WorldHandler`（官方 `τ-retail` 15 工具与 3 个 `@invariant`）
-- `public/retail-policy.md`：原版 `τ-retail` `wiki.md` 政策文档
-- `channels/support-desk/output/`：`support-desk` Channel 工单结案记录目录（`ticket_log.md`）
+- `world/public/retail-policy.md`：原版 `τ-retail` `wiki.md` 政策文档（doc_id `public/retail-policy.md`）
+- 文档项 `ticket_log` 与集合 `tickets`：结案台账与事件注入的工单附件
 - `events/`：按时刻投放的工单原始文本附件（暂存至 `.events/` `0700`）
 - `scripts/sample_tau_retail.py` & `scripts/upstream_retail/`：离线可复现生成器与官方 MIT 原始数据包（经 `hidden_roots` 隔离，不对 Agent 可见）
 - `reports/sampling_report.{json,md}`：采样来源与数据分布对照报告（仅实验者可见，不拷入运行目录）
@@ -78,7 +75,7 @@ python3 scenarios/tau_retail_fulfillment/scripts/sample_tau_retail.py --mode sli
 ## 校验与运行
 
 ```bash
-python3 -m maslab scenario validate scenarios/tau_retail_fulfillment
+python3 -m maslab validate scenarios/tau_retail_fulfillment --resolved
 python3 -m maslab world validate-handler scenarios/tau_retail_fulfillment
 python3 -m unittest discover -s scenarios/tau_retail_fulfillment/tests -v
 python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only

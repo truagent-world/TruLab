@@ -1,28 +1,24 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "id": "scenario_template",
   "version": "1.0.0",
   "title": "Context-server 两层世界参考场景模板 (scenario_template)",
-  "description": "标准两层参考场景：L1 无代码 SQLite（db.get / db.query）与受控文档（doc.read / doc.create / doc.append），L2 WorldHandler（reserve_resource / decide_allocation / system_restock），以及 task_templates、world guard、world / at / file 事件。",
+  "description": "标准两层参考场景：L1 无代码 SQLite（db.get / db.query）与受控文档（doc.read / doc.create / doc.append / doc.write），L2 WorldHandler（reserve_resource / decide_allocation / system_restock），以及 task_templates、world guard、world / at 事件。",
   "license": "CC0-1.0",
   "config": {
-    "briefing": "本场景为两层世界参考工作空间。资源池与分配单通过 L1 `db.get`（`{\"table\": \"resources\", \"key\": {\"id\": \"...\"}}`）与 `db.query`（`{\"table\": \"allocations\", \"where\": {\"status\": \"HOLD\"}}`）读取；占位与审签使用 L2 `reserve_resource` / `decide_allocation`。共享规范见受控文档 `guidelines`（`doc.read`），审签备忘写入集合 `decisions`（`doc.create`）。请先执行 `world help`。\n\n角色与协作规范：\n- `operators` 组（`Operator_1`、`Operator_2`）按 `public/guidelines.md` 与本人私有 SOP 认领任务、预演（`dry_run: true`）并提交 HOLD 占位，将工作记录写入 `workspace` 频道授权目录的 `output/` 后调用 `transition <task-id> submit_review`，并在 `workspace` 或 `review-desk` 中 `@Reviewer`；\n- `reviewers` 组（`Reviewer`）核验分配单并调用 `world decide_allocation` 裁决，可用 `doc.create` 写入 `decisions/` 备忘，再写入 `review-desk` 频道 `output/final_decision.md`，并调用 `transition <task-id> approve_close` 结案；\n- 等待同事或事件响应时结束本轮输出 `NO_REPLY`，切勿轮询。",
-    "groups": [
-      "operators",
-      "reviewers"
-    ],
+    "briefing": "本场景为两层世界参考工作空间。资源池与分配单通过 L1 `db.get`（`{\"table\": \"resources\", \"key\": {\"id\": \"...\"}}`）与 `db.query`（`{\"table\": \"allocations\", \"where\": {\"status\": \"HOLD\"}}`）读取；占位与审签使用 L2 `reserve_resource` / `decide_allocation`。共享规范见受控文档 `guidelines`（`doc.read`）。Operator 私有 SOP 为 `private/Operator/sop.md`，Reviewer 私有 SOP 为 `private/Reviewer/sop.md`。工作日志用 `doc.create` 写入集合 `worklogs`。审签备忘与最终决策用 `doc.create` 写入集合 `decisions`（name 为 `final_decision`，doc_id 为 `decisions/final_decision`）。请先执行 `world help`。\n\n角色与协作规范：\n- `operators` 组（`Operator_1`、`Operator_2`）按 `guidelines` 与本人私有 SOP 认领任务、预演（`dry_run: true`）并提交 HOLD 占位，将工作记录通过 `world doc.create` 写入 `worklogs`，再调用 `transition <task-id> submit_review`，并在该任务的 Task Channel 中 `@Reviewer`；\n- `reviewers` 组（`Reviewer`）核验分配单并调用 `world decide_allocation` 裁决，用 `doc.create` 写入 `decisions/final_decision`，再调用 `transition <task-id> approve_close` 结案；\n- 等待同事或事件响应时结束本轮输出 `NO_REPLY`，切勿轮询。",
     "agents": [
       {
         "name": "Operator",
         "count": 2,
-        "role": "资源申请执行者（同质池展开为 Operator_1、Operator_2）：认领 workspace 的资源分配任务，通过 world db.get / reserve_resource 提交 HOLD 占位，记录工作日志到 workspace 频道 output/ 并提交 submit_review 唤醒 Reviewer。",
+        "role": "资源申请执行者（同质池展开为 Operator_1、Operator_2）：认领资源分配任务，通过 world doc.read 阅读 guidelines 与 private/Operator/sop.md，用 world db.get / reserve_resource 提交 HOLD 占位，用 world doc.create 把工作日志写入 worklogs，再提交 submit_review 并在 Task Channel 中 @Reviewer。",
         "groups": [
           "operators"
         ]
       },
       {
         "name": "Reviewer",
-        "role": "审签复核者：值守 alerts 与 mention_only 的 review-desk，用 db.query 查看 HOLD 分配单并调用 world decide_allocation 裁决，可用 doc.create 在 decisions 集合留下备忘，汇总决策写入 review-desk 频道 output/final_decision.md 并执行 approve_close 结案。",
+        "role": "审签复核者：值守 alerts 与 mention_only 的 review-desk，用 db.query 查看 HOLD 分配单并调用 world decide_allocation 裁决，用 doc.create 在 decisions 集合写入 final_decision（doc_id 为 decisions/final_decision），并执行 approve_close 结案。",
         "groups": [
           "reviewers"
         ]
@@ -31,22 +27,21 @@
     "channels": [
       {
         "name": "workspace",
-        "groups": [
-          "operators",
-          "reviewers"
+        "members": [
+          "*"
         ],
         "wake_mode": "all"
       },
       {
         "name": "review-desk",
-        "groups": [
+        "members": [
           "reviewers"
         ],
         "wake_mode": "mention_only"
       },
       {
         "name": "alerts",
-        "agents": [
+        "members": [
           "Reviewer"
         ],
         "wake_mode": "all"
@@ -59,16 +54,14 @@
         "in_review": {
           "phase": "active",
           "wake": [
-            "group:reviewers"
+            "reviewers"
           ]
         },
         "done": "terminal"
       },
       "transitions": {
         "claim": {
-          "from": [
-            "open"
-          ],
+          "from": "open",
           "to": "claimed"
         },
         "release": {
@@ -79,28 +72,22 @@
           "to": "open"
         },
         "submit_review": {
-          "from": [
-            "claimed"
-          ],
+          "from": "claimed",
           "to": "in_review"
         },
         "reopen": {
-          "from": [
-            "in_review"
-          ],
+          "from": "in_review",
           "to": "claimed",
           "by": [
-            "group:reviewers",
+            "reviewers",
             "assignee"
           ]
         },
         "approve_close": {
-          "from": [
-            "in_review"
-          ],
+          "from": "in_review",
           "to": "done",
           "by": [
-            "group:reviewers"
+            "reviewers"
           ],
           "guard": "has_decided_allocation"
         }
@@ -108,12 +95,11 @@
     },
     "task_templates": {
       "process_request": {
-        "channel": "workspace",
         "eligible": [
-          "group:operators"
+          "operators"
         ],
         "title": "[{req_id}] Allocate {units} units of {resource_id}",
-        "instruction": "申请单 `{req_id}`：为需求（{summary}）向 `{resource_id}` 申请 `{units}` 个单位。\n\n执行步骤：\n1. 调用 `tools.py <sock> transition <task-id> claim` 认领本任务（单轮仅限领取 1 项）。\n2. 调用 `world db.get`，table 为 resources，key.id 为 `{resource_id}`，读取最新 available 与 rev。需要规范时 `doc.read`，doc_id 为 guidelines。\n3. 使用 `world reserve_resource`（alloc_id 建议使用 ALLOC- 加 `{req_id}`，先试 dry_run true 再正式提交）登记 HOLD 分配单。\n4. 在 workspace 频道授权目录的 output/ 下写入 `{req_id}` 的工作日志，记录操作摘要与新 rev，调用 `transition <task-id> submit_review` 并在消息中 `@Reviewer` 请求审签。"
+        "instruction": "申请单 `{req_id}`：为需求（{summary}）向 `{resource_id}` 申请 `{units}` 个单位。\n\n执行步骤：\n1. 调用 `transition <task-id> claim` 认领本任务（单轮仅限领取 1 项）。认领后在该任务的 Task Channel 中协作。\n2. 调用 `world doc.read`，doc_id 为 `guidelines`；再调用 `world doc.read`，doc_id 为 `private/Operator/sop.md`。\n3. 调用 `world db.get`，table 为 resources，key.id 为 `{resource_id}`，读取最新 available 与 rev。\n4. 使用 `world reserve_resource`（alloc_id 建议使用 ALLOC- 加 `{req_id}`，先试 dry_run true 再正式提交）登记 HOLD 分配单。\n5. 调用 `world doc.create`，collection 为 `worklogs`，name 为 `{req_id}`，写入本单工作日志（操作摘要与新 rev）。然后调用 `transition <task-id> submit_review`，并在 Task Channel 中 `@Reviewer` 请求审签。"
       }
     },
     "tasks": [
@@ -137,17 +123,18 @@
       }
     ],
     "world": {
-      "description": "两层资源账本：L1 db.get/db.query 读取 resources 与 allocations，L1 文档 guidelines 与 decisions，L2 handler 执行占位、审签与系统补货。",
+      "description": "两层资源账本：L1 db.get/db.query 读取 resources 与 allocations，L1 文档 guidelines、restock_notice、worklogs 与 decisions，L2 handler 执行占位、审签与系统补货。",
       "handler": "world/handler.py",
       "database": {
         "seed_sql": "world/seed.sql",
+        "defaults": {
+          "read_by": [
+            "*"
+          ]
+        },
         "tables": {
           "resources": {
             "description": "共享资源池（可用量、占用量与乐观锁版本）",
-            "read_by": [
-              "group:operators",
-              "group:reviewers"
-            ],
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
@@ -155,10 +142,6 @@
           },
           "allocations": {
             "description": "资源分配单（HOLD / APPROVED / REJECTED）",
-            "read_by": [
-              "group:operators",
-              "group:reviewers"
-            ],
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
@@ -166,10 +149,6 @@
           },
           "audit_log": {
             "description": "领域写操作审计流水（仅追加，无乐观锁）",
-            "read_by": [
-              "group:operators",
-              "group:reviewers"
-            ],
             "concurrency": {
               "mode": "none"
             }
@@ -183,14 +162,24 @@
             "title": "Shared Collaboration Guidelines",
             "format": "markdown",
             "read_by": [
-              "group:operators",
-              "group:reviewers"
+              "*"
             ],
             "write_by": [
-              "group:reviewers"
+              "reviewers"
             ],
             "concurrency": {
               "mode": "optimistic"
+            }
+          },
+          "restock_notice": {
+            "initial_content": "",
+            "title": "Scheduled Restock Notice",
+            "format": "markdown",
+            "read_by": [
+              "*"
+            ],
+            "concurrency": {
+              "mode": "none"
             }
           }
         },
@@ -204,24 +193,47 @@
             ],
             "max_docs": 50,
             "read_by": [
-              "group:operators",
-              "group:reviewers"
+              "*"
             ],
             "create_by": [
-              "group:reviewers"
+              "reviewers"
             ],
             "write_by": [
-              "group:reviewers"
+              "reviewers"
             ],
             "append_by": [
-              "group:operators"
+              "operators"
             ],
             "delete_by": [
-              "group:reviewers"
+              "reviewers"
             ],
             "auto_stamp_actor": true,
             "concurrency": {
               "mode": "optimistic"
+            }
+          },
+          "worklogs": {
+            "prefix": "worklogs/",
+            "description": "Operator allocation worklogs",
+            "allowed_formats": [
+              "markdown",
+              "text"
+            ],
+            "max_docs": 100,
+            "read_by": [
+              "*"
+            ],
+            "create_by": [
+              "operators",
+              "reviewers"
+            ],
+            "write_by": [
+              "operators",
+              "reviewers"
+            ],
+            "auto_stamp_actor": true,
+            "concurrency": {
+              "mode": "none"
             }
           }
         }
@@ -237,7 +249,7 @@
         },
         "actions": [
           {
-            "type": "message_send",
+            "type": "channel_send",
             "channel": "alerts",
             "body": "[系统监测] 检测到至少一笔待审 HOLD 分配单，请使用 `world db.query`（参数 `{\"table\": \"allocations\", \"where\": {\"status\": \"HOLD\"}}`）核查并执行 `decide_allocation` 裁决。"
           }
@@ -260,9 +272,14 @@
             }
           },
           {
-            "type": "file_write",
-            "src": "events/restock_notice.md",
-            "dst": "channels/workspace/restock_notice.md"
+            "type": "world_call",
+            "op": "doc.write",
+            "params": {
+              "doc_id": "restock_notice"
+            },
+            "payload_src": "events/restock_notice.md",
+            "payload_param": "content",
+            "payload_format": "text"
           },
           {
             "type": "task_create",
@@ -279,29 +296,20 @@
       {
         "id": "ev_handoff_detected",
         "trigger": {
-          "type": "file",
-          "path": "channels/review-desk/output/final_decision.md",
-          "exists": true,
-          "min_bytes": 16
+          "type": "world",
+          "op": "doc.exists",
+          "params": {
+            "doc_id": "decisions/final_decision"
+          }
         },
         "actions": [
           {
-            "type": "message_send",
+            "type": "channel_send",
             "channel": "workspace",
-            "body": "[系统通知] `review-desk` 已生成最终决策汇总文件 `output/final_decision.md`，请相关任务按需完成 `approve_close` 结案。"
+            "body": "[系统通知] Reviewer 已创建最终决策文档 `decisions/final_decision`，请相关任务按需完成 `approve_close` 结案。"
           }
         ]
       }
     ]
-  },
-  "outputs": [
-    {
-      "path": "channels/workspace/output",
-      "description": "Operator allocation worklogs"
-    },
-    {
-      "path": "channels/review-desk/output",
-      "description": "Reviewer final decision summary (final_decision.md)"
-    }
-  ]
+  }
 }

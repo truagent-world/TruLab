@@ -1,16 +1,12 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "id": "minimal_db_demo",
   "version": "1.0.0",
   "title": "最小双文件纯数据库协作示例",
-  "description": "仅通过单个 JSON 与配套数据库文件即可离线校验的纯 L1 双文件示例（db.get / db.query / db.update，保留 SQL 不变量，省略 outputs）。",
+  "description": "仅通过单个 JSON 与配套数据库文件即可离线校验的纯 L1 双文件示例（db.get / db.query / db.update，不变量由场景 handler 承担，本示例不声明 handler）。",
   "license": "CC0-1.0",
   "config": {
-    "briefing": "本示例省略静态文档目录与 outputs。用 `world db.get` 读取 `resources`，用 `world db.update` 携带 `expected_rev` 修改 `title`。先运行 `world help`。",
-    "groups": [
-      "operators",
-      "reviewers"
-    ],
+    "briefing": "本示例只有一张可更新的资源表。用 `world db.get` 读取 `resources`，用 `world db.update` 携带 `expected_rev` 修改 `title`。先运行 `world help`。",
     "agents": [
       {
         "name": "Operator",
@@ -31,7 +27,7 @@
     "channels": [
       {
         "name": "desk",
-        "groups": [
+        "members": [
           "operators",
           "reviewers"
         ],
@@ -39,17 +35,18 @@
       }
     ],
     "world": {
-      "description": "最小双文件 L1 资源表（db.get / db.update，SQL 不变量仍在 database.invariants）。",
+      "description": "最小双文件 L1 资源表（db.get / db.update）。",
       "database": {
+        "defaults": {
+          "read_by": [
+            "*"
+          ]
+        },
         "tables": {
           "resources": {
             "description": "共享资源池",
-            "read_by": [
-              "group:operators",
-              "group:reviewers"
-            ],
             "update_by": [
-              "group:operators"
+              "operators"
             ],
             "concurrency": {
               "mode": "optimistic",
@@ -64,44 +61,19 @@
           },
           "allocations": {
             "description": "分配单只读视图",
-            "read_by": [
-              "group:operators",
-              "group:reviewers"
-            ],
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           }
-        },
-        "invariants": [
-          {
-            "id": "non_negative_available",
-            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM resources WHERE available < 0)",
-            "error_code": "INVARIANT_VIOLATION",
-            "message": "资源可用余量 available 不能为负数"
-          },
-          {
-            "id": "non_negative_reserved",
-            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM resources WHERE reserved < 0)",
-            "error_code": "INVARIANT_VIOLATION",
-            "message": "资源已占用量 reserved 不能为负数"
-          },
-          {
-            "id": "valid_allocation_status",
-            "assert_sql": "SELECT NOT EXISTS (SELECT 1 FROM allocations WHERE status NOT IN ('HOLD', 'APPROVED', 'REJECTED'))",
-            "error_code": "INVARIANT_VIOLATION",
-            "message": "分配记录 status 仅允许 HOLD、APPROVED 或 REJECTED"
-          }
-        ]
+        }
       }
     },
     "tasks": [
       {
-        "channel": "desk",
         "title": "为 RES-A 申请并审签 3 单位配额",
         "eligible": [
-          "group:operators"
+          "operators"
         ],
         "instruction": "1. 使用 world db.get 读取 resources 表中 id 为 RES-A 的当前 rev 与余量；\n2. 调用 world db.update 将 title 更新为 Primary Compute Pool (checked) 并携带该 expected_rev；\n3. 在 desk 频道 @Reviewer 确认后结案。"
       }

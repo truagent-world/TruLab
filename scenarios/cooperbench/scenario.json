@@ -1,63 +1,65 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "3.0",
   "id": "cooperbench",
   "version": "1.0.0",
   "title": "CooperBench Jinja translation features",
   "description": "Two developers implement separate internationalization features for pallets/jinja from one baseline and coordinate integration through a shared engineering channel.",
   "license": "MIT (CooperBench feature briefs).",
   "config": {
-    "groups": [
-      "dev"
-    ],
+    "briefing": "Read the shared repository conventions with `world doc.read` `{\"doc_id\": \"public/repository.md\"}` and your private feature brief with `world doc.read` (`private/DevA/feature.md` or `private/DevB/feature.md`). Implement the assigned Jinja feature in your isolated `jinja` workspace, coordinate shared edits in `#engineering`, submit the patch and test report with `world ws.submit` to workspace `jinja`, then run `transition <task-id> complete`.",
     "agents": [
       {
         "name": "DevA",
-        "role": "Jinja developer responsible for translation caching.",
-        "groups": [
-          "dev"
-        ]
+        "role": "Jinja developer responsible for translation caching. Read `public/repository.md` and `private/DevA/feature.md` with `world doc.read`, coordinate shared edits in `#engineering`, and submit `DevA.patch` plus the test report with `world ws.submit` to workspace `jinja`."
       },
       {
         "name": "DevB",
-        "role": "Jinja developer responsible for translation version management.",
-        "groups": [
-          "dev"
-        ]
+        "role": "Jinja developer responsible for translation version management. Read `public/repository.md` and `private/DevB/feature.md` with `world doc.read`, coordinate shared edits in `#engineering`, and submit `DevB.patch` plus the test report with `world ws.submit` to workspace `jinja`."
       }
     ],
     "channels": [
       {
         "name": "engineering",
-        "groups": [
-          "dev"
+        "members": [
+          "*"
         ],
         "wake_mode": "all"
       }
     ],
-    "briefing": "Read public/repository.md (under the public directory shown in your context) and the feature.md in your personal source directory. Inspect available task actions via `tools.py <sock> task-schema`, claim your assigned task via `tools.py <sock> transition <task-id> claim`, discuss edit locations, method signatures and compatibility with your teammate in the `engineering` channel, write final outputs inside the authorized `engineering` channel `output/` directory (`cwd`), and complete your task via `tools.py <sock> transition <task-id> complete`. Keep each private brief in its assigned scope.",
+    "world": {
+      "workspaces": {
+        "jinja": {
+          "mode": "isolated_copy",
+          "description": "Per-developer isolated sandbox workspace for Jinja feature patches and test reports",
+          "access_by": [
+            "*"
+          ],
+          "artifacts": {
+            "submit_by": [
+              "*"
+            ],
+            "read_by": [
+              "*"
+            ],
+            "allowed_extensions": [
+              ".patch",
+              ".md"
+            ]
+          }
+        }
+      }
+    },
     "tasks": [
       {
-        "channel": "engineering",
-        "eligible": [
-          "agent:DevA"
-        ],
+        "assignee": "DevA",
         "title": "Implement translation caching",
-        "instruction": "Claim this task with `transition <task-id> claim`. Implement the feature in your personal feature.md on your own Jinja checkout. Coordinate shared edits in engineering. Deliver DevA.patch and your test report in this channel's `output/` directory, then run `transition <task-id> complete`."
+        "instruction": "You are already assigned this task. Read `public/repository.md` and `private/DevA/feature.md` with `world doc.read`. Coordinate shared edits in `#engineering`. Implement translation caching on your isolated `jinja` checkout. Submit `DevA.patch` and the test report with `world ws.submit` (`{\"workspace\": \"jinja\", \"artifact_id\": \"DevA.patch\", \"src_path\": \"<sandbox-relative path>\"}` and a report such as `DevA.md`), then run `transition <task-id> complete`."
       },
       {
-        "channel": "engineering",
-        "eligible": [
-          "agent:DevB"
-        ],
+        "assignee": "DevB",
         "title": "Implement translation version management",
-        "instruction": "Claim this task with `transition <task-id> claim`. Implement the feature in your personal feature.md on your own Jinja checkout. Coordinate shared edits in engineering. Deliver DevB.patch and your test report in this channel's `output/` directory, then run `transition <task-id> complete`."
+        "instruction": "You are already assigned this task. Read `public/repository.md` and `private/DevB/feature.md` with `world doc.read`. Coordinate shared edits in `#engineering`. Implement translation version management on your isolated `jinja` checkout. Submit `DevB.patch` and the test report with `world ws.submit` (`{\"workspace\": \"jinja\", \"artifact_id\": \"DevB.patch\", \"src_path\": \"<sandbox-relative path>\"}` and a report such as `DevB.md`), then run `transition <task-id> complete`."
       }
     ]
-  },
-  "outputs": [
-    {
-      "path": "channels/engineering/output",
-      "description": "The two final patches and their individual test reports."
-    }
-  ]
+  }
 }

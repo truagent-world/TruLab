@@ -21,8 +21,11 @@ Pass the current `rev` as `expected_rev` on every optimistic write.
 ## L1 documents
 
 - `doc.read` on `guidelines` for shared rules.
-- `doc.create` in the `decisions` collection for review memos (`doc_id` prefix `decisions/`).
-- `doc.append` adds a note. Operators may append; the server stamps the actor.
+- Operators `doc.read` `private/Operator/sop.md`. Reviewers `doc.read` `private/Reviewer/sop.md`.
+- Operators `doc.create` in the `worklogs` collection (`doc_id` prefix `worklogs/`; name the request id).
+- Reviewers `doc.create` in the `decisions` collection. The consolidated decision uses name `final_decision`, so the doc_id is `decisions/final_decision`.
+- `doc.append` adds a note. Operators may append to decision memos; the server stamps the actor.
+- The system writes `restock_notice` with `doc.write`. Everyone may `doc.read` it.
 
 ## L2 actions
 

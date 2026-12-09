@@ -1,19 +1,14 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=54d5c31b77a6) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=4d781de7cc6e) ===
 class Groups:
     SUPPORT = "group:support"
 
 class Agents:
-    SUPPORT_1 = "agent:Support_1"
+    SUPPORT = "agent:Support"
 
 class Channels:
-    SUPPORT_DESK = "support-desk"
-
-class TaskStates:
-    OPEN = "open"
-    CLAIMED = "claimed"
-    DONE = "done"
+    pass
 
 class Tables:
     AUDIT_LOG = "audit_log"
@@ -60,16 +55,19 @@ class Columns:
         RAW_JSON = "raw_json"
 
 class Docs:
-    pass
+    TICKET_LOG = "ticket_log"
 
 class DocCollections:
+    TICKETS = "tickets"
+
+class Workspaces:
     pass
 
 class WorkspaceOutputs:
-    CHANNELS_SUPPORT_DESK_OUTPUT = "channels/support-desk/output"
+    pass
 
 class WorkspaceFiles:
-    PUBLIC_RETAIL_POLICY_MD = "public/retail-policy.md"
+    pass
 # === END MASLAB SCENARIO CONTEXT ===
 
 import json

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=8b7e67769a1a) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=d7af80ea79cd) ===
 class Groups:
+    OPERATOR = "group:Operator"
     OPERATORS = "group:operators"
     REVIEWERS = "group:reviewers"
 
@@ -14,12 +15,6 @@ class Channels:
     WORKSPACE = "workspace"
     REVIEW_DESK = "review-desk"
     ALERTS = "alerts"
-
-class TaskStates:
-    OPEN = "open"
-    CLAIMED = "claimed"
-    IN_REVIEW = "in_review"
-    DONE = "done"
 
 class Tables:
     ALLOCATIONS = "allocations"
@@ -55,16 +50,20 @@ class Columns:
 
 class Docs:
     GUIDELINES = "guidelines"
+    RESTOCK_NOTICE = "restock_notice"
 
 class DocCollections:
     DECISIONS = "decisions"
+    WORKLOGS = "worklogs"
+
+class Workspaces:
+    pass
 
 class WorkspaceOutputs:
-    CHANNELS_WORKSPACE_OUTPUT = "channels/workspace/output"
-    CHANNELS_REVIEW_DESK_OUTPUT = "channels/review-desk/output"
+    pass
 
 class WorkspaceFiles:
-    PUBLIC_GUIDELINES_MD = "public/guidelines.md"
+    pass
 # === END MASLAB SCENARIO CONTEXT ===
 
 import re
