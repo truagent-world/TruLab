@@ -9,30 +9,26 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Iterator
 from uuid import uuid4
 
 from maslab.protocol.errors import RegistryError, WorldError
-from maslab.world.l2.facades import DocsFacade, FilesFacade, ReadContext, TxContext
+from maslab.world.l2.facades import DocsFacade, ReadContext, TxContext, WorkspacesFacade
 from maslab.world.l2.types import (
     Actor,
     OpResult,
-    TaskView,
-    TasksFacade,
     _CALL,
     _CallState,
     _InvariantSpec,
     _OpSpec,
     _Param,
+    _actor_inject_mode,
     _check_value,
     _coerce_actor,
-    _coerce_task_view,
     _current_call,
     _is_actor_annotation,
     _normalize_roles,
-    _param_is_actor,
     _param_schemas,
-    _param_task_injection,
     _parse_annotation,
     _roles_are_system_only,
     _task_annotation_info,
@@ -69,9 +65,7 @@ def _build_op_spec(
     params: list[_Param] = []
     inject_actor = False
     actor_param: str | None = None
-    inject_task = False
-    task_param: str | None = None
-    task_nullable = True
+    actor_mode = "object"
     pass_dry_run = False
     skipped_self = False
     seen_value_param = False
@@ -84,34 +78,25 @@ def _build_op_spec(
             continue
         if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
             raise RegistryError(f"操作 {op_name} 不支持 *args 或 **kwargs，以便生成确定的参数模式")
-        if kind != "guard" and _task_annotation_info(param.annotation)[0]:
-            raise RegistryError(f"操作 {op_name} 不能注入 task，TaskView 仅可用于 @guard")
+        if _task_annotation_info(param.annotation)[0]:
+            raise RegistryError(f"操作 {op_name} 不能使用 TaskView")
         if kind == "action" and param.name == "dry_run":
             pass_dry_run = True
             continue
-        # ``actor`` and ``task`` may lead a ``@guard`` in either order. ``actor`` may
-        # still lead an ``@action`` / ``@query``, before ordinary parameters.
-        if not seen_value_param and not pass_dry_run and _param_is_actor(param):
+        mode = _actor_inject_mode(param) if not seen_value_param and not pass_dry_run else None
+        if mode is not None:
             if inject_actor:
                 raise RegistryError(f"操作 {op_name} 不能重复注入 actor")
             inject_actor = True
             actor_param = param.name
+            actor_mode = mode
             continue
-        if kind == "guard" and not seen_value_param:
-            task_inject, task_null = _param_task_injection(param)
-            if task_inject:
-                if inject_task:
-                    raise RegistryError(f"操作 {op_name} 不能重复注入 task")
-                inject_task = True
-                task_param = param.name
-                task_nullable = task_null
-                continue
         if param.name == "actor" or _is_actor_annotation(param.annotation):
             raise RegistryError(f"操作 {op_name} 不能把 actor 声明为普通参数")
-        if kind == "guard" and _param_task_injection(param)[0]:
-            raise RegistryError(f"操作 {op_name} 的 task 参数必须位于普通参数之前")
         seen_value_param = True
         annotation = _parse_annotation(param.annotation, op_name=op_name, param=param.name)
+        if kind == "guard" and annotation.kind in {"list", "dict"}:
+            raise RegistryError(f"操作 {op_name} 的 @guard 只接受标量参数")
         required = param.default is inspect.Parameter.empty
         params.append(
             _Param(
@@ -136,9 +121,7 @@ def _build_op_spec(
         params=tuple(params),
         param_schemas=_param_schemas(params),
         attr=func.__name__,
-        inject_task=inject_task,
-        task_param=task_param,
-        task_nullable=task_nullable,
+        actor_mode=actor_mode,
     )
 
 
@@ -355,24 +338,18 @@ class WorldHandler:
         self,
         *,
         store: Any = None,
-        docs: DocumentStore | None = None,
+        docs: Any = None,
+        workspaces: Any = None,
         run_dir: Path | None = None,
         config: dict[str, Any] | None = None,
-        channel_dir_resolver: Callable[[str], Path | None] | None = None,
-        public_dir_resolver: Callable[[], Path | None] | None = None,
-        task_reader: Callable[[], Iterable[TaskView | dict[str, Any]]] | None = None,
     ) -> None:
         self.store = store
         self._doc_store = docs
+        self._workspace_store = workspaces
         self.run_dir = Path(run_dir).resolve() if run_dir is not None else None
         self.config = dict(config or {})
         self.docs = DocsFacade(self)
-        self.tasks = TasksFacade(task_reader)
-        self.files = FilesFacade(
-            self,
-            channel_dir_resolver=channel_dir_resolver,
-            public_dir_resolver=public_dir_resolver,
-        )
+        self.workspaces = WorkspacesFacade(self)
 
     @property
     def op_names(self) -> tuple[str, ...]:
@@ -540,7 +517,7 @@ class WorldHandler:
         actor: Actor,
         params: dict[str, Any] | None,
         *,
-        task: TaskView | dict[str, Any] | None = None,
+        task: Any = None,
     ) -> tuple[dict[str, Any], bool]:
         if params is None:
             raw: dict[Any, Any] = {}
@@ -570,16 +547,13 @@ class WorldHandler:
             )
         kwargs: dict[str, Any] = {}
         if spec.inject_actor and spec.actor_param:
-            kwargs[spec.actor_param] = actor
-        if spec.inject_task and spec.task_param:
-            task_obj = _coerce_task_view(task)
-            if task_obj is None and not spec.task_nullable:
-                raise WorldError(
-                    "BAD_REQUEST",
-                    f"守卫 {spec.name} 需要 task 上下文，仅可用于 task_machine 转换门禁",
-                    details={"op": spec.name, "reason": "task_context_required"},
-                )
-            kwargs[spec.task_param] = task_obj
+            if spec.actor_mode == "str":
+                kwargs[spec.actor_param] = actor.name
+            elif spec.actor_mode == "dict":
+                kwargs[spec.actor_param] = actor.to_dict()
+            else:
+                kwargs[spec.actor_param] = actor
+        del task
         for param in spec.params:
             if param.name in raw:
                 kwargs[param.name] = _check_value(param.annotation, raw[param.name], param=param.name, op=spec.name)
@@ -600,7 +574,7 @@ class WorldHandler:
         params: dict[str, Any] | None = None,
         *,
         read_only_check: bool = False,
-        task: TaskView | dict[str, Any] | None = None,
+        task: Any = None,
     ) -> OpResult:
         if not isinstance(op, str) or op not in self._ops:
             raise WorldError(

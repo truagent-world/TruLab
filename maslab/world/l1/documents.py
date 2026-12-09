@@ -32,9 +32,13 @@ HARD_MAX_BYTES = 196608
 DEFAULT_MAX_DOCS = 200
 HARD_MAX_DOCS = 1000
 DOC_FORMATS = frozenset({"markdown", "text", "json", "yaml"})
-ITEM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+ITEM_ID_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?:/[A-Za-z0-9][A-Za-z0-9_.-]{0,127})*$"
+)
 COLLECTION_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
+_OWNER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_DYNAMIC_SELECTOR_RE = re.compile(r"^(?:\*|agent:[A-Za-z][A-Za-z0-9_-]{0,63}|group:[A-Za-z][A-Za-z0-9_-]{0,63})$")
 _ITEM_KEYS = frozenset(
     {
         "src",
@@ -47,6 +51,7 @@ _ITEM_KEYS = frozenset(
         "append_by",
         "auto_stamp_actor",
         "concurrency",
+        "immutable",
     }
 )
 _COLLECTION_KEYS = frozenset(
@@ -84,7 +89,7 @@ _DOC_PARAMS: dict[str, set[str]] = {
     "doc.search": {"query", "doc_id", "collection", "regex", "limit"},
     "doc.exists": {"doc_id", "contains", "regex", "min_bytes"},
     "doc.history": {"doc_id", "limit"},
-    "doc.create": {"collection", "name", "content", "format", "title", "dry_run"},
+    "doc.create": {"collection", "name", "content", "format", "title", "dry_run", "doc_id", "read_by"},
     "doc.write": {"doc_id", "content", "expected_rev", "summary", "dry_run"},
     "doc.patch": {"doc_id", "target", "replacement", "expected_rev", "replace_all", "summary", "dry_run"},
     "doc.append": {"doc_id", "content", "expected_rev", "summary", "dry_run"},
@@ -123,6 +128,12 @@ _SCHEMA_STATEMENTS = (
         created_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS doc_dynamic (
+        doc_id TEXT PRIMARY KEY,
+        spec_json TEXT NOT NULL
+    )
+    """,
 )
 
 
@@ -148,12 +159,133 @@ def _selectors(
     agent_names: set[str] | None,
     label: str,
 ) -> list[str]:
-    if raw is None:
+    if raw is None or raw == []:
         return []
-    if raw == []:
-        return []
-    validated = _validate_allowed_by(raw, groups=groups, agent_names=agent_names, label=label)
-    return list(validated or [])
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        raise RegistryError(f"{label} 必须是选择器列表")
+    rest = [item for item in raw if item != "*"]
+    validated: list[str] = []
+    if rest:
+        validated = list(_validate_allowed_by(rest, groups=groups, agent_names=agent_names, label=label) or [])
+    if "*" in raw:
+        return ["*"] + [item for item in validated if item != "*"]
+    return validated
+
+
+def _check_doc_id(doc_id: Any, label: str) -> str:
+    if not isinstance(doc_id, str) or not doc_id or len(doc_id) > 256 or not ITEM_ID_RE.fullmatch(doc_id):
+        raise RegistryError(f"{label} 文档 ID 不合法: {doc_id!r}")
+    return doc_id
+
+
+def _format_for_path(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix == ".md":
+        return "markdown"
+    if suffix == ".json":
+        return "json"
+    if suffix in {".yaml", ".yml"}:
+        return "yaml"
+    return "text"
+
+
+def _iter_regular_files(root: Path, label: str) -> list[Path]:
+    if root.is_symlink():
+        raise RegistryError(f"{label} 不能是符号链接")
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        current = Path(dirpath)
+        kept: list[str] = []
+        for dirname in list(dirnames):
+            path = current / dirname
+            if path.is_symlink():
+                raise RegistryError(f"{label} 不允许符号链接: {dirname}")
+            if dirname.startswith("."):
+                continue
+            kept.append(dirname)
+        dirnames[:] = kept
+        for filename in filenames:
+            path = current / filename
+            rel = path.relative_to(root)
+            if filename.startswith(".") or any(part.startswith(".") for part in rel.parts):
+                continue
+            if path.is_symlink():
+                raise RegistryError(f"{label} 不允许符号链接: {rel.as_posix()}")
+            if path.is_file():
+                found.append(path)
+    found.sort()
+    return found
+
+
+def _readonly_item(*, src: str, read_by: list[str], fmt: str) -> dict[str, Any]:
+    return {
+        "title": "",
+        "format": fmt,
+        "max_bytes": DEFAULT_MAX_BYTES,
+        "read_by": list(read_by),
+        "write_by": [],
+        "append_by": [],
+        "auto_stamp_actor": False,
+        "concurrency": {"mode": "none"},
+        "src": src,
+        "immutable": True,
+    }
+
+
+def _private_reader(
+    owner: str,
+    *,
+    groups: set[str] | None,
+    agent_names: set[str] | None,
+) -> list[str]:
+    if not _OWNER_RE.fullmatch(owner):
+        raise RegistryError(f"world/private/{owner} 所有者名称不合法")
+    if groups is None and agent_names is None:
+        return [f"agent:{owner}"]
+    if agent_names is not None and owner in agent_names:
+        return [f"agent:{owner}"]
+    if groups is not None and owner in groups:
+        return [f"group:{owner}"]
+    raise RegistryError(f"world/private/{owner} 必须是已声明的 agent 或 group/pool 名称")
+
+
+def discover_convention_documents(
+    template: Path,
+    *,
+    groups: set[str] | None = None,
+    agent_names: set[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Auto-register ``world/public`` and ``world/private/<owner>`` files as read-only items."""
+    template = Path(template)
+    world = template / WORLD_DIR
+    found: dict[str, dict[str, Any]] = {}
+    public = world / "public"
+    if public.exists():
+        if public.is_symlink() or not public.is_dir():
+            raise RegistryError("world/public 必须是目录且不能是符号链接")
+        for path in _iter_regular_files(public, "world/public"):
+            rel = path.relative_to(public).as_posix()
+            doc_id = _check_doc_id(f"public/{rel}", "world/public")
+            found[doc_id] = _readonly_item(src=f"world/public/{rel}", read_by=["*"], fmt=_format_for_path(path))
+    private = world / "private"
+    if private.exists():
+        if private.is_symlink() or not private.is_dir():
+            raise RegistryError("world/private 必须是目录且不能是符号链接")
+        for owner_dir in sorted(private.iterdir(), key=lambda item: item.name):
+            if owner_dir.name.startswith("."):
+                continue
+            if owner_dir.is_symlink() or not owner_dir.is_dir():
+                raise RegistryError(f"world/private/{owner_dir.name} 必须是真实目录")
+            read_by = _private_reader(owner_dir.name, groups=groups, agent_names=agent_names)
+            for path in _iter_regular_files(owner_dir, f"world/private/{owner_dir.name}"):
+                rel = path.relative_to(owner_dir).as_posix()
+                doc_id = _check_doc_id(f"private/{owner_dir.name}/{rel}", "world/private")
+                found[doc_id] = _readonly_item(
+                    src=f"world/private/{owner_dir.name}/{rel}",
+                    read_by=read_by,
+                    fmt=_format_for_path(path),
+                )
+    return found
 
 
 def _max_bytes(raw: Any, label: str) -> int:
@@ -194,6 +326,22 @@ def _read_text_file(path: Path, *, label: str, max_bytes: int) -> str:
         return path.read_text(encoding="utf-8")
     except UnicodeError as exc:
         raise RegistryError(f"{label} 必须是 UTF-8 文本") from exc
+
+
+def _dynamic_read_by(raw: Any) -> list[str]:
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+        raise WorldError("VALIDATION_ERROR", "read_by 必须是选择器列表", details={"rule": "read_by"})
+    out: list[str] = []
+    for item in raw:
+        if not _DYNAMIC_SELECTOR_RE.fullmatch(item):
+            raise WorldError(
+                "VALIDATION_ERROR",
+                f"read_by 选择器不合法: {item!r}",
+                details={"rule": "read_by"},
+            )
+        if item not in out:
+            out.append(item)
+    return out
 
 
 def _ensure_json_text(content: str, label: str) -> None:
@@ -249,9 +397,14 @@ def validate_documents_config(
     groups: set[str] | None = None,
     agent_names: set[str] | None = None,
 ) -> dict[str, Any] | None:
-    """Validate ``world.documents`` items and collections."""
+    """Validate ``world.documents`` items and collections.
+
+    ``None`` discovers convention files only. An explicit empty declaration still
+    requires items, collections, or auto-discovered ``world/public`` / ``world/private`` files.
+    """
+    explicit = raw is not None
     if raw is None:
-        return None
+        raw = {}
     if not isinstance(raw, dict) or set(raw) - {"items", "collections"}:
         raise RegistryError("world.documents 字段不合法")
     if "items" in raw and not isinstance(raw.get("items"), dict):
@@ -260,14 +413,12 @@ def validate_documents_config(
         raise RegistryError("world.documents.collections 必须是对象")
     raw_items = raw.get("items") or {}
     raw_collections = raw.get("collections") or {}
-    if not raw_items and not raw_collections:
-        raise RegistryError("world.documents 至少需要声明非空的 items 或 collections")
+    discovered = discover_convention_documents(template, groups=groups, agent_names=agent_names)
 
     items: dict[str, dict[str, Any]] = {}
     for doc_id, spec in raw_items.items():
         label = f"world.documents.items.{doc_id}"
-        if not isinstance(doc_id, str) or not ITEM_ID_RE.fullmatch(doc_id):
-            raise RegistryError(f"world.documents.items 文档 ID 不合法: {doc_id!r}")
+        doc_id = _check_doc_id(doc_id, "world.documents.items")
         if not isinstance(spec, dict) or set(spec) - _ITEM_KEYS:
             raise RegistryError(f"{label} 字段不合法")
         if "src" in spec and "initial_content" in spec:
@@ -300,6 +451,9 @@ def validate_documents_config(
         stamp = spec.get("auto_stamp_actor", False)
         if not isinstance(stamp, bool):
             raise RegistryError(f"{label}.auto_stamp_actor 必须是布尔值")
+        immutable = spec.get("immutable", False)
+        if not isinstance(immutable, bool):
+            raise RegistryError(f"{label}.immutable 必须是布尔值")
         items[doc_id] = {
             "title": title,
             "format": fmt,
@@ -309,6 +463,7 @@ def validate_documents_config(
             "append_by": _selectors(spec.get("append_by", []), groups=groups, agent_names=agent_names, label=f"{label}.append_by"),
             "auto_stamp_actor": stamp,
             "concurrency": _concurrency(spec.get("concurrency"), f"{label}.concurrency"),
+            "immutable": immutable,
         }
         # Keep src and initial_content mutually exclusive so Run revalidation stays idempotent.
         if src_rel is not None:
@@ -361,6 +516,15 @@ def validate_documents_config(
             "auto_stamp_actor": stamp,
             "concurrency": _concurrency(spec.get("concurrency"), f"{label}.concurrency"),
         }
+
+    # Explicit items replace auto-discovered entries with the same doc_id.
+    merged = dict(discovered)
+    merged.update(items)
+    items = merged
+    if not items and not collections:
+        if explicit:
+            raise RegistryError("world.documents 至少需要声明非空的 items 或 collections")
+        return None
 
     prefixes = [(col_id, spec["prefix"]) for col_id, spec in collections.items()]
     for index, (left_id, left) in enumerate(prefixes):
@@ -438,6 +602,7 @@ class DocumentStore:
                         for statement in _SCHEMA_STATEMENTS:
                             conn.execute(statement)
                         self._seed_items(conn)
+                        self._hydrate_dynamic(conn)
                         conn.execute("COMMIT")
                     except BaseException:
                         if conn.in_transaction:
@@ -487,6 +652,16 @@ class DocumentStore:
                 """,
                 (doc_id, digest, size, now),
             )
+
+    def _hydrate_dynamic(self, conn: sqlite3.Connection) -> None:
+        rows = conn.execute("SELECT doc_id, spec_json FROM doc_dynamic").fetchall()
+        for row in rows:
+            try:
+                spec = json.loads(row["spec_json"])
+            except ValueError:
+                continue
+            if isinstance(spec, dict) and isinstance(row["doc_id"], str):
+                self.items[row["doc_id"]] = spec
 
     def _require_ready(self) -> None:
         if self._ready:
@@ -568,6 +743,8 @@ class DocumentStore:
         return matches[0]
 
     def _can(self, actor: dict[str, Any], kind: str, spec: dict[str, Any], op: str) -> bool:
+        if spec.get("immutable") and op != "read":
+            return False
         if op == "read":
             return self._match(actor, spec.get("read_by"))
         if op == "write":
@@ -651,6 +828,8 @@ class DocumentStore:
         return conn.execute("SELECT * FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
 
     def _can_append_row(self, actor: dict[str, Any], kind: str, spec: dict[str, Any], row: sqlite3.Row) -> bool:
+        if spec.get("immutable"):
+            return False
         if actor.get("is_system") or self._match(actor, spec.get("append_by")):
             return True
         if self._match(actor, spec.get("write_by")):
@@ -1081,6 +1260,111 @@ class DocumentStore:
             for item in revisions
         ]
         return {"doc_id": doc_id, "revisions": items, "matched": True}
+
+    def create_dynamic_doc(
+        self,
+        actor: dict[str, Any],
+        doc_id: str,
+        content: str,
+        *,
+        fmt: str | None = None,
+        title: str = "",
+        read_by: Any = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """System-only create of a read-only ``public/`` or ``private/<owner>/`` document."""
+        if not actor.get("is_system"):
+            raise WorldError(
+                "FORBIDDEN",
+                "只有系统调用可以按 doc_id 创建公共或私有文档",
+                details={"reason": "system_doc", "op": "doc.create"},
+            )
+        try:
+            doc_id = _check_doc_id(doc_id, "doc_id")
+        except RegistryError as exc:
+            raise WorldError("VALIDATION_ERROR", str(exc), details={"rule": "doc_id"}) from exc
+        parts = doc_id.split("/")
+        if parts[0] == "public" and len(parts) >= 2:
+            default_read = ["*"]
+        elif parts[0] == "private" and len(parts) >= 3:
+            default_read = [f"agent:{parts[1]}"]
+        else:
+            raise WorldError(
+                "VALIDATION_ERROR",
+                "动态文档仅支持 public/<path> 或 private/<owner>/<path>",
+                details={"rule": "doc_id", "doc_id": doc_id},
+            )
+        if read_by is None:
+            selectors = default_read
+        else:
+            selectors = _dynamic_read_by(read_by)
+        if not isinstance(title, str):
+            raise WorldError("VALIDATION_ERROR", "title 必须是字符串")
+        chosen = fmt or "markdown"
+        if chosen not in DOC_FORMATS:
+            raise WorldError("VALIDATION_ERROR", f"文档格式不合法: {chosen}", details={"rule": "format"})
+        spec = {
+            "title": title,
+            "format": chosen,
+            "max_bytes": DEFAULT_MAX_BYTES,
+            "read_by": selectors,
+            "write_by": [],
+            "append_by": [],
+            "auto_stamp_actor": False,
+            "concurrency": {"mode": "none"},
+            "immutable": True,
+            "initial_content": content if isinstance(content, str) else "",
+        }
+        digest, size = self._validate_content(spec, content, chosen)
+        actor_name = _actor_name(actor)
+        now = _now_iso()
+        with self._write_conn(dry_run=dry_run) as conn:
+            if self._fetch(conn, doc_id) is not None or doc_id in self.items:
+                raise WorldError(
+                    "VALIDATION_ERROR",
+                    f"文档已存在: {doc_id}",
+                    details={"rule": "unique", "doc_id": doc_id},
+                )
+            conn.execute(
+                """
+                INSERT INTO documents (
+                    doc_id, collection_id, title, format, content, owner, rev, locked, lock_reason,
+                    sha256, size_bytes, created_at, updated_at, updated_by
+                ) VALUES (?, NULL, ?, ?, ?, ?, 1, 0, NULL, ?, ?, ?, ?, ?)
+                """,
+                (doc_id, title, chosen, content, actor_name, digest, size, now, now, actor_name),
+            )
+            self._record_revision(
+                conn,
+                doc_id=doc_id,
+                rev=1,
+                actor_name=actor_name,
+                op="create",
+                summary="create",
+                digest=digest,
+                size=size,
+                now=now,
+            )
+            conn.execute(
+                "INSERT INTO doc_dynamic (doc_id, spec_json) VALUES (?, ?)",
+                (doc_id, json.dumps(spec, ensure_ascii=False, sort_keys=True)),
+            )
+        if not dry_run:
+            self.items[doc_id] = spec
+        result = {
+            "doc_id": doc_id,
+            "collection": None,
+            "rev": 1,
+            "owner": actor_name,
+            "format": chosen,
+            "sha256": digest,
+            "size_bytes": size,
+            "read_by": selectors,
+            "matched": True,
+        }
+        if dry_run:
+            result["dry_run"] = True
+        return result
 
     def create_doc(
         self,
@@ -1576,18 +1860,33 @@ class DocumentProvider:
             data = self.store.history_doc(actor, doc_id, limit=params.get("limit", 20))
             return OpResult(data=fit_world_response(data), mutated=False, target_keys=[f"doc:{doc_id}"])
         if full_op == "doc.create":
-            for key in ("collection", "name", "content"):
-                if key not in params:
-                    raise WorldError("VALIDATION_ERROR", f"缺少参数 {key}")
-            data = self.store.create_doc(
-                actor,
-                params["collection"],
-                params["name"],
-                params["content"],
-                fmt=params.get("format"),
-                title=params.get("title", ""),
-                dry_run=dry_run,
-            )
+            if "doc_id" in params:
+                if "collection" in params or "name" in params:
+                    raise WorldError("VALIDATION_ERROR", "doc_id 不能与 collection 或 name 同时使用")
+                if "content" not in params:
+                    raise WorldError("VALIDATION_ERROR", "缺少参数 content")
+                data = self.store.create_dynamic_doc(
+                    actor,
+                    params["doc_id"],
+                    params["content"],
+                    fmt=params.get("format"),
+                    title=params.get("title", ""),
+                    read_by=params.get("read_by"),
+                    dry_run=dry_run,
+                )
+            else:
+                for key in ("collection", "name", "content"):
+                    if key not in params:
+                        raise WorldError("VALIDATION_ERROR", f"缺少参数 {key}")
+                data = self.store.create_doc(
+                    actor,
+                    params["collection"],
+                    params["name"],
+                    params["content"],
+                    fmt=params.get("format"),
+                    title=params.get("title", ""),
+                    dry_run=dry_run,
+                )
             return OpResult(data=fit_world_response(data), mutated=not dry_run, target_keys=[f"doc:{data['doc_id']}"])
         doc_id = params.get("doc_id")
         if not isinstance(doc_id, str) or not doc_id:

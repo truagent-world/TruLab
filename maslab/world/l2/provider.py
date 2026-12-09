@@ -101,9 +101,7 @@ class CustomHandlerProvider:
         docs: Any = None,
         run_dir: Path,
         config: dict[str, Any],
-        channel_dir_resolver: Any = None,
-        public_dir_resolver: Any = None,
-        task_reader: Any = None,
+        workspaces: Any = None,
     ) -> "CustomHandlerProvider":
         mod_name = f"_maslab_world_{uuid4().hex}"
         spec = importlib.util.spec_from_file_location(mod_name, handler_path)
@@ -126,11 +124,9 @@ class CustomHandlerProvider:
         handler = subclasses[0](
             store=store,
             docs=docs,
+            workspaces=workspaces,
             run_dir=run_dir,
             config=dict(config),
-            channel_dir_resolver=channel_dir_resolver,
-            public_dir_resolver=public_dir_resolver,
-            task_reader=task_reader,
         )
         return cls(handler)
 

@@ -12,15 +12,26 @@ from maslab.world.store import (
     TableInfo,
     authorize_actor,
     format_target_key,
+    list_user_tables,
     load_world_json,
     make_write_sql_authorizer,
     readonly_sql_authorizer,
     scan_sql_statement,
-    validate_invariants_config,
-    verify_invariants_against_db,
 )
 from maslab.world.l1.database import GenericDbProvider, verify_l1_database_schema
-from maslab.world.l1.documents import DocumentProvider, DocumentStore, validate_documents_config
+from maslab.world.l1.documents import (
+    DocumentProvider,
+    DocumentStore,
+    discover_convention_documents,
+    validate_documents_config,
+)
+from maslab.world.l1.workspaces import (
+    WorkspaceProvider,
+    WorkspaceStore,
+    projection_specs,
+    stage_workspaces,
+    validate_workspaces_config,
+)
 from maslab.world.l1.mounts import (
     ReadOnlyMcpMount,
     ReadOnlyWebMount,
@@ -28,14 +39,12 @@ from maslab.world.l1.mounts import (
     validate_mounts_config,
     validate_url_target,
 )
-from maslab.world.l2.facades import DocsFacade, FilesFacade, ReadContext, TxContext
+from maslab.world.l2.facades import DocsFacade, ReadContext, TxContext, WorkspacesFacade
 from maslab.world.l2.handler import WorldHandler, action, guard, invariant, query
 from maslab.world.l2.provider import CustomHandlerProvider
 from maslab.world.l2.types import (
     Actor,
     OpResult,
-    TaskView,
-    TasksFacade,
     WorldProvider,
     fit_world_response,
 )
@@ -63,7 +72,7 @@ __all__ = [
     "scan_sql_statement",
     "readonly_sql_authorizer",
     "make_write_sql_authorizer",
-    "verify_invariants_against_db",
+    "list_user_tables",
     "inspect_database",
     "ConcurrencyTracker",
     "extract_conflict_keys",
@@ -73,10 +82,8 @@ __all__ = [
     "fit_world_response",
     "Actor",
     "DocsFacade",
-    "FilesFacade",
+    "WorkspacesFacade",
     "ReadContext",
-    "TaskView",
-    "TasksFacade",
     "TxContext",
     "WorldHandler",
     "action",
@@ -88,7 +95,12 @@ __all__ = [
     "DocumentStore",
     "DocumentProvider",
     "validate_documents_config",
-    "validate_invariants_config",
+    "discover_convention_documents",
+    "WorkspaceStore",
+    "WorkspaceProvider",
+    "validate_workspaces_config",
+    "stage_workspaces",
+    "projection_specs",
     "ReadOnlyWebMount",
     "ReadOnlyMcpMount",
     "validate_mounts_config",

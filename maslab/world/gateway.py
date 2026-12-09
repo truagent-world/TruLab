@@ -22,20 +22,30 @@ from maslab.world.l1.mounts import (
     build_mount,
     validate_mounts_config,
 )
+from maslab.world.l1.workspaces import (
+    WorkspaceProvider,
+    WorkspaceStore,
+    projection_specs,
+    stage_workspaces,
+    validate_workspaces_config,
+)
 from maslab.world.l2.provider import CustomHandlerProvider
 from maslab.world.l2.types import WorldProvider
 from maslab.world.store import (
     WORLD_DIR,
     SqliteStore,
     check_under,
+    list_user_tables,
+    offline_schema_connection,
     safe_world_rel,
-    validate_invariants_config,
-    verify_invariants_against_db,
 )
 from maslab.protocol.errors import RegistryError, WorldError
 
 
-ALLOWED_WORLD_KEYS = {"handler", "database", "documents", "description", "settings", "mounts"}
+ALLOWED_WORLD_KEYS = {"handler", "database", "documents", "description", "settings", "mounts", "workspaces"}
+_DB_KEYS = frozenset({"engine", "seed_sql", "db", "tables", "defaults"})
+_DEFAULT_KEYS = frozenset({"read_by", "concurrency"})
+_DEFAULT_WRITE_KEYS = frozenset({"write_by", "insert_by", "update_by", "delete_by"})
 SQLITE_DB_SUFFIXES = frozenset({".sqlite", ".db", ".sqlite3"})
 _TABLE_KEYS = frozenset(
     {
@@ -100,10 +110,15 @@ def _selector_list(
         if raw is not None and not isinstance(raw, list):
             raise RegistryError(f"{label} 必须是选择器列表")
         return []
-    if not isinstance(raw, list):
+    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
         raise RegistryError(f"{label} 必须是选择器列表")
-    validated = _validate_allowed_by(raw, groups=groups, agent_names=agent_names, label=label)
-    return list(validated or [])
+    rest = [item for item in raw if item != "*"]
+    validated: list[str] = []
+    if rest:
+        validated = list(_validate_allowed_by(rest, groups=groups, agent_names=agent_names, label=label) or [])
+    if "*" in raw:
+        return ["*"] + [item for item in validated if item != "*"]
+    return validated
 
 
 def _finite_number(value: Any, label: str) -> int | float:
@@ -261,7 +276,9 @@ def _database_config(
     groups: set[str] | None = None,
     agent_names: set[str] | None = None,
 ) -> dict[str, Any]:
-    if not isinstance(raw, dict) or set(raw) - {"engine", "seed_sql", "db", "tables", "invariants"}:
+    if isinstance(raw, dict) and "invariants" in raw:
+        raise RegistryError("world.database.invariants 已移除；请改用 world.handler 的 @invariant")
+    if not isinstance(raw, dict) or set(raw) - _DB_KEYS:
         raise RegistryError("world.database 字段不合法")
     if raw.get("engine", "sqlite") != "sqlite":
         raise RegistryError("world.database.engine 仅支持 sqlite")
@@ -276,6 +293,29 @@ def _database_config(
     if rel.suffix.lower() not in allowed_suffixes or not path.is_file():
         expected = "/".join(sorted(allowed_suffixes))
         raise RegistryError(f"world.database.{source} 需要已有的 {expected} 文件")
+
+    defaults_present = "defaults" in raw
+    default_read_by: list[str] | None = None
+    default_concurrency: dict[str, Any] | None = None
+    if defaults_present:
+        raw_defaults = raw.get("defaults")
+        if not isinstance(raw_defaults, dict):
+            raise RegistryError("world.database.defaults 必须是对象")
+        if any(key in raw_defaults for key in _DEFAULT_WRITE_KEYS):
+            raise RegistryError(
+                "world.database.defaults 禁止声明写权限（write_by、insert_by、update_by、delete_by）；请在 tables.<t> 上显式授权"
+            )
+        if set(raw_defaults) - _DEFAULT_KEYS:
+            raise RegistryError("world.database.defaults 仅允许 read_by 与 concurrency")
+        if "read_by" in raw_defaults:
+            default_read_by = _selector_list(
+                raw_defaults.get("read_by"),
+                label="world.database.defaults.read_by",
+                groups=groups,
+                agent_names=agent_names,
+            )
+        if "concurrency" in raw_defaults:
+            default_concurrency = _concurrency_config(raw_defaults.get("concurrency"), "world.database.defaults.concurrency")
 
     tables = raw.get("tables")
     if tables is None:
@@ -314,14 +354,20 @@ def _database_config(
             groups=groups,
             agent_names=agent_names,
         )
-        entry: dict[str, Any] = {
-            "description": description,
-            "read_by": _selector_list(
+        if "read_by" in table:
+            read_by = _selector_list(
                 table.get("read_by", []),
                 label=f"{label}.read_by",
                 groups=groups,
                 agent_names=agent_names,
-            ),
+            )
+        elif default_read_by is not None:
+            read_by = list(default_read_by)
+        else:
+            read_by = []
+        entry: dict[str, Any] = {
+            "description": description,
+            "read_by": read_by,
             "write_by": write_by,
         }
         for key in ("insert_by", "update_by", "delete_by"):
@@ -336,7 +382,12 @@ def _database_config(
                 entry[key] = list(write_by)
             else:
                 entry[key] = []
-        entry["concurrency"] = _concurrency_config(table.get("concurrency"), f"{label}.concurrency")
+        if "concurrency" in table:
+            entry["concurrency"] = _concurrency_config(table.get("concurrency"), f"{label}.concurrency")
+        elif default_concurrency is not None:
+            entry["concurrency"] = dict(default_concurrency)
+        else:
+            entry["concurrency"] = {"mode": "none"}
         row_policy = None
         if "row_policy" in table and table["row_policy"] is not None:
             row_policy = _row_policy_config(
@@ -366,11 +417,26 @@ def _database_config(
             entry["columns"] = normalized_columns
         normalized[name] = entry
 
-    invariants = validate_invariants_config(raw.get("invariants"), template)
-    out: dict[str, Any] = {"engine": "sqlite", source: rel.as_posix(), "tables": normalized}
-    if invariants:
-        out["invariants"] = invariants
-    return out
+    if defaults_present:
+        with offline_schema_connection({source: rel.as_posix()}, template) as conn:
+            user_tables = list_user_tables(conn)
+        known = {name.casefold() for name in user_tables}
+        for name in normalized:
+            if name.casefold() not in known:
+                raise RegistryError(f"world.database.tables.{name} 不在数据库 schema 中")
+        for actual in user_tables:
+            if actual.casefold() in seen:
+                continue
+            normalized[actual] = {
+                "description": "",
+                "read_by": list(default_read_by or []),
+                "write_by": [],
+                "insert_by": [],
+                "update_by": [],
+                "delete_by": [],
+                "concurrency": dict(default_concurrency or {"mode": "none"}),
+            }
+    return {"engine": "sqlite", source: rel.as_posix(), "tables": normalized}
 
 
 def validate_world_config(
@@ -422,11 +488,21 @@ def validate_world_config(
         raise RegistryError("声明 world.handler 时不能将挂载命名为 'handler'")
 
     documents = None
-    if world_cfg.get("documents") is not None:
-        if "doc" in mounts:
-            raise RegistryError("声明 world.documents 时不能将挂载命名为 'doc'")
-        documents = validate_documents_config(
-            world_cfg["documents"],
+    if "doc" in mounts and (world_cfg.get("documents") is not None or (template / WORLD_DIR / "public").exists() or (template / WORLD_DIR / "private").exists()):
+        raise RegistryError("声明 world.documents 时不能将挂载命名为 'doc'")
+    documents = validate_documents_config(
+        world_cfg.get("documents"),
+        template,
+        groups=groups,
+        agent_names=agent_names,
+    )
+
+    workspaces = None
+    if world_cfg.get("workspaces") is not None:
+        if "ws" in mounts:
+            raise RegistryError("声明 world.workspaces 时不能将挂载命名为 'ws'")
+        workspaces = validate_workspaces_config(
+            world_cfg["workspaces"],
             template,
             groups=groups,
             agent_names=agent_names,
@@ -435,13 +511,11 @@ def validate_world_config(
     has_generic_db = bool(
         database is not None and any(_table_exposed(policy) for policy in database["tables"].values())
     )
-    if handler_rel is None and not has_generic_db and not mounts and documents is None:
+    if handler_rel is None and not has_generic_db and not mounts and documents is None and not workspaces:
         raise RegistryError(
-            "config.world 至少需要声明 handler、带读写权限的 database.tables、documents 或 mounts"
+            "config.world 至少需要声明 handler、带读写权限的 database.tables、documents、workspaces 或 mounts"
         )
 
-    if database is not None and database.get("invariants"):
-        verify_invariants_against_db(database, template)
     if database is not None:
         verify_l1_database_schema(database, template)
 
@@ -461,6 +535,8 @@ def validate_world_config(
         result["database"] = database
     if documents is not None:
         result["documents"] = documents
+    if workspaces:
+        result["workspaces"] = workspaces
     if mounts:
         result["mounts"] = mounts
     return result
@@ -479,10 +555,19 @@ def stage_world(
     assert normalized is not None
     run_root = run_root.resolve()
     source_root = template / WORLD_DIR
-    needs_dir = bool(normalized.get("handler") or normalized.get("database") or normalized.get("documents"))
-    if source_root.is_symlink() or ((needs_dir or source_root.exists()) and not source_root.is_dir()):
+    requires_template = bool(normalized.get("handler") or normalized.get("database") or normalized.get("documents"))
+    if source_root.is_symlink() or (source_root.exists() and not source_root.is_dir()):
         raise RegistryError("场景缺少 world/ 目录")
     if not source_root.exists():
+        if requires_template:
+            raise RegistryError("场景缺少 world/ 目录")
+        if normalized.get("workspaces"):
+            dest_root = run_root / WORLD_DIR
+            if dest_root.is_symlink():
+                raise RegistryError("Run world 目录不能是符号链接")
+            dest_root.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(dest_root, 0o700)
+            stage_workspaces(normalized["workspaces"], template, dest_root)
         return normalized
     dest_root = run_root / WORLD_DIR
     if dest_root.is_symlink():
@@ -521,6 +606,8 @@ def stage_world(
                     pass
             finally:
                 Path(temporary).unlink(missing_ok=True)
+    if normalized.get("workspaces"):
+        stage_workspaces(normalized["workspaces"], template, dest_root)
     return normalized
 
 
@@ -535,12 +622,16 @@ class WorldGateway:
         store: SqliteStore | None = None,
         providers: list[WorldProvider] | None = None,
         doc_store: DocumentStore | None = None,
+        workspace_store: WorkspaceStore | None = None,
+        sandbox_root_resolver: Callable[[str], Path | None] | None = None,
         runtime: RuntimeConfig | None = None,
     ) -> None:
         self.run_dir = Path(run_dir).resolve()
         self.config = dict(config)
         self.store = store
         self.doc_store = doc_store
+        self.workspace_store = workspace_store
+        self.sandbox_root_resolver = sandbox_root_resolver
         self.providers: list[WorldProvider] = list(providers or [])
         self.runtime = runtime or RuntimeConfig()
         self._local_lock = threading.RLock()
@@ -573,9 +664,7 @@ class WorldGateway:
         config: dict[str, Any],
         *,
         runtime: RuntimeConfig | None = None,
-        channel_dir_resolver: Callable[[str], Path | None] | None = None,
-        public_dir_resolver: Callable[[], Path | None] | None = None,
-        task_reader: Callable[[], Any] | None = None,
+        sandbox_root_resolver: Callable[[str], Path | None] | None = None,
     ) -> "WorldGateway":
         run_dir = Path(run_dir).resolve()
         rt = runtime or RuntimeConfig()
@@ -585,6 +674,7 @@ class WorldGateway:
             config.get("database") is not None
             or config.get("documents") is not None
             or config.get("handler")
+            or config.get("workspaces")
         ):
             config = validate_world_config(config, run_dir) or {}
 
@@ -602,6 +692,24 @@ class WorldGateway:
                 doc_store = DocumentStore(run_dir, config["documents"])
                 providers.append(DocumentProvider(doc_store))
 
+            ws_store: WorkspaceStore | None = None
+            if config.get("workspaces"):
+                ws_store = WorkspaceStore(run_dir, config["workspaces"])
+
+                def _run_db_invariants() -> None:
+                    if store is None or not store._py_invariants:
+                        return
+                    with store.read_tx() as conn:
+                        store.check_invariants(conn)
+
+                providers.append(
+                    WorkspaceProvider(
+                        ws_store,
+                        sandbox_root_resolver=sandbox_root_resolver,
+                        invariant_runner=_run_db_invariants if store is not None else None,
+                    )
+                )
+
             for name, mcfg in (config.get("mounts") or {}).items():
                 providers.append(build_mount(name, mcfg, run_dir=run_dir, runtime=rt))
 
@@ -616,11 +724,9 @@ class WorldGateway:
                         handler_path,
                         store=store,
                         docs=doc_store,
+                        workspaces=ws_store,
                         run_dir=run_dir,
                         config=dict(config),
-                        channel_dir_resolver=channel_dir_resolver,
-                        public_dir_resolver=public_dir_resolver,
-                        task_reader=task_reader,
                     )
                 )
         except BaseException:
@@ -631,7 +737,16 @@ class WorldGateway:
                     pass
             raise
 
-        return cls(run_dir, config, store=store, providers=providers, doc_store=doc_store, runtime=rt)
+        return cls(
+            run_dir,
+            config,
+            store=store,
+            providers=providers,
+            doc_store=doc_store,
+            workspace_store=ws_store,
+            sandbox_root_resolver=sandbox_root_resolver,
+            runtime=rt,
+        )
 
     def initialize(self) -> None:
         with self._local_lock:
@@ -639,6 +754,8 @@ class WorldGateway:
                 self.store.initialize()
             if self.doc_store is not None:
                 self.doc_store.initialize()
+            if self.workspace_store is not None:
+                self.workspace_store.initialize()
         for provider in self.providers:
             ctx = self._local_lock if provider.concurrency == "serialized" else nullcontext()
             with ctx:
@@ -656,6 +773,14 @@ class WorldGateway:
     @property
     def has_external_mounts(self) -> bool:
         return bool(self.mounts)
+
+    @property
+    def has_workspaces(self) -> bool:
+        return bool(self.config.get("workspaces"))
+
+    def workspace_projections_for(self, actors: Any) -> dict[str, Any]:
+        """Per-agent readonly and isolated_copy seed projections for runtime mounts."""
+        return projection_specs(self.config.get("workspaces") or {}, self.run_dir / WORLD_DIR, actors)
 
     def concurrency_summary(self) -> dict[str, Any]:
         """Return runtime concurrency signal summary across all resource keys."""
