@@ -1,10 +1,10 @@
+from __future__ import annotations
+
 """Small client for the local raft.build server.
 
 The experiment uses the server as the durable record of agents, channels,
 membership, and messages. Harness credentials are not sent here.
 """
-
-from __future__ import annotations
 
 import json
 import threading
@@ -155,18 +155,25 @@ class RaftClient:
         return key
 
 
-    def create_channel(self, name: str, visibility: str = "private", description: str = CHANNEL_DESCRIPTION) -> dict:
-        status, payload = self._call(
-            "POST",
-            "/api/channels",
-            {"name": name, "visibility": visibility, "description": description},
-        )
+    def create_channel(
+        self,
+        name: str,
+        visibility: str = "private",
+        description: str = CHANNEL_DESCRIPTION,
+        task_id: str | None = None,
+    ) -> dict:
+        """Create a collaboration channel, or a task channel when ``task_id`` is set."""
+        body = {"name": name, "visibility": visibility, "description": description}
+        if task_id is not None:
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise RaftError("Task Channel 的 task_id 必须是非空字符串")
+            body["taskId"] = task_id
+        status, payload = self._call("POST", "/api/channels", body)
         data = self._data(status, payload, f"创建频道 {name}")
         channel = data.get("channel") if isinstance(data.get("channel"), dict) else data
         if not isinstance(channel, dict) or not isinstance(channel.get("id"), str):
             raise RaftError(f"创建频道 {name} 没有返回 id")
         return channel
-
 
     def agent_members(self, channel_id: str) -> list[dict]:
         status, payload = self._call("GET", f"/api/channels/{channel_id}/members")
@@ -176,7 +183,7 @@ class RaftClient:
             return []
         return [item for item in agents if isinstance(item, dict)]
 
-    def add_agent(self, channel_id: str, agent_id: str) -> None:
+    def add_member(self, channel_id: str, agent_id: str) -> None:
         status, payload = self._call(
             "POST",
             f"/api/channels/{channel_id}/members",
@@ -185,99 +192,24 @@ class RaftClient:
         if status >= 400:
             raise RaftError(self._message(payload, "加入频道失败"), status, self._code(payload))
 
-    def remove_agent(self, channel_id: str, agent_id: str) -> None:
+    def remove_member(self, channel_id: str, agent_id: str) -> None:
         status, payload = self._call("DELETE", f"/api/channels/{channel_id}/members/agent/{agent_id}")
         if status >= 400:
             raise RaftError(self._message(payload, "移出频道失败"), status, self._code(payload))
 
+    def add_agent(self, channel_id: str, agent_id: str) -> None:
+        self.add_member(channel_id, agent_id)
+
+    def remove_agent(self, channel_id: str, agent_id: str) -> None:
+        self.remove_member(channel_id, agent_id)
+
     def get_channel(self, channel_id: str) -> dict:
         status, payload = self._call("GET", f"/api/channels/{channel_id}")
-        data = self._data(status, payload, "读取频道/Thread")
+        data = self._data(status, payload, "读取频道")
         channel = data.get("channel", data)
-        if channel.get("type") == "thread" and not channel.get("parentChannelId"):
-            root = channel.get("parentMessageId")
-            status, payload = self._call("GET", f"/api/messages/context/{root}")
-            context = self._data(status, payload, "解析 Thread 父频道")
-            if context.get("targetMessageId") != root or not context.get("channelId"):
-                raise RaftError("Thread 根消息关联无效")
-            channel["parentChannelId"] = context["channelId"]
+        if not isinstance(channel, dict):
+            raise RaftError("读取频道失败")
         return channel
-
-    def _native_task_for_root(self, channel_id: str, root_id: str) -> dict | None:
-        status, payload = self._call("GET", f"/api/tasks/channel/{channel_id}")
-        rows = self._data(status, payload, "读取原生任务看板").get("tasks")
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-            raise RaftError("原生任务看板响应无效")
-        return next((row for row in rows if row.get("messageId") == root_id), None)
-
-    def sync_native_task(self, channel_id: str, root_id: str, status: str, assignee_id: str | None) -> str:
-        """Project the controller's task onto its existing Raft root message."""
-        desired = {
-            "unassigned": "todo",
-            "active": "in_progress",
-            "terminal": "done",
-            "open": "todo",
-            "claimed": "in_progress",
-            "todo": "todo",
-            "in_progress": "in_progress",
-            "done": "done",
-        }[status]
-        task = self._native_task_for_root(channel_id, root_id)
-        if task is None:
-            http_status, payload = self._call("POST", "/api/tasks/convert-message", {"messageId": root_id})
-            if http_status == 409 and self._message(payload, "") == "already converted":
-                task = self._native_task_for_root(channel_id, root_id)
-            else:
-                task = self._data(http_status, payload, "关联原生任务").get("task")
-        if (not isinstance(task, dict) or task.get("channelId") != channel_id
-                or task.get("messageId") != root_id or not isinstance(task.get("id"), str) or not task["id"]):
-            raise RaftError("原生任务与根消息或频道不一致")
-
-        task_id = task["id"]
-
-        def update(field: str, body: dict) -> dict:
-            code, payload = self._call("PATCH", f"/api/tasks/{task_id}/{field}", body)
-            updated = self._data(code, payload, "更新原生任务").get("task")
-            if not isinstance(updated, dict) or updated.get("id") != task_id:
-                raise RaftError("原生任务更新响应无效")
-            return updated
-
-        owner_type = "agent" if assignee_id else None
-        if (task.get("claimedByType"), task.get("claimedById")) != (owner_type, assignee_id):
-            # Raft only allows assignment on unfinished tasks.
-            if task["status"] == "done":
-                task = update("status", {"status": "todo"})
-            assignee = {"type": "agent", "id": assignee_id} if assignee_id else None
-            task = update("assignee", {"assignee": assignee})
-        if task["status"] != desired:
-            task = update("status", {"status": desired})
-        if (task.get("status"), task.get("claimedByType"), task.get("claimedById")) != (desired, owner_type, assignee_id):
-            raise RaftError("原生任务的状态或负责人未同步")
-        return task_id
-
-    def create_thread(self, channel_id: str, root_id: str) -> dict:
-        status, payload = self._call("POST", f"/api/channels/{channel_id}/threads", {"parentMessageId": root_id})
-        return self._data(status, payload, "创建 Thread")
-
-    def thread_followers(self, thread_id: str) -> list[dict]:
-        status, payload = self._call("GET", f"/api/channels/threads/followers?threadChannelIds={thread_id}")
-        data = self._data(status, payload, "读取 Thread 关注者")
-        return [a for t in data.get("threads", []) for a in t.get("agents", [])]
-
-    def threads(self, channel_id: str) -> list[dict]:
-        # Native lookup is keyed by root messages. Request explicit windows;
-        # the unfiltered legacy endpoint deliberately caps thread summaries.
-        rows = self.messages(channel_id)
-        found = {}
-        for offset in range(0, len(rows), 50):
-            ids = ",".join(r["id"] for r in rows[offset:offset+50])
-            status, payload = self._call("GET", f"/api/channels/{channel_id}/threads?parentMessageIds={ids}")
-            data = self._data(status, payload, "读取 Thread")
-            for item in data.get("threads", data).values():
-                if isinstance(item, dict) and item.get("threadChannelId"):
-                    tid = item["threadChannelId"]
-                    found[tid] = self.get_channel(tid)
-        return list(found.values())
 
     def post_message(self, channel_id: str, content: str, random_id: str | None = None) -> dict:
         body = {"channelId": channel_id, "content": content}
@@ -308,8 +240,8 @@ class RaftClient:
                 break
         return sorted(found.values(), key=lambda r: int(r.get("seq", 0)))
 
-    def send_as_agent(self, api_key: str, channel_name: str, content: str, seen_up_to: int,
-                      *, target: str | None = None, idempotency_key: str | None = None, continue_anyway: bool = False) -> dict:
+    def post_agent_message(self, api_key: str, channel_name: str, content: str, seen_up_to: int,
+                           *, target: str | None = None, idempotency_key: str | None = None, continue_anyway: bool = False) -> dict:
         body = {"target": target or f"#{channel_name}", "content": content, "seenUpToSeq": seen_up_to}
         if continue_anyway:
             body["continueAnyway"] = True
@@ -321,6 +253,18 @@ class RaftClient:
         if data.get("state") == "held":
             raise RaftError("消息被 Raft 暂缓，结果已保留。检查 log 后可用 flush <agent> <target-id> 发送，不会重跑模型", code="send_held")
         return data
+
+    def send_as_agent(self, api_key: str, channel_name: str, content: str, seen_up_to: int,
+                      *, target: str | None = None, idempotency_key: str | None = None, continue_anyway: bool = False) -> dict:
+        return self.post_agent_message(
+            api_key,
+            channel_name,
+            content,
+            seen_up_to,
+            target=target,
+            idempotency_key=idempotency_key,
+            continue_anyway=continue_anyway,
+        )
 
     def _call(self, method: str, path: str, body: Optional[dict] = None, retry: bool = True) -> tuple[int, object]:
         with self._http_lock:

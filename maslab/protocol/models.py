@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+"""Flat channel records for Context-server v3.
+
+Messages belong to one channel. There is no thread id and no parent channel.
+"""
+
 from dataclasses import dataclass
 
 

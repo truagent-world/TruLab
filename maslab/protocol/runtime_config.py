@@ -1,5 +1,6 @@
-"""Platform-level engineering and sandbox runtime configuration."""
 from __future__ import annotations
+
+"""Platform-level engineering and sandbox runtime configuration."""
 
 from dataclasses import dataclass
 
@@ -29,6 +30,7 @@ class RuntimeConfig:
     harness_timeout_seconds: float | None = None
     world_io_timeout_seconds: float = 15.0
     world_response_max_bytes: int = 64_000
+    adhoc_channel_max_per_run: int = 16
     disabled_plugins: tuple[str, ...] = DEFAULT_DISABLED_PLUGINS
 
     def __post_init__(self) -> None:
@@ -52,3 +54,5 @@ class RuntimeConfig:
             raise ValueError("world_io_timeout_seconds must be positive")
         if self.world_response_max_bytes < 1:
             raise ValueError("world_response_max_bytes must be positive")
+        if type(self.adhoc_channel_max_per_run) is not int or self.adhoc_channel_max_per_run < 1:
+            raise ValueError("adhoc_channel_max_per_run must be a positive integer")
