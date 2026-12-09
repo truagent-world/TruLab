@@ -133,20 +133,64 @@ def _is_scalar(value: Any) -> bool:
     return False
 
 
+def _normalize_param_value(value: Any, label: str, *, depth: int) -> Any:
+    if depth > 8:
+        raise RegistryError(f"{label} 嵌套层级过深")
+    if isinstance(value, str):
+        _reject_unknown_template(value, label)
+        return value
+    if _is_scalar(value):
+        return value
+    if isinstance(value, list):
+        return [_normalize_param_value(item, label, depth=depth + 1) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not k:
+                raise RegistryError(f"{label} 键必须是非空字符串")
+            out[k] = _normalize_param_value(v, label, depth=depth + 1)
+        return out
+    raise RegistryError(f"{label} 的值必须是合法 JSON 标量、列表或对象")
+
+
 def _normalize_params(action: str, params: Any) -> dict[str, Any]:
     label = f"Task 转换 {action} 的 guard.params"
     if not isinstance(params, dict):
         raise RegistryError(f"{label} 必须是对象")
-    normalized: dict[str, Any] = {}
-    for key, value in params.items():
-        if not isinstance(key, str) or not key:
-            raise RegistryError(f"{label} 键必须是非空字符串")
-        if not _is_scalar(value):
-            raise RegistryError(f"{label} 的值必须是标量")
-        if isinstance(value, str):
-            _reject_unknown_template(value, label)
-        normalized[key] = value
-    return normalized
+    return _normalize_param_value(params, label, depth=0)
+
+
+def _bind_param_value(value: Any, mapping: dict[str, str], *, depth: int) -> Any:
+    if depth > 8:
+        raise RegistryError("guard.params 嵌套层级过深")
+    if isinstance(value, str):
+        if value in mapping:
+            return mapping[value]
+        parts: list[str] = []
+        index = 0
+        while index < len(value):
+            if value[index] != "$":
+                parts.append(value[index])
+                index += 1
+                continue
+            token = _token_at(value, index)
+            if token is None:
+                raise RegistryError(f"guard.params 含有未允许的模板变量: {value!r}")
+            parts.append(mapping[token])
+            index += len(token)
+        return "".join(parts)
+    if _is_scalar(value):
+        return value
+    if isinstance(value, list):
+        return [_bind_param_value(item, mapping, depth=depth + 1) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not k:
+                raise RegistryError("guard.params 键必须是非空字符串")
+            out[k] = _bind_param_value(v, mapping, depth=depth + 1)
+        return out
+    raise RegistryError("guard.params 值必须是合法 JSON 标量、列表或对象")
 
 
 def bind_guard_params(
@@ -157,7 +201,7 @@ def bind_guard_params(
     task_status: str,
     actor_name: str,
 ) -> dict:
-    """Substitute ``$task.id``, ``$task.title``, ``$task.status``, and ``$actor`` in string params."""
+    """Substitute ``$task.id``, ``$task.title``, ``$task.status``, and ``$actor`` in string leaves."""
     if not isinstance(params, dict):
         raise RegistryError("guard.params 必须是对象")
     mapping = {
@@ -166,32 +210,7 @@ def bind_guard_params(
         "$task.status": "" if task_status is None else str(task_status),
         "$actor": "" if actor_name is None else str(actor_name),
     }
-    bound: dict[str, Any] = {}
-    for key, value in params.items():
-        if not isinstance(key, str) or not key:
-            raise RegistryError("guard.params 键必须是非空字符串")
-        if isinstance(value, str):
-            if value in mapping:
-                bound[key] = mapping[value]
-                continue
-            parts: list[str] = []
-            index = 0
-            while index < len(value):
-                if value[index] != "$":
-                    parts.append(value[index])
-                    index += 1
-                    continue
-                token = _token_at(value, index)
-                if token is None:
-                    raise RegistryError(f"guard.params 含有未允许的模板变量: {value!r}")
-                parts.append(mapping[token])
-                index += len(token)
-            bound[key] = "".join(parts)
-            continue
-        if not _is_scalar(value):
-            raise RegistryError("guard.params 值必须是标量")
-        bound[key] = value
-    return bound
+    return _bind_param_value(params, mapping, depth=0)
 
 
 def _world_guard(action: str, op: Any, params: Any, has_world: bool) -> dict[str, Any]:
