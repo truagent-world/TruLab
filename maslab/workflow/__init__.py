@@ -1,8 +1,8 @@
-"""Task transitions and the unified event engine."""
 from __future__ import annotations
 
+"""Task transitions and the unified event engine."""
+
 from maslab.workflow.events import (
-    evaluate_file_predicate,
     format_events,
     has_pending_blocking_events,
     persist_clock,
@@ -14,7 +14,6 @@ from maslab.workflow.tasks import Tasks
 
 __all__ = [
     "Tasks",
-    "evaluate_file_predicate",
     "format_events",
     "has_pending_blocking_events",
     "persist_clock",

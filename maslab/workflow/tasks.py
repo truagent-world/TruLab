@@ -1,23 +1,47 @@
-"""The Run owns task state transitions (via TaskStateMachine) and mirrors phases onto Raft."""
 from __future__ import annotations
 
+"""Channel-free task lifecycle. Task channels appear on first activation."""
+
 from copy import deepcopy
-from threading import Lock
 from uuid import uuid4
 
+from maslab.protocol.agents import normalize_selectors
 from maslab.protocol.errors import RegistryError
-from maslab.protocol.task_machine import TaskStateMachine, actor_matches_selector
-from maslab.raft.client import RaftError
+from maslab.protocol.task_machine import (
+    TaskStateMachine,
+    actor_matches_selector,
+    bind_guard_params,
+)
 
-FIELDS = {"id", "channel_id", "thread_id", "title", "status", "phase", "assignee_agent_id", "eligible"}
+
+FIELDS = {
+    "id",
+    "title",
+    "instruction",
+    "status",
+    "phase",
+    "assignee_agent_id",
+    "eligible",
+    "template",
+    "tags",
+    "channel_id",
+    "member_policy",
+    "active_members",
+    "silent_members",
+}
 
 
 def validate(task: dict, machine: TaskStateMachine | None = None) -> None:
-    if set(task) != FIELDS:
-        raise RegistryError("Task 必须包含八个规范字段")
-    if any(not isinstance(task[k], str) or not task[k].strip() for k in ("id", "channel_id", "thread_id", "title")):
-        raise RegistryError("Task ID、频道、Thread 和标题不能为空")
+    """Reject a task record that is not the v3 canonical shape."""
+    if not isinstance(task, dict) or set(task) != FIELDS:
+        raise RegistryError("Task 必须包含规范字段且不能包含旧字段")
+    if not isinstance(task["id"], str) or not task["id"].startswith("K") or not task["id"][1:]:
+        raise RegistryError("Task ID 不合法")
+    if any(not isinstance(task[key], str) or not task[key].strip() for key in ("title", "instruction")):
+        raise RegistryError("Task 标题和说明不能为空")
     fsm = machine or TaskStateMachine()
+    if not isinstance(task["status"], str) or not task["status"]:
+        raise RegistryError("Task 状态不合法")
     expected_phase = fsm.phase_of(task["status"])
     if task["phase"] != expected_phase:
         raise RegistryError(f"Task phase {task['phase']} 与状态 {task['status']} 不一致")
@@ -25,26 +49,87 @@ def validate(task: dict, machine: TaskStateMachine | None = None) -> None:
     if expected_phase == "unassigned":
         if owner is not None:
             raise RegistryError("unassigned 相位 Task 不能有负责人")
-    elif fsm.requires_assignee(task["status"]):
+    elif expected_phase == "active":
         if not isinstance(owner, str) or not owner:
             raise RegistryError(f"Task 状态 {task['status']} 必须有负责人")
-    elif expected_phase == "terminal":
-        if owner is not None and (not isinstance(owner, str) or not owner):
-            raise RegistryError("terminal 相位 Task 的负责人必须是非空字符串或 null")
+    elif owner is not None and (not isinstance(owner, str) or not owner):
+        raise RegistryError("terminal 相位 Task 的负责人必须是非空字符串或 null")
     eligible = task["eligible"]
     if eligible is not None:
-        if not isinstance(eligible, list) or not eligible or not all(isinstance(s, str) and ":" in s for s in eligible):
+        if (
+            not isinstance(eligible, list)
+            or not eligible
+            or not all(isinstance(item, str) and item.strip() for item in eligible)
+        ):
             raise RegistryError("Task eligible 必须是 null 或非空选择器列表")
+    template = task["template"]
+    if template is not None and (not isinstance(template, str) or not template.strip()):
+        raise RegistryError("Task template 必须是非空字符串或 null")
+    tags = task["tags"]
+    if not isinstance(tags, list) or not all(isinstance(item, str) for item in tags):
+        raise RegistryError("Task tags 必须是字符串列表")
+    channel_id = task["channel_id"]
+    if channel_id is not None and (not isinstance(channel_id, str) or not channel_id):
+        raise RegistryError("Task channel_id 必须是非空字符串或 null")
+    if task["member_policy"] not in ("retain", "strict_replace"):
+        raise RegistryError("Task member_policy 仅支持 retain 或 strict_replace")
+    for key in ("active_members", "silent_members"):
+        members = task[key]
+        if not isinstance(members, list) or not all(isinstance(item, str) and item for item in members):
+            raise RegistryError(f"Task {key} 必须是 Agent ID 列表")
+    if set(task["active_members"]) & set(task["silent_members"]):
+        raise RegistryError("Task active_members 与 silent_members 不能重叠")
+
+
+def _root_body(task: dict) -> str:
+    return "\n".join(
+        (
+            f"Task ID: {task['id']}",
+            f"Title: {task['title']}",
+            f"Instruction: {task['instruction']}",
+            f"Status: {task['status']}",
+        )
+    )
+
+
+def _status_body(actor_name: str, action: str, from_status: str, to_status: str, note: str | None) -> str:
+    lines = [
+        f"Actor: {actor_name}",
+        f"Action: {action}",
+        f"Status: {from_status} -> {to_status}",
+    ]
+    if note:
+        lines.append(f"Note: {note}")
+    return "\n".join(lines)
 
 
 def _default_actor(state: dict, aid: str | None, *, is_system: bool = False) -> dict:
     if is_system or aid is None:
-        return {"agent_id": None, "name": "system", "role": "system", "groups": [], "group_names": [], "is_system": True}
-    agent = state["agents"].get(aid)
+        return {
+            "agent_id": None,
+            "name": "system",
+            "role": "system",
+            "groups": [],
+            "group_names": [],
+            "is_system": True,
+        }
+    agent = (state.get("agents") or {}).get(aid)
     if not agent:
         raise RegistryError("Agent 不属于本 Run")
     groups = list(agent.get("groups") or [])
-    group_names = [state["groups"][gid]["name"] for gid in groups if gid in state.get("groups", {})]
+    group_names = []
+    known = state.get("groups") or {}
+    for gid in groups:
+        info = known.get(gid)
+        if isinstance(info, dict) and isinstance(info.get("name"), str):
+            group_names.append(info["name"])
+        elif isinstance(gid, str) and gid not in known:
+            group_names.append(gid)
+    explicit = agent.get("group_names")
+    if isinstance(explicit, list):
+        for name in explicit:
+            if isinstance(name, str) and name not in group_names:
+                group_names.append(name)
     return {
         "agent_id": aid,
         "name": agent["name"],
@@ -55,28 +140,36 @@ def _default_actor(state: dict, aid: str | None, *, is_system: bool = False) -> 
     }
 
 
+def _agent_names(state: dict) -> set:
+    names = set()
+    for agent in (state.get("agents") or {}).values():
+        if isinstance(agent, dict) and isinstance(agent.get("name"), str):
+            names.add(agent["name"])
+    return names
+
+
+def _group_names(state: dict) -> set:
+    names = set()
+    for info in (state.get("groups") or {}).values():
+        if isinstance(info, dict) and isinstance(info.get("name"), str):
+            names.add(info["name"])
+        elif isinstance(info, str):
+            names.add(info)
+    return names
+
+
+def _bump_queue(state: dict) -> None:
+    state["task_queue_revision"] = int(state.get("task_queue_revision") or 0) + 1
+
+
 class Tasks:
-    def __init__(
-        self,
-        registry,
-        client,
-        require_member,
-        trace=None,
-        *,
-        machine: TaskStateMachine | None = None,
-        actor_resolver=None,
-        world_checker=None,
-        file_checker=None,
-    ):
+    def __init__(self, registry, client, trace=None, *, machine=None, actor_resolver=None, world_checker=None):
         self.registry = registry
         self.client = client
-        self.require_member = require_member
         self.trace = trace
         self._fixed_machine = machine
         self._actor_resolver = actor_resolver
         self._world_checker = world_checker
-        self._file_checker = file_checker
-        self._native_lock = Lock()
 
     def machine(self, state: dict | None = None) -> TaskStateMachine:
         if self._fixed_machine is not None:
@@ -90,385 +183,487 @@ class Tasks:
             return self._actor_resolver(aid, state=state, is_system=is_system)
         return _default_actor(state, aid, is_system=is_system)
 
-    @staticmethod
-    def _announce(state: dict, channel_id: str) -> None:
-        revisions = state.setdefault("board_revisions", {})
-        revisions[channel_id] = revisions.get(channel_id, 1) + 1
+    def _publish(self, channel_id: str, body: str, receipt: dict, **meta) -> None:
+        publisher = getattr(self.trace, "on_publication", None) if self.trace else None
+        if publisher:
+            publisher(channel_id, body, receipt, **meta)
 
-    def create(self, channel_id, title, instruction, *, request_id=None, handoff=None, eligible=None):
-        request_id = request_id or str(uuid4())
-        task = self._create(channel_id, title, instruction, request_id, handoff, eligible)
-        self.sync_native(task["id"])
-        return task
-
-    def _create(self, channel_id, title, instruction, request_id, handoff, eligible):
+    def create(
+        self,
+        title,
+        instruction,
+        *,
+        request_id=None,
+        assignee_agent_id=None,
+        eligible=None,
+        template=None,
+        tags=(),
+        requester_agent_id=None,
+    ) -> dict:
+        if assignee_agent_id is not None and eligible is not None:
+            raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+        if assignee_agent_id is None and eligible is None:
+            raise RegistryError("Task 必须指定 assignee 或 eligible")
         if not isinstance(title, str) or not title.strip() or not isinstance(instruction, str) or not instruction.strip():
             raise RegistryError("标题和任务说明不能为空")
-        if handoff:
-            self.require_member(handoff["requester_agent_id"], channel_id)
-            if handoff.get("assignee_agent_id"):
-                self.require_member(handoff["assignee_agent_id"], channel_id)
-        norm_eligible = list(eligible) if eligible else None
-        # The operation survives every external boundary. randomId makes a
-        # lost root-message response safe to retry; Thread creation is native.
+        if template is not None and (not isinstance(template, str) or not template.strip()):
+            raise RegistryError("Task template 不合法")
+        if isinstance(tags, tuple):
+            tags = list(tags)
+        if not isinstance(tags, list) or not all(isinstance(item, str) and item.strip() for item in tags):
+            raise RegistryError("Task tags 必须是字符串列表")
+        request_id = request_id or str(uuid4())
         with self.registry.transaction() as state:
-            if channel_id not in state["channels"]:
-                raise RegistryError("任务必须属于本 Run 的 Channel")
-            operations = state["operations"]
-            op = operations.setdefault(
-                request_id,
-                {
-                    "kind": "create_task",
-                    "id": "K" + uuid4().hex,
-                    "channel_id": channel_id,
-                    "title": title,
-                    "instruction": instruction,
-                    "handoff": handoff,
-                    "eligible": norm_eligible,
-                    "root_has_title": True,
-                },
-            )
-            if (
-                op.get("handoff") != handoff
-                or op.get("eligible") != norm_eligible
-                or any(op[k] != v for k, v in (("kind", "create_task"), ("channel_id", channel_id), ("title", title), ("instruction", instruction)))
-            ):
-                raise RegistryError("创建请求 ID 已用于不同内容")
-            if op["id"] in state["tasks"]:
-                return deepcopy(state["tasks"][op["id"]])
-        if not op.get("root_id"):
-            body = f"{title}\n\n{instruction}" if op.get("root_has_title") else instruction
-            root = self.client.post_message(channel_id, body, random_id=request_id)
-            if self.trace and getattr(self.trace, "on_publication", None):
-                self.trace.on_publication(channel_id, body, root, system_kind="task_root", platform_task_id=op["id"])
-            with self.registry.transaction() as state:
-                state["operations"][request_id]["root_id"] = root["id"]
-                if isinstance(root, dict) and root.get("seq") is not None:
-                    try:
-                        state["operations"][request_id]["root_seq"] = int(root["seq"])
-                    except (TypeError, ValueError):
-                        pass
-            op["root_id"] = root["id"]
-        thread = self.client.create_thread(channel_id, op["root_id"])
-        info = self.client.get_channel(thread["threadChannelId"])
-        if info.get("type") != "thread" or info.get("parentChannelId") != channel_id or info.get("parentMessageId") != op["root_id"]:
-            raise RegistryError("Raft Thread 与任务频道/根消息不一致")
-        with self.registry.transaction() as state:
-            if op["id"] in state["tasks"]:
-                return deepcopy(state["tasks"][op["id"]])
-            fsm = self.machine(state)
-            if handoff and handoff.get("assignee_agent_id"):
-                initial_status = fsm.first_active_state()
-                initial_phase = fsm.phase_of(initial_status)
-                owner = handoff["assignee_agent_id"]
+            if assignee_agent_id is not None and assignee_agent_id not in (state.get("agents") or {}):
+                raise RegistryError("负责人不属于本 Run")
+            if requester_agent_id is not None and requester_agent_id not in (state.get("agents") or {}):
+                raise RegistryError("请求者不存在")
+            norm_eligible = None
+            if eligible is not None:
+                norm_eligible = normalize_selectors(
+                    list(eligible),
+                    groups=_group_names(state),
+                    agent_names=_agent_names(state),
+                    allow_wildcard=True,
+                    label="Task eligible",
+                )
+            snapshot = {
+                "kind": "create_task",
+                "title": title,
+                "instruction": instruction,
+                "assignee_agent_id": assignee_agent_id,
+                "eligible": norm_eligible,
+                "template": template,
+                "tags": list(tags),
+                "requester_agent_id": requester_agent_id,
+            }
+            operations = state.setdefault("operations", {})
+            existing = operations.get(request_id)
+            if existing is None:
+                op = dict(snapshot)
+                op["id"] = "K" + uuid4().hex
+                op["complete"] = False
+                operations[request_id] = op
             else:
-                initial_status = fsm.initial
-                initial_phase = fsm.phase_of(initial_status)
+                if any(existing.get(key) != value for key, value in snapshot.items()):
+                    raise RegistryError("创建请求 ID 已用于不同内容")
+                op = existing
+                if op["id"] in state.get("tasks", {}):
+                    return deepcopy(state["tasks"][op["id"]])
+            fsm = self.machine(state)
+            if assignee_agent_id is not None:
+                status = fsm.first_active_state()
+                owner = assignee_agent_id
+            else:
+                status = fsm.initial
                 owner = None
             task = {
                 "id": op["id"],
-                "channel_id": channel_id,
-                "thread_id": info["id"],
                 "title": title,
-                "status": initial_status,
-                "phase": initial_phase,
+                "instruction": instruction,
+                "status": status,
+                "phase": fsm.phase_of(status),
                 "assignee_agent_id": owner,
-                "eligible": norm_eligible,
+                "eligible": list(norm_eligible) if norm_eligible is not None else None,
+                "template": template,
+                "tags": list(tags),
+                "channel_id": None,
+                "member_policy": fsm.member_policy(),
+                "active_members": [],
+                "silent_members": [],
             }
             validate(task, fsm)
-            state["tasks"][task["id"]] = task
-            state["operations"][request_id]["native_sync_pending"] = True
-            if initial_phase == "unassigned":
-                self._announce(state, channel_id)
+            state.setdefault("tasks", {})[task["id"]] = task
+            if owner is None:
+                _bump_queue(state)
             else:
-                state["sessions"].setdefault(f"{owner}:{task['thread_id']}", {})["wake"] = True
-            # Once linked, instruction lives only in Raft. Keep the operation
-            # receipt for repeat calls and recovery, not a second Task record.
-            state["operations"][request_id]["complete"] = True
-            return deepcopy(state["tasks"][task["id"]])
+                self._on_activate(state, task, fsm)
+            op["complete"] = True
+            validate(task, fsm)
+            return deepcopy(task)
 
-    def recover(self):
-        for request_id, op in self.registry.read()["operations"].items():
-            if op.get("kind") == "create_task" and not op.get("complete"):
-                self.create(
-                    op["channel_id"],
-                    op["title"],
-                    op["instruction"],
-                    request_id=request_id,
-                    handoff=op.get("handoff"),
-                    eligible=op.get("eligible"),
-                )
-        self.sync_native(verify=True)
+    def _on_activate(self, state: dict, task: dict, fsm: TaskStateMachine) -> None:
+        """Materialize the 1:1 task channel the first time a task becomes active."""
+        if task.get("phase") != "active":
+            return
+        if not task.get("assignee_agent_id"):
+            raise RegistryError("active 相位 Task 必须有负责人")
+        self._ensure_channel(state, task)
+        self._sync_active_members(state, task, fsm)
 
-    def sync_native(self, task_id=None, *, verify=False):
-        with self._native_lock:
-            snapshot = self.registry.read()
-            for request_id, op in snapshot["operations"].items():
-                if op.get("kind") != "create_task" or not op.get("complete"):
-                    continue
-                task = snapshot["tasks"][op["id"]]
-                if task_id is not None and task["id"] != task_id:
-                    continue
-                if op.get("native_sync_unsupported"):
-                    continue
-                if not verify and op.get("native_task_id") and not op.get("native_sync_pending"):
-                    continue
-                try:
-                    native_id = self.client.sync_native_task(
-                        task["channel_id"],
-                        op["root_id"],
-                        task["phase"],
-                        task["assignee_agent_id"],
-                    )
-                except (RaftError, OSError) as exc:
-                    if isinstance(exc, RaftError) and exc.code == "task_v2_use_create":
-                        with self.registry.transaction() as state:
-                            receipt = state["operations"][request_id]
-                            receipt["native_sync_unsupported"] = True
-                            receipt.pop("native_sync_pending", None)
-                        if self.trace:
-                            self.trace.append(
-                                {
-                                    "op": "native_task_sync_unsupported",
-                                    "task_id": task["id"],
-                                    "error_code": exc.code,
-                                    "detail": str(exc),
-                                }
-                            )
-                        continue
-                    if not op.get("native_sync_pending"):
-                        with self.registry.transaction() as state:
-                            state["operations"][request_id]["native_sync_pending"] = True
-                    if self.trace:
-                        self.trace.append(
-                            {
-                                "op": "native_task_sync_failed",
-                                "task_id": task["id"],
-                                "error_type": type(exc).__name__,
-                                "detail": str(exc),
-                            }
-                        )
-                    continue
-                if op.get("native_task_id") == native_id and not op.get("native_sync_pending"):
-                    continue
-                with self.registry.transaction() as state:
-                    receipt = state["operations"][request_id]
-                    receipt["native_task_id"] = native_id
-                    if state["tasks"][task["id"]] == task:
-                        receipt.pop("native_sync_pending", None)
+    def _ensure_channel(self, state: dict, task: dict) -> str:
+        current = task.get("channel_id")
+        if current:
+            return current
+        channels = state.setdefault("channels", {})
+        for cid, info in channels.items():
+            if isinstance(info, dict) and info.get("kind") == "task" and info.get("task_id") == task["id"]:
+                task["channel_id"] = cid
+                return cid
+        name = f"task-{task['id'][:12].lower()}"
+        description = f"Task {task['id']}: {task['title'][:120]}"
+        created = self.client.create_channel(name, visibility="private", description=description)
+        cid = created["id"]
+        channels[cid] = {
+            "id": cid,
+            "name": name,
+            "kind": "task",
+            "task_id": task["id"],
+            "groups": [],
+            "agents": [],
+            "wake_mode": "all",
+        }
+        task["channel_id"] = cid
+        body = _root_body(task)
+        receipt = self.client.post_message(cid, body, random_id=f"task-root-{task['id']}")
+        self._publish(cid, body, receipt, system_kind="task_root", platform_task_id=task["id"])
+        return cid
 
-    def list(self, channel_id, agent_id=None):
-        if agent_id is not None:
-            self.require_member(agent_id, channel_id)
-        return [t for t in self.registry.read()["tasks"].values() if t["channel_id"] == channel_id]
+    def _match_selector(self, state: dict, task: dict, selector: str) -> list:
+        if selector == "assignee":
+            owner = task.get("assignee_agent_id")
+            return [owner] if owner else []
+        matched = []
+        for aid in state.get("agents") or {}:
+            actor = self._actor(state, aid, is_system=False)
+            if actor_matches_selector(selector, actor=actor, task=task, is_member=True):
+                matched.append(aid)
+        return matched
 
-    def _check_guard(self, state, task, action, guard, actor):
+    def _woken_ids(self, state: dict, task: dict, fsm: TaskStateMachine) -> list:
+        ordered = []
+        owner = task.get("assignee_agent_id")
+        if owner:
+            ordered.append(owner)
+        if task.get("phase") != "active":
+            return ordered
+        for selector in fsm.wake_targets(task["status"]):
+            for aid in self._match_selector(state, task, selector):
+                if aid not in ordered:
+                    ordered.append(aid)
+        return ordered
+
+    def _sync_active_members(self, state: dict, task: dict, fsm: TaskStateMachine) -> None:
+        cid = task["channel_id"]
+        channel = state["channels"][cid]
+        channel.pop("archived", None)
+        needed = self._woken_ids(state, task, fsm)
+        agents = channel.setdefault("agents", [])
+        for aid in needed:
+            if aid not in agents:
+                self.client.add_member(cid, aid)
+                agents.append(aid)
+        needed_set = set(needed)
+        task["active_members"] = list(needed)
+        silent = []
+        for aid in agents:
+            if aid not in needed_set and aid not in silent:
+                silent.append(aid)
+        task["silent_members"] = silent
+        sessions = state.setdefault("sessions", {})
+        for aid in agents:
+            sessions.setdefault(f"{aid}:{cid}", {})["wake"] = aid in needed_set
+
+    def _set_wake(self, state: dict, aid: str, cid: str | None, value: bool) -> None:
+        if not cid or not aid:
+            return
+        state.setdefault("sessions", {}).setdefault(f"{aid}:{cid}", {})["wake"] = bool(value)
+
+    def _clear_wakes(self, state: dict, cid: str | None) -> None:
+        if not cid:
+            return
+        suffix = ":" + cid
+        for key, sess in (state.get("sessions") or {}).items():
+            if isinstance(key, str) and key.endswith(suffix) and isinstance(sess, dict):
+                sess["wake"] = False
+
+    def _drop_member(self, state: dict, task: dict, aid: str) -> None:
+        cid = task.get("channel_id")
+        task["active_members"] = [item for item in task.get("active_members") or [] if item != aid]
+        task["silent_members"] = [item for item in task.get("silent_members") or [] if item != aid]
+        if not cid:
+            return
+        channel = (state.get("channels") or {}).get(cid) or {}
+        agents = list(channel.get("agents") or [])
+        if aid in agents:
+            self.client.remove_member(cid, aid)
+            channel["agents"] = [item for item in agents if item != aid]
+        self._set_wake(state, aid, cid, False)
+
+    def _demote(self, state: dict, task: dict, aid: str) -> None:
+        task["active_members"] = [item for item in task.get("active_members") or [] if item != aid]
+        if aid not in task["silent_members"]:
+            task["silent_members"].append(aid)
+        self._set_wake(state, aid, task.get("channel_id"), False)
+
+    def _on_assignee_change(self, state: dict, task: dict, fsm: TaskStateMachine, old: str | None, new: str | None) -> None:
+        """Responsibility always moves. Membership follows member_policy."""
+        if not old or old == new:
+            return
+        self._set_wake(state, old, task.get("channel_id"), False)
+        matched = set(self._woken_ids(state, task, fsm)) if task.get("phase") == "active" else set()
+        if old in matched:
+            return
+        if task.get("member_policy") == "strict_replace":
+            self._drop_member(state, task, old)
+        else:
+            self._demote(state, task, old)
+
+    def _silence_channel(self, state: dict, task: dict) -> None:
+        cid = task.get("channel_id")
+        task["active_members"] = []
+        if not cid:
+            return
+        agents = list(((state.get("channels") or {}).get(cid) or {}).get("agents") or [])
+        silent = list(task.get("silent_members") or [])
+        for aid in agents:
+            if aid not in silent:
+                silent.append(aid)
+            self._set_wake(state, aid, cid, False)
+        task["silent_members"] = silent
+        self._clear_wakes(state, cid)
+
+    def _post_status(self, state: dict, task: dict, actor: dict, action: str, from_status: str, to_status: str, note: str | None) -> None:
+        cid = task.get("channel_id")
+        if not cid:
+            return
+        body = _status_body(actor.get("name") or "system", action, from_status, to_status, note)
+        seq = int(state.get("task_event_seq") or 0) + 1
+        state["task_event_seq"] = seq
+        receipt = self.client.post_message(cid, body, random_id=f"task-status-{task['id']}-{seq}")
+        self._publish(
+            cid,
+            body,
+            receipt,
+            system_kind="task_status",
+            platform_task_id=task["id"],
+            action=action,
+        )
+
+    def _remember(self, state: dict, task_id: str, action: str, aid, is_system: bool, to_status: str) -> None:
+        transitions = state.get("task_last_transitions")
+        if not isinstance(transitions, dict):
+            transitions = {}
+            state["task_last_transitions"] = transitions
+        transitions[task_id] = {
+            "action": action,
+            "agent_id": aid,
+            "is_system": bool(is_system),
+            "to": to_status,
+        }
+
+    def _task_guard_ok(self, state: dict, guard: dict) -> bool:
+        count = 0
+        for item in (state.get("tasks") or {}).values():
+            if not isinstance(item, dict):
+                continue
+            if "template" in guard and item.get("template") != guard["template"]:
+                continue
+            if "tag" in guard and guard["tag"] not in (item.get("tags") or []):
+                continue
+            if "state" in guard and item.get("status") != guard["state"]:
+                continue
+            if "phase" in guard and item.get("phase") != guard["phase"]:
+                continue
+            count += 1
+        needed = guard.get("count_gte", 1)
+        if type(needed) is not int or needed < 1:
+            needed = 1
+        return count >= needed
+
+    def _eval_guard(self, state: dict, task: dict, action: str, guard, actor: dict) -> bool:
+        if isinstance(guard, str):
+            guard = {"type": "world", "op": guard, "params": {}}
         if not isinstance(guard, dict):
             raise RegistryError(f"任务状态转换 {action} 的守卫不合法")
-        guard_type = guard.get("type")
-        if guard_type == "file":
-            if self._file_checker is None:
-                raise RegistryError("当前环境未配置文件守卫检查器，无法校验状态转换守卫")
-            if not self._file_checker(guard):
-                raise RegistryError(f"任务状态转换 {action} 未满足前置文件条件 ({guard['path']})")
-            return
-        if guard_type == "world":
+        if "all_of" in guard:
+            items = guard.get("all_of")
+            if not isinstance(items, list) or not items:
+                raise RegistryError(f"任务状态转换 {action} 的 all_of 守卫不合法")
+            return all(self._eval_guard(state, task, action, item, actor) for item in items)
+        if "any_of" in guard:
+            items = guard.get("any_of")
+            if not isinstance(items, list) or not items:
+                raise RegistryError(f"任务状态转换 {action} 的 any_of 守卫不合法")
+            return any(self._eval_guard(state, task, action, item, actor) for item in items)
+        gtype = guard.get("type")
+        if gtype == "file":
+            raise RegistryError(f"任务状态转换 {action} 不再支持 file guard")
+        if gtype == "world":
             if self._world_checker is None:
                 raise RegistryError("当前环境未挂载 World，无法校验状态转换守卫")
-            channel_name = (state.get("channels") or {}).get(task["channel_id"], {}).get("name", "")
-            owner_id = task.get("assignee_agent_id")
-            owner_name = (state.get("agents") or {}).get(owner_id, {}).get("name") if owner_id else None
-            task_snapshot = {
-                "id": task["id"],
-                "channel": channel_name,
-                "title": task["title"],
-                "status": task["status"],
-                "phase": task["phase"],
-                "assignee": owner_name,
-                "eligible": tuple(task["eligible"]) if task.get("eligible") else (),
-                "thread_id": task["thread_id"],
-            }
-            if not self._world_checker(
-                guard["op"],
-                dict(guard.get("params") or {}),
-                task=task_snapshot,
-                actor=actor,
-            ):
-                raise RegistryError(f"任务状态转换 {action} 未满足前置世界条件 ({guard['op']})")
-            return
-        raise RegistryError(f"任务状态转换 {action} 的守卫类型不支持: {guard_type!r}")
+            params = guard.get("params") or {}
+            bound = bind_guard_params(
+                params,
+                task_id=task["id"],
+                task_title=task["title"],
+                task_status=task["status"],
+                actor_name=actor.get("name") or "",
+            )
+            return bool(self._world_checker(guard.get("op"), bound, actor=actor))
+        if gtype == "task":
+            return self._task_guard_ok(state, guard)
+        raise RegistryError(f"任务状态转换 {action} 的守卫类型不支持: {gtype!r}")
 
-    def transition(
-        self,
-        task_id: str,
-        agent_id: str | None,
-        action: str,
-        *,
-        note: str | None = None,
-        is_system: bool = False,
-    ) -> dict:
-        task, changed_event = self._transition(
+    def _reserve_claim(self, state: dict, aid: str, task_id: str, claim_slot, limit) -> None:
+        if limit is None or not aid:
+            return
+        token = "default" if claim_slot is None else str(claim_slot)
+        slots = state.setdefault("claim_slots", {})
+        slot = slots.setdefault(f"{aid}:{token}", {"claimed_ids": []})
+        claimed = slot.setdefault("claimed_ids", [])
+        if task_id in claimed:
+            return
+        if len(claimed) >= int(limit):
+            raise RegistryError(f"本轮最多认领 {limit} 个任务")
+        claimed.append(task_id)
+
+    def _bump_recheck(self, state: dict, aid: str | None, cid: str | None, fsm: TaskStateMachine) -> None:
+        if not aid or not cid or aid not in (state.get("agents") or {}):
+            return
+        actor = self._actor(state, aid, is_system=False)
+        remaining = False
+        for other in (state.get("tasks") or {}).values():
+            if not isinstance(other, dict):
+                continue
+            try:
+                unassigned = fsm.is_unassigned(other.get("status"))
+            except RegistryError:
+                continue
+            if unassigned and fsm.is_eligible(actor, other, is_member=True):
+                remaining = True
+                break
+        if not remaining:
+            return
+        sess = state.setdefault("sessions", {}).setdefault(f"{aid}:{cid}", {})
+        sess["recheck_rev"] = int(sess.get("recheck_rev") or 0) + 1
+
+    def transition(self, task_id, aid, action, *, note=None, is_system=False, claim_slot=None) -> dict:
+        result, event = self._transition(
             task_id,
-            agent_id,
+            aid,
             action,
             note=note,
             is_system=is_system,
+            claim_slot=claim_slot,
         )
-        if changed_event is not None:
-            self.sync_native(task_id)
-            if self.trace:
-                self.trace.append(changed_event)
-        return task
+        if event is not None and self.trace is not None and hasattr(self.trace, "append"):
+            self.trace.append(event)
+        return result
 
-    def _transition(
-        self,
-        task_id: str,
-        agent_id: str | None,
-        action: str,
-        *,
-        note: str | None = None,
-        is_system: bool = False,
-    ) -> tuple[dict, dict | None]:
+    def _transition(self, task_id, aid, action, *, note=None, is_system=False, claim_slot=None):
+        if note is not None and not isinstance(note, str):
+            raise RegistryError("Task note 必须是字符串")
+        note_text = note.strip() if isinstance(note, str) and note.strip() else None
+        if note_text:
+            note_text = note_text[:400]
         with self.registry.transaction() as state:
-            task = state["tasks"].get(task_id)
+            task = (state.get("tasks") or {}).get(task_id)
             if task is None:
                 raise RegistryError("没有这个 Task")
             fsm = self.machine(state)
             validate(task, fsm)
-            if not is_system:
-                if not agent_id:
-                    raise RegistryError("缺少操作 Agent ID")
-                self.require_member(agent_id, task["channel_id"])
-            actor = self._actor(state, agent_id, is_system=is_system)
             trans = fsm.transitions.get(action)
             if trans is None:
                 raise RegistryError(f"未知 Task 转换动作: {action}")
-
+            rule = fsm.assignee_rule_for(action)
+            last = (state.get("task_last_transitions") or {}).get(task_id)
+            if (
+                isinstance(last, dict)
+                and last.get("action") == action
+                and last.get("to") == trans["to"]
+                and last.get("agent_id") == aid
+                and bool(last.get("is_system")) == bool(is_system)
+                and task["status"] == trans["to"]
+            ):
+                if rule == "set_caller" and task.get("assignee_agent_id") == aid:
+                    return deepcopy(task), None
+                if rule == "clear" and task.get("assignee_agent_id") is None:
+                    return deepcopy(task), None
+                if rule == "keep":
+                    return deepcopy(task), None
+            if is_system:
+                if task["status"] not in trans["from"]:
+                    raise RegistryError(f"任务当前状态 {task['status']} 不允许执行 {action}")
+                actor = self._actor(state, None, is_system=True)
+                if rule == "set_caller" and (not aid or aid not in (state.get("agents") or {})):
+                    raise RegistryError("系统不能在没有明确负责人的情况下认领任务")
+            else:
+                if not aid:
+                    raise RegistryError("缺少操作 Agent ID")
+                actor = self._actor(state, aid, is_system=False)
+                ok, reason = fsm.can_transition(action, actor=actor, task=task, is_member=True)
+                if not ok:
+                    raise RegistryError(reason)
+                if rule == "set_caller" and aid not in (state.get("agents") or {}):
+                    raise RegistryError("认领必须由具体 Agent 执行")
+            guard = trans.get("guard")
+            if guard is not None and not self._eval_guard(state, task, action, guard, actor):
+                raise RegistryError(f"任务状态转换 {action} 未满足前置条件")
             prev_status = task["status"]
             prev_phase = task["phase"]
-            prev_owner = task["assignee_agent_id"]
-            assignee_rule = fsm.assignee_rule_for(action)
-
-            last_rec = (state.get("task_last_transitions") or {}).get(task_id)
-            same_last_call = (
-                isinstance(last_rec, dict)
-                and last_rec.get("action") == action
-                and last_rec.get("to") == trans["to"]
-                and last_rec.get("agent_id") == agent_id
-                and bool(last_rec.get("is_system")) == bool(is_system)
-            )
-            if prev_status == trans["to"] and same_last_call:
-                if assignee_rule == "set_caller" and not is_system and prev_owner == agent_id:
-                    return deepcopy(task), None
-                if assignee_rule == "clear" and prev_owner is None:
-                    return deepcopy(task), None
-                if assignee_rule == "keep" and fsm.matches_by(action, actor=actor, task=task, is_member=True):
-                    return deepcopy(task), None
-
-            ok, reason = fsm.can_transition(action, actor=actor, task=task, is_member=True)
-            if not ok:
-                raise RegistryError(reason)
-
-            guard = trans.get("guard")
-            if guard is not None:
-                self._check_guard(state, task, action, guard, actor)
-
+            prev_owner = task.get("assignee_agent_id")
             new_status = trans["to"]
             new_phase = fsm.phase_of(new_status)
-            if assignee_rule == "keep":
+            if rule == "keep":
                 new_owner = prev_owner
-            elif assignee_rule == "set_caller":
-                if is_system or not agent_id:
-                    raise RegistryError("系统调用不能使用 set_caller")
-                new_owner = agent_id
+            elif rule == "set_caller":
+                new_owner = aid
             else:
                 new_owner = None
-
-            task.update(status=new_status, phase=new_phase, assignee_agent_id=new_owner)
-            validate(task, fsm)
-
-            tid = task["thread_id"]
-            cid = task["channel_id"]
-            sessions = state["sessions"]
-            announce_board = False
-
-            if new_phase == "terminal":
-                for key, sess in sessions.items():
-                    if key.endswith(f":{tid}"):
-                        sess["wake"] = False
-                if not is_system and agent_id and any(
-                    other["channel_id"] == cid
-                    and fsm.is_unassigned(other["status"])
-                    and fsm.is_eligible(actor, other, is_member=True)
-                    for other in state["tasks"].values()
-                ):
-                    board_sess = sessions.setdefault(f"{agent_id}:{cid}", {})
-                    board_sess["board_recheck_rev"] = int(board_sess.get("board_recheck_rev", 0)) + 1
+            if rule == "set_caller":
+                self._reserve_claim(state, aid, task_id, claim_slot, fsm.max_claims_per_turn)
+            task["status"] = new_status
+            task["phase"] = new_phase
+            task["assignee_agent_id"] = new_owner
+            self._on_assignee_change(state, task, fsm, prev_owner, new_owner)
+            if new_phase == "active":
+                self._on_activate(state, task, fsm)
+                self._post_status(state, task, actor, action, prev_status, new_status, note_text)
             elif new_phase == "unassigned":
-                if prev_owner:
-                    sessions.setdefault(f"{prev_owner}:{tid}", {})["wake"] = False
-                if not is_system and agent_id and agent_id != prev_owner:
-                    sessions.setdefault(f"{agent_id}:{tid}", {})["wake"] = False
-                announce_board = True
-            elif new_phase == "active":
-                wake_targets: set[str] = set()
-                channel = state["channels"][cid]
-                explicit = {aid for aid in channel.get("agents", []) if aid in state["agents"]}
-                bound_groups = set(channel.get("groups") or [])
-                via_groups = {
-                    aid
-                    for aid, agent in state["agents"].items()
-                    if bound_groups & set(agent.get("groups") or [])
-                }
-                channel_members = sorted(explicit | via_groups)
-                for selector in fsm.wake_for_state(new_status):
-                    if selector == "assignee":
-                        if new_owner:
-                            wake_targets.add(new_owner)
-                    elif selector.startswith(("group:", "agent:")):
-                        for member_id in channel_members:
-                            if member_id not in state["agents"]:
-                                continue
-                            member_actor = self._actor(state, member_id, is_system=False)
-                            if actor_matches_selector(selector, actor=member_actor, task=task, is_member=True):
-                                wake_targets.add(member_id)
-                if prev_owner and prev_owner not in wake_targets:
-                    sessions.setdefault(f"{prev_owner}:{tid}", {})["wake"] = False
-                if not is_system and agent_id and agent_id not in wake_targets:
-                    sessions.setdefault(f"{agent_id}:{tid}", {})["wake"] = False
-                for target_aid in wake_targets:
-                    sessions.setdefault(f"{target_aid}:{tid}", {})["wake"] = True
-
-            if announce_board:
-                self._announce(state, cid)
-
-            for op in state["operations"].values():
-                if op.get("kind") == "create_task" and op["id"] == task_id:
-                    op["native_sync_pending"] = True
-                    break
-
-            transitions = state.get("task_last_transitions")
-            if not isinstance(transitions, dict):
-                transitions = {}
-                state["task_last_transitions"] = transitions
-            transitions[task_id] = {
-                "action": action,
-                "agent_id": agent_id,
-                "is_system": bool(is_system),
-                "to": new_status,
-            }
+                self._silence_channel(state, task)
+                self._post_status(state, task, actor, action, prev_status, new_status, note_text)
+                _bump_queue(state)
+            else:
+                self._post_status(state, task, actor, action, prev_status, new_status, note_text)
+                self._clear_wakes(state, task.get("channel_id"))
+                cid = task.get("channel_id")
+                if cid and cid in (state.get("channels") or {}):
+                    state["channels"][cid]["archived"] = True
+                self._bump_recheck(state, None if is_system else aid, cid, fsm)
+            validate(task, fsm)
+            self._remember(state, task_id, action, aid, is_system, new_status)
             result = deepcopy(task)
-
         event = {
             "op": "task_changed",
             "action": action,
-            "agent_id": agent_id,
+            "agent_id": aid,
             "task_id": task_id,
             "from_status": prev_status,
             "to_status": new_status,
             "from_phase": prev_phase,
             "to_phase": new_phase,
         }
-        if note:
-            event["note"] = str(note)[:400]
+        if note_text:
+            event["note"] = note_text
         return result, event
+
+    def list_tasks(self, state, *, actor=None, status=None, phase=None, eligible_only=False) -> list:
+        fsm = self.machine(state)
+        resolved = actor
+        if isinstance(actor, str):
+            resolved = self._actor(state, actor, is_system=False)
+        rows = []
+        for task in (state.get("tasks") or {}).values():
+            if not isinstance(task, dict):
+                continue
+            if status is not None and task.get("status") != status:
+                continue
+            if phase is not None and task.get("phase") != phase:
+                continue
+            if eligible_only:
+                if not isinstance(resolved, dict) or not fsm.is_eligible(resolved, task, is_member=True):
+                    continue
+            rows.append(deepcopy(task))
+        rows.sort(key=lambda item: item.get("id") or "")
+        return rows
