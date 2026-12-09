@@ -5,9 +5,9 @@ Reads the archived Apache-2.0 DKPES dataset (`scripts/upstream_dkpes/dkpes.csv` 
 `dkpes_mmff_rocs.txt`, from `psa-lab/predicting-activity-by-machine-learning`, Raschka et al. 2018)
 alongside the CC BY 4.0 ScienceAgentBench verified annotations (`sab_instances_5_8.json`,
 ICLR 2025, Instances #5-#8) and writes:
-  1. `public/data/dkpes/dkpes_train.csv` (stratified assayed discovery/training set)
-  2. `public/data/dkpes/dkpes_test.csv` (held-out candidate feature set without `Signal-inhibition`)
-  3. `public/data/dkpes/dkpes_mmff_rocs.txt` (3D ROCS conformer screening table)
+  1. `world/workspaces/dkpes/dkpes_train.csv` (stratified assayed discovery/training set)
+  2. `world/workspaces/dkpes/dkpes_test.csv` (held-out candidate feature set without `Signal-inhibition`)
+  3. `world/workspaces/dkpes/dkpes_mmff_rocs.txt` (3D ROCS conformer screening table)
   4. `reports/sampling_report.{json,md}` (hidden provenance & distribution report for experimenters)
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ import statistics
 
 SCENARIO_DIR = Path(__file__).resolve().parents[1]
 UPSTREAM_DIR = SCENARIO_DIR / "scripts/upstream_dkpes"
-PUBLIC_DATA_DIR = SCENARIO_DIR / "public/data/dkpes"
+DATASET_DIR = SCENARIO_DIR / "world/workspaces/dkpes"
 REPORTS_DIR = SCENARIO_DIR / "reports"
 
 FUNCTIONAL_GROUP_COLS = [
@@ -122,13 +122,13 @@ def build(*, seed: int = 42, test_count: int = 12) -> dict:
     train_rows, test_rows = stratified_split(all_rows, test_count=test_count, seed=seed)
     test_fieldnames = [col for col in fieldnames if col != "Signal-inhibition"]
 
-    train_out = PUBLIC_DATA_DIR / "dkpes_train.csv"
-    test_out = PUBLIC_DATA_DIR / "dkpes_test.csv"
-    rocs_out = PUBLIC_DATA_DIR / "dkpes_mmff_rocs.txt"
+    train_out = DATASET_DIR / "dkpes_train.csv"
+    test_out = DATASET_DIR / "dkpes_test.csv"
+    rocs_out = DATASET_DIR / "dkpes_mmff_rocs.txt"
 
     write_csv(train_out, fieldnames, train_rows)
     write_csv(test_out, test_fieldnames, test_rows)
-    PUBLIC_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    DATASET_DIR.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src_rocs, rocs_out)
 
     sab_instances = json.loads(src_sab.read_text(encoding="utf-8"))
@@ -162,10 +162,10 @@ def build(*, seed: int = 42, test_count: int = 12) -> dict:
             "train": summarize_inhibition(train_rows),
             "test_reference": summarize_inhibition(test_rows),
         },
-        "generated_public_files": {
-            "public/data/dkpes/dkpes_train.csv": file_sha256(train_out),
-            "public/data/dkpes/dkpes_test.csv": file_sha256(test_out),
-            "public/data/dkpes/dkpes_mmff_rocs.txt": file_sha256(rocs_out),
+        "generated_dataset_files": {
+            "world/workspaces/dkpes/dkpes_train.csv": file_sha256(train_out),
+            "world/workspaces/dkpes/dkpes_test.csv": file_sha256(test_out),
+            "world/workspaces/dkpes/dkpes_mmff_rocs.txt": file_sha256(rocs_out),
         },
         "studies": [
             {

@@ -79,10 +79,10 @@ CREATE TABLE lab_audit_log (
 );
 
 INSERT INTO studies (id, sab_instance_id, benchmark_ref, title, stage_focus, dataset_path, rev) VALUES
-    ('STUDY-01', 6, 'ScienceAgentBench-ICLR25#6', 'DKPES Signal Inhibition Distribution & 3D Shape-Similarity Discovery', 'discovery', 'public/data/dkpes/dkpes_train.csv', 1),
-    ('STUDY-02', 7, 'ScienceAgentBench-ICLR25#7', 'DKPES Functional Group Structure-Activity Relationship (SAR) Discovery', 'discovery', 'public/data/dkpes/dkpes_train.csv', 1),
-    ('STUDY-03', 8, 'ScienceAgentBench-ICLR25#8', 'Backward Feature Selection with Logistic Regression on DKPES', 'experimentation', 'public/data/dkpes/dkpes_train.csv', 1),
-    ('STUDY-04', 5, 'ScienceAgentBench-ICLR25#5', 'Random Forest Signal-Inhibition Classifier & Held-Out Test Prediction', 'experimentation', 'public/data/dkpes/dkpes_test.csv', 1);
+    ('STUDY-01', 6, 'ScienceAgentBench-ICLR25#6', 'DKPES Signal Inhibition Distribution & 3D Shape-Similarity Discovery', 'discovery', 'workspaces_ro/dkpes/dkpes_train.csv', 1),
+    ('STUDY-02', 7, 'ScienceAgentBench-ICLR25#7', 'DKPES Functional Group Structure-Activity Relationship (SAR) Discovery', 'discovery', 'workspaces_ro/dkpes/dkpes_train.csv', 1),
+    ('STUDY-03', 8, 'ScienceAgentBench-ICLR25#8', 'Backward Feature Selection with Logistic Regression on DKPES', 'experimentation', 'workspaces_ro/dkpes/dkpes_train.csv', 1),
+    ('STUDY-04', 5, 'ScienceAgentBench-ICLR25#5', 'Random Forest Signal-Inhibition Classifier & Held-Out Test Prediction', 'experimentation', 'workspaces_ro/dkpes/dkpes_test.csv', 1);
 
 INSERT INTO compute_pools (id, title, total_slots, available_slots, reserved_slots, rev) VALUES
     ('CPU_ANALYTICS', 'Statistical Analysis & Exploratory Compute Pool', 6, 6, 0, 1),

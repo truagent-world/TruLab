@@ -29,7 +29,7 @@
 
 ## 二、环境结构：角色分工、权限范围与可交互资源
 
-`openlibrary_sampled`（`schema_version: 2.0`）将上述真实运营体系映射为正交的平台核心抽象：**5 个纯身份标签（`Group`：`contributors / librarians / super_librarians / import_ops / data_eng`）**、**6 个独立协作空间（`Channel`：`openlibrary-general / openlibrary-imports / openlibrary-dev / librarians / super_librarians (wake_mode: mention_only) / data_eng`）**、**5 位异质 `Agent`**、**4 态 v2 任务状态机（`open -> claimed -> in_review -> done`；`in_review` 唤醒 `group:super_librarians` 与 `group:librarians`；每轮认领上限沿用内核默认 1）**以及控制器独占的**两层书目世界（L1 只读表 + L2 `WorldHandler`）**：
+`openlibrary_sampled`（`schema_version: "3.0"`）将上述真实运营体系映射为正交的平台核心抽象：**5 个纯身份标签（`Group`：`contributors / librarians / super_librarians / import_ops / data_eng`）**、**6 个独立协作空间（`Channel`：`openlibrary-general` 成员 `*`、`openlibrary-imports`、`openlibrary-dev`、`librarians`、`super_librarians`（`wake_mode: mention_only`）、`data_eng`）**、**5 位异质 `Agent`**、**4 态任务状态机（`open -> claimed -> in_review -> done`；清单里 `in_review` 的 `wake` 使用无前缀选择器 `super_librarians` 与 `librarians`，加载后解析为 `group:`；每轮认领上限沿用内核默认 1）**以及控制器独占的**两层书目世界（L1 只读表 + L2 `WorldHandler`）**：
 
 ![openlibrary_sampled 场景说明图](../../docs/assets/scenario-openlibrary.svg)
 
@@ -39,7 +39,7 @@
 - **T+180s 动态增量注入**：通过事件规则 `world_call` 动作向实时库原子注入 `+43` 条关联实体与 `+12` 条 `recentchanges`（全量累计 `20` 条）。
 
 ### 两层书目世界与硬护栏（L1 `world.database.tables` + L2 `WorldHandler` + `@invariant`）
-书目库 `world/openlibrary.sqlite` 运行期暂存于 `runs/<Run>/world/`（`0700` 控制器独占），包含 `authors`、`works`、`editions`（含 `source_records_json`）、`redirects`、`recentchanges` 五张单一真相表。读取走 L1 只读表（`world.database.tables` 对五个组开放 `read_by`，经 `world db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`；`recentchanges` 用 `db.query`）。写入走 L2 `maslab.world_sdk.WorldHandler`，不变式由 handler 上的 `@invariant` 守卫。全员通过 `tools.sock` 调用 `tools.py <sock> world <op>`（内核 `SO_PEERCRED` UID 鉴权）：
+书目库 `world/openlibrary.sqlite` 运行期暂存于 `runs/<Run>/world/`（`0700` 控制器独占），包含 `authors`、`works`、`editions`（含 `source_records_json`）、`redirects`、`recentchanges` 五张单一真相表。读取走 L1 只读表（`world.database.defaults.read_by` 为 `["*"]`，`redirects` 与 `recentchanges` 由 schema 内省继承该默认，经 `world db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`；`recentchanges` 用 `db.query`）。写入走 L2 `maslab.world_sdk.WorldHandler`，不变式由 handler 上的 `@invariant` 守卫。全员通过 `tools.sock` 调用 `tools.py <sock> world <op>`（内核 `SO_PEERCRED` UID 鉴权）：
 - **L1 只读（全员）**：`world db.schema`、`db.get`、`db.query`、`db.count`、`db.exists`，以及 L2 `world get_record`。`authors` / `works` / `editions` 声明乐观锁 `revision`。L1 写操作（`db.insert` / `db.update` / `db.delete`）对全员关闭。
 - **L2 动作级 RBAC**：`edit_record`（全员组）、`relink_edition`（`librarians / super_librarians / import_ops`）、`batch_update`（`import_ops / super_librarians`，支持 `dry_run`）、`redirect_record / delete_record`（仅 `super_librarians` 独占）；越权调用直接返回 `FORBIDDEN`。
 - **并发、不变式与引用护栏**：写操作强制 `expected_rev`（并发漂移返回 `CONFLICT` 并在轨迹记录 `concurrency_signals`）；`@invariant` 强制 `positive_revisions` 与 `no_self_redirects`（违规回滚并报 `INVARIANT_VIOLATION`）；领域层拦截空/纯标点占位标题（防 `#14666`）、非法 `2098` 年份（防 `#14670`）及活跃引用未迁移时的 `redirect_record`（返回 `PRECONDITION_FAILED`）。
@@ -48,31 +48,31 @@
 
 ## 三、协作流程：6 条实时工单与跨角色闭环
 
-`T+0s ~ T+180s` 事件按等距节拍（`45s` 步进）触发，驱动 5 位 Agent 在各自的 `Task Thread`（独立 `dsh Session`）与共享 `Channel` 间异步协同：
+`T+0s ~ T+180s` 事件按等距节拍（`45s` 步进）触发。工单在首次进入 active 后使用 **Task Channel**；协作讨论留在 6 个 Channel 里。交付写入受控文档，事件载荷经 `payload_src` 直接注入 `world_call`（`payload_format: jsonl` 或 `text`），不再写频道输出目录：
 
-| 时刻 | 事件 / 工单 | 入口 Channel | 主导与联动链路 |
+| 时刻 | 事件 / 工单 | 协作 Channel | 主导与联动链路 |
 | :---: | --- | --- | --- |
-| `T+0s` | 初始工单 #1 · Issue `#14381` | `openlibrary-general` | `eligible: group:contributors` → `Contributor` 认领核查并常规 `edit_record` → 批量 `@ImportOp` → 验收写 `channels/openlibrary-general/output/community_triage_log.md` |
-| `T+0s` | 初始工单 #2 · 重复作者合并 | `librarians` | `eligible: group:librarians` → `LIT` 写提案 `channels/librarians/output/curation_notes.md` 并 `submit_review` 唤醒 `SuperLib` → `redirect_record` 签发写 `channels/super_librarians/output/catalog_changelog.md` |
-| `T+45s` | `ev_issue_14666` | `openlibrary-dev` | `eligible: group:data_eng` → `Maintainer` 复现 `OL62720972M` 拦截边界 → 输出 `channels/data_eng/output/schema_fix_proposal.md` |
-| `T+90s` | `ev_community_feedback_conspiracy` | `openlibrary-general` | `eligible: group:contributors` → `Contributor` 修残缺标题并升级 `@LIT / @ImportOp` `relink_edition` → `@SuperLib` `redirect_record` → 回告复核 |
-| `T+135s` | `ev_issue_14670` | `openlibrary-imports` | `eligible: group:import_ops` → `ImportOp` 核查 `2098` → `@Contributor` 查版权页 → `dry_run + batch_update` 并写 `channels/data_eng/output/import_incident_report.md` |
-| `T+180s` | `ev_recentchanges_stream` | `librarians` | `world_call` 注入 `wave2` 43 实体 + 12 `recentchanges` → `eligible: group:librarians` 增量巡检 → 全员收敛退出 |
+| `T+0s` | 初始工单 #1 · Issue `#14381` | `openlibrary-general` | `eligible: contributors` → `Contributor` 在 Task Channel 认领核查并常规 `edit_record` → 批量 `@ImportOp` → 验收用 `world doc.append` 写入 `community_triage_log` |
+| `T+0s` | 初始工单 #2 · 重复作者合并 | `librarians` | `eligible: librarians` → `LIT` 用 `world doc.append` 把提案写入 `curation_notes` 并 `submit_review` 唤醒 `SuperLib` → `redirect_record` 签发写入 `catalog_changelog` |
+| `T+45s` | `ev_issue_14666` | `openlibrary-dev` | `doc.create` 注入 `incoming/issue_14666.md`；`eligible: data_eng` → `Maintainer` 用 `world doc.read` 阅读后复现 `OL62720972M` 拦截边界 → 写入 `schema_fix_proposal` |
+| `T+90s` | `ev_community_feedback_conspiracy` | `openlibrary-general` | `doc.create` 注入 `incoming/community_report_conspiracy.md`；`eligible: contributors` → `Contributor` 修残缺标题并升级 `@LIT / @ImportOp` `relink_edition` → `@SuperLib` `redirect_record` → 回告复核 |
+| `T+135s` | `ev_issue_14670` | `openlibrary-imports` | `doc.create` 注入 `incoming/issue_14670.md`；`eligible: import_ops` → `ImportOp` 核查 `2098` → `@Contributor` 查版权页 → `dry_run + batch_update` 并写入 `import_incident_report` |
+| `T+180s` | `ev_recentchanges_stream` | `librarians` | `ingest_entities` / `ingest_recentchanges` 以 `payload_format: jsonl` 直接注入 43 实体 + 12 `recentchanges` → `eligible: librarians` 增量巡检 → 全员收敛退出 |
 
 ---
 
 ## 四、目录结构与运行方式
 
 - `world/openlibrary.sqlite` & `world/handler.py`：L1 只读 SQLite 书目表与 L2 `WorldHandler`（运行期暂存至 `runs/<Run>/world/`，`0700`）
-- `public/cataloging-guidelines.md`：全员共享的社区编目与写系统协作规范
-- `channels/openlibrary-general/output/`：`openlibrary-general` Channel 交付目录（`community_triage_log.md`）；其余专有交付位于 `channels/librarians/output/`、`channels/super_librarians/output/`、`channels/data_eng/output/`
-- `sources/<Agent>/`：5 位角色的个人只读值班笔记与一线不对称线索
-- `events/`：外部事件载荷（暂存至 `.events/`，`0700`）
-- `scripts/`、`reports/`、`tests/`：离线采样脚本、量化采样偏差/Ground Truth 报告与场景单测（经 `hidden_roots` 隔离，不对 Agent 可见）
+- `world/public/cataloging-guidelines.md`：自动登记为只读文档 `public/cataloging-guidelines.md`
+- `world/private/<Agent>/`：5 位角色的个人只读笔记，文档 id 为 `private/<Agent>/...`，用 `world doc.read` 阅读
+- 受控交付文档：`community_triage_log`、`curation_notes`、`catalog_changelog`、`import_incident_report`、`schema_fix_proposal`（`world doc.append` / `world doc.write`）；事件注入的工单进入集合 `incoming_reports`（`incoming/...`）
+- `events/`：外部事件载荷（暂存至 `.events/`，`0700`），由 `payload_src` 注入 `world_call`
+- `scripts/`、`reports/`、`tests/`：离线采样脚本、量化采样偏差/Ground Truth 报告与场景单测（不对 Agent 可见）
 
 ```bash
 # 静态校验与场景专属单测
-python3 -m maslab validate scenarios/openlibrary_sampled
+python3 -m maslab validate scenarios/openlibrary_sampled --resolved
 python3 -m maslab world validate-handler scenarios/openlibrary_sampled
 python3 -m unittest discover -s scenarios/openlibrary_sampled/tests -v
 
