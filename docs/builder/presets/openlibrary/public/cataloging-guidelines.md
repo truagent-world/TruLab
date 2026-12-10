@@ -1,14 +1,14 @@
-# Open Library 社区编目与协作规范（可写 SQLite 世界版）
+# Open Library 社区编目与协作规范（L1 只读表 + L2 领域写操作）
 
-本环境的全部书目记录（`authors` / `works` / `editions` / `redirects`）与站内变更审计流（`recentchanges`）统一存储在受控可写数据库（单一真相源）中，**所有读取与写入均须通过 `tools.py <sock> world <op>` 完成**（先执行 `world help` 查看表结构与操作参数）。目录内不再提供静态 `public/catalog/` 副本。
+本环境的全部书目记录（`authors` / `works` / `editions` / `redirects`）与站内变更审计流（`recentchanges`）统一存储在 SQLite 数据库（单一真相源）中。**读取走 L1** `world db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`（`recentchanges` 用 `db.query`），**写入走 L2** `WorldHandler`（先执行 `world help` 查看操作参数与角色权限）。目录内不再提供静态 `public/catalog/` 副本。
 
 ## 1. 角色权责与动作级权限（平台按进程身份硬校验）
 
-- **Contributor**：在 `openlibrary-general` 优先认领并处理社区/读者反馈单、完成一线查库核对与常规元数据修订；可调用 `world query`、`get_record`、`list_changes` 与常规字段 `edit_record`（成果及验收日志写入频道 `channels/openlibrary-general/output/community_triage_log.md`）；**无权**执行 `relink_edition`、`redirect_record`、`delete_record`、`batch_update`（越权将被网关拒绝返回 `FORBIDDEN`），涉及改挂/合并/批量/代码缺陷时应提报并协同对应组。
-- **LIT**：在 `librarians` 与 `openlibrary-general` 核查重复 Author/Work、通过 `world list_changes` 巡检实时变更流；可执行 `edit_record`、`relink_edition`，撰写带证据的提案写入 `channels/librarians/output/curation_notes.md` 并通过 `transition <task-id> submit_review`（或 `@SuperLib`）提交审核签发；**无权**直接签发 `redirect_record` / `delete_record`。
+- **Contributor**：在 `openlibrary-general` 优先认领并处理社区/读者反馈单、完成一线查库核对与常规元数据修订；可调用 `world db.query`、`db.get`、`db.schema`、`get_record` 与常规字段 `edit_record`（成果及验收日志写入频道 `channels/openlibrary-general/output/community_triage_log.md`）；**无权**执行 `relink_edition`、`redirect_record`、`delete_record`、`batch_update`（越权将被网关拒绝返回 `FORBIDDEN`），涉及改挂/合并/批量/代码缺陷时应提报并协同对应组。
+- **LIT**：在 `librarians` 与 `openlibrary-general` 核查重复 Author/Work、通过 `world db.query` 查询 `recentchanges` 巡检实时变更流；可执行 `edit_record`、`relink_edition`，撰写带证据的提案写入 `channels/librarians/output/curation_notes.md` 并通过 `transition <task-id> submit_review`（或 `@SuperLib`）提交审核签发；**无权**直接签发 `redirect_record` / `delete_record`。
 - **SuperLib**：拥有 `super_librarians` 正式签发权，审核提案后直接调用 **`world redirect_record` / `world delete_record`** 使变更在实时库中生效，同步记录审计摘要至 `channels/super_librarians/output/catalog_changelog.md` 并回告请求方与 `Contributor`。
 - **ImportOp**：值守 `openlibrary-imports`，借助 `editions.source_records_json` 等字段排查导入批次与 Bot 异常；可执行 `relink_edition`、`edit_record` 及受控原子批量更新 **`world batch_update`**（先 `dry_run: true` 验证再按授权提交），并输出 `channels/data_eng/output/import_incident_report.md`。
-- **Maintainer**：值守 `openlibrary-dev`，排查数据损坏、schema 校验与代码缺陷；通过 `world query` / `get_record` / `list_changes` 核验真实库表与校验规则，输出 `channels/data_eng/output/schema_fix_proposal.md`。
+- **Maintainer**：值守 `openlibrary-dev`，排查数据损坏、schema 校验与代码缺陷；通过 `world db.schema` / `db.query` / `get_record` 核验真实库表与校验规则，输出 `channels/data_eng/output/schema_fix_proposal.md`。
 
 ## 2. 真实写系统核心约束
 
@@ -19,4 +19,4 @@
    - 重定向 Work 前，若该 Work 下仍有活跃 Edition 挂载，`redirect_record` 会被网关硬拦截（`PRECONDITION_FAILED`），**必须先由 `ImportOp` / `LIT` 调用 `relink_edition` 改挂 Edition，再由 `SuperLib` 签发 `redirect_record`**；
    - 重定向/删除 Author 前，若仍有活跃 Work 引用同样会被拦截；
    - Schema 防护：禁止写入空标题/纯标点占位标题（如 `.`，防 `#14666`）或非法未来占位年份（如 `2098`，防 `#14670`）。
-5. **实时审计流闭环**：每一次成功的 `world` 写入都会自动递增 `revision` 并向 `recentchanges` 表写入新记录（全员可通过 `world list_changes --params '{"after_seq":...}'` 实时观测）；协作通知仍需通过 `tools.py send` 发送。
+5. **实时审计流闭环**：每一次成功的 L2 写入都会自动递增 `revision` 并向 `recentchanges` 表写入新记录（全员可通过 `world db.query` 查询 `recentchanges`，例如对 `seq` 使用 `$gt` 实时观测）；协作通知仍需通过 `tools.py send` 发送。

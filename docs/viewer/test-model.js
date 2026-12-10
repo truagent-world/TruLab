@@ -7,11 +7,11 @@ p=M.project([e('tool.called',1000,{callId:'c',name:'read'}),e('tool.returned',11
 p=M.project([e('tool.called',1000,{callId:'c',name:'read'}),e('tool.returned',1100,{message:{toolCallId:'c',isError:true}})]);assert.equal(p.items[0].cat,'file_read');assert.equal(p.items[0].error,true);
 assert.equal(M.project([e('message.sent',1000,{text:'hi'})]).items[0].cat,'message_send');
 assert.equal(M.classify(e('tool.called',1000,{name:'bash',arguments:{command:'cat a && python script.py'}})),'execute');
-if(fs.existsSync(path.join(__dirname,'../../trace-exports/warehouse-events.json'))){
-const data=JSON.parse(fs.readFileSync(path.join(__dirname,'../../trace-exports/warehouse-events.json')));p=M.project(data.events);assert.equal(p.stats.actions,85);assert.equal(p.stats.mergedJobs,57);assert.equal(p.stats.steps,55);assert.equal(p.items.filter(i=>i.unknown).length,0);
+if(fs.existsSync(path.join(__dirname,'../../../trace-exports/warehouse-events.json'))){
+const data=JSON.parse(fs.readFileSync(path.join(__dirname,'../../../trace-exports/warehouse-events.json')));p=M.project(data.events);assert.equal(p.stats.actions,85);assert.equal(p.stats.mergedJobs,57);assert.equal(p.stats.steps,55);assert.equal(p.items.filter(i=>i.unknown).length,0);
 }
 console.log('PASS: real-log deduplication; missing turn jobs; background duration; model prefix; message semantics; session isolation; error overlay; conservative classification');
-const v2path=path.join(__dirname,'../../trace-exports/warehouse-v2-controller.json');
+const v2path=path.join(__dirname,'../../../trace-exports/warehouse-v2-controller.json');
 if(fs.existsSync(v2path)){
  const v2=M.project(JSON.parse(fs.readFileSync(v2path)).events);
  assert.equal(v2.stats.invocations,7);assert.equal(v2.stats.actions,0);
@@ -36,8 +36,8 @@ messages=M.project([msgSent,e('message.sent',1300,{content:'hello',receipt:{mess
 messages=M.project([e('message.received',1200,{message_id:'external',content:'hello',sender:'Visitor'},{agent_id:null})]);assert.equal(messages.items[0].rowGroup,'external');assert(messages.items[0].notes[0].includes('首次观测'));
 const grants=M.project([e('channel.permission_applied',1000,{agent_name:'stock',status:'granted'}),e('channel.permission_applied',1100,{agent_name:'stock',status:'granted'}),e('channel.permission_applied',1200,{agent_name:'stock',status:'revoked'})]);assert.equal(grants.items.length,2);
 console.log('PASS: ID-based message dedup; distinct messages preserved; external observation retained; idempotent permission grants collapsed');
-if(fs.existsSync(path.join(__dirname,'../../trace-exports/warehouse-v2-merged.json'))){
- const merged=M.project(JSON.parse(fs.readFileSync(path.join(__dirname,'../../trace-exports/warehouse-v2-merged.json'))).events);
+if(fs.existsSync(path.join(__dirname,'../../../trace-exports/warehouse-v2-merged.json'))){
+ const merged=M.project(JSON.parse(fs.readFileSync(path.join(__dirname,'../../../trace-exports/warehouse-v2-merged.json'))).events);
  const executions=merged.items.filter(i=>i.track==='execution'&&!i.terminal);
  assert.equal(executions.filter(i=>i.publishedMessages.length).length,6);
  assert.equal(executions.find(i=>i.outcome==='no_reply').publishedMessages.length,0);

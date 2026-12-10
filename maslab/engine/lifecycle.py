@@ -28,6 +28,21 @@ def _find(client, slug):
     return matches[0] if matches else None
 
 
+class WorkspaceCompatibilityError(RegistryError):
+    """Safe, fixed messages describing a backend workspace incompatibility."""
+
+
+def workspace_channels(client):
+    """Inspect backend-owned channels without adopting them into the scenario."""
+    if client.list_agents():
+        raise WorkspaceCompatibilityError("后端空间已有额外 Agent，无法保证实验隔离。请使用未启用自动 Agent 的空间。")
+    channels = [c for c in client.list_channels() if c.get("name") != "all"]
+    if any(c.get("type") != "private" or c.get("parentChannelId") or c.get("parentId")
+           or c.get("allowExternalAgents") or c.get("allowGuestAgents") for c in channels):
+        raise WorkspaceCompatibilityError("后端空间包含共享频道或已有任务，无法作为新的隔离实验空间。")
+    return {c["id"]: {"type": c["type"]} for c in channels}
+
+
 def ensure_server(registry, client, *, create=False):
     state = registry.read()
     if state.get("deleting"):
@@ -45,8 +60,8 @@ def ensure_server(registry, client, *, create=False):
         if server["id"] != sid or server.get("slug") != state.get("server_slug"):
             raise RegistryError("Run 的 server 绑定不一致")
         if not state["agents"] and not state["channels"] and not state.get("scenario_initialized"):
-            if scoped.list_agents() or any(c.get("name") != "all" for c in scoped.list_channels()):
-                raise RegistryError("未初始化的 server 含非场景对象，拒绝继续初始化")
+            if workspace_channels(scoped) != state.get("backend_channels", {}):
+                raise WorkspaceCompatibilityError("后端空间的初始频道已变化，请创建新的运行；不会自动接管已有对象。")
         return scoped
     if state["agents"] or state["channels"]:
         raise RegistryError("旧 Run 尚未绑定 server；请使用 bind <Run> --server <ID>")
@@ -71,12 +86,12 @@ def ensure_server(registry, client, *, create=False):
     sid = server["id"]
     _exclusive(registry, sid)
     scoped = client.for_server(sid)
+    # Backend workspace objects and scenario objects have separate ownership.
+    # Persist the baseline with the binding so retries cannot silently adopt changes.
+    baseline = workspace_channels(scoped)
     with registry.transaction() as current:
         current["server_id"] = sid
-    # Never silently accept a development seed or onboarding agent.
-    extras = [c for c in scoped.list_channels() if c.get("name") != "all"]
-    if scoped.list_agents() or extras:
-        raise RegistryError("新 server 含非场景对象；请关闭 Raft 自动引导配置后重新创建实验")
+        current["backend_channels"] = baseline
     return scoped
 
 

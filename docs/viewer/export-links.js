@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Usage: node tools/trace_viewer/export-links.js input.json output.json */
+/* Usage: node docs/viewer/export-links.js input.json output.json */
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {extractMessageLinks}=require('./message-links.js');

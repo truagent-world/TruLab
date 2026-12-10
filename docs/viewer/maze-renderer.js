@@ -54,7 +54,7 @@ function render(o){
  const rows=[...new Set(scale.visible.map(row))].sort((a,b)=>({human:0,external:1,'system-message':3,system:4}[a]??2)-({human:0,external:1,'system-message':3,system:4}[b]??2));
  const files=(o.files||[]).map(file=>({file,operations:file.operations.filter(i=>items.includes(i))})).filter(entry=>entry.operations.length);
  if(files.length){const n=rows.findIndex(k=>k==='system-message'||k==='system');rows.splice(n<0?rows.length:n,0,'file-object');}
- const svg=el('svg',{width,role:'group','aria-label':'紧凑运行时间轴：按真实时间对齐，密集事件拉开间距'});svg.classList.add('maze-svg');
+ const svg=el('svg',{width,role:'group','aria-label':'Compact agent timeline; dense events are spaced for readability'});svg.classList.add('maze-svg');
  const grid=el('g'),paths=el('g'),fileLayer=el('g',{'class':'file-connections'}),linkLayer=el('g',{'class':'message-connections'}),nodes=el('g'),labels=el('g',{'class':'fixed-agent-labels'}),ruler=el('g',{'class':'fixed-time-ruler'});
  ruler.append(el('rect',{x:0,y:0,width,height:42,fill:'white',stroke:'#eeeae4'}));svg.append(grid,paths,fileLayer,linkLayer,nodes,labels,ruler);
  const anchors=new Map(),cardAnchors=new Map(),rowHeadings=[],fileEntries=[];let y=42;
@@ -71,10 +71,10 @@ function render(o){
   const {i,cx,cy}=p,w=100,h=60,isCall=i.track==='execution'&&!i.terminal;
   const statuses=(i.statuses||[]).map(s=>s.label),failed=isCall?(i.tools||[]).filter(t=>t.error).length:0;
   const warning=failed||i.error||i.statuses?.some(s=>s.tone==='warning'||s.tone==='error');
-  const parts=String(i.label||'记录').split(' · ');
-  const title=i.message?'消息 '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'执行 '+(calls.indexOf(i)+1):parts[0];
-  const middle=i.message?(i.message.status==='频道已观测'?'已观测':i.message.status||'状态未知'):isCall?(i.tools?.length||0)+' 次工具':parts.slice(1).join(' · ')||TraceModel.categories[i.cat]?.label||'记录';
-  const status=i.message?((i.message.consumers?.length||0)+' 次接收'):failed?failed+' 次失败':i.error?'工具失败':statuses.includes('模型输出截断')?'模型截断':statuses.includes('执行已中断')?'已中断':statuses.includes('消息后来恢复送达')?'恢复送达':statuses.includes('执行完成')?'执行完成':statuses[0]||'状态未知';
+  const parts=String(i.label||'Record').split(' · '),kinds={model:'Model',file_read:'Read',file_list:'Search',file_write:'Write',file_delete:'Delete',execute:'Command',message_send:'Message',agent_delegate:'Delegate',wait:'Wait'};
+  const title=i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0];
+  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+' tools':parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
+  const status=i.message?((i.message.consumers?.length||0)+' recipients'):failed?failed+' failures':i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
   const g=el('g',{'class':'record-node overview-node','data-event-id':i.e.event_id||'','aria-pressed':'false'});
   g.append(el('rect',{x:cx,y:cy,width:w,height:h,rx:6,fill:failed||i.error?'#fff0ee':warning?'#fff8e9':i.message?'#edf8f3':'white',stroke:failed||i.error?'#c5716b':warning?'#c79740':'#c9c4bb','stroke-width':1.2}));
   for(const [line,text]of [title,middle,status].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line===0?'overview-title':'overview-label',fill:line===2&&warning?'#a04a35':'#37352f'},lines(text,w-6,1)[0]||''));
@@ -95,22 +95,22 @@ function render(o){
     const centers=groups.map(g=>g.anchor.rect.x+g.anchor.rect.width/2).sort((a,b)=>a-b),center=centers.length?centers[Math.floor(centers.length/2)]:left+100;
     const cx=files.length===1?Math.max(left+12,Math.min(center-78,width-176)):left+12+(n%columns)*188,cy=top+9+Math.floor(n/columns)*78,w=156,h=60,g=el('g',{'class':'file-object-node'});
     g.append(el('rect',{x:cx,y:cy,width:w,height:h,rx:6,fill:'#edf5fc',stroke:'#287cb9','stroke-width':1.5}));
-    for(const [line,text]of [file.path.split('/').pop(),file.agents.length+' 个 Agent','同路径 · 非版本'].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line?'overview-label':'overview-title',fill:'#215e8c'},lines(text,w-12,1)[0]));
-    const title='共同文件 · '+file.path+'；操作汇总对象，无独立事件时间';g.append(el('title',{},title));activate(g,title,()=>o.onFileSelect(file,operations));nodes.append(g);
+    for(const [line,text]of [file.path.split('/').pop(),file.agents.length+' agents','Same path · no version'].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line?'overview-label':'overview-title',fill:'#215e8c'},lines(text,w-12,1)[0]));
+    const title='File · '+file.path+'; grouped operations without an event time';g.append(el('title',{},title));activate(g,title,()=>o.onFileSelect(file,operations));nodes.append(g);
     fileEntries.push({file,groups,anchor:{node:g,rect:{x:cx,y:cy,width:w,height:h}}});
    }
-   const heading=el('g');heading.append(el('text',{x:12,y:top+27,fill:'#215e8c','font-weight':700},'共同文件'),el('text',{x:12,y:top+48,fill:'#68625b','class':'overview-count'},files.length+' 个文件'),el('text',{x:12,y:top+67,fill:'#68625b','class':'overview-count'},'操作汇总'));
+   const heading=el('g');heading.append(el('text',{x:12,y:top+27,fill:'#215e8c','font-weight':700},'Files'),el('text',{x:12,y:top+48,fill:'#68625b','class':'overview-count'},files.length+' files'),el('text',{x:12,y:top+67,fill:'#68625b','class':'overview-count'},'Operations'));
    labels.append(el('rect',{x:0,y:top,width:left,height,fill:'white',stroke:'#eeeae4'}),heading);rowHeadings.push({node:heading,top,bottom:top+height,height:78});
    grid.append(el('rect',{x:left,y:top,width:width-left,height,fill:'#f7fbff'}),el('line',{x1:0,x2:width,y1:top+height,y2:top+height,stroke:'#e8e5e0'}));y+=height;continue;
   }
   const top=y,group=scale.visible.filter(i=>row(i)===key),calls=group.filter(i=>i.track==='execution'&&!i.terminal),stepLabels=[];
-  const name=({human:'用户',external:'外部','system-message':'系统消息',system:'系统'}[key]||names[key]||key);
+  const name=({human:'User',external:'External','system-message':'System messages',system:'System'}[key]||names[key]||key);
   const main=group.filter(i=>!['action','model'].includes(i.track)),layout=pack(main,top);
   for(const p of layout.placed)card(p,calls,name);y=layout.bottom;
   for(const call of calls.filter(i=>expanded.has(inv(i)))){
    const children=group.filter(i=>['action','model'].includes(i.track)&&inv(i)===inv(call));
    if(!children.length)continue;
-   stepLabels.push(el('text',{x:12,y:y+20,fill:'#73518e','class':'overview-count'},'执行 '+(calls.indexOf(call)+1)+' 步骤'));
+   stepLabels.push(el('text',{x:12,y:y+20,fill:'#73518e','class':'overview-count'},'Run '+(calls.indexOf(call)+1)+' steps'));
    const childLayout=pack(children,y+22);for(const p of childLayout.placed)card(p,calls,name);y=childLayout.bottom;
    for(const failure of failureChains(call.tools||[])){
     const from=cardAnchors.get(failure.item),to=cardAnchors.get(failure.successful);if(!from||!to||from===to)continue;const a=from.end,b=to.start;
@@ -121,9 +121,10 @@ function render(o){
   const detached=group.filter(i=>['action','model'].includes(i.track)&&!calls.some(c=>inv(c)===inv(i)));
   if(detached.length){const p=pack(detached,main.length?y:top);for(const at of p.placed)card(at,calls,name);y=p.bottom;}
   const background=el('rect',{x:0,y:top,width:left,height:y-top,fill:'white',stroke:'#eeeae4'}),heading=el('g');labels.append(background,heading,...stepLabels);
-  heading.append(el('text',{x:12,y:top+27,fill:'#37352f','font-weight':700},name),el('text',{x:12,y:top+48,fill:'#68625b','class':'overview-count'},calls.length?calls.length+' 次执行':group.length+' 条记录'));
+  const laneColor=['#4778d8','#a665df','#25a5d9','#52b98e','#d959a0','#e18a45','#6969ce'][index%7];
+  heading.append(el('rect',{x:4,y:top+13,width:3,height:45,rx:1.5,fill:laneColor}),el('text',{x:16,y:top+27,fill:'#273955','font-weight':700},name),el('text',{x:16,y:top+48,fill:'#8490a2','class':'overview-count'},calls.length?calls.length+' runs':group.length+' records'));
   const commands=items.filter(i=>key==='human'&&(i.rowGroup||i.e.agent_id)===key&&!i.message&&!['execution','action','model','state'].includes(i.track));
-  if(commands.length){const text=el('text',{x:12,y:top+67,fill:'#73518e','class':'overview-count'},commands.length+' 条操作');activate(text,'查看 '+commands.length+' 条用户操作',()=>onGroup(commands));heading.append(text);}
+  if(commands.length){const text=el('text',{x:12,y:top+67,fill:'#73518e','class':'overview-count'},commands.length+' actions');activate(text,'View '+commands.length+' user actions',()=>onGroup(commands));heading.append(text);}
   rowHeadings.push({node:heading,top,bottom:y,height:78});
   grid.append(el('rect',{x:0,y:top,width,height:y-top,fill:index%2?'#fbfaf7':'#fff'}),el('line',{x1:0,x2:width,y1:y,y2:y,stroke:'#e8e5e0'}));
  }
@@ -131,7 +132,7 @@ function render(o){
  for(const gap of scale.gaps){const a=x(gap.start),b=x(gap.end);grid.append(el('rect',{x:a,y:0,width:b-a,height:y,fill:'#eee9df',opacity:.55,'class':'folded-gap'}));ruler.append(el('text',{x:(a+b)/2,y:36,'text-anchor':'middle',fill:'#806c49','class':'gap-label'},'⋯ '+Math.round(gap.duration/1000)+'s'));}
  const ticks=Math.max(3,Math.floor(scale.span/150));
  for(let n=0;n<=ticks;n++){const xx=left+scale.span*n/ticks;grid.append(el('line',{x1:xx,x2:xx,y1:0,y2:y,stroke:'#efede9'}));ruler.append(el('text',{x:xx,y:18,fill:'#57534e','text-anchor':n===ticks?'end':'start'},((scale.at(n/ticks)-origin)/1000).toFixed(3).replace(/\.?0+$/,'')+'s'));}
- const corner=el('g');corner.append(el('rect',{x:0,y:0,width:left,height:42,fill:'white',stroke:'#eeeae4'}),el('text',{x:12,y:25,fill:'#5c554d'},'相对时间'));ruler.append(corner);container.replaceChildren(svg);
+ const corner=el('g');corner.append(el('rect',{x:0,y:0,width:left,height:42,fill:'white',stroke:'#eeeae4'}),el('text',{x:12,y:25,fill:'#5c554d'},'Relative time'));ruler.append(corner);container.replaceChildren(svg);
  scene={svg,x,origin,end,scale,anchors,linkLayer,labels,ruler,corner,rowHeadings,recordAnchors:cardAnchors,fileLayer,fileEntries};drawFileLinks(o.onFileSelect);return scene;
 }
 function scroll(left,top=0){if(!scene)return;for(const h of scene.rowHeadings)h.node.setAttribute('transform','translate(0 '+Math.max(0,Math.min(top+42-h.top,h.bottom-h.top-h.height))+')');scene.labels.setAttribute('transform','translate('+left+' 0)');scene.ruler.setAttribute('transform','translate(0 '+top+')');scene.corner.setAttribute('transform','translate('+left+' 0)');}
@@ -200,22 +201,23 @@ function markSelection(items){
   }else add(record(i));
  }
  for(const anchor of [...recordAnchors.values(),...scene.fileEntries.map(entry=>entry.anchor)]){
-  const on=chosen.has(anchor);anchor.node.setAttribute('data-selected',String(on));anchor.node.setAttribute('aria-pressed',String(on));
+  const on=chosen.has(anchor);anchor.node.setAttribute('data-selected',String(on));anchor.node.setAttribute('data-link-focus',String(on&&items.some(i=>i.link)));anchor.node.setAttribute('aria-pressed',String(on));
  }
  return [...chosen];
 }
-function drawLinks(links,onSelect){
+function drawLinks(links,onSelect,activeLinkIds=null){
  if(!scene)return{hidden:links.length};const {svg,anchors,linkLayer:layer}=scene;layer.replaceChildren();
  for(const n of svg.querySelectorAll('.record-node'))n.setAttribute('data-linked','false');
  if(!links.length)return{hidden:0};
- const defs=el('defs'),marker=el('marker',{id:'message-arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:5,markerHeight:5,orient:'auto-start-reverse'});
- marker.append(el('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:'#75609f'}));defs.append(marker);layer.append(defs);
- const seen=new Set(),hits=[],rects=[...scene.recordAnchors.values()].map(a=>a.rect).concat(scene.fileEntries.map(f=>f.anchor.rect)),lanes=new Map([...new Set(links.map(l=>l.message_key))].map((key,n)=>[key,n%3]));let hidden=0;
+ const seen=new Set(),hits=[],pulses=[],rects=[...scene.recordAnchors.values()].map(a=>a.rect).concat(scene.fileEntries.map(f=>f.anchor.rect)),lanes=new Map([...new Set(links.map(l=>l.message_key))].map((key,n)=>[key,n%3]));let hidden=0;
  function connect(a,b,key,label,link,leg='context'){
   if(!a||!b||seen.has(key))return;seen.add(key);
   const route=messageRoute(a.rect,b.rect,rects,lanes.get(link.message_key)),d=roundedRoute(route);
-  const path=el('path',{d,fill:'none',stroke:'#75609f','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','marker-end':'url(#message-arrow)','class':'message-link','data-message-id':link.message_id});
+  const active=activeLinkIds===null||activeLinkIds.has(link.link_id),path=el('path',{d,fill:'none',stroke:'#75609f','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','class':'message-link','data-message-id':link.message_id,'data-active':String(active)});
   path.append(el('title',{},label));layer.append(path);
+  const pulse=el('circle',{cx:0,cy:0,r:3.5,'class':'handoff-flow','data-active':String(active),role:'button',tabindex:0,'aria-label':label});
+  pulse.append(el('animateMotion',{path:d,dur:'5s',repeatCount:'indefinite'}));pulse.addEventListener('click',()=>onSelect(link,leg));pulse.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(link,leg);}});pulses.push(pulse);
+  const landing=route.at(-1);layer.append(el('circle',{cx:landing.x,cy:landing.y,r:3,'class':'handoff-landing','aria-hidden':'true'}));
   const hit=el('path',{d,fill:'none',stroke:'transparent','stroke-width':12,'aria-hidden':'true','class':'message-link-hit','data-edge-leg':leg});
   hit.addEventListener('click',()=>onSelect(link,leg));hit.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(link,leg);}});
   const end=route.at(-1),before=route.at(-2),distance=Math.hypot(end.x-before.x,end.y-before.y),offset=Math.min(9,distance/2),cx=end.x+(before.x-end.x)/distance*offset,cy=end.y+(before.y-end.y)/distance*offset;
@@ -226,13 +228,14 @@ function drawLinks(links,onSelect){
  for(const l of links){
   const source=anchors.get('inv:'+JSON.stringify([l.source_run_id,l.source_invocation_id])),message=anchors.get('msg:'+l.message_key),target=anchors.get('inv:'+JSON.stringify([l.target_run_id,l.target_invocation_id]));
   if(!message||!target||l.source_invocation_id&&!source)hidden++;
-  for(const a of [source,message,target])if(a)a.node.setAttribute('data-linked','true');
-  if(source&&message)connect(source,message,'source:'+l.message_key,'产生消息 #'+(l.evidence?.included_record?.seq??l.message_id)+'（送达时间见消息卡片）',l,'publication');
-  if(message&&target)connect(message,target,l.link_id,'消息 #'+(l.evidence?.included_record?.seq??l.message_id)+' → '+target.label+'（进入上下文）'+(l.partial?'（部分内容）':''),l);
+  if(activeLinkIds===null||activeLinkIds.has(l.link_id))for(const a of [source,message,target])if(a)a.node.setAttribute('data-linked','true');
+  if(source&&message)connect(source,message,'source:'+l.message_key,'Published message #'+(l.evidence?.included_record?.seq??l.message_id)+' (see message card for delivery time)',l,'publication');
+  if(message&&target)connect(message,target,l.link_id,'Message #'+(l.evidence?.included_record?.seq??l.message_id)+' → '+target.label+' (included in context)'+(l.partial?' (partial)':''),l);
  }
  // Short branches stay clickable where several message routes share a trunk.
  for(const hit of hits.sort((a,b)=>b.length-a.length))layer.append(hit.node);
  for(const hit of hits)layer.append(hit.handle);
+ layer.append(...pulses);
  return{hidden};
 }
 root.MazeTimeline={render,seek,failureChains,drawLinks,markSelection,timeScale,timelineAxis,scroll,messageRoute};if(typeof module!=='undefined')module.exports=root.MazeTimeline;

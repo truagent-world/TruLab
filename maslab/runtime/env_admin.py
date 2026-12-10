@@ -214,9 +214,15 @@ def run_dsh(args: argparse.Namespace) -> None:
     command = list(args.command)
     if command and command[0] == "--":
         command = command[1:]
-    command = _checked_command(command, data_root)
+    runtime_kind = getattr(args, 'runtime_kind', 'dsh')
+    key_env = getattr(args, 'key_env', 'DEEPSEEK_API_KEY')
+    if runtime_kind not in ('dsh', 'pi', 'command'):
+        raise AdminError('未知 runtime')
+    if not re.fullmatch(r'[A-Z][A-Z0-9_]*_API_KEY', key_env):
+        raise AdminError('凭据环境变量必须以 _API_KEY 结尾')
+    command = _checked_command(command, data_root) if runtime_kind == 'dsh' else command
     if not command:
-        raise AdminError("缺少 dsh 命令")
+        raise AdminError("缺少 runtime 命令")
     disable_plugins = list(getattr(args, "disable_plugins", None) or ())
     for plugin_id in disable_plugins:
         if not PLUGIN_ID.fullmatch(plugin_id):
@@ -226,19 +232,23 @@ def run_dsh(args: argparse.Namespace) -> None:
     if not binary.is_absolute():
         found = shutil.which(command[0], path=path)
         if not found:
-            raise AdminError("只能启动 DeepSeek harness")
+            raise AdminError("找不到 runtime 可执行程序")
         binary = Path(found)
     binary = binary.resolve()
-    if not any(root in binary.parents for root in DSH_ROOTS):
+    if runtime_kind == 'dsh' and not any(root in binary.parents for root in DSH_ROOTS):
         raise AdminError("只能启动 DeepSeek harness")
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise AdminError('runtime 程序不可执行')
     command[0] = str(binary)
     if not dsh_home.parent.is_dir():
         raise AdminError("dsh 会话目录的上一级不存在")
-    key = _read_key(Path(args.key_file), args.lab_uid)
+    key = _read_key(Path(args.key_file), args.lab_uid) if args.key_file else None
+    if runtime_kind == 'dsh' and not key:
+        raise AdminError('缺少 DeepSeek 凭据')
     dsh_home.mkdir(exist_ok=True)
     os.chown(dsh_home, user.pw_uid, user.pw_gid)
     os.chmod(dsh_home, 0o700)
-    if disable_plugins:
+    if disable_plugins and runtime_kind == 'dsh':
         _write_headless_patch(dsh_home, user, disable_plugins)
     lang = args.lang if args.lang and LANG_NAME.fullmatch(args.lang) else "en_US.UTF-8"
     os.initgroups(user.pw_name, user.pw_gid)
@@ -256,7 +266,8 @@ def run_dsh(args: argparse.Namespace) -> None:
             "HOME": str(home),
             "TMPDIR": str(tmpdir),
             "DSH_HOME": str(dsh_home),
-            "DEEPSEEK_API_KEY": key,
+            **({key_env: key} if key else {}),
+            "TRUAGENT_SESSION_DIR": str(dsh_home),
             "LANG": lang,
             "LC_ALL": lang,
         },
@@ -351,7 +362,9 @@ def _run_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--tmpdir", type=Path, required=True)
     parser.add_argument("--dsh-home", type=Path, required=True)
-    parser.add_argument("--key-file", type=Path, required=True)
+    parser.add_argument("--key-file", type=Path)
+    parser.add_argument("--runtime-kind", choices=('dsh', 'pi', 'command'), default='dsh')
+    parser.add_argument("--key-env", default='DEEPSEEK_API_KEY')
     parser.add_argument("--lab-uid", type=int, required=True)
     parser.add_argument("--path", required=True)
     parser.add_argument("--lang", default="")

@@ -1,11 +1,13 @@
 # 轨迹查看器
 
+所有 viewer 页面、脚本、样式、Python 启动器与测试统一放在本目录。入口为 `index.html`，提供详细时间轴、协作图（`#metro`）和按真实时间比例展示的时间轴（`#timing`）。TruAgent、CLI 和离线导入使用同一份实现。
+
 在项目根目录使用 `python3 -m maslab view` 命令并指定已有运行的名称，打开终端显示的本机查看地址。默认端口为 8771。页面刷新读取该运行最新的自动合并快照。
 
 也可独立启动：
 
 ```bash
-python3 trace_viewer/viewer.py --input /path/to/merged.json --port 8771
+python3 docs/viewer/viewer.py --input /path/to/merged.json --port 8771
 ```
 
 点击执行块查看详情，再按“展开时间轴内步骤”查看工具与模型步骤；执行次数不是模型调用次数。点击记录先看类型化详情，原始 JSON 默认折叠。执行状态、模型截断、命令退出和消息送达分别显示。
@@ -20,7 +22,7 @@ python3 trace_viewer/viewer.py --input /path/to/merged.json --port 8771
 
 本地查看器可只读载入输入文件旁的 `*release*.json` 恢复回执；仅接受匹配结果 ID、发送者、频道、消息 ID 和正文摘要的回执，作为附加恢复证据。原始事件和运行目录均不改写。
 
-修改 `viewer-ui.js`、`maze-renderer.js` 等源文件后，执行 `python3 trace_viewer/build_viewer.py` 更新 app.js。使用 `python3 trace_viewer/check.py` 检查。
+修改 `viewer-ui.js`、`maze-renderer.js` 等源文件后，执行 `python3 docs/viewer/build_viewer.py` 更新 app.js。使用 `python3 docs/viewer/check.py` 检查。
 
 事件格式见 [docs/EVENTS.md](docs/EVENTS.md)。第三方代码声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时保留 vendor/DSH-MAZE-LICENSE。
 

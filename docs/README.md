@@ -14,7 +14,7 @@
   - [scenario-tau-retail.svg](assets/scenario-tau-retail.svg)：`tau_retail_fulfillment` 零售客服（弹性客服池、零售库 15 工具与 6 条工单到达流）
 - `viewer/`：静态轨迹查看器（不附带实验记录）。打开 `viewer/` 点击“导入 Trace”选择本地 `merged.json` 即可在浏览器离线解析。
 
-日常查看运行轨迹请使用 `python -m maslab view <Run>`（默认 `http://localhost:8771`，可用 `--port` 指定端口）。原始数据保留在 `runs/<Run>/`，不加入 Git；界面源文件位于 [trace_viewer/](../trace_viewer/README.md)。
+日常查看运行轨迹请使用 `python -m maslab view <Run>`（默认 `http://localhost:8771`，可用 `--port` 指定端口）。原始数据保留在 `runs/<Run>/`，不加入 Git；界面源文件位于 [docs/viewer/](viewer/README.md)。
 
 ## 统一两级受控世界（L1 SQLite / 受控文档 + L2 WorldHandler SDK）
 
@@ -136,8 +136,7 @@ python -m maslab world validate-handler scenarios/<name>   # 四阶段静态与�
 
 - `index.html` / `TruAgent.html`: platform homepage; diagrams reuse the SVGs referenced by the repository README.
 - `quick-start.html`: scenario, team, data, channel/task, and run configuration.
-- `trace-explorer.html`: semantic collaboration graph and timeline.
-- `viewer/`: detailed trace inspection, including shared-file access.
+- `viewer/`: one viewer for detailed traces, collaboration maps and proportional timelines, including shared-file access.
 
 Serve `docs/` as the static site root, or publish this directory using GitHub Pages. Static hosting supports configuration and importing trace files; it does not run agents. Run controls require a compatible backend exposing `/api/health` and `/api/runs` on the same origin. The frontend upload does not replace the repository backend.
 

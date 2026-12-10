@@ -70,6 +70,8 @@ class HarnessStopped(HarnessError):
 
 
 class DshHarness:
+    kind = 'dsh'
+    supports_events = True
     def __init__(
         self,
         binary: str | None = None,
@@ -464,10 +466,11 @@ def _run(
     harness: DshHarness | None = None,
     expose_key: bool = True,
     event_sink=None,
+    process_env=None,
 ) -> subprocess.CompletedProcess[str]:
     if harness is not None and harness._stop:
         raise HarnessStopped("harness stopped")
-    env = _deepseek_env(api_key) if expose_key else _base_env(api_key)
+    env = dict(process_env) if process_env is not None else (_deepseek_env(api_key) if expose_key else _base_env(api_key))
     if extra_env:
         env.update(extra_env)
     try:

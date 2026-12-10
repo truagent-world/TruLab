@@ -29,6 +29,7 @@ from maslab.protocol.runtime_config import RuntimeConfig
 from maslab.raft.client import RaftError
 from maslab.runtime.environment import EnvError, RunEnvironment
 from maslab.runtime.harness import DshHarness, HarnessError
+from maslab.runtime.interface import AgentRuntime
 from maslab.runtime.key_store import load_keys, save_keys
 from maslab.runtime.registry import RunRegistry
 from maslab.runtime.tools import TaskServer
@@ -44,7 +45,7 @@ class RunController:
     def __init__(
         self,
         client,
-        harness,
+        harness: AgentRuntime,
         directory,
         *,
         create=False,
@@ -113,6 +114,8 @@ class RunController:
 
     def reload(self):
         state = self.registry.read()
+        if hasattr(self.harness, 'bind'):
+            self.harness.bind(state)
         self.agents = [dict(id=aid, **a) for aid, a in state["agents"].items()]
         self.channels = [dict(id=cid, **c) for cid, c in state["channels"].items()]
         self._ensure_world_loaded(state)
@@ -714,7 +717,7 @@ class RunController:
         targets = self._targets()
         keys = getattr(self, "api_keys", {})
         for aid in (state.get("agents") or {}):
-            if aid not in keys:
+            if not self.runtime_ready(aid):
                 continue
             for target in targets:
                 if self._eligible(aid, target, state):
@@ -730,7 +733,7 @@ class RunController:
             with self.lock:
                 if aid in self._thinking_agents or self._retry_after.get(aid, 0) > time.monotonic():
                     continue
-                if aid not in self.api_keys:
+                if not self.runtime_ready(aid):
                     continue
             state = self.registry.read()
             if aid not in state["agents"]:
@@ -910,15 +913,19 @@ class RunController:
         full = header + "\n完整讨论：\n" + full_text
         prompt = header + "\n新增消息：\n" + fresh_text if progress.get("id") else full
         session_id = progress.get("id")
-        self.harness.set_api_key(aid, self.api_keys[aid])
-        key = self.env.write_key(self.api_keys[aid])
+        credential = self.harness.credential(aid) if hasattr(self.harness, 'credential') and self.harness.spec(aid).get('credential_env') else self.api_keys.get(aid, '')
+        if credential:
+            self.harness.set_api_key(aid, credential)
+            self.observer.trace.register_secret(credential)
+        key = self.env.write_key(credential) if credential else None
+        runtime_kind = self.harness.kind_for(aid) if hasattr(self.harness, 'kind_for') else getattr(self.harness, 'kind', 'dsh')
         def turn(prompt, session_id):
             self.trace.append({'op': 'model_start', 'agent_id': aid, 'target_id': tid, 'resume': bool(session_id), 'claim_check': bool(opened)})
             try:
                 observer=getattr(self,'observer',None)
                 if observer:
-                    with observer.attempt(aid,target,prompt,session_id,run,full_manifest if prompt==full else fresh_manifest,task) as (sink,observed):
-                        options={'event_sink':sink} if isinstance(self.harness,DshHarness) else {}
+                    with observer.attempt(aid,target,prompt,session_id,run,full_manifest if prompt==full else fresh_manifest,task,runtime_kind=runtime_kind) as (sink,observed):
+                        options={'event_sink':sink} if getattr(self.harness, 'supports_events', False) else {}
                         result=self.harness.turn(aid,prompt,run.cwd,run=run,key_file=key,session_id=session_id,**options)
                         observed[0]=result
                         return result
@@ -938,15 +945,15 @@ class RunController:
             try:
                 result = turn(prompt, session_id)
             except HarnessError as exc:
-                if not (session_id and session_rejected(str(exc))):
+                if not (runtime_kind == 'dsh' and session_id and session_rejected(str(exc))):
                     # A failed run may have partially executed tools. Keep its
                     # session for inspection/retry, but never advance seen.
                     if exc.session_id:
                         self.registry.update_progress(aid, tid, id=exc.session_id)
                     raise
                 self.registry.update_progress(aid, tid, id=None)
-                key.unlink(missing_ok=True)
-                key = self.env.write_key(self.api_keys[aid])
+                if key: key.unlink(missing_ok=True)
+                key = self.env.write_key(credential) if credential else None
                 result = turn(full, None)
             with self.lock:
                 used_tool_send = self.__dict__.setdefault('_agent_tool_send_count', {}).get(aid, 0) > tool_sends_before
@@ -975,8 +982,13 @@ class RunController:
                 self.__dict__.setdefault('_active_prompt_seen', {}).pop((aid, tid), None)
                 if opened:
                     self.__dict__.setdefault('_active_claim_checks', {}).pop(aid, None)
-            key.unlink(missing_ok=True)
+            if key: key.unlink(missing_ok=True)
             self._sync_files_safe()
+
+    def runtime_ready(self, aid):
+        if hasattr(self.harness, 'ready'):
+            return self.harness.ready(aid, self.api_keys)
+        return aid in self.api_keys
 
     def _note(self, text):
         if text:
@@ -1027,8 +1039,15 @@ def run_experiment(
     idle_timeout=None,
     non_interactive=False,
     runtime: RuntimeConfig | None = None,
+    agent_runtimes=None,
 ):
     rt = runtime or RuntimeConfig()
-    harness = DshHarness(timeout=timeout, runtime=rt)
+    from maslab.runtime.router import for_run
+    harness = for_run(directory, agent_runtimes, timeout=timeout if timeout is not None else rt.harness_timeout_seconds, runtime=rt)
     session = RunController(client or connect(), harness, directory, create=create, runtime=rt)
-    _loop(session, duration=duration, idle_timeout=idle_timeout, non_interactive=non_interactive)
+    try:
+        if hasattr(harness, 'validate_agents'):
+            harness.validate_agents()
+        _loop(session, duration=duration, idle_timeout=idle_timeout, non_interactive=non_interactive)
+    finally:
+        session._halt_agents()

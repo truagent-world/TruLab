@@ -156,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = self.path.split('?')[0]
         if route == '/':
-            content = Path(__file__).with_name('index.html').read_bytes()
+            content = Path(__file__).with_name('index.html').read_bytes().replace(b'<html ', b'<html data-trace-url="/trace.json" ', 1)
             mime = 'text/html; charset=utf-8'
         elif route == '/styles.css':
             content = Path(__file__).with_name('styles.css').read_bytes()

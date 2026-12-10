@@ -51,11 +51,13 @@ class AgentRun:
     def launch(
         self,
         command: list[str],
-        key_file: Path,
+        key_file: Path | None,
         path: str,
         lang: str,
         *,
         disabled_plugins: tuple[str, ...] = (),
+        runtime_kind: str = 'dsh',
+        key_env: str = 'DEEPSEEK_API_KEY',
     ) -> list[str]:
         plugin_flags: list[str] = []
         for plugin_id in disabled_plugins:
@@ -79,8 +81,9 @@ class AgentRun:
             str(self.tmpdir),
             "--dsh-home",
             str(self.dsh_home),
-            "--key-file",
-            str(key_file),
+            *(["--key-file", str(key_file)] if key_file else []),
+            "--runtime-kind", runtime_kind,
+            "--key-env", key_env,
             "--lab-uid",
             str(self.lab_uid),
             "--path",

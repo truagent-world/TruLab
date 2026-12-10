@@ -16,7 +16,7 @@ class Element{
  querySelectorAll(s){return this.children.flatMap(n=>[...(n.matches(s)?[n]:[]),...n.querySelectorAll(s)]);}
  querySelector(s){return this.querySelectorAll(s)[0]||null;}
 }
-const document={body:new Element('body'),activeElement:null,addEventListener(){},createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})};
+const document={documentElement:{dataset:{}},body:new Element('body'),activeElement:null,addEventListener(){},createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element('text'),{textContent:text})};
 const ids=new Map([...fs.readFileSync(path.join(__dirname,'index.html'),'utf8').matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element('div')]));
 document.getElementById=id=>ids.get(id);
 for(const el of ids.values())document.body.append(el);
@@ -24,7 +24,7 @@ const board=new Element('section');board.className='board';document.body.append(
 document.querySelector=s=>document.body.querySelector(s);document.querySelectorAll=s=>document.body.querySelectorAll(s);
 const window={scrollX:25,scrollY:700,addEventListener(){},scrollTo({left,top}){this.scrollX=left;this.scrollY=top;}};
 const drawnLinks=[],renderedOptions=[],markedRecords=[];let drawnLinkSelect;
-const ctx=vm.createContext({document,window,console,Option:function(text,value){return Object.assign(new Element('option'),{textContent:text,value});},
+const ctx=vm.createContext({document,window,console,location:{hash:"",search:""},URLSearchParams,Option:function(text,value){return Object.assign(new Element('option'),{textContent:text,value});},
  TraceModel:require('./trace-model.js'),MessageLinks:{},TraceIntegrity:{},CanvasNavigation:require('./canvas-navigation.js'),
  MazeTimeline:{markSelection(items){markedRecords.splice(0,markedRecords.length,...items);return[];},render(options){renderedOptions.push(options);},seek(){},drawLinks(links,onSelect){drawnLinkSelect=onSelect;drawnLinks.splice(0,drawnLinks.length,...links);return{hidden:0};}},fetch:()=>new Promise(()=>{}),requestAnimationFrame:fn=>fn()});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'viewer-ui.js'),'utf8'),ctx);

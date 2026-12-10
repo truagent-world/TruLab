@@ -109,7 +109,7 @@
   <text x="855.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">记录每轮可见上下文摘要与资源清单</text>
   <text x="855.0" y="451.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">关联消息、任务流转与工具操作因果</text>
   <text x="855.0" y="468.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">统一写入当前 Run 的 events.jsonl</text>
-  <text x="855.0" y="484.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">供 trace_viewer/ 时间线可视化回放</text>
+  <text x="855.0" y="484.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" fill="#64748b" text-anchor="start">供 docs/viewer/ 时间线可视化回放</text>
   <rect x="24" y="556" width="1072" height="82" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
   <rect x="38.0" y="568.0" width="514.0" height="58.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.1"/>
   <rect x="483.7" y="574.0" width="60.3" height="16.0" rx="4" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>

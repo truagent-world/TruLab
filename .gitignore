@@ -65,3 +65,11 @@ workspaces/
 !/tools/
 /tools/*
 !/tools/build_public_viewer.py
+!/tools/build_frontend.py
+
+# Keep the web integration contract tests with its implementation.
+!/tests/
+/tests/*
+!/tests/test_web.py
+!/tests/test_frontend_contract.mjs
+!/tests/test_runtimes.py

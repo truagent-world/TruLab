@@ -33,7 +33,7 @@ for(let a=0;a<rects.length;a++)for(let b=a+1;b<rects.length;b++){
  assert(!(Number(A.x)<Number(B.x)+Number(B.width)&&Number(B.x)<Number(A.x)+Number(A.width)&&Number(A.y)<Number(B.y)+Number(B.height)&&Number(B.y)<Number(A.y)+Number(A.height)),'readable cards must not overlap');
 }
 const allText=container.querySelectorAll('text').map(n=>n.textContent).join(' ');
-assert(allText.includes('执行 1'));assert(allText.includes('0 次工具'));
+assert(allText.includes('Run 1'));assert(allText.includes('0 tools'));
 const scale=R.timeScale([{start:100000,stop:200000,track:'execution'},{start:600000,stop:650000,track:'execution'}],0,1000000,true);
 assert.equal(scale.gaps.length,3);
 assert(scale.span<1000000);

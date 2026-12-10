@@ -1,0 +1,19 @@
+{
+  "default": {"kind": "dsh"},
+  "agents": {
+    "Maintainer": {
+      "kind": "pi",
+      "command": ["pi"],
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "credential_env": "MAINTAINER_API_KEY",
+      "key_env": "DEEPSEEK_API_KEY",
+      "timeout": 600
+    },
+    "Contributor": {
+      "kind": "command",
+      "command": ["/usr/bin/python3", "/absolute/path/to/agent.py"],
+      "timeout": 600
+    }
+  }
+}
