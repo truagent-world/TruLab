@@ -268,7 +268,7 @@ dialog.scenario-detail{width:min(860px,calc(100% - 26px))}
       <div class="wrap hero-inner">
         <div class="hero-copy">
           <h1 id="hero-title">A Tru World<br>For Agents</h1>
-          <div class="hero-entry"><a class="button" href="#architecture">Explore the platform <span aria-hidden="true">↓</span></a></div><p>The “Tru” in TruAgent uses <em>The Truman Show</em> as a metaphor for a world built for agents, where they work in channels, use tools, and draw on realistic data to complete tasks while researchers can trace how their collaboration changes that world.</p>
+          <p>The “Tru” in TruAgent uses <em>The Truman Show</em> as a metaphor for a world built for agents, where they work in channels, use tools, and draw on realistic data to complete tasks while researchers can trace how their collaboration changes that world.</p>
         </div>
         <div class="hero-visual" aria-hidden="true"><canvas id="world"></canvas></div>
       </div>
@@ -291,7 +291,13 @@ dialog.scenario-detail{width:min(860px,calc(100% - 26px))}
     <section id="protocols" class="section protocols" aria-labelledby="protocols-title"><div class="wrap"><h2 class="section-heading" id="protocols-title">Protocols</h2><figure class="context-figure"><figcaption><h3>World gateway & scenario rules</h3><a href="assets/world-gateway-and-semantics.svg" target="_blank" rel="noopener" aria-label="View World gateway & scenario rules full size">View full size ↗</a></figcaption><a href="assets/world-gateway-and-semantics.svg" target="_blank" rel="noopener" tabindex="-1"><img loading="lazy" src="assets/world-gateway-and-semantics.svg" width="1120" height="704" alt="World gateway & scenario rules" style="display:block;width:100%;height:auto;margin-top:16px"></a></figure></div></section>
     <section id="traces" class="section light" aria-labelledby="traces-title">
       <div class="wrap"><h2 class="section-heading" id="traces-title">Traces</h2>
-<div class="trace-entry"><div class="trace-preview-grid"><a class="trace-preview-card" href="trace-explorer.html#metro"><span class="mini-metro" aria-hidden="true"><i></i><i></i><i></i><b></b></span><strong>Metro map <span>↗</span></strong></a><a class="trace-preview-card" href="trace-explorer.html#timing"><span class="mini-timing" aria-hidden="true"><i></i><i></i><i></i></span><strong>Timeline <span>↗</span></strong></a></div></div></div>
+<div class="trace-entry">
+<div class="trace-example-heading"><div><span class="trace-example-label">INTERACTIVE EXAMPLE</span><h3>A task, two agents, one shared world.</h3><p>Follow their actions, inspect a failed tool call, and see how work passes between agents.</p></div><span class="trace-demo-tag">Demo trace · Synthetic data</span></div>
+<div class="trace-preview-grid">
+<a class="trace-preview-card" href="viewer/index.html?demo=1#metro"><span class="trace-live-preview" aria-hidden="true"><iframe src="viewer/index.html?demo=1&amp;preview=1#metro" title="Example collaboration map preview" loading="lazy" tabindex="-1"></iframe></span><div class="trace-card-copy"><span class="trace-card-kicker">01 / COLLABORATION</span><strong>Metro map <span aria-hidden="true">↗</span></strong><p>Trace actions and messages across agents.</p></div></a>
+<a class="trace-preview-card" href="viewer/index.html?demo=1#timing"><span class="trace-live-preview" aria-hidden="true"><iframe src="viewer/index.html?demo=1&amp;preview=1#timing" title="Example execution timeline preview" loading="lazy" tabindex="-1"></iframe></span><div class="trace-card-copy"><span class="trace-card-kicker">02 / EXECUTION</span><strong>Timeline <span aria-hidden="true">↗</span></strong><p>Compare execution intervals on a shared clock.</p></div></a>
+</div><p class="trace-example-footnote">Open either view to explore the same example. No API key or experiment required.</p>
+</div></div>
     </section>
   </main>
   <footer class="site-footer">
@@ -417,6 +423,6 @@ world.addEventListener("lostpointercapture", () => {
 </script>
 
 <script>
-(async()=>{try{const r=await fetch('/api/runs');if(!r.ok)return;const data=await r.json();const runs=Array.isArray(data)?data:data.runs;const run=runs?.find(r=>r.trace_ready);if(!run)return;for(const a of document.querySelectorAll('.trace-preview-card'))a.href='trace-explorer.html?run='+encodeURIComponent(run.run_id)+a.hash;}catch{}})();
+
 </script></body>
 </html>

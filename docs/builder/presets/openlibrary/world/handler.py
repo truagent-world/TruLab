@@ -1,585 +1,532 @@
-"""Open Library writable SQLite world handler for Context-server.
-
-Enforces:
-- Single source of truth in controller-owned ``runs/<Run>/world/openlibrary.sqlite``
-- Read-only SQL queries via ``mode=ro`` + ``PRAGMA query_only = ON``
-- Action-level RBAC derived strictly from controller-injected ``actor``
-- Optimistic locking via mandatory ``expected_rev``
-- Domain schema invariants (#14666 placeholder title guard, #14670 sentinel year guard)
-- Referential integrity preconditions (Work with active editions cannot be redirected)
-- Automatic ``revision`` increment and live ``recentchanges`` audit stream
-"""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=a76074165541) ===
+class Groups:
+    CONTRIBUTORS = "group:contributors"
+    DATA_ENG = "group:data_eng"
+    IMPORT_OPS = "group:import_ops"
+    LIBRARIANS = "group:librarians"
+    SUPER_LIBRARIANS = "group:super_librarians"
+
+class Agents:
+    CONTRIBUTOR = "agent:Contributor"
+    LIT = "agent:LIT"
+    SUPERLIB = "agent:SuperLib"
+    IMPORTOP = "agent:ImportOp"
+    MAINTAINER = "agent:Maintainer"
+
+class Channels:
+    OPENLIBRARY_GENERAL = "openlibrary-general"
+    OPENLIBRARY_IMPORTS = "openlibrary-imports"
+    OPENLIBRARY_DEV = "openlibrary-dev"
+    LIBRARIANS = "librarians"
+    SUPER_LIBRARIANS = "super_librarians"
+    DATA_ENG = "data_eng"
+
+class Tables:
+    AUTHORS = "authors"
+    EDITIONS = "editions"
+    RECENTCHANGES = "recentchanges"
+    REDIRECTS = "redirects"
+    WORKS = "works"
+
+class Columns:
+    class AUTHORS:
+        KEY = "key"
+        NAME = "name"
+        BIRTH_DATE = "birth_date"
+        DEATH_DATE = "death_date"
+        ALTERNATE_NAMES_JSON = "alternate_names_json"
+        REVISION = "revision"
+        LAST_MODIFIED = "last_modified"
+        RAW_JSON = "raw_json"
+        RECORD_TYPE = "record_type"
+        REDIRECT_LOCATION = "redirect_location"
+    class EDITIONS:
+        KEY = "key"
+        TITLE = "title"
+        WORK_KEYS_JSON = "work_keys_json"
+        ISBN_10_JSON = "isbn_10_json"
+        ISBN_13_JSON = "isbn_13_json"
+        PUBLISHERS_JSON = "publishers_json"
+        PUBLISH_DATE = "publish_date"
+        REVISION = "revision"
+        LAST_MODIFIED = "last_modified"
+        RAW_JSON = "raw_json"
+        RECORD_TYPE = "record_type"
+        REDIRECT_LOCATION = "redirect_location"
+        SOURCE_RECORDS_JSON = "source_records_json"
+    class RECENTCHANGES:
+        SEQ = "seq"
+        ID = "id"
+        KIND = "kind"
+        TIMESTAMP = "timestamp"
+        AUTHOR_KEY = "author_key"
+        COMMENT = "comment"
+        CHANGES_JSON = "changes_json"
+        DATA_JSON = "data_json"
+    class REDIRECTS:
+        FROM_KEY = "from_key"
+        TO_KEY = "to_key"
+        REASON = "reason"
+        RECORD_TYPE = "record_type"
+        CREATED_BY = "created_by"
+        CREATED_AT = "created_at"
+    class WORKS:
+        KEY = "key"
+        RECORD_TYPE = "record_type"
+        TITLE = "title"
+        AUTHOR_KEYS_JSON = "author_keys_json"
+        SUBJECTS_JSON = "subjects_json"
+        REDIRECT_LOCATION = "redirect_location"
+        REVISION = "revision"
+        LAST_MODIFIED = "last_modified"
+        RAW_JSON = "raw_json"
+
+class Docs:
+    COMMUNITY_TRIAGE_LOG = "community_triage_log"
+    CURATION_NOTES = "curation_notes"
+    CATALOG_CHANGELOG = "catalog_changelog"
+    IMPORT_INCIDENT_REPORT = "import_incident_report"
+    SCHEMA_FIX_PROPOSAL = "schema_fix_proposal"
+
+class DocCollections:
+    INCOMING_REPORTS = "incoming_reports"
+
+class Workspaces:
+    pass
+
+class WorkspaceOutputs:
+    pass
+
+class WorkspaceFiles:
+    pass
+# === END MASLAB SCENARIO CONTEXT ===
+
 import json
-from pathlib import Path
 import re
-import sqlite3
 import unicodedata
-from uuid import uuid4
+from typing import Any
 
-from maslab.app.world.store import SqliteStore
-from maslab.protocol.errors import WorldError
-
+from maslab.world_sdk import Actor, WorldError, WorldHandler, action, invariant, query
 
 AUTHOR_KEY_RE = re.compile(r"^/authors/OL\d+A$")
 WORK_KEY_RE = re.compile(r"^/works/OL\d+W$")
 EDITION_KEY_RE = re.compile(r"^/books/OL\d+M$")
 BARE_OLID_RE = re.compile(r"^OL\d+([AWM])$")
 YEAR_RE = re.compile(r"\b(\d{4})\b")
-READ_SQL_PREFIX_RE = re.compile(r"^\s*(SELECT|WITH|EXPLAIN|PRAGMA\s+table_info|PRAGMA\s+table_list)\b", re.IGNORECASE)
-FORBIDDEN_SQL_RE = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|ATTACH|DETACH|VACUUM|REINDEX|BEGIN|COMMIT|ROLLBACK|SAVEPOINT)\b",
-    re.IGNORECASE,
-)
+_PLACEHOLDERS = {"none", "null", "n/a", "na", "undefined", "unknown"}
+_FORBIDDEN_FIELDS = ("key", "revision", "last_modified", "type", "location")
+_ACTIVE = {
+    Tables.AUTHORS: "/type/author",
+    Tables.WORKS: "/type/work",
+    Tables.EDITIONS: "/type/edition",
+}
+_ALLOWED = {
+    Tables.AUTHORS: {"name", "personal_name", "birth_date", "death_date", "alternate_names", "bio", "remote_ids"},
+    Tables.WORKS: {"title", "subtitle", "authors", "subjects", "description", "first_publish_date"},
+    Tables.EDITIONS: {
+        "title", "subtitle", "isbn_10", "isbn_13", "publishers", "publish_date",
+        "languages", "number_of_pages", "authors",
+    },
+}
+_EDIT_KIND = {Tables.AUTHORS: "edit-author", Tables.WORKS: "edit-work", Tables.EDITIONS: "edit-book"}
+_MERGE_KIND = {Tables.AUTHORS: "merge-authors", Tables.WORKS: "merge-works", Tables.EDITIONS: "redirect-edition"}
+_REC_KIND = {Tables.AUTHORS: "author", Tables.WORKS: "work", Tables.EDITIONS: "edition"}
 
-EDIT_GROUPS = {"contributors", "librarians", "super_librarians", "import_ops", "data_eng"}
-RELINK_GROUPS = {"librarians", "super_librarians", "import_ops"}
-BATCH_GROUPS = {"import_ops", "super_librarians"}
 
-
-def _actor_groups(actor: dict) -> set[str]:
-    return set(actor.get("group_names") or [])
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fail(code: str, message: str, **details: Any) -> None:
+    raise WorldError(code, message, details=details or None)
 
 
 def _normalize_key(raw_key: str) -> tuple[str, str]:
     if not isinstance(raw_key, str) or not raw_key.strip():
-        raise WorldError("VALIDATION_ERROR", "key 必须是非空字符串（例如 /works/OL20652399W）")
-    k = raw_key.strip()
-    m = BARE_OLID_RE.fullmatch(k)
-    if m:
-        kind_char = m.group(1)
-        if kind_char == "A":
-            k = f"/authors/{k}"
-        elif kind_char == "W":
-            k = f"/works/{k}"
-        else:
-            k = f"/books/{k}"
-    if AUTHOR_KEY_RE.fullmatch(k):
-        return k, "authors"
-    if WORK_KEY_RE.fullmatch(k):
-        return k, "works"
-    if EDITION_KEY_RE.fullmatch(k):
-        return k, "editions"
-    raise WorldError("VALIDATION_ERROR", f"不支持的 Open Library key 格式: {raw_key}")
+        _fail("VALIDATION_ERROR", "key 必须是非空字符串（例如 /works/OL20652399W）")
+    key = raw_key.strip()
+    match = BARE_OLID_RE.fullmatch(key)
+    if match:
+        prefix = {"A": "/authors/", "W": "/works/"}.get(match.group(1), "/books/")
+        key = prefix + key
+    if AUTHOR_KEY_RE.fullmatch(key):
+        return key, Tables.AUTHORS
+    if WORK_KEY_RE.fullmatch(key):
+        return key, Tables.WORKS
+    if EDITION_KEY_RE.fullmatch(key):
+        return key, Tables.EDITIONS
+    _fail("VALIDATION_ERROR", f"不支持的 Open Library key 格式: {raw_key}")
+    raise AssertionError("unreachable")
 
 
 def _is_placeholder_text(value: str) -> bool:
     norm = unicodedata.normalize("NFKC", value).strip()
-    if not norm:
+    if not norm or norm.lower() in _PLACEHOLDERS:
         return True
-    if norm.lower() in {"none", "null", "n/a", "na", "undefined", "unknown"}:
-        return True
-    # Reject punctuation/symbol/whitespace-only strings (e.g. ".", "---", "...")
     return not any(unicodedata.category(ch)[0] in ("L", "N") for ch in norm)
 
 
+def _require_text(value: Any, message: str) -> None:
+    if not isinstance(value, str) or _is_placeholder_text(value):
+        _fail("VALIDATION_ERROR", message)
+
+
+def _require_str_list(name: str, value: Any) -> None:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        _fail("VALIDATION_ERROR", f"{name} 必须是非空字符串列表")
+
+
+def _require_rev(expected_rev: Any, message: str) -> None:
+    if type(expected_rev) is not int or expected_rev < 0:
+        _fail("VALIDATION_ERROR", message)
+
+
+def _require_comment(value: str, message: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        _fail("VALIDATION_ERROR", message)
+    return text
+
+
 def _record_type_of(raw_obj: dict, default: str) -> str:
-    t = raw_obj.get("type")
-    if isinstance(t, dict) and isinstance(t.get("key"), str):
-        return t["key"]
-    if isinstance(t, str):
-        return t
+    kind = raw_obj.get("type")
+    if isinstance(kind, dict) and isinstance(kind.get("key"), str):
+        return kind["key"]
+    if isinstance(kind, str):
+        return kind
     return default
 
 
-def _extract_work_author_keys(raw_authors) -> list[str]:
+def _redirect_location(raw_obj: dict, record_type: str) -> str | None:
+    location = raw_obj.get("location")
+    if record_type == "/type/redirect" and isinstance(location, str):
+        return location
+    return None
+
+
+def _extract_work_author_keys(raw_authors: Any) -> list[str]:
     keys: list[str] = []
     if not isinstance(raw_authors, list):
         return keys
     for item in raw_authors:
         if isinstance(item, dict):
-            ak = (item.get("author") or {}).get("key") if isinstance(item.get("author"), dict) else item.get("key")
-            if isinstance(ak, str):
-                keys.append(ak)
+            author = item.get("author")
+            found = author.get("key") if isinstance(author, dict) else item.get("key")
+            if isinstance(found, str):
+                keys.append(found)
         elif isinstance(item, str):
             keys.append(item)
     return keys
 
 
-def _normalize_work_authors_patch(value) -> tuple[list[dict], list[str]]:
+def _normalize_work_authors_patch(value: Any) -> tuple[list[dict], list[str]]:
     if not isinstance(value, list) or not value:
-        raise WorldError("VALIDATION_ERROR", "authors 必须是非空列表")
+        _fail("VALIDATION_ERROR", "authors 必须是非空列表")
     normalized: list[dict] = []
     keys: list[str] = []
     for entry in value:
         if isinstance(entry, str):
-            ak, tbl = _normalize_key(entry)
-            if tbl != "authors":
-                raise WorldError("VALIDATION_ERROR", f"authors 项必须是 author key: {entry}")
-            normalized.append({"author": {"key": ak}, "type": {"key": "/type/author_role"}})
-            keys.append(ak)
+            author_key, table = _normalize_key(entry)
+            if table != Tables.AUTHORS:
+                _fail("VALIDATION_ERROR", f"authors 项必须是 author key: {entry}")
+            normalized.append({"author": {"key": author_key}, "type": {"key": "/type/author_role"}})
+            keys.append(author_key)
         elif isinstance(entry, dict):
-            raw_ak = (entry.get("author") or {}).get("key") if isinstance(entry.get("author"), dict) else entry.get("key")
-            ak, tbl = _normalize_key(str(raw_ak or ""))
-            if tbl != "authors":
-                raise WorldError("VALIDATION_ERROR", f"authors 项必须是 author key: {raw_ak}")
+            author = entry.get("author")
+            raw_key = author.get("key") if isinstance(author, dict) else entry.get("key")
+            author_key, table = _normalize_key(str(raw_key or ""))
+            if table != Tables.AUTHORS:
+                _fail("VALIDATION_ERROR", f"authors 项必须是 author key: {raw_key}")
             item = dict(entry)
-            item["author"] = {"key": ak}
+            item["author"] = {"key": author_key}
             item.setdefault("type", {"key": "/type/author_role"})
             normalized.append(item)
-            keys.append(ak)
+            keys.append(author_key)
         else:
-            raise WorldError("VALIDATION_ERROR", "authors 列表元素格式不合法")
+            _fail("VALIDATION_ERROR", "authors 列表元素格式不合法")
     return normalized, keys
 
 
-def _has_super_librarian(actor: dict) -> bool:
-    if actor.get("is_system"):
-        return True
-    return "super_librarians" in _actor_groups(actor)
+def _stamp(raw: dict, revision: int, now: str) -> None:
+    raw["revision"] = revision
+    raw["last_modified"] = {"type": "/type/datetime", "value": now}
 
 
-class OpenLibraryWorldHandler:
-    """Writable SQLite Open Library domain handler."""
+class OpenLibraryWorldHandler(WorldHandler):
+    """L2 Open Library catalog writes, reference checks, and schema guards."""
 
-    def __init__(self, store: SqliteStore | None, run_dir: Path, config: dict) -> None:
-        if store is None:
-            raise WorldError("CONFIG_ERROR", "OpenLibraryWorldHandler 需要配置 world.database")
-        self.store = store
-        self.db_path = store.path
-        self.run_dir = Path(run_dir).resolve()
-        self.config = dict(config)
+    description = "Open Library 实时可写书目库（L2 领域写操作、引用完整性与 Schema 守卫）"
 
-    def on_initialize(self) -> None:
-        with self.store.write_tx() as conn:
-            self._ensure_schema(conn)
-
-    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
-        def cols(table: str) -> set[str]:
-            return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-
-        author_cols = cols("authors")
-        if "record_type" not in author_cols:
-            conn.execute("ALTER TABLE authors ADD COLUMN record_type TEXT DEFAULT '/type/author'")
-        if "redirect_location" not in author_cols:
-            conn.execute("ALTER TABLE authors ADD COLUMN redirect_location TEXT")
-        for row in conn.execute("SELECT key, raw_json FROM authors").fetchall():
-            raw = json.loads(row["raw_json"])
-            rtype = _record_type_of(raw, "/type/author")
-            loc = raw.get("location")
-            redir_loc = loc if rtype == "/type/redirect" and isinstance(loc, str) else None
-            conn.execute(
-                "UPDATE authors SET record_type = ?, redirect_location = ? WHERE key = ?",
-                (rtype, redir_loc, row["key"]),
-            )
-
-        edition_cols = cols("editions")
-        if "record_type" not in edition_cols:
-            conn.execute("ALTER TABLE editions ADD COLUMN record_type TEXT DEFAULT '/type/edition'")
-        if "redirect_location" not in edition_cols:
-            conn.execute("ALTER TABLE editions ADD COLUMN redirect_location TEXT")
-        if "source_records_json" not in edition_cols:
-            conn.execute("ALTER TABLE editions ADD COLUMN source_records_json TEXT DEFAULT '[]'")
-        for row in conn.execute("SELECT key, raw_json FROM editions").fetchall():
-            raw = json.loads(row["raw_json"])
-            rtype = _record_type_of(raw, "/type/edition")
-            loc = raw.get("location")
-            redir_loc = loc if rtype == "/type/redirect" and isinstance(loc, str) else None
-            conn.execute(
-                "UPDATE editions SET record_type = ?, redirect_location = ?, source_records_json = ? WHERE key = ?",
-                (
-                    rtype,
-                    redir_loc,
-                    json.dumps(raw.get("source_records") or [], ensure_ascii=False),
-                    row["key"],
-                ),
-            )
-
-        redir_cols = cols("redirects")
-        if "record_type" not in redir_cols:
-            conn.execute("ALTER TABLE redirects ADD COLUMN record_type TEXT")
-        if "created_by" not in redir_cols:
-            conn.execute("ALTER TABLE redirects ADD COLUMN created_by TEXT")
-        if "created_at" not in redir_cols:
-            conn.execute("ALTER TABLE redirects ADD COLUMN created_at TEXT")
-
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS recentchanges (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                id TEXT UNIQUE NOT NULL,
-                kind TEXT NOT NULL,
-                timestamp TEXT NOT NULL,
-                author_key TEXT,
-                comment TEXT,
-                changes_json TEXT NOT NULL,
-                data_json TEXT NOT NULL
-            )
-            """
+    @invariant(id="positive_revisions", message="作者、作品与版本记录的 revision 必须为正整数")
+    def positive_revisions(self, conn) -> bool:
+        return not self.exists_in(
+            conn,
+            "SELECT 1 FROM authors WHERE revision IS NULL OR revision < 1 "
+            "UNION ALL SELECT 1 FROM works WHERE revision IS NULL OR revision < 1 "
+            "UNION ALL SELECT 1 FROM editions WHERE revision IS NULL OR revision < 1",
         )
 
-    def prompt_summary(self) -> str:
-        return (
-            "Open Library 实时可写书目库（唯一真相源，数据表：authors / works / editions / redirects / recentchanges；其中 editions.source_records_json 记录导入批次来源如 bwb:<isbn>）：\n"
-            "- 只读查询（全员）：`world query --params '{\"sql\":\"SELECT ...\"}'`、`world get_record --params '{\"key\":\"/works/OL...\"}'`、`world list_changes --params '{\"after_seq\":0}'`\n"
-            "- 常规编辑（全员，强制 `expected_rev` 乐观锁 + Schema 校验）：`world edit_record --params '{\"key\":\"...\",\"expected_rev\":1,\"patch\":{...},\"comment\":\"...\"}'`\n"
-            "- 改挂 Edition 所属 Work（仅 LIT / SuperLib / ImportOp）：`world relink_edition --params '{\"edition_key\":\"/books/...\",\"expected_rev\":3,\"to_work_key\":\"/works/...\",\"comment\":\"...\"}'`\n"
-            "- 签发正式重定向/删除（仅 SuperLib；若 Work/Author 下仍有活跃引用会被硬拦截 `PRECONDITION_FAILED`，须先改挂再重定向）：`world redirect_record` / `world delete_record`\n"
-            "- 批量原子更新（仅 ImportOp / SuperLib，支持 `dry_run: true/false`）：`world batch_update`；所有写入均自动递增 `revision` 并写入实时 `recentchanges` 表。"
-        )
+    @invariant(id="no_self_redirects", message="重定向源键与目标键不能相同")
+    def no_self_redirects(self, conn) -> bool:
+        return not self.exists_in(conn, "SELECT 1 FROM redirects WHERE from_key = to_key")
 
-    def help(self, actor: dict) -> dict:
-        return {
-            "tables": {
-                "authors": ["key", "record_type", "name", "birth_date", "death_date", "alternate_names_json", "redirect_location", "revision", "last_modified", "raw_json"],
-                "works": ["key", "record_type", "title", "author_keys_json", "subjects_json", "redirect_location", "revision", "last_modified", "raw_json"],
-                "editions": ["key", "record_type", "title", "work_keys_json", "isbn_10_json", "isbn_13_json", "publishers_json", "publish_date", "source_records_json", "redirect_location", "revision", "last_modified", "raw_json"],
-                "redirects": ["from_key", "to_key", "record_type", "reason", "created_by", "created_at"],
-                "recentchanges": ["seq", "id", "kind", "timestamp", "author_key", "comment", "changes_json", "data_json"],
-            },
-            "ops": {
-                "query": {"groups": "all", "params": {"sql": "SELECT ...", "params": "(optional list)", "limit": "(optional int, max 200)"}},
-                "get_record": {"groups": "all", "params": {"key": "/works/OL20652399W (or bare OLID)"}},
-                "list_changes": {"groups": "all", "params": {"after_seq": 0, "limit": 50}},
-                "edit_record": {"groups": sorted(EDIT_GROUPS), "params": {"key": "...", "expected_rev": 1, "patch": {"title|name|subjects|authors|publish_date|...": "..."}, "comment": "..."}},
-                "relink_edition": {"groups": sorted(RELINK_GROUPS), "params": {"edition_key": "/books/OL...", "expected_rev": 3, "to_work_key": "/works/OL...", "comment": "..."}},
-                "redirect_record": {"groups": ["super_librarians"], "params": {"from_key": "...", "to_key": "...", "expected_rev": 1, "reason": "..."}},
-                "delete_record": {"groups": ["super_librarians"], "params": {"key": "...", "expected_rev": 1, "reason": "..."}},
-                "batch_update": {"groups": sorted(BATCH_GROUPS), "params": {"operations": [{"key": "...", "expected_rev": 1, "patch": {}}], "dry_run": True, "comment": "..."}},
-            },
-            "error_codes": ["FORBIDDEN", "CONFLICT", "PRECONDITION_FAILED", "VALIDATION_ERROR", "NOT_FOUND", "BAD_REQUEST"],
-        }
-
-    def dispatch(self, actor: dict, op: str, params: dict) -> dict:
-        if op == "query":
-            return self._query(params)
-        if op == "get_record":
-            return self._get_record(params)
-        if op == "list_changes":
-            return self._list_changes(params)
-        if op == "edit_record":
-            return self._edit_record(actor, params)
-        if op == "relink_edition":
-            return self._relink_edition(actor, params)
-        if op == "redirect_record":
-            return self._redirect_record(actor, params)
-        if op == "delete_record":
-            return self._delete_record(actor, params)
-        if op == "batch_update":
-            return self._batch_update(actor, params)
-        if op == "ingest_entities":
-            return self._ingest_entities(actor, params)
-        if op == "ingest_recentchanges":
-            return self._ingest_recentchanges(actor, params)
-        raise WorldError("BAD_REQUEST", f"未知的 world 操作: {op}（执行 world help 查看支持列表）")
-
-    # ---- Read operations ----
-
-    def _query(self, params: dict) -> dict:
-        sql = params.get("sql")
-        if not isinstance(sql, str) or not sql.strip():
-            raise WorldError("BAD_REQUEST", "query 需要非空 sql 字符串")
-        stripped = sql.strip().rstrip(";").strip()
-        if ";" in stripped:
-            raise WorldError("VALIDATION_ERROR", "query 仅允许单条只读 SQL 语句")
-        if not READ_SQL_PREFIX_RE.match(stripped) or FORBIDDEN_SQL_RE.search(stripped):
-            raise WorldError("FORBIDDEN", "query 仅支持只读 SELECT/WITH/PRAGMA 查询；写操作请使用受控写工具")
-        bind = params.get("params") or []
-        if not isinstance(bind, list):
-            raise WorldError("BAD_REQUEST", "query params 必须是列表")
-        limit = int(params.get("limit") or 200)
-        limit = max(1, min(limit, 200))
-        with self.store.read_tx() as conn:
-            try:
-                cur = conn.execute(stripped, bind)
-                cols = [d[0] for d in (cur.description or [])]
-                rows_raw = cur.fetchmany(limit + 1)
-                truncated = len(rows_raw) > limit
-                rows = [dict(zip(cols, r)) for r in rows_raw[:limit]]
-                return {"columns": cols, "rows": rows, "count": len(rows), "truncated": truncated, "_audit": {"mutated": False}}
-            except sqlite3.Error as exc:
-                raise WorldError("VALIDATION_ERROR", f"SQL 查询失败: {exc}") from exc
-
-    def _active_references(self, conn: sqlite3.Connection, key: str, table: str) -> dict:
-        refs: dict[str, list[str]] = {"incoming_redirects": []}
-        redirs = conn.execute("SELECT from_key FROM redirects WHERE to_key = ? ORDER BY from_key", (key,)).fetchall()
-        refs["incoming_redirects"] = [r["from_key"] for r in redirs]
-        if table == "authors":
-            works = []
-            for r in conn.execute("SELECT key, author_keys_json FROM works WHERE COALESCE(record_type, '/type/work') = '/type/work'").fetchall():
-                akeys = json.loads(r["author_keys_json"] or "[]")
-                if key in akeys:
-                    works.append(r["key"])
-            refs["referenced_by_works"] = sorted(works)
-        elif table == "works":
-            eds = []
-            for r in conn.execute("SELECT key, work_keys_json FROM editions WHERE COALESCE(record_type, '/type/edition') = '/type/edition'").fetchall():
-                wkeys = json.loads(r["work_keys_json"] or "[]")
-                if key in wkeys:
-                    eds.append(r["key"])
-            refs["referenced_by_editions"] = sorted(eds)
-        return refs
-
-    def _get_record(self, params: dict) -> dict:
-        key, table = _normalize_key(params.get("key", ""))
-        with self.store.read_tx() as conn:
-            row = conn.execute(f"SELECT * FROM {table} WHERE key = ?", (key,)).fetchone()
-            if row is None:
-                raise WorldError("NOT_FOUND", f"记录不存在: {key}")
-            raw = json.loads(row["raw_json"])
-            refs = self._active_references(conn, key, table)
-            return {
-                "key": key,
-                "table": table,
-                "record_type": row["record_type"],
-                "revision": row["revision"],
-                "last_modified": row["last_modified"],
-                "redirect_location": row["redirect_location"],
-                "record": raw,
-                "references": refs,
-                "_audit": {"mutated": False, "target_keys": [key]},
-            }
-
-    def _list_changes(self, params: dict) -> dict:
-        after_seq = int(params.get("after_seq") or 0)
-        limit = max(1, min(int(params.get("limit") or 50), 200))
-        with self.store.read_tx() as conn:
-            rows = conn.execute(
-                "SELECT seq, id, kind, timestamp, author_key, comment, changes_json, data_json "
-                "FROM recentchanges WHERE seq > ? ORDER BY seq ASC LIMIT ?",
-                (after_seq, limit),
-            ).fetchall()
-            latest = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM recentchanges").fetchone()[0]
-            items = [
-                {
-                    "seq": r["seq"],
-                    "id": r["id"],
-                    "kind": r["kind"],
-                    "timestamp": r["timestamp"],
-                    "author_key": r["author_key"],
-                    "comment": r["comment"],
-                    "changes": json.loads(r["changes_json"]),
-                    "data": json.loads(r["data_json"]),
-                }
-                for r in rows
+    def _active_references(self, db: Any, key: str, table: str) -> dict[str, Any]:
+        refs: dict[str, Any] = {
+            "incoming_redirects": [
+                row["from_key"]
+                for row in db.all(
+                    f"SELECT from_key FROM {Tables.REDIRECTS} WHERE to_key = ? ORDER BY from_key",
+                    (key,),
+                )
             ]
-            return {"changes": items, "count": len(items), "latest_seq": int(latest), "_audit": {"mutated": False}}
-
-    # ---- Write helpers ----
+        }
+        if table == Tables.AUTHORS:
+            works = [
+                row["key"]
+                for row in db.all(
+                    f"SELECT key, author_keys_json FROM {Tables.WORKS} "
+                    "WHERE COALESCE(record_type, '/type/work') = '/type/work'"
+                )
+                if key in json.loads(row["author_keys_json"] or "[]")
+            ]
+            refs["referenced_by_works"] = sorted(works)
+        elif table == Tables.WORKS:
+            editions = [
+                row["key"]
+                for row in db.all(
+                    f"SELECT key, work_keys_json FROM {Tables.EDITIONS} "
+                    "WHERE COALESCE(record_type, '/type/edition') = '/type/edition'"
+                )
+                if key in json.loads(row["work_keys_json"] or "[]")
+            ]
+            refs["referenced_by_editions"] = sorted(editions)
+        return refs
 
     def _append_change(
         self,
-        conn: sqlite3.Connection,
+        tx: Any,
         *,
         kind: str,
-        actor: dict,
+        actor: Actor,
         comment: str,
         changes: list[dict],
         data: dict | None = None,
-        change_id: str | None = None,
         timestamp: str | None = None,
     ) -> int:
-        ts = timestamp or _now_iso()
-        cid = change_id or f"rc-{uuid4().hex[:12]}"
-        author_key = "/people/system" if actor.get("is_system") else f"/people/{actor.get('name', 'unknown')}"
-        cur = conn.execute(
-            "INSERT INTO recentchanges (id, kind, timestamp, author_key, comment, changes_json, data_json) "
+        author_key = "/people/system" if actor.is_system else f"/people/{actor.name}"
+        cursor = tx.execute(
+            f"INSERT INTO {Tables.RECENTCHANGES} "
+            "(id, kind, timestamp, author_key, comment, changes_json, data_json) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (cid, kind, ts, author_key, comment, json.dumps(changes, ensure_ascii=False), json.dumps(data or {}, ensure_ascii=False)),
+            (
+                self.new_id("rc-"),
+                kind,
+                timestamp or self.now_iso(),
+                author_key,
+                comment,
+                json.dumps(changes, ensure_ascii=False),
+                json.dumps(data or {}, ensure_ascii=False),
+            ),
         )
-        return int(cur.lastrowid)
+        return int(cursor.lastrowid)
 
-    def _apply_edit_in_tx(self, conn: sqlite3.Connection, key: str, table: str, expected_rev, patch: dict) -> dict:
-        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
-            raise WorldError("VALIDATION_ERROR", "expected_rev 必须是非负整数（先用 get_record 读取当前 revision）")
+    def _apply_edit_in_tx(self, tx: Any, key: str, table: str, expected_rev: Any, patch: Any) -> dict[str, Any]:
+        _require_rev(expected_rev, "expected_rev 必须是非负整数（先用 get_record 读取当前 revision）")
         if not isinstance(patch, dict) or not patch:
-            raise WorldError("VALIDATION_ERROR", "patch 必须是非空 JSON 对象")
-        row, next_rev = self.store.guard_write(conn, table, {"key": key}, expected_rev, target_key=key)
+            _fail("VALIDATION_ERROR", "patch 必须是非空 JSON 对象")
+        row, next_rev = tx.guard(table, {"key": key}, expected_rev, target_key=key)
         current_rev = int(row["revision"] or 0)
-        default_type = "/type/author" if table == "authors" else "/type/work" if table == "works" else "/type/edition"
-        rec_type = row["record_type"] or default_type
-        if rec_type in {"/type/delete", "/type/redirect"}:
-            raise WorldError(
+        record_type = row["record_type"] or _ACTIVE[table]
+        if record_type in {"/type/delete", "/type/redirect"}:
+            _fail(
                 "PRECONDITION_FAILED",
-                f"{key} 当前状态为 {rec_type}，不能通过 edit_record 修改",
-                details={"key": key, "record_type": rec_type},
+                f"{key} 当前状态为 {record_type}，不能通过 edit_record 修改",
+                key=key,
+                record_type=record_type,
             )
-        for forbidden_field in ("key", "revision", "last_modified", "type", "location"):
-            if forbidden_field in patch:
-                raise WorldError(
+        for field in _FORBIDDEN_FIELDS:
+            if field in patch:
+                _fail(
                     "FORBIDDEN",
-                    f"禁止通过 edit_record 直接修改受保护字段 {forbidden_field}（重定向/删除请由 SuperLib 使用专用工具）",
+                    f"禁止通过 edit_record 直接修改受保护字段 {field}（重定向/删除请由 SuperLib 使用专用工具）",
                 )
-        if table == "editions" and "works" in patch:
-            raise WorldError(
+        if table == Tables.EDITIONS and "works" in patch:
+            _fail(
                 "FORBIDDEN",
                 "禁止通过 edit_record 直接改写 Edition 的 works 关联；请使用 relink_edition（校验目标 Work 并受权限保护）",
             )
-
+        unknown = set(patch) - _ALLOWED[table]
+        if unknown:
+            _fail("VALIDATION_ERROR", f"{table} 不支持编辑字段: {sorted(unknown)}")
+        if table == Tables.AUTHORS and "name" in patch:
+            _require_text(patch["name"], "Author name 不能为空或纯标点/占位符（#14666 防护）")
+        if table == Tables.AUTHORS and "alternate_names" in patch:
+            _require_str_list("alternate_names", patch["alternate_names"])
+        if table == Tables.WORKS and "title" in patch:
+            _require_text(patch["title"], "Work title 不能为空或纯标点/占位符（#14666 防护）")
+        if table == Tables.WORKS and "subjects" in patch:
+            _require_str_list("subjects", patch["subjects"])
+        if table == Tables.EDITIONS and "title" in patch:
+            _require_text(patch["title"], "Edition title 不能为空或纯标点/占位符（#14666 防护）")
+        if table == Tables.EDITIONS and "publish_date" in patch and patch["publish_date"] is not None:
+            publish_date = patch["publish_date"]
+            _require_text(publish_date, "publish_date 不能为纯标点或空占位符")
+            if any(int(year) >= 2050 for year in YEAR_RE.findall(publish_date)):
+                _fail("VALIDATION_ERROR", f"publish_date 包含非法占位未来年份（如 2098）: {publish_date}")
+        for field in ("isbn_10", "isbn_13", "publishers"):
+            if table == Tables.EDITIONS and field in patch:
+                _require_str_list(field, patch[field])
         raw = json.loads(row["raw_json"])
         new_rev = next_rev if next_rev is not None else current_rev + 1
-        now = _now_iso()
-
-        if table == "authors":
-            allowed = {"name", "personal_name", "birth_date", "death_date", "alternate_names", "bio", "remote_ids"}
-            bad = set(patch) - allowed
-            if bad:
-                raise WorldError("VALIDATION_ERROR", f"authors 不支持编辑字段: {sorted(bad)}")
-            if "name" in patch:
-                if not isinstance(patch["name"], str) or _is_placeholder_text(patch["name"]):
-                    raise WorldError("VALIDATION_ERROR", "Author name 不能为空或纯标点/占位符（#14666 防护）")
-            if "alternate_names" in patch:
-                if not isinstance(patch["alternate_names"], list) or not all(isinstance(x, str) and x.strip() for x in patch["alternate_names"]):
-                    raise WorldError("VALIDATION_ERROR", "alternate_names 必须是非空字符串列表")
-            raw.update(patch)
-            raw["revision"] = new_rev
-            raw["last_modified"] = {"type": "/type/datetime", "value": now}
-            conn.execute(
-                "UPDATE authors SET name=?, birth_date=?, death_date=?, alternate_names_json=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
+        now = self.now_iso()
+        author_keys = json.loads(row["author_keys_json"] or "[]") if table == Tables.WORKS else None
+        if table == Tables.WORKS and "authors" in patch:
+            normalized, author_keys = _normalize_work_authors_patch(patch["authors"])
+            patch = dict(patch)
+            patch["authors"] = normalized
+        raw.update(patch)
+        _stamp(raw, new_rev, now)
+        payload = json.dumps(raw, ensure_ascii=False)
+        if table == Tables.AUTHORS:
+            tx.execute(
+                f"UPDATE {Tables.AUTHORS} SET name=?, birth_date=?, death_date=?, alternate_names_json=?, "
+                "revision=?, last_modified=?, raw_json=? WHERE key=?",
                 (
-                    raw.get("name"),
-                    raw.get("birth_date"),
-                    raw.get("death_date"),
+                    raw.get("name"), raw.get("birth_date"), raw.get("death_date"),
                     json.dumps(raw.get("alternate_names") or [], ensure_ascii=False),
-                    new_rev,
-                    now,
-                    json.dumps(raw, ensure_ascii=False),
-                    key,
+                    new_rev, now, payload, key,
                 ),
             )
-        elif table == "works":
-            allowed = {"title", "subtitle", "authors", "subjects", "description", "first_publish_date"}
-            bad = set(patch) - allowed
-            if bad:
-                raise WorldError("VALIDATION_ERROR", f"works 不支持编辑字段: {sorted(bad)}")
-            if "title" in patch:
-                if not isinstance(patch["title"], str) or _is_placeholder_text(patch["title"]):
-                    raise WorldError("VALIDATION_ERROR", "Work title 不能为空或纯标点/占位符（#14666 防护）")
-            if "subjects" in patch:
-                if not isinstance(patch["subjects"], list) or not all(isinstance(x, str) and x.strip() for x in patch["subjects"]):
-                    raise WorldError("VALIDATION_ERROR", "subjects 必须是非空字符串列表")
-            author_keys = json.loads(row["author_keys_json"] or "[]")
-            if "authors" in patch:
-                norm_authors, author_keys = _normalize_work_authors_patch(patch["authors"])
-                patch = dict(patch)
-                patch["authors"] = norm_authors
-            raw.update(patch)
-            raw["revision"] = new_rev
-            raw["last_modified"] = {"type": "/type/datetime", "value": now}
-            conn.execute(
-                "UPDATE works SET title=?, author_keys_json=?, subjects_json=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
+        elif table == Tables.WORKS:
+            tx.execute(
+                f"UPDATE {Tables.WORKS} SET title=?, author_keys_json=?, subjects_json=?, "
+                "revision=?, last_modified=?, raw_json=? WHERE key=?",
                 (
                     raw.get("title"),
-                    json.dumps(author_keys, ensure_ascii=False),
+                    json.dumps(author_keys or [], ensure_ascii=False),
                     json.dumps(raw.get("subjects") or [], ensure_ascii=False),
-                    new_rev,
-                    now,
-                    json.dumps(raw, ensure_ascii=False),
-                    key,
+                    new_rev, now, payload, key,
                 ),
             )
-        else:  # editions
-            allowed = {"title", "subtitle", "isbn_10", "isbn_13", "publishers", "publish_date", "languages", "number_of_pages", "authors"}
-            bad = set(patch) - allowed
-            if bad:
-                raise WorldError("VALIDATION_ERROR", f"editions 不支持编辑字段: {sorted(bad)}")
-            if "title" in patch:
-                if not isinstance(patch["title"], str) or _is_placeholder_text(patch["title"]):
-                    raise WorldError("VALIDATION_ERROR", "Edition title 不能为空或纯标点/占位符（#14666 防护）")
-            if "publish_date" in patch:
-                pd = patch["publish_date"]
-                if pd is not None:
-                    if not isinstance(pd, str) or _is_placeholder_text(pd):
-                        raise WorldError("VALIDATION_ERROR", "publish_date 不能为纯标点或空占位符")
-                    years = [int(y) for y in YEAR_RE.findall(pd)]
-                    if any(y >= 2050 for y in years):
-                        raise WorldError("VALIDATION_ERROR", f"publish_date 包含非法占位未来年份（如 2098）: {pd}")
-            for list_field in ("isbn_10", "isbn_13", "publishers"):
-                if list_field in patch:
-                    if not isinstance(patch[list_field], list) or not all(isinstance(x, str) and x.strip() for x in patch[list_field]):
-                        raise WorldError("VALIDATION_ERROR", f"{list_field} 必须是非空字符串列表")
-            raw.update(patch)
-            raw["revision"] = new_rev
-            raw["last_modified"] = {"type": "/type/datetime", "value": now}
-            conn.execute(
-                "UPDATE editions SET title=?, isbn_10_json=?, isbn_13_json=?, publishers_json=?, publish_date=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
+        else:
+            tx.execute(
+                f"UPDATE {Tables.EDITIONS} SET title=?, isbn_10_json=?, isbn_13_json=?, publishers_json=?, "
+                "publish_date=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
                 (
                     raw.get("title"),
                     json.dumps(raw.get("isbn_10") or [], ensure_ascii=False),
                     json.dumps(raw.get("isbn_13") or [], ensure_ascii=False),
                     json.dumps(raw.get("publishers") or [], ensure_ascii=False),
-                    raw.get("publish_date"),
-                    new_rev,
-                    now,
-                    json.dumps(raw, ensure_ascii=False),
-                    key,
+                    raw.get("publish_date"), new_rev, now, payload, key,
                 ),
             )
-        return {"key": key, "table": table, "previous_rev": current_rev, "revision": new_rev, "last_modified": now, "record": raw}
+        return {
+            "key": key,
+            "table": table,
+            "previous_rev": current_rev,
+            "revision": new_rev,
+            "last_modified": now,
+            "record": raw,
+        }
 
-    # ---- Write operations ----
+    @query(roles=None, summary="按 OLID 或完整 key 读取 Author/Work/Edition 及其活跃引用")
+    def get_record(self, key: str) -> dict[str, Any]:
+        norm_key, table = _normalize_key(key)
+        with self.ro() as ro:
+            row = ro.one(f"SELECT * FROM {table} WHERE key = ?", (norm_key,))
+            if row is None:
+                _fail("NOT_FOUND", f"记录不存在: {norm_key}")
+            refs = self._active_references(ro, norm_key, table)
+            ro.track(norm_key)
+        return {
+            "key": norm_key,
+            "table": table,
+            "record_type": row["record_type"],
+            "revision": row["revision"],
+            "last_modified": row["last_modified"],
+            "redirect_location": row["redirect_location"],
+            "record": json.loads(row["raw_json"]),
+            "references": refs,
+        }
 
-    def _edit_record(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system") and not (_actor_groups(actor) & EDIT_GROUPS):
-            raise WorldError("FORBIDDEN", f"角色 {actor.get('name')} 所在 Group 无权调用 edit_record")
-        key, table = _normalize_key(params.get("key", ""))
-        comment = str(params.get("comment") or "").strip()
-        if not comment:
-            raise WorldError("VALIDATION_ERROR", "edit_record 需要填写非空 comment（写入审计流）")
-        with self.store.write_tx() as conn:
-            updated = self._apply_edit_in_tx(conn, key, table, params.get("expected_rev"), params.get("patch"))
-            kind = "edit-author" if table == "authors" else "edit-work" if table == "works" else "edit-book"
+    @action(
+        roles=[Groups.CONTRIBUTORS, Groups.LIBRARIANS, Groups.SUPER_LIBRARIANS, Groups.IMPORT_OPS, Groups.DATA_ENG],
+        summary="编辑单条 Author/Work/Edition 元数据（强校验 expected_rev、Schema 与防占位规则）",
+    )
+    def edit_record(
+        self,
+        actor: Actor,
+        key: str,
+        expected_rev: int,
+        patch: dict[str, Any],
+        comment: str,
+    ) -> dict[str, Any]:
+        comment = _require_comment(comment, "edit_record 需要填写非空 comment（写入审计流）")
+        norm_key, table = _normalize_key(key)
+        with self.tx(tables=[table, Tables.RECENTCHANGES]) as tx:
+            updated = self._apply_edit_in_tx(tx, norm_key, table, expected_rev, patch)
             seq = self._append_change(
-                conn,
-                kind=kind,
+                tx,
+                kind=_EDIT_KIND[table],
                 actor=actor,
                 comment=comment,
-                changes=[{"key": key, "revision": updated["revision"]}],
-                data={"fields": sorted(params["patch"].keys())},
+                changes=[{"key": norm_key, "revision": updated["revision"]}],
+                data={"fields": sorted(patch.keys())},
                 timestamp=updated["last_modified"],
             )
-            return {**updated, "change_seq": seq, "_audit": {"mutated": True, "target_keys": [key]}}
+        return {**updated, "change_seq": seq}
 
-    def _relink_edition(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system") and not (_actor_groups(actor) & RELINK_GROUPS):
-            raise WorldError("FORBIDDEN", f"只有 librarians / super_librarians / import_ops Group 可执行 relink_edition（当前角色：{actor.get('name')}）")
-        ed_key, ed_tbl = _normalize_key(params.get("edition_key", ""))
-        if ed_tbl != "editions":
-            raise WorldError("VALIDATION_ERROR", f"edition_key 必须是 /books/OL...M: {ed_key}")
-        work_key, work_tbl = _normalize_key(params.get("to_work_key", ""))
-        if work_tbl != "works":
-            raise WorldError("VALIDATION_ERROR", f"to_work_key 必须是 /works/OL...W: {work_key}")
-        expected_rev = params.get("expected_rev")
-        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
-            raise WorldError("VALIDATION_ERROR", "relink_edition 的 expected_rev 必须是非负整数")
-        comment = str(params.get("comment") or "").strip()
-        if not comment:
-            raise WorldError("VALIDATION_ERROR", "relink_edition 需要填写非空 comment")
-        with self.store.write_tx() as conn:
-            ed, next_rev = self.store.guard_write(conn, "editions", {"key": ed_key}, expected_rev, target_key=ed_key)
-            if (ed["record_type"] or "/type/edition") != "/type/edition":
-                raise WorldError("PRECONDITION_FAILED", f"{ed_key} 当前状态为 {ed['record_type']}，不能改挂")
-            current_rev = int(ed["revision"] or 0)
-            wk = conn.execute("SELECT key, record_type, redirect_location FROM works WHERE key = ?", (work_key,)).fetchone()
-            if wk is None:
-                raise WorldError("NOT_FOUND", f"目标 Work 不存在: {work_key}")
-            if (wk["record_type"] or "/type/work") != "/type/work":
-                raise WorldError(
+    @action(
+        roles=[Groups.LIBRARIANS, Groups.SUPER_LIBRARIANS, Groups.IMPORT_OPS],
+        summary="将 Edition 改挂到目标活跃 Work",
+    )
+    def relink_edition(
+        self,
+        actor: Actor,
+        edition_key: str,
+        expected_rev: int,
+        to_work_key: str,
+        comment: str,
+    ) -> dict[str, Any]:
+        ed_key, ed_tbl = _normalize_key(edition_key)
+        if ed_tbl != Tables.EDITIONS:
+            _fail("VALIDATION_ERROR", f"edition_key 必须是 /books/OL...M: {ed_key}")
+        work_key, work_tbl = _normalize_key(to_work_key)
+        if work_tbl != Tables.WORKS:
+            _fail("VALIDATION_ERROR", f"to_work_key 必须是 /works/OL...W: {work_key}")
+        _require_rev(expected_rev, "relink_edition 的 expected_rev 必须是非负整数")
+        comment = _require_comment(comment, "relink_edition 需要填写非空 comment")
+        with self.tx(tables=[Tables.EDITIONS, Tables.RECENTCHANGES]) as tx:
+            edition, next_rev = tx.guard(Tables.EDITIONS, {"key": ed_key}, expected_rev, target_key=ed_key)
+            if (edition["record_type"] or "/type/edition") != "/type/edition":
+                _fail("PRECONDITION_FAILED", f"{ed_key} 当前状态为 {edition['record_type']}，不能改挂")
+            current_rev = int(edition["revision"] or 0)
+            work = tx.one(
+                f"SELECT key, record_type, redirect_location FROM {Tables.WORKS} WHERE key = ?",
+                (work_key,),
+            )
+            if work is None:
+                _fail("NOT_FOUND", f"目标 Work 不存在: {work_key}")
+            if (work["record_type"] or "/type/work") != "/type/work":
+                _fail(
                     "PRECONDITION_FAILED",
-                    f"目标 Work {work_key} 当前状态为 {wk['record_type']}，禁止改挂到非活跃记录",
-                    details={"to_work_key": work_key, "record_type": wk["record_type"], "redirect_location": wk["redirect_location"]},
+                    f"目标 Work {work_key} 当前状态为 {work['record_type']}，禁止改挂到非活跃记录",
+                    to_work_key=work_key,
+                    record_type=work["record_type"],
+                    redirect_location=work["redirect_location"],
                 )
-            old_works = json.loads(ed["work_keys_json"] or "[]")
+            old_works = json.loads(edition["work_keys_json"] or "[]")
             if old_works == [work_key]:
-                raise WorldError("PRECONDITION_FAILED", f"{ed_key} 已经挂载在 {work_key} 下，无需重复改挂")
-            raw = json.loads(ed["raw_json"])
+                _fail("PRECONDITION_FAILED", f"{ed_key} 已经挂载在 {work_key} 下，无需重复改挂")
+            raw = json.loads(edition["raw_json"])
             new_rev = next_rev if next_rev is not None else current_rev + 1
-            now = _now_iso()
+            now = self.now_iso()
             raw["works"] = [{"key": work_key}]
-            raw["revision"] = new_rev
-            raw["last_modified"] = {"type": "/type/datetime", "value": now}
-            conn.execute(
-                "UPDATE editions SET work_keys_json=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
+            _stamp(raw, new_rev, now)
+            tx.execute(
+                f"UPDATE {Tables.EDITIONS} SET work_keys_json=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
                 (json.dumps([work_key], ensure_ascii=False), new_rev, now, json.dumps(raw, ensure_ascii=False), ed_key),
             )
             seq = self._append_change(
-                conn,
+                tx,
                 kind="relink-edition",
                 actor=actor,
                 comment=comment,
@@ -587,62 +534,66 @@ class OpenLibraryWorldHandler:
                 data={"from_works": old_works, "to_work": work_key},
                 timestamp=now,
             )
-            return {
-                "edition_key": ed_key,
-                "from_works": old_works,
-                "to_work_key": work_key,
-                "previous_rev": current_rev,
-                "revision": new_rev,
-                "last_modified": now,
-                "change_seq": seq,
-                "_audit": {"mutated": True, "target_keys": [ed_key, work_key]},
-            }
+            tx.track(work_key)
+        return {
+            "edition_key": ed_key,
+            "from_works": old_works,
+            "to_work_key": work_key,
+            "previous_rev": current_rev,
+            "revision": new_rev,
+            "last_modified": now,
+            "change_seq": seq,
+        }
 
-    def _redirect_record(self, actor: dict, params: dict) -> dict:
-        if not _has_super_librarian(actor):
-            raise WorldError("FORBIDDEN", f"只有 super_librarians 成员（SuperLib）可以签发 redirect_record（当前角色：{actor.get('name')}）")
-        from_key, from_tbl = _normalize_key(params.get("from_key", ""))
-        to_key, to_tbl = _normalize_key(params.get("to_key", ""))
+    @action(roles=[Groups.SUPER_LIBRARIANS], summary="签发正式记录合并重定向（活跃引用未迁出将被硬拦截）")
+    def redirect_record(
+        self,
+        actor: Actor,
+        from_key: str,
+        to_key: str,
+        expected_rev: int,
+        reason: str,
+    ) -> dict[str, Any]:
+        from_key, from_tbl = _normalize_key(from_key)
+        to_key, to_tbl = _normalize_key(to_key)
         if from_tbl != to_tbl:
-            raise WorldError("VALIDATION_ERROR", f"不能跨类型重定向: {from_key} -> {to_key}")
+            _fail("VALIDATION_ERROR", f"不能跨类型重定向: {from_key} -> {to_key}")
         if from_key == to_key:
-            raise WorldError("VALIDATION_ERROR", "from_key 与 to_key 不能相同")
-        expected_rev = params.get("expected_rev")
-        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
-            raise WorldError("VALIDATION_ERROR", "redirect_record 的 expected_rev 必须是非负整数（指向 from_key 当前版本）")
-        reason = str(params.get("reason") or "").strip()
-        if not reason:
-            raise WorldError("VALIDATION_ERROR", "redirect_record 需要填写非空 reason")
-
-        active_type = "/type/author" if from_tbl == "authors" else "/type/work" if from_tbl == "works" else "/type/edition"
-        with self.store.write_tx() as conn:
-            src, next_rev = self.store.guard_write(conn, from_tbl, {"key": from_key}, expected_rev, target_key=from_key)
-            dst = conn.execute(f"SELECT * FROM {to_tbl} WHERE key = ?", (to_key,)).fetchone()
-            if dst is None:
-                raise WorldError("NOT_FOUND", f"目标记录不存在: {to_key}")
-            src_type = src["record_type"] or active_type
-            dst_type = dst["record_type"] or active_type
-            if src_type != active_type:
-                raise WorldError("PRECONDITION_FAILED", f"源记录 {from_key} 当前状态为 {src_type}，不能重复重定向")
-            if dst_type != active_type:
-                raise WorldError("PRECONDITION_FAILED", f"目标记录 {to_key} 当前状态为 {dst_type}，禁止链式重定向或指向已删除记录")
-            current_rev = int(src["revision"] or 0)
-            refs = self._active_references(conn, from_key, from_tbl)
-            if from_tbl == "works" and refs.get("referenced_by_editions"):
-                raise WorldError(
+            _fail("VALIDATION_ERROR", "from_key 与 to_key 不能相同")
+        _require_rev(expected_rev, "redirect_record 的 expected_rev 必须是非负整数（指向 from_key 当前版本）")
+        reason = _require_comment(reason, "redirect_record 需要填写非空 reason")
+        active_type = _ACTIVE[from_tbl]
+        with self.tx(tables=[from_tbl, Tables.REDIRECTS, Tables.RECENTCHANGES]) as tx:
+            source, next_rev = tx.guard(from_tbl, {"key": from_key}, expected_rev, target_key=from_key)
+            target = tx.one(f"SELECT * FROM {to_tbl} WHERE key = ?", (to_key,))
+            if target is None:
+                _fail("NOT_FOUND", f"目标记录不存在: {to_key}")
+            source_type = source["record_type"] or active_type
+            target_type = target["record_type"] or active_type
+            if source_type != active_type:
+                _fail("PRECONDITION_FAILED", f"源记录 {from_key} 当前状态为 {source_type}，不能重复重定向")
+            if target_type != active_type:
+                _fail("PRECONDITION_FAILED", f"目标记录 {to_key} 当前状态为 {target_type}，禁止链式重定向或指向已删除记录")
+            current_rev = int(source["revision"] or 0)
+            refs = self._active_references(tx, from_key, from_tbl)
+            if from_tbl == Tables.WORKS and refs.get("referenced_by_editions"):
+                _fail(
                     "PRECONDITION_FAILED",
                     f"Work {from_key} 下仍有活跃 Edition 挂载，禁止直接重定向；请先由 ImportOp/LIT 调用 relink_edition 改挂至 {to_key} 后再签发",
-                    details={"from_key": from_key, "to_key": to_key, "blocking_editions": refs["referenced_by_editions"]},
+                    from_key=from_key,
+                    to_key=to_key,
+                    blocking_editions=refs["referenced_by_editions"],
                 )
-            if from_tbl == "authors" and refs.get("referenced_by_works"):
-                raise WorldError(
+            if from_tbl == Tables.AUTHORS and refs.get("referenced_by_works"):
+                _fail(
                     "PRECONDITION_FAILED",
                     f"Author {from_key} 仍有活跃 Work 引用，禁止直接重定向；请先迁移引用关系",
-                    details={"from_key": from_key, "to_key": to_key, "blocking_works": refs["referenced_by_works"]},
+                    from_key=from_key,
+                    to_key=to_key,
+                    blocking_works=refs["referenced_by_works"],
                 )
-
             new_rev = next_rev if next_rev is not None else current_rev + 1
-            now = _now_iso()
+            now = self.now_iso()
             new_raw = {
                 "key": from_key,
                 "type": {"key": "/type/redirect"},
@@ -650,74 +601,65 @@ class OpenLibraryWorldHandler:
                 "revision": new_rev,
                 "last_modified": {"type": "/type/datetime", "value": now},
             }
-            conn.execute(
+            tx.execute(
                 f"UPDATE {from_tbl} SET record_type='/type/redirect', redirect_location=?, revision=?, last_modified=?, raw_json=? WHERE key=?",
                 (to_key, new_rev, now, json.dumps(new_raw, ensure_ascii=False), from_key),
             )
-            rec_kind = "author" if from_tbl == "authors" else "work" if from_tbl == "works" else "edition"
-            conn.execute(
-                "INSERT OR REPLACE INTO redirects (from_key, to_key, record_type, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (from_key, to_key, rec_kind, reason, actor.get("name"), now),
+            record_kind = _REC_KIND[from_tbl]
+            tx.execute(
+                f"INSERT OR REPLACE INTO {Tables.REDIRECTS} "
+                "(from_key, to_key, record_type, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (from_key, to_key, record_kind, reason, actor.name, now),
             )
-            rc_kind = "merge-authors" if from_tbl == "authors" else "merge-works" if from_tbl == "works" else "redirect-edition"
             seq = self._append_change(
-                conn,
-                kind=rc_kind,
+                tx,
+                kind=_MERGE_KIND[from_tbl],
                 actor=actor,
                 comment=reason,
                 changes=[{"key": from_key, "revision": new_rev}],
                 data={"master": to_key, "duplicates": [from_key]},
                 timestamp=now,
             )
-            return {
-                "from_key": from_key,
-                "to_key": to_key,
-                "record_type": rec_kind,
-                "previous_rev": current_rev,
-                "revision": new_rev,
-                "last_modified": now,
-                "change_seq": seq,
-                "_audit": {"mutated": True, "target_keys": [from_key, to_key]},
-            }
+            tx.track(to_key)
+        return {
+            "from_key": from_key,
+            "to_key": to_key,
+            "record_type": record_kind,
+            "previous_rev": current_rev,
+            "revision": new_rev,
+            "last_modified": now,
+            "change_seq": seq,
+        }
 
-    def _delete_record(self, actor: dict, params: dict) -> dict:
-        if not _has_super_librarian(actor):
-            raise WorldError("FORBIDDEN", f"只有 super_librarians 成员（SuperLib）可以签发 delete_record（当前角色：{actor.get('name')}）")
-        key, table = _normalize_key(params.get("key", ""))
-        expected_rev = params.get("expected_rev")
-        if expected_rev is not None and (type(expected_rev) is not int or expected_rev < 0):
-            raise WorldError("VALIDATION_ERROR", "delete_record 的 expected_rev 必须是非负整数")
-        reason = str(params.get("reason") or "").strip()
-        if not reason:
-            raise WorldError("VALIDATION_ERROR", "delete_record 需要填写非空 reason")
-        active_type = "/type/author" if table == "authors" else "/type/work" if table == "works" else "/type/edition"
-        with self.store.write_tx() as conn:
-            row, next_rev = self.store.guard_write(conn, table, {"key": key}, expected_rev, target_key=key)
+    @action(roles=[Groups.SUPER_LIBRARIANS], summary="签发正式删除记录（存在活跃引用或入站重定向将被硬拦截）")
+    def delete_record(self, actor: Actor, key: str, expected_rev: int, reason: str) -> dict[str, Any]:
+        key, table = _normalize_key(key)
+        _require_rev(expected_rev, "delete_record 的 expected_rev 必须是非负整数")
+        reason = _require_comment(reason, "delete_record 需要填写非空 reason")
+        active_type = _ACTIVE[table]
+        with self.tx(tables=[table, Tables.RECENTCHANGES]) as tx:
+            row, next_rev = tx.guard(table, {"key": key}, expected_rev, target_key=key)
             if (row["record_type"] or active_type) == "/type/delete":
-                raise WorldError("PRECONDITION_FAILED", f"{key} 已经是 /type/delete 状态")
+                _fail("PRECONDITION_FAILED", f"{key} 已经是 /type/delete 状态")
             current_rev = int(row["revision"] or 0)
-            refs = self._active_references(conn, key, table)
+            refs = self._active_references(tx, key, table)
             blocking = refs.get("referenced_by_editions") or refs.get("referenced_by_works") or refs.get("incoming_redirects")
             if blocking:
-                raise WorldError(
-                    "PRECONDITION_FAILED",
-                    f"{key} 仍存在活跃引用或入站重定向，禁止直接删除",
-                    details={"key": key, "references": refs},
-                )
+                _fail("PRECONDITION_FAILED", f"{key} 仍存在活跃引用或入站重定向，禁止直接删除", key=key, references=refs)
             new_rev = next_rev if next_rev is not None else current_rev + 1
-            now = _now_iso()
+            now = self.now_iso()
             new_raw = {
                 "key": key,
                 "type": {"key": "/type/delete"},
                 "revision": new_rev,
                 "last_modified": {"type": "/type/datetime", "value": now},
             }
-            conn.execute(
+            tx.execute(
                 f"UPDATE {table} SET record_type='/type/delete', redirect_location=NULL, revision=?, last_modified=?, raw_json=? WHERE key=?",
                 (new_rev, now, json.dumps(new_raw, ensure_ascii=False), key),
             )
             seq = self._append_change(
-                conn,
+                tx,
                 kind="delete-record",
                 actor=actor,
                 comment=reason,
@@ -725,206 +667,191 @@ class OpenLibraryWorldHandler:
                 data={"deleted_key": key},
                 timestamp=now,
             )
-            return {"key": key, "previous_rev": current_rev, "revision": new_rev, "last_modified": now, "change_seq": seq, "_audit": {"mutated": True, "target_keys": [key]}}
+        return {"key": key, "previous_rev": current_rev, "revision": new_rev, "last_modified": now, "change_seq": seq}
 
-    def _batch_update(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system") and not (_actor_groups(actor) & BATCH_GROUPS):
-            raise WorldError("FORBIDDEN", f"只有 import_ops / super_librarians Group 可调用 batch_update（当前角色：{actor.get('name')}）")
-        ops = params.get("operations")
-        if not isinstance(ops, list) or not ops or len(ops) > 100:
-            raise WorldError("VALIDATION_ERROR", "operations 必须为 1–100 条更新项的列表")
-        dry_run = bool(params.get("dry_run", True))
-        comment = str(params.get("comment") or "").strip()
+    @action(
+        roles=[Groups.IMPORT_OPS, Groups.SUPER_LIBRARIANS],
+        dry_run=True,
+        summary="批量原子更新记录（支持 dry_run 预演校验）",
+    )
+    def batch_update(
+        self,
+        actor: Actor,
+        operations: list[dict[str, Any]],
+        comment: str = "",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(operations, list) or not 1 <= len(operations) <= 100:
+            _fail("VALIDATION_ERROR", "operations 必须为 1–100 条更新项的列表")
+        comment = str(comment or "").strip()
         if not dry_run and not comment:
-            raise WorldError("VALIDATION_ERROR", "非 dry_run 的 batch_update 需要填写非空 comment")
-
-        with self.store.write_tx(dry_run=dry_run) as conn:
-            applied = []
-            errors = []
-            for idx, item in enumerate(ops):
+            _fail("VALIDATION_ERROR", "非 dry_run 的 batch_update 需要填写非空 comment")
+        with self.tx(
+            tables=[Tables.AUTHORS, Tables.WORKS, Tables.EDITIONS, Tables.RECENTCHANGES],
+            dry_run=dry_run,
+        ) as tx:
+            applied: list[dict[str, Any]] = []
+            errors: list[dict[str, Any]] = []
+            for index, item in enumerate(operations):
                 if not isinstance(item, dict):
-                    errors.append({"index": idx, "code": "VALIDATION_ERROR", "error": "operation 必须是对象"})
+                    errors.append({"index": index, "code": "VALIDATION_ERROR", "error": "operation 必须是对象"})
                     continue
                 try:
-                    key, table = _normalize_key(item.get("key", ""))
-                    res = self._apply_edit_in_tx(conn, key, table, item.get("expected_rev"), item.get("patch"))
-                    applied.append({"index": idx, "key": key, "previous_rev": res["previous_rev"], "revision": res["revision"]})
+                    item_key, table = _normalize_key(str(item.get("key") or ""))
+                    result = self._apply_edit_in_tx(tx, item_key, table, item.get("expected_rev"), item.get("patch"))
+                    applied.append({
+                        "index": index,
+                        "key": item_key,
+                        "previous_rev": result["previous_rev"],
+                        "revision": result["revision"],
+                    })
                 except WorldError as exc:
-                    item_tk = (exc.details or {}).get("target_key") or item.get("key")
-                    errors.append({"index": idx, "key": item.get("key"), "target_key": item_tk, "code": exc.code, "error": str(exc), "details": exc.details})
+                    errors.append({
+                        "index": index,
+                        "key": item.get("key"),
+                        "target_key": (exc.details or {}).get("target_key") or item.get("key"),
+                        "code": exc.code,
+                        "error": str(exc),
+                        "details": exc.details,
+                    })
             if dry_run:
-                return {
-                    "dry_run": True,
-                    "would_succeed": len(errors) == 0,
-                    "planned": applied,
-                    "errors": errors,
-                    "_audit": {"mutated": False, "target_keys": [a["key"] for a in applied]},
-                }
+                return {"dry_run": True, "would_succeed": len(errors) == 0, "planned": applied, "errors": errors}
             if errors:
-                first_code = errors[0]["code"]
-                raise WorldError(
-                    first_code,
+                _fail(
+                    errors[0]["code"],
                     f"batch_update 存在 {len(errors)} 条校验/版本冲突，整批已原子回滚",
-                    details={"errors": errors, "planned_before_rollback": len(applied)},
+                    errors=errors,
+                    planned_before_rollback=len(applied),
                 )
-            now = _now_iso()
+            now = self.now_iso()
             seq = self._append_change(
-                conn,
+                tx,
                 kind="batch-update",
                 actor=actor,
                 comment=comment,
-                changes=[{"key": a["key"], "revision": a["revision"]} for a in applied],
+                changes=[{"key": item["key"], "revision": item["revision"]} for item in applied],
                 data={"count": len(applied)},
                 timestamp=now,
             )
-            return {
-                "dry_run": False,
-                "committed": len(applied),
-                "updated": applied,
-                "change_seq": seq,
-                "last_modified": now,
-                "_audit": {"mutated": True, "target_keys": [a["key"] for a in applied]},
-            }
+        return {
+            "dry_run": False,
+            "committed": len(applied),
+            "updated": applied,
+            "change_seq": seq,
+            "last_modified": now,
+        }
 
-    def _ingest_entities(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system"):
-            raise WorldError("FORBIDDEN", "ingest_entities 仅允许控制器系统定时事件调用")
-        entities = list(params.get("entities") or [])
-        payload_path = params.get("payload_path")
-        if payload_path:
-            p = Path(payload_path)
-            for line in p.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    entities.append(json.loads(line))
-        with self.store.write_tx() as conn:
-            inserted = {"authors": 0, "works": 0, "editions": 0}
-            inserted_keys: list[str] = []
+    @action(roles=["system"], dry_run=False, summary="系统事件定时注入关联书目实体")
+    def ingest_entities(
+        self,
+        actor: Actor,
+        entities: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        inserted = {Tables.AUTHORS: 0, Tables.WORKS: 0, Tables.EDITIONS: 0}
+        inserted_keys: list[str] = []
+        with self.tx(tables=[Tables.AUTHORS, Tables.WORKS, Tables.EDITIONS, Tables.REDIRECTS]) as tx:
             for rec in entities:
                 if not isinstance(rec, dict) or not rec.get("key"):
                     continue
-                key, table = _normalize_key(rec["key"])
-                lm = rec.get("last_modified")
-                lm_val = lm.get("value") if isinstance(lm, dict) else lm
-                rev = int(rec.get("revision") or 1)
-                raw_str = json.dumps(rec, ensure_ascii=False)
-                loc = rec.get("location")
-                if table == "authors":
-                    rtype = _record_type_of(rec, "/type/author")
-                    redir_loc = loc if rtype == "/type/redirect" and isinstance(loc, str) else None
-                    cur = conn.execute(
-                        "INSERT OR IGNORE INTO authors "
+                key, table = _normalize_key(str(rec["key"]))
+                modified = rec.get("last_modified")
+                modified_value = modified.get("value") if isinstance(modified, dict) else modified
+                revision = int(rec.get("revision") or 1)
+                raw_text = json.dumps(rec, ensure_ascii=False)
+                if table == Tables.AUTHORS:
+                    record_type = _record_type_of(rec, "/type/author")
+                    location = _redirect_location(rec, record_type)
+                    cursor = tx.execute(
+                        f"INSERT OR IGNORE INTO {Tables.AUTHORS} "
                         "(key, name, birth_date, death_date, alternate_names_json, revision, last_modified, raw_json, record_type, redirect_location) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
-                            key,
-                            rec.get("name"),
-                            rec.get("birth_date"),
-                            rec.get("death_date"),
+                            key, rec.get("name"), rec.get("birth_date"), rec.get("death_date"),
                             json.dumps(rec.get("alternate_names") or [], ensure_ascii=False),
-                            rev,
-                            lm_val,
-                            raw_str,
-                            rtype,
-                            redir_loc,
+                            revision, modified_value, raw_text, record_type, location,
                         ),
                     )
-                elif table == "works":
-                    rtype = _record_type_of(rec, "/type/work")
-                    redir_loc = loc if rtype == "/type/redirect" and isinstance(loc, str) else None
-                    akeys = _extract_work_author_keys(rec.get("authors") or [])
-                    cur = conn.execute(
-                        "INSERT OR IGNORE INTO works "
+                elif table == Tables.WORKS:
+                    record_type = _record_type_of(rec, "/type/work")
+                    location = _redirect_location(rec, record_type)
+                    cursor = tx.execute(
+                        f"INSERT OR IGNORE INTO {Tables.WORKS} "
                         "(key, record_type, title, author_keys_json, subjects_json, redirect_location, revision, last_modified, raw_json) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
-                            key,
-                            rtype,
-                            rec.get("title"),
-                            json.dumps(akeys, ensure_ascii=False),
+                            key, record_type, rec.get("title"),
+                            json.dumps(_extract_work_author_keys(rec.get("authors") or []), ensure_ascii=False),
                             json.dumps(rec.get("subjects") or [], ensure_ascii=False),
-                            redir_loc,
-                            rev,
-                            lm_val,
-                            raw_str,
+                            location, revision, modified_value, raw_text,
                         ),
                     )
                 else:
-                    rtype = _record_type_of(rec, "/type/edition")
-                    redir_loc = loc if rtype == "/type/redirect" and isinstance(loc, str) else None
-                    wkeys = [
+                    record_type = _record_type_of(rec, "/type/edition")
+                    location = _redirect_location(rec, record_type)
+                    work_keys = [
                         item.get("key")
                         for item in (rec.get("works") or [])
                         if isinstance(item, dict) and isinstance(item.get("key"), str)
                     ]
-                    cur = conn.execute(
-                        "INSERT OR IGNORE INTO editions "
+                    cursor = tx.execute(
+                        f"INSERT OR IGNORE INTO {Tables.EDITIONS} "
                         "(key, title, work_keys_json, isbn_10_json, isbn_13_json, publishers_json, publish_date, revision, last_modified, raw_json, record_type, redirect_location, source_records_json) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
-                            key,
-                            rec.get("title"),
-                            json.dumps(wkeys, ensure_ascii=False),
+                            key, rec.get("title"),
+                            json.dumps(work_keys, ensure_ascii=False),
                             json.dumps(rec.get("isbn_10") or [], ensure_ascii=False),
                             json.dumps(rec.get("isbn_13") or [], ensure_ascii=False),
                             json.dumps(rec.get("publishers") or [], ensure_ascii=False),
-                            rec.get("publish_date"),
-                            rev,
-                            lm_val,
-                            raw_str,
-                            rtype,
-                            redir_loc,
+                            rec.get("publish_date"), revision, modified_value, raw_text, record_type, location,
                             json.dumps(rec.get("source_records") or [], ensure_ascii=False),
                         ),
                     )
-                if cur.rowcount:
+                if cursor.rowcount:
                     inserted[table] += 1
                     inserted_keys.append(key)
-                    if redir_loc:
-                        rec_kind = "author" if table == "authors" else "work" if table == "works" else "edition"
-                        conn.execute(
-                            "INSERT OR IGNORE INTO redirects (from_key, to_key, record_type, reason, created_by, created_at) "
-                            "VALUES (?, ?, ?, ?, ?, ?)",
-                            (key, redir_loc, rec_kind, "ingested Open Library redirect", "system", lm_val),
+                    tx.track(key)
+                    if location:
+                        tx.execute(
+                            f"INSERT OR IGNORE INTO {Tables.REDIRECTS} "
+                            "(from_key, to_key, record_type, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                            (key, location, _REC_KIND[table], "ingested Open Library redirect", actor.name, modified_value),
                         )
-            total = sum(inserted.values())
-            return {
-                "inserted": inserted,
-                "total_inserted": total,
-                "inserted_keys": inserted_keys,
-                "_audit": {"mutated": total > 0, "target_keys": inserted_keys},
-            }
+        return {"inserted": inserted, "total_inserted": sum(inserted.values()), "inserted_keys": inserted_keys}
 
-    def _ingest_recentchanges(self, actor: dict, params: dict) -> dict:
-        if not actor.get("is_system"):
-            raise WorldError("FORBIDDEN", "ingest_recentchanges 仅允许控制器系统定时事件调用")
-        records = list(params.get("records") or [])
-        payload_path = params.get("payload_path")
-        if payload_path:
-            p = Path(payload_path)
-            for line in p.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    records.append(json.loads(line))
-        with self.store.write_tx() as conn:
-            inserted = 0
+    @action(roles=["system"], dry_run=False, summary="系统事件定时注入站内变更流")
+    def ingest_recentchanges(
+        self,
+        actor: Actor,
+        records: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        del actor
+        inserted = 0
+        with self.tx(tables=[Tables.RECENTCHANGES]) as tx:
             for rec in records:
-                cid = str(rec.get("id") or f"ev-{uuid4().hex[:10]}")
-                kind = str(rec.get("kind") or "update")
-                ts = str(rec.get("timestamp") or _now_iso())
+                if not isinstance(rec, dict):
+                    continue
                 author = rec.get("author")
-                author_key = author.get("key") if isinstance(author, dict) else (str(author) if author else None)
-                comment = str(rec.get("comment") or "")
-                changes = rec.get("changes") or []
-                data = rec.get("data") or {}
-                cur = conn.execute(
-                    "INSERT OR IGNORE INTO recentchanges (id, kind, timestamp, author_key, comment, changes_json, data_json) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (cid, kind, ts, author_key, comment, json.dumps(changes, ensure_ascii=False), json.dumps(data, ensure_ascii=False)),
+                if isinstance(author, dict):
+                    author_key = author.get("key")
+                elif author:
+                    author_key = str(author)
+                else:
+                    author_key = None
+                cursor = tx.execute(
+                    f"INSERT OR IGNORE INTO {Tables.RECENTCHANGES} "
+                    "(id, kind, timestamp, author_key, comment, changes_json, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        str(rec.get("id") or self.new_id("ev-")),
+                        str(rec.get("kind") or "update"),
+                        str(rec.get("timestamp") or self.now_iso()),
+                        author_key,
+                        str(rec.get("comment") or ""),
+                        json.dumps(rec.get("changes") or [], ensure_ascii=False),
+                        json.dumps(rec.get("data") or {}, ensure_ascii=False),
+                    ),
                 )
-                if cur.rowcount:
+                if cursor.rowcount:
                     inserted += 1
-            total = conn.execute("SELECT COUNT(*) FROM recentchanges").fetchone()[0]
-            return {"inserted": inserted, "total_recentchanges": int(total), "_audit": {"mutated": inserted > 0}}
-
-
-def create_handler(store: SqliteStore | None, run_dir: Path, config: dict) -> OpenLibraryWorldHandler:
-    return OpenLibraryWorldHandler(store=store, run_dir=run_dir, config=config)
+            total = tx.scalar(f"SELECT COUNT(*) FROM {Tables.RECENTCHANGES}")
+        return {"inserted": inserted, "total_recentchanges": int(total)}

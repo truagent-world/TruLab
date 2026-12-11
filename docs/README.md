@@ -14,7 +14,7 @@
   - [scenario-tau-retail.svg](assets/scenario-tau-retail.svg)：`tau_retail_fulfillment` 零售客服。
 - [viewer/index.html](viewer/index.html)：静态轨迹查看器（不附带实验记录）。打开后用「导入 Trace」选择本地 `merged.json`。
 
-日常查看用 `python3 -m maslab view <Run>`（默认 `http://localhost:8771`，可用 `--port` 改端口）。原始数据在 `runs/<Run>/`，不加入 Git。界面源文件在 [trace_viewer/](../trace_viewer/README.md)。
+日常查看运行轨迹请使用 `python -m maslab view <Run>`（默认 `http://localhost:8771`，可用 `--port` 指定端口）。原始数据保留在 `runs/<Run>/`，不加入 Git；界面源文件位于 [docs/viewer/](viewer/README.md)。
 
 ## 两级受控世界
 
@@ -109,10 +109,9 @@ python3 -m maslab validate scenarios/<name> --resolved
 
 ## Web frontend
 
-- `index.html` / `TruAgent.html`：平台首页。图复用仓库 README 引用的 SVG。
-- `quick-start.html`：场景、团队、数据、频道、任务和 Run 配置。
-- `trace-explorer.html`：协作关系与时间线。
-- `viewer/`：单条轨迹检查，包括文档读取与工作区产物提交。
+- `index.html` / `TruAgent.html`: platform homepage; diagrams reuse the SVGs referenced by the repository README.
+- `quick-start.html`: scenario, team, data, channel/task, and run configuration.
+- `viewer/`: one viewer for detailed traces, collaboration maps and proportional timelines, including shared-file access.
 
 把 `docs/` 当作静态站点根目录，或用 GitHub Pages 发布这个目录。静态托管可以浏览配置和导入轨迹文件，不能代替运行中的 Agent。运行控制需要同源后端提供 `/api/health` 和 `/api/runs`。页面上的上传不会替换仓库里的后端。
 

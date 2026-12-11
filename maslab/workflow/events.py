@@ -712,7 +712,8 @@ def _clock_active(controller, state: dict) -> bool:
     if not agents:
         return True
     keys = getattr(controller, "api_keys", {})
-    return all(aid in keys for aid in agents)
+    ready = getattr(controller, 'runtime_ready', lambda aid: aid in keys)
+    return all(ready(aid) for aid in agents)
 
 
 def has_pending_blocking_events(state: dict) -> bool:

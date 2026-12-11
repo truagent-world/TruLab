@@ -6,6 +6,22 @@
 
 ---
 
+## TruAgent 网页入口
+
+在本仓库根目录运行 `python3 -m maslab.web --port 8766`，打开
+[TruAgent](http://localhost:8766/) 或 [Quick Start](http://localhost:8766/quick-start.html)。
+页面与 `/api/health`、`/api/runs` 由同一个本机服务提供；普通静态服务器只能预览和编辑配置，不能检查环境或启动 Agent。
+
+网页服务直接使用本仓库的 `engine`、`scenario`、`observability` 和运行环境模块。
+Open Library 预设以 `scenarios/openlibrary_sampled/` 为准；更新场景后运行
+`python3 tools/build_frontend.py` 同步用于静态发布与导出的前端预设。
+本机服务直接读取当前场景，世界权限、处理器和任务状态机由服务端安装版本决定。
+具体接口、环境准备与当前运行范围见 [网页接口说明](docs/builder/API.md)。
+
+## Agent runtime
+
+支持原有 DeepSeek/dsh、Pi 和用户自有 Agent 混合运行。网页直接选择 Pi 或 dsh，填写模型 API Key 即可提交运行；Pi 支持选择 DeepSeek、Kimi、Google Gemini、OpenAI，并从下拉菜单选择模型。高级用法通过 `--agent-runtimes` 按 Agent 名称绑定 harness，配置与 scenario 分离，会话在同一 Run 内恢复。接入协议、密钥配置和示例见 [Agent runtime 接入](docs/AGENT_RUNTIME.md)。
+
 ## 核心原语与两条管道
 
 平台把一次实验收成 **3 个正交原语**、**2 条对称管道** 和一块 **控制面**。权限就是上下文边界：身份只决定能进哪些频道、能领哪些任务、能调用哪些世界操作。
@@ -175,4 +191,4 @@ python3 -m maslab report <RunID>
 python3 -m maslab view <RunID> [--port 8772]
 ```
 
-`trace` 合并 Agent 原生轨迹与平台事件，`report` 写离线文本摘要，`view` 在本地打开时间线（默认 `http://localhost:8771`）。也可以打开 [docs/viewer/index.html](docs/viewer/index.html) 并导入 `runs/<RunID>/trace/merged.json`。事件格式见 [trace_viewer/README.md](trace_viewer/README.md) 与 [trace_viewer/docs/EVENTS.md](trace_viewer/docs/EVENTS.md)。
+也可以直接打开静态页面 [docs/viewer/](docs/viewer/) 并导入本地 `runs/<RunID>/trace/merged.json` 离线查看；事件格式与前端说明见 [docs/viewer/README.md](docs/viewer/README.md) 与 [docs/viewer/docs/EVENTS.md](docs/viewer/docs/EVENTS.md)。

@@ -244,7 +244,7 @@ class Observer:
         return data
 
     @contextmanager
-    def attempt(self,aid,target,prompt,session_id,run,manifest,task):
+    def attempt(self,aid,target,prompt,session_id,run,manifest,task,*,runtime_kind='dsh'):
         scope=CURRENT.get()
         if scope is None:raise RuntimeError('Trace attempt requires an invocation scope')
         self.snapshot()
@@ -268,12 +268,18 @@ class Observer:
             'cwd':str(run.cwd),'authorized_directories':[str(p) for p in readonly],
             'workspace_roots':prepared['workspace_roots'],
             'resource_manifest':resource_manifest([run.cwd,*readonly]),'resources_read':'not_observed',
-            'resumed':bool(session_id),'prior_session_context':'retained_by_dsh_not_reinjected' if session_id else None})
-        self.trace.emit('harness.started',**self.meta(),session_id=session_id,data={'attempt_id':attempt_id,'resume_requested':bool(session_id)})
+            'runtime_kind':runtime_kind,'resumed':bool(session_id),'prior_session_context':'retained_by_runtime_not_reinjected' if session_id else None})
+        self.trace.emit('harness.started',**self.meta(),session_id=session_id,data={'attempt_id':attempt_id,'resume_requested':bool(session_id),'runtime_kind':runtime_kind})
         native_session=[session_id]
         # Reader callbacks execute on a different thread: capture the explicit IDs now.
         captured=self.meta()
         def reader_sink(raw):
+            if runtime_kind != 'dsh':
+                from maslab.observability.runtime_events import observe_runtime_event
+                if raw.get('type') == 'session' and isinstance(raw.get('id'), str):
+                    native_session[0] = raw['id']
+                observe_runtime_event(self.trace, raw, captured, attempt_id, runtime_kind, native_session[0])
+                return
             from maslab.runtime.harness import extract_dsh_session_id
             native_session[0]=extract_dsh_session_id(json.dumps(raw)) or native_session[0]
             observe_dsh_event(self.trace,raw,captured,attempt_id,native_session[0])

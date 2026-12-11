@@ -25,7 +25,7 @@ def attempts(events):
         if e.get('invocation_id'):groups[(e['run_id'],e['invocation_id'])].append(e)
     result=[]
     for (run,inv),rows in groups.items():
-        starts=[e for e in rows if e['type']=='harness.started']
+        starts=[e for e in rows if e['type']=='harness.started' and e['data'].get('runtime_kind', 'dsh') == 'dsh']
         for start in starts:
             aid=start['data'].get('attempt_id')
             end=next((e for e in rows if e['type']=='harness.ended' and e['data'].get('attempt_id')==aid),None)

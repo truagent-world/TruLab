@@ -15,6 +15,7 @@ def add_chat(sub: argparse._SubParsersAction) -> None:
     chat.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
     chat.add_argument("--idle-timeout", type=float, default=None, help="Exit cleanly once experiment is quiescent for N seconds")
     chat.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
+    chat.add_argument('--agent-runtimes', type=Path, help='每个 Agent 的 runtime 绑定 JSON（已有 Run 自动沿用）')
 
 
 def add_run(sub: argparse._SubParsersAction) -> None:
@@ -28,6 +29,7 @@ def add_run(sub: argparse._SubParsersAction) -> None:
     experiment.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
     experiment.add_argument("--idle-timeout", type=float, default=None, help="Exit cleanly once experiment is quiescent for N seconds")
     experiment.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
+    experiment.add_argument('--agent-runtimes', type=Path, help='按 Agent 名称选择 dsh、pi 或自有 command runtime')
 
 
 def add_delete(sub: argparse._SubParsersAction) -> None:
@@ -91,7 +93,6 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         parser.error("--idle-timeout 必须大于 0")
     from maslab.engine.controller import RunController, connect, run_experiment
     from maslab.engine.repl import _loop
-    from maslab.runtime.harness import DshHarness
 
     if args.command == "chat":
         run_experiment(
@@ -100,12 +101,15 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             duration=args.duration,
             idle_timeout=args.idle_timeout,
             non_interactive=args.non_interactive,
+            agent_runtimes=args.agent_runtimes,
         )
         return
     from maslab.scenario import initialize
 
     directory = Path("runs") / args.id
-    session = RunController(connect(), DshHarness(timeout=args.timeout), directory, create=bool(args.scenario))
+    from maslab.runtime.router import for_run
+    harness = for_run(directory, args.agent_runtimes, timeout=args.timeout)
+    session = RunController(connect(), harness, directory, create=bool(args.scenario))
     try:
         note = session.prepare_admin()
         if note:
@@ -126,10 +130,13 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                 raise RegistryError("指定 Agent 没有本机绑定的模型 key")
             key = original_keys[matches[0]]
         if template is not None:
-            initialize(session, template, key, prepared=prepared)
+            initialize(session, template, None, prepared=prepared)
+        if hasattr(harness, 'validate_agents'):
+            harness.validate_agents()
         if key:
             for aid in session.registry.read()["agents"]:
-                session.bind_key(aid, key)
+                if not hasattr(harness, 'kind_for') or harness.kind_for(aid) == 'dsh':
+                    session.bind_key(aid, key)
         if args.init_only:
             print(f"Run {args.id} 已初始化；文件和会话不会在恢复时重置。")
         else:
