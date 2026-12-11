@@ -8,6 +8,13 @@
 <div class="layout"><div><section class="surface" id="panel" aria-live="polite"></section><div class="footer"><span id="session-note"></span><div id="navigation"></div></div></div></div>
 </main>
 <dialog id="editor" class="drawer" aria-labelledby="editor-title"><div class="dialog-head"><div><h2 id="editor-title"></h2></div><button data-close aria-label="关闭编辑器">✕</button></div><form id="editor-form"><div id="editor-error" class="error-list" role="alert" hidden></div><div id="editor-body"></div><div class="dialog-footer"><button type="button" data-close>取消</button><button class="primary" type="submit">保存配置</button></div></form></dialog>
+<dialog id="page-help" aria-labelledby="help-title"><div class="dialog-head"><h2 id="help-title"></h2><button data-close aria-label="关闭帮助">✕</button></div><dl id="help-options"></dl></dialog>
+<dialog id="extensions" aria-labelledby="extensions-title"><div class="dialog-head"><h2 id="extensions-title">代码逃生舱</h2><button data-close aria-label="关闭代码逃生舱">✕</button></div>
+<form id="extensions-form"><label class="field">高级配置片段（JSON）<textarea name="config" rows="10" spellcheck="false" placeholder='{"task_templates": {}, "tasks": [], "events": []}'></textarea></label>
+<p>task_templates 合并模板，task_machine 替换流程；tasks 和 events 追加到表单配置。可在任务中指定模板、参数和标签。</p>
+<label class="field">自定义对象行为（world/handler.py）<input name="handler" type="file" accept=".py"></label><p id="handler-name"></p>
+<label><input name="removeHandler" type="checkbox">撤销自定义处理器</label><p>扩展随场景包导出。解压后运行 <code>python3 -m maslab validate 场景目录</code> 校验。</p>
+<p id="extension-error" role="alert"></p><button class="primary" type="submit">保存扩展</button></form></dialog>
 <dialog id="json-dialog" aria-labelledby="json-title"><div class="dialog-head"><h2 id="json-title">新版场景配置</h2><button data-close aria-label="关闭 JSON 预览">✕</button></div><p class="muted">配置包含团队、数据源、Channel、文件关联与任务。</p><pre id="json-code"></pre><button data-action="download-json">下载 JSON</button></dialog>
 <div id="toast" role="status" hidden></div><script type="module" src="builder/app.mjs"></script>
 </body></html>

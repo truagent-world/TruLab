@@ -133,6 +133,24 @@ def prepare_manifest(submitted):
     ):
         raise ValueError('请至少选择一项任务')
     base['config']['world']['description'] = config.get('world', {}).get('description', base['config']['world']['description'])
+    # The browser may add empty delivery workspaces. Keep all seed paths,
+    # executable handlers and other world definitions owned by the installed preset.
+    proposed = config.get('world', {}).get('workspaces', {})
+    if not isinstance(proposed, dict):
+        raise ValueError('工作区配置格式错误')
+    for name, workspace in proposed.items():
+        if name in base['config']['world'].get('workspaces', {}):
+            continue
+        if not re.fullmatch(r'delivery_[A-Za-z0-9_-]{1,55}', name):
+            raise ValueError('在线运行仅支持新增任务交付工作区')
+        access = workspace.get('access_by') if isinstance(workspace, dict) else None
+        if not isinstance(access, list) or not access or not all(isinstance(s, str) for s in access):
+            raise ValueError('交付工作区缺少有效成员')
+        policy = {'mode': 'isolated_copy', 'access_by': access,
+                  'artifacts': {'submit_by': access, 'read_by': access}}
+        if workspace != policy:
+            raise ValueError('交付工作区配置与场景不兼容')
+        base['config']['world'].setdefault('workspaces', {})[name] = policy
     base['config']['task_machine']['max_claims_per_turn'] = config.get('task_machine', {}).get('max_claims_per_turn', 1)
     return base
 
