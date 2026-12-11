@@ -11,7 +11,7 @@
 <dialog id="page-help" aria-labelledby="help-title"><div class="dialog-head"><h2 id="help-title"></h2><button data-close aria-label="关闭帮助">✕</button></div><dl id="help-options"></dl></dialog>
 <dialog id="extensions" aria-labelledby="extensions-title"><div class="dialog-head"><h2 id="extensions-title">代码逃生舱</h2><button data-close aria-label="关闭代码逃生舱">✕</button></div>
 <form id="extensions-form"><label class="field">高级配置片段（JSON）<textarea name="config" rows="10" spellcheck="false" placeholder='{"task_templates": {}, "tasks": [], "events": []}'></textarea></label>
-<p>task_templates 合并模板，task_machine 替换流程；tasks 和 events 追加到表单配置。可在任务中指定模板、参数和标签。</p>
+<p>task_templates 合并模板，task_machine 替换流程；tasks 和 events 追加到表单配置。可配置任务模板、参数和标签，以及任务或世界条件触发、world_call 和 task_transition。需要等待某个事件时，在事件上设置 blocking 为 true。</p>
 <label class="field">自定义对象行为（world/handler.py）<input name="handler" type="file" accept=".py"></label><p id="handler-name"></p>
 <label><input name="removeHandler" type="checkbox">撤销自定义处理器</label><p>扩展随场景包导出。解压后运行 <code>python3 -m maslab validate 场景目录</code> 校验。</p>
 <p id="extension-error" role="alert"></p><button class="primary" type="submit">保存扩展</button></form></dialog>

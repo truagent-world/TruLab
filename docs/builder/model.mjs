@@ -4,6 +4,7 @@ export function emptyDraft() { return {title:'',description:'',briefing:'',world
 export function exampleDraft() { return {title:'资料修订工作室', description:'让编辑与审核人员协作核验资料，形成可追溯的修订建议。',briefing:'请先阅读 tickets 表中的任务资料。Editor 整理证据并在 general 空间提交修订建议，Reviewer 核验来源并给出最终结论。通过任务频道提交审核结论。',worldDescription:'示例 SQLite 数据库包含 tickets 表，记录待核验事项。团队拥有只读权限。',groups:[{id:'g1',name:'editors'},{id:'g2',name:'reviewers'}],agents:[{id:'a1',name:'Editor',role:'整理资料、核验来源，提交修订建议。',groups:['g1']},{id:'a2',name:'Reviewer',role:'独立审核证据，给出最终结论。',groups:['g2']}],channels:[{id:'c1',name:'general',groups:['g1','g2'],wake_mode:'all'}],tasks:[{id:'t1',title:'核验并整理修订建议',instruction:'读取 tickets 表中的事项，核验相关资料，在 general 空间协作，在任务频道提交修订建议与审核结论。',channel:'c1',agents:['a1','a2']}],events:[],outputs:[{id:'o1',channel:'c1',description:'包含证据来源、修订建议与审核结论的 Markdown 报告。'}],maxClaims:1,tables:'tickets'}; }
 export const members = (draft, channel) => draft.agents.filter(a => channel?.everyone || channel?.agentIds?.includes(a.id) || a.groups.some(g => channel?.groups.includes(g)));
 export const isAgentEvent = type => type === 'agent_wake' || type === 'agent_suspend';
+export const eventTasks = draft => [...draft.tasks, ...draft.events.filter(event => event.type === 'task_create')];
 const namePattern = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 export function validate(d, files) {
  const errors=[]; const add=(step,message,target)=>errors.push({step,message,target}); const required=(v,step,label,target)=>{if(!String(v??'').trim())add(step,`${label}不能为空`,target);};
@@ -29,8 +30,12 @@ export function validate(d, files) {
  for(const [i,e] of d.events.entries()) { const label=`事件 ${i+1}：`;if(!Number.isFinite(e.seconds)||e.seconds<0)add(2,label+'触发时间必须为非负数',e.id);
  if(isAgentEvent(e.type)&&!d.agents.some(a=>a.id===e.agentId))add(2,label+'请选择有效的目标 Agent',e.id);
  if(e.type==='task_create')checkTask(e,label,e.id);
- if(e.type==='file_write'){if(!files.has(e.id))add(2,label+'请选择源文件',e.id);if(!d.channels.some(c=>c.id===e.channel))add(2,label+'请选择目标空间',e.id);if(!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(e.filename)||e.filename.includes('..')||['credentials.json','state.json','agent-keys.json','tools.sock'].includes(e.filename))add(2,label+'目标文件名不合法',e.id);}
- if(e.type==='world_call'){required(e.op,2,label+'操作名',e.id);try{const p=JSON.parse(e.params);if(!p||Array.isArray(p)||typeof p!=='object')throw Error();}catch{add(2,label+'参数必须是有效 JSON 对象',e.id);}}
+ if(e.type==='task_update'){
+   if(!eventTasks(d).some(t=>t.id===e.taskId))add(3,label+'请选择要更新的任务',e.id);
+   required(e.body,3,label+'更新内容',e.id);
+   if(new TextEncoder().encode(e.body||'').length>32000)add(3,label+'更新内容超过 32,000 字节',e.id);
+ }
+ if(!isAgentEvent(e.type)&&!['task_create','task_update'].includes(e.type))add(3,label+'此操作请在代码逃生舱配置',e.id);
  }
  return errors;
 }
@@ -57,7 +62,7 @@ export function serialize(d, files, sharedData=[]) {
        artifacts:{submit_by:writers,read_by:writers}};
      parts.push('交付文件：使用 world ws.submit 将 '+t.deliveryName+' 提交到工作区 '+workspace+'，artifact_id 使用文件名。');
    }
-   return {title:t.title,instruction:parts.join('\n\n'),...(direct?{assignee:direct}:{eligible})};
+   return {ref:t.ref??t.id,title:t.title,instruction:parts.join('\n\n'),...(direct?{assignee:direct}:{eligible})};
  }
  const result = d.preset ? structuredClone(d.preset) : {schema_version:'3.0', id:'custom_scenario',
    version:'1.0.0', license:'LicenseRef-User-Provided', config:{}};
@@ -91,20 +96,16 @@ export function serialize(d, files, sharedData=[]) {
  config.tasks = d.tasks.filter(t => !scheduled.has(t.id)).map(task);
  for (const e of d.events) {
    let action;
-   if (e.type === 'file_write') {
-     const docId = 'event/' + e.id + '/' + e.filename;
-     const channel = config.channels.find(c => c.name === d.channels.find(ch => ch.id === e.channel).name);
-     config.world.documents ??= {};
-     config.world.documents.items ??= {};
-     config.world.documents.items[docId] = {format:'text', read_by:channel.members, initial_content:''};
-     action = {type:'world_call', op:'doc.write', params:{doc_id:docId},
-       payload_src:'events/' + e.id + '.bin', payload_format:'text', payload_param:'content'};
+   if (e.type === 'task_update') {
+     const target = eventTasks(d).find(task => task.id === e.taskId);
+     if (!target) throw Error('请选择要更新的任务');
+     action = {type:'task_update', task:target.ref ?? target.id, body:e.body};
    } else if (isAgentEvent(e.type)) {
      action = {type:e.type, agent:d.agents.find(a => a.id === e.agentId).name};
    } else if (e.type === 'task_create') {
      action = {type:e.type, ...task(e)};
    } else {
-     action = {type:'world_call', op:e.op, params:JSON.parse(e.params)};
+     throw Error('此事件操作请在代码逃生舱配置');
    }
    config.events.push({id:e.id, trigger:{type:'at', seconds:e.seconds}, actions:[action]});
  }

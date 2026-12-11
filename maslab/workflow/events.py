@@ -15,7 +15,7 @@ from typing import Any
 from maslab.protocol.agents import FORBIDDEN_NAMES
 from maslab.protocol.errors import RegistryError
 from maslab.protocol.task_machine import PHASES
-from maslab.protocol.task_templates import expand_task, validate_task
+from maslab.protocol.task_templates import expand_task, task_ref_key, validate_task
 
 
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -199,7 +199,6 @@ def _validate_action(
     template: Path,
     *,
     groups: set,
-    channel_names: set,
     agent_names: set,
     has_world: bool,
     package_limits: bool,
@@ -264,24 +263,18 @@ def _validate_action(
         return created
     if atype == "task_transition":
         return _validate_task_transition(eid, idx, action)
-    if atype == "channel_send":
-        if set(action) - {"type", "channel", "body"}:
-            raise RegistryError(f"Event {eid} actions[{idx}] channel_send 包含未知字段")
-        channel = action.get("channel")
-        body = action.get("body")
-        if not isinstance(channel, str) or not channel.strip():
-            raise RegistryError(f"Event {eid} actions[{idx}] channel_send 缺少 channel")
-        if channel.startswith("task:"):
-            ref = channel[len("task:"):]
-            if not ref or ref.strip() != ref or "/" in ref:
-                raise RegistryError(f"Event {eid} actions[{idx}] task 频道引用不合法")
-        elif channel not in channel_names:
-            raise RegistryError(f"Event {eid} actions[{idx}] 引用了不存在的协作 Channel")
+    if atype == "task_update":
+        if set(action) != {"type", "task", "body"}:
+            raise RegistryError(f"Event {eid} actions[{idx}] task_update 需要 task 和 body")
+        ref = action["task"]
+        if not isinstance(ref, str) or not ref:
+            raise RegistryError(f"Event {eid} actions[{idx}] task_update 需要任务引用")
+        body = action["body"]
         if not isinstance(body, str) or not body.strip():
-            raise RegistryError(f"Event {eid} actions[{idx}] channel_send body 不能为空")
+            raise RegistryError(f"Event {eid} actions[{idx}] task_update body 不能为空")
         if len(body.encode("utf-8")) > message_max_bytes:
             raise RegistryError(f"Event {eid} actions[{idx}] body 超过 {message_max_bytes} 字节")
-        return {"type": "channel_send", "channel": channel, "body": body}
+        return {"type": atype, "task": ref, "body": body}
     raise RegistryError(f"Event {eid} actions[{idx}] 不支持的动作类型: {atype!r}")
 
 
@@ -290,8 +283,8 @@ def validate_events(
     template: Path,
     *,
     groups: set,
-    channel_names: set,
     agent_names: set,
+    tasks: list,
     task_states: set | None = None,
     package_limits: bool = True,
     has_world: bool = False,
@@ -343,7 +336,6 @@ def validate_events(
                     action,
                     template,
                     groups=groups,
-                    channel_names=channel_names,
                     agent_names=agent_names,
                     has_world=has_world,
                     package_limits=package_limits,
@@ -358,6 +350,21 @@ def validate_events(
             trigger["count_gte"] = int(trigger.get("count_gte", 1))
             stored["trigger"] = trigger
         normalized.append(stored)
+    refs = [task["ref"] for task in tasks if "ref" in task]
+    updates = set()
+    for event in normalized:
+        for action in event["actions"]:
+            if action["type"] == "task_update":
+                updates.add(action["task"])
+            if action["type"] == "task_create" and "ref" in action:
+                if event.get("max_fires", 1) != 1:
+                    raise RegistryError(f"Event {event['id']} 可重复创建任务，不能声明单个任务 ref")
+                refs.append(action["ref"])
+    if len(set(refs)) != len(refs):
+        raise RegistryError("场景中的任务 ref 必须唯一")
+    unknown = updates.difference(refs)
+    if unknown:
+        raise RegistryError(f"task_update 引用了未声明的任务 ref: {sorted(unknown)}")
     return normalized
 
 
@@ -366,13 +373,10 @@ def stage_events(
     run_root: Path,
     events: list,
     *,
-    channels: dict,
     agents: dict,
 ) -> list:
     if agents is not None and not isinstance(agents, dict):
         raise RegistryError("stage_events agents 必须是对象")
-    if channels is not None and not isinstance(channels, dict):
-        raise RegistryError("stage_events channels 必须是对象")
     if not events:
         return []
     run_root = run_root.resolve()
@@ -391,7 +395,7 @@ def stage_events(
             trigger.pop("channel", None)
             trigger.pop("channel_id", None)
             trigger["count_gte"] = int(trigger.get("count_gte", 1))
-        blocking = bool(event.get("blocking", ttype == "at"))
+        blocking = event.get("blocking", False)
         staged_actions = []
         for action in event["actions"]:
             atype = action["type"]
@@ -421,19 +425,12 @@ def stage_events(
                 staged_actions.append({**action, "agent_id": agents[action["agent"]]})
             elif atype == "task_create":
                 item = {"type": "task_create", "title": action["title"], "instruction": action["instruction"]}
-                for key in ("assignee", "eligible", "template", "tags"):
+                for key in ("assignee", "eligible", "template", "tags", "ref"):
                     if key in action and action[key] is not None:
                         item[key] = list(action[key]) if key in ("eligible", "tags") and isinstance(action[key], list) else action[key]
                 staged_actions.append(item)
-            elif atype == "task_transition":
+            elif atype in ("task_transition", "task_update"):
                 staged_actions.append(dict(action))
-            elif atype == "channel_send":
-                item = {"type": "channel_send", "channel": action["channel"], "body": action["body"]}
-                if not action["channel"].startswith("task:"):
-                    if action["channel"] not in channels:
-                        raise RegistryError(f"Event {event['id']} 引用了未知协作 Channel: {action['channel']}")
-                    item["channel_id"] = channels[action["channel"]]
-                staged_actions.append(item)
             else:
                 raise RegistryError(f"Event {event['id']} 不支持的动作类型: {atype!r}")
         resolved.append(
@@ -590,7 +587,7 @@ def _exec_task_create(controller, event: dict, fire_no: int, step_idx: int, acti
     task = controller.tasks.create(
         action["title"],
         action["instruction"],
-        request_id=request_id,
+        request_id=task_ref_key(action["ref"]) if "ref" in action else request_id,
         assignee_agent_id=assignee_agent_id,
         eligible=list(eligible) if eligible else None,
         template=action.get("template"),
@@ -625,42 +622,35 @@ def _exec_task_transition(controller, event: dict, fire_no: int, step_idx: int, 
     return {"type": "task_transition", "task_ids": transitioned}
 
 
-def _exec_channel_send(controller, event: dict, fire_no: int, step_idx: int, action: dict) -> dict:
-    state = controller.registry.read()
-    run_id = state.get("id") or Path(controller.registry.directory).name
-    channel_name = action["channel"]
-    if channel_name.startswith("task:"):
-        task_id = channel_name[len("task:"):]
-        task = (state.get("tasks") or {}).get(task_id)
-        if not isinstance(task, dict) or not task.get("channel_id"):
-            raise RegistryError(f"Task Channel 尚未激活: {task_id}")
-        channel_id = task["channel_id"]
-    else:
-        channel_id = action.get("channel_id")
-        if not channel_id:
-            for cid, info in (state.get("channels") or {}).items():
-                if isinstance(info, dict) and info.get("name") == channel_name and info.get("task_id") in (None, ""):
-                    channel_id = cid
-                    break
-        if not channel_id:
-            raise RegistryError(f"协作 Channel 不存在: {channel_name}")
-    random_id = f"event-{run_id}-{event['id']}-{fire_no}-{step_idx}"
-    receipt = controller.client.post_message(channel_id, action["body"], random_id=random_id)
-    observer = getattr(controller, "observer", None)
-    if observer and hasattr(observer, "event_message"):
-        observer.event_message(
-            channel_id,
-            action["body"],
-            receipt,
-            event_id=event["id"],
-            fire_no=fire_no,
-            elapsed_seconds=round(float(getattr(controller, "_schedule_elapsed", 0.0) or 0.0), 3),
-        )
-    return {
-        "type": "channel_send",
-        "channel_id": channel_id,
-        "message_id": receipt.get("id") or receipt.get("messageId"),
-    }
+def _deliver_task_updates(controller, state):
+    delivered = {}
+    for key, update in state.get("pending_task_updates", {}).items():
+        creation = state["operations"].get(task_ref_key(update["task"]))
+        task = state["tasks"].get(creation["id"]) if creation else None
+        if not task or not task["channel_id"]:
+            continue
+        cid = task["channel_id"]
+        receipt = controller.client.post_message(cid, update["body"], random_id=key)
+        if controller.observer:
+            controller.observer.event_message(
+                cid, update["body"], receipt, platform_task_id=task["id"],
+                event_id=update["event_id"], fire_no=update["fire_no"], elapsed_seconds=update["elapsed_seconds"],
+            )
+        with controller.registry.transaction() as data:
+            del data["pending_task_updates"][key]
+        delivered[key] = {"task_id": task["id"], "channel_id": cid, "message_id": receipt.get("id") or receipt.get("messageId")}
+    return delivered
+
+
+def _exec_task_update(controller, event: dict, fire_no: int, step_idx: int, action: dict) -> dict:
+    with controller.registry.transaction() as state:
+        key = f"event-{state['id']}-{event['id']}-{fire_no}-{step_idx}"
+        state.setdefault("pending_task_updates", {})[key] = {
+            "task": action["task"], "body": action["body"], "event_id": event["id"], "fire_no": fire_no,
+            "elapsed_seconds": round(controller._schedule_elapsed, 3),
+        }
+    sent = _deliver_task_updates(controller, state)
+    return {"type": "task_update", "task": action["task"], **sent.get(key, {"queued": True})}
 
 
 def _exec_agent_enabled(controller, event: dict, fire_no: int, step_idx: int, action: dict) -> dict:
@@ -674,7 +664,7 @@ ACTION_EXECUTORS = {
     "world_call": _exec_world_call,
     "task_create": _exec_task_create,
     "task_transition": _exec_task_transition,
-    "channel_send": _exec_channel_send,
+    "task_update": _exec_task_update,
 }
 
 
@@ -809,6 +799,8 @@ def tick_events(controller, *, now: float | None = None) -> list:
     clock_now = time.monotonic() if now is None else float(now)
     if getattr(controller, "_schedule_elapsed", None) is None:
         controller._schedule_elapsed = float(schedule.get("elapsed_seconds", 0.0))
+    if state.get("pending_task_updates"):
+        _deliver_task_updates(controller, state)
     if not _clock_active(controller, state):
         controller._schedule_last_tick = None
         return []
@@ -883,6 +875,9 @@ def tick_events(controller, *, now: float | None = None) -> list:
             actions_summary = "+".join(item["type"] for item in step_results)
             controller._note(f"[事件 T+{int(elapsed)}s] {eid} (#{fire_no}, {event['trigger']['type']} → {actions_summary})")
         triggered.append(detail)
+    if triggered:
+        # A later action in this tick may have created the target task channel.
+        _deliver_task_updates(controller, controller.registry.read())
     last_saved = getattr(controller, "_schedule_last_saved", 0.0)
     if triggered or (clock_now - last_saved >= 5.0):
         persist_clock(controller)

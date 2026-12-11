@@ -13,7 +13,7 @@ from maslab.protocol.errors import RegistryError
 from maslab.protocol.ir import ADHOC_CHANNEL_MODES, WAKE_MODES, CoreIR
 from maslab.protocol.runtime_config import RuntimeConfig
 from maslab.protocol.task_machine import validate_task_machine
-from maslab.protocol.task_templates import expand_task, validate_task, validate_template_definitions
+from maslab.protocol.task_templates import expand_task, task_ref_key, validate_task, validate_template_definitions
 from maslab.scenario.package import (
     ALLOWED_CONFIG_KEYS,
     read_input_json,
@@ -525,12 +525,11 @@ def desugar_scenario(
         )
         tasks.append(task)
 
-    channel_names = {channel["name"] for channel in ir_channels}
     events = validate_events(
         config.get("events", []),
         template,
         groups=all_groups,
-        channel_names=channel_names,
+        tasks=tasks,
         agent_names=agent_names,
         task_states=set(norm_tm["states"]),
         has_world=bool(norm_world),
@@ -763,7 +762,6 @@ def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=
         template,
         run_root,
         list(ir.events),
-        channels=channel_ids,
         agents=agent_map,
     )
     if staged_events:
@@ -781,7 +779,7 @@ def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=
         controller.tasks.create(
             task["title"],
             task["instruction"],
-            request_id="scenario-%s-%s" % (run_root.name, index),
+            request_id=task_ref_key(task["ref"]) if "ref" in task else f"scenario-{run_root.name}-{index}",
             assignee_agent_id=assignee_agent_id,
             eligible=eligible,
             template=task.get("template"),

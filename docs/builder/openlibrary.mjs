@@ -16,7 +16,7 @@ export function openLibraryDraft(manifest) {
     const eligible = task.eligible ?? ['*'];
     const selected = agents.filter(agent => eligible.includes('*') || eligible.includes(agent.name)
       || agent.groups.some(g => eligible.includes(groups.find(group => group.id === g).name)));
-    return {id, label, title: task.title, instruction: task.instruction, eligible,
+    return {id, ref:task.ref ?? id, label, title: task.title, instruction: task.instruction, eligible,
       agents: selected.map(agent => agent.id)};
   }
   const libraryTasks = config.tasks.map((task, i) => card(task, 'initial-' + i, '初始任务'));

@@ -21,8 +21,9 @@ assert.deepEqual(result.config.task_machine, {...manifest.config.task_machine, m
 assert.equal(result.schema_version, '3.0');
 assert.ok(!('outputs' in result) && !('groups' in result.config));
 assert.deepEqual(result.config.channels, manifest.config.channels);
-assert.deepEqual(result.config.tasks, manifest.config.tasks);
-assert.deepEqual(result.config.events, manifest.config.events);
+assert.deepEqual(result.config.tasks, manifest.config.tasks.map((task,i)=>({...task,ref:'initial-'+i})));
+assert.deepEqual(result.config.events, manifest.config.events.map(event=>({...event,
+  actions:event.actions.map((action,i)=>action.type==='task_create'?{...action,ref:event.id+'-'+i}:action)})));
 const timedTask = draft.tasks.pop();
 const edited = serialize(draft, files);
 assert.ok(!edited.config.events.flatMap(e=>e.actions).some(a=>a.title===timedTask.title));
@@ -58,10 +59,22 @@ assert.deepEqual(config.events.map(e=>e.actions),[
   [{type:'agent_wake',agent:'Reviewer'}],[{type:'agent_suspend',agent:'Reviewer'}]]);
 simple.events[0].agentId='missing';
 assert.ok(validate(simple,new Map()).some(e=>e.target==='event0'));
+const scheduled={...task,id:'created',type:'task_create',seconds:20,title:task.title};
+const update={id:'notice',type:'task_update',seconds:5,taskId:'created',body:'请使用修正后的数量。'};
+simple.events=[update,scheduled];
+assert.deepEqual(validate(simple,new Map()),[]);
+scheduled.title='更新后的任务标题';
+config=serialize(simple,new Map()).config;
+assert.deepEqual(config.events[0].actions,[{type:'task_update',task:'created',body:update.body}]);
+assert.equal(config.events[1].actions[0].ref,'created');
+simple.events=[update];
+assert.ok(validate(simple,new Map()).some(error=>error.target===update.id));
+simple.events=[{...update,taskId:task.id,body:' '}];
+assert.ok(validate(simple,new Map()).some(error=>error.target===update.id));
 // Python also consumes this exact frontend payload through the current scenario loader.
 if (process.argv.includes('--emit')) {
   draft.agents[0].enabled=false;
-  draft.events=[{id:'activate',seconds:1,type:'agent_wake',agentId:draft.agents[0].id}];
+  draft.events=[{id:'notify',type:'task_update',seconds:2,taskId:draft.tasks[0].id,body:'更新'}, {id:'activate',seconds:1,type:'agent_wake',agentId:draft.agents[0].id}];
   process.stdout.write(JSON.stringify(serialize(draft,files)));
 }
 else console.log('PASS: frontend preset, assets, permissions, task fields and output paths match current backend');

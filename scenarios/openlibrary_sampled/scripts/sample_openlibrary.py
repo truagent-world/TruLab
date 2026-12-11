@@ -865,18 +865,17 @@ def build_scenario_package(
                 act["payload_param"] = wc.get("payload_param") or _PAYLOAD_PARAMS.get(wc["op"], "content")
                 act["payload_format"] = wc.get("payload_format") or _payload_format(wc["payload_src"])
             actions.append(act)
-        if ev["action"] == "task_create":
-            task_act = {
-                "type": "task_create",
-                "title": ev["title"],
-                "instruction": ev["instruction"],
-            }
-            eligible = ev.get("eligible")
-            if eligible:
-                task_act["eligible"] = [_strip_group(item) for item in eligible]
-            actions.append(task_act)
-        else:
-            actions.append({"type": "channel_send", "channel": ev["channel"], "body": ev["body"]})
+        if ev["action"] != "task_create":
+            raise ValueError(f"Unknown scheduled event action: {ev['action']}")
+        task_act = {
+            "type": "task_create",
+            "title": ev["title"],
+            "instruction": ev["instruction"],
+        }
+        eligible = ev.get("eligible")
+        if eligible:
+            task_act["eligible"] = [_strip_group(item) for item in eligible]
+        actions.append(task_act)
         clean_events.append({
             "id": ev["id"],
             "trigger": {"type": "at", "seconds": ev["at_seconds"]},

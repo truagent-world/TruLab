@@ -44,7 +44,7 @@ scenarios/<name>/
 - `config.groups` 与 `config.workflow`（含 `workflow.preset`）。Group 由 Agent 声明衍生；流程只写 `task_machine`。
 - `world.database.invariants`。库级不变量改写 L2 `@invariant`。
 - 任务或模板上的 `channel` 字段（原先的 `task.channel`）。任务不再隶属于协作频道。
-- 事件动作 `file_write` 与 `message_send`。分别改用 `world_call`（常配合 `doc.create`）和 `channel_send`。
+- 更新文档使用 `world_call`。原 `channel_send` 任务通知改为 `task_update`，目标填写任务的 `ref`。
 - 事件触发器 `file`，以及任务门禁里的 `file` guard。存在性改问 `doc.exists`、`db.exists`、`ws.exists` 或 L2 `@guard`。
 - L2 上的 `self.files`、`self.tasks` 和 `TaskView`。处理器使用 `self.tx`、`self.docs`、`self.workspaces`，门禁只接收标量参数。
 - 第二套对话对象 Thread。任务讨论就是 Task Channel。
@@ -150,13 +150,13 @@ scenarios/<name>/
 
 模板名匹配 `[A-Za-z_][A-Za-z0-9_-]{0,63}`。占位符只认 `{param_name}`，名称匹配 `[A-Za-z_][A-Za-z0-9_]*`。实例的 `params` 必须恰好提供这些名字，值是 JSON 标量。替换只做一遍，参数值里的花括号原样保留。标题上限 256 字节，说明上限 64 KiB（UTF-8）。
 
-实例字段：`title` + `instruction`，或 `template` + `params`，外加可选的 `assignee`、`eligible`、`tags`。实例上的指派覆盖模板。`tags` 每项匹配 `[A-Za-z0-9_.:-]{1,64}`。
+实例字段：`title` + `instruction`，或 `template` + `params`，外加可选的 `assignee`、`eligible`、`tags`、`ref`。可为初始任务或只创建一次的事件任务设置唯一的 `ref`（1–64 位，字符与标签相同）。任务更新用它定位具体任务。实例上的指派覆盖模板。`tags` 每项匹配 `[A-Za-z0-9_.:-]{1,64}`。
 
 运行期统一一条生命周期：先创建 Task。`eligible` 任务停在 `unassigned`，`channel_id` 为空，等领单轮里的 `claim`。`assignee` 任务由控制面完成初始认领并进入 `active`。两种路径都在第一次进入 `active` 时懒建 1:1 Task Channel，只拉入当前执行者和该状态的 `wake` 目标。
 
 ### events
 
-每条规则有 `id`、`trigger`、`actions`，可选 `blocking`、`max_fires`（默认 `1`，或 `null` 表示不封顶）、`cooldown_seconds`（默认 `0`）。`at` 的 `blocking` 默认为 `true`，且 `max_fires` 必须为 `1`；其他触发器的 `blocking` 默认为 `false`。动作以 `system` 身份按序执行：不受 Agent RBAC 拦截，仍受模式、乐观锁和 `@invariant` 约束。回执按 `(event_id, fire_no, step_idx)` 落盘。
+每条规则有 `id`、`trigger`、`actions`，可选 `blocking`、`max_fires`（默认 `1`，或 `null` 表示不封顶）、`cooldown_seconds`（默认 `0`）。所有触发器的 `blocking` 默认为 `false`。实验空闲时可以在事件触发前结束。需要等待的规则可显式设置 `blocking: true`。`at` 的 `max_fires` 必须为 `1`。动作以 `system` 身份按序执行：不受 Agent RBAC 拦截，仍受模式、乐观锁和 `@invariant` 约束。回执按 `(event_id, fire_no, step_idx)` 落盘。
 
 触发器只有三种：
 
@@ -175,7 +175,7 @@ scenarios/<name>/
 | `world_call` | `op`，可选 `params`。若有 `payload_src`（必须位于 `events/` 内），则必须同时给出 `payload_param`。`payload_format` 为 `jsonl`、`json` 或 `text`；省略时按扩展名默认。文件内容注入到该参数，不让处理器自己去读目录。 |
 | `task_create` | 与一条任务实例相同的字段（模板或标题说明，外加指派）。 |
 | `task_transition` | `transition`，以及 `task_id` 或 `match`（`template` / `tag` / `state` / `phase`）。可选 `note`。 |
-| `channel_send` | `channel`（协作频道名，或 `task:<任务引用>`）、非空 `body`。正文不超过消息字节上限（默认 32,000）。系统消息只携带这条正文，不会代读受限文档。 |
+| `task_update` | `task` 填任务实例的 `ref`，`body` 填更新正文（非空，默认上限 32,000 字节）。更新发到该任务的频道。若任务尚未创建或领取，平台暂存更新，频道建立后按顺序投递。未建立频道的更新不会阻止实验结束。 |
 
 ```json
 {

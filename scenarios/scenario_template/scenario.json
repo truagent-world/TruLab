@@ -18,7 +18,7 @@
       },
       {
         "name": "Reviewer",
-        "role": "审签复核者：值守 alerts 与 mention_only 的 review-desk，用 db.query 查看 HOLD 分配单并调用 world decide_allocation 裁决，用 doc.create 在 decisions 集合写入 final_decision（doc_id 为 decisions/final_decision），并执行 approve_close 结案。",
+        "role": "审签复核者：在任务频道接收分配单更新，并值守 mention_only 的 review-desk，用 db.query 查看 HOLD 分配单并调用 world decide_allocation 裁决，用 doc.create 在 decisions 集合写入 final_decision（doc_id 为 decisions/final_decision），并执行 approve_close 结案。",
         "groups": [
           "reviewers"
         ]
@@ -110,7 +110,8 @@
           "resource_id": "RES-A",
           "units": 4,
           "summary": "Batch A baseline allocation"
-        }
+        },
+        "ref": "REQ-1"
       },
       {
         "template": "process_request",
@@ -119,7 +120,8 @@
           "resource_id": "RES-B",
           "units": 3,
           "summary": "Batch B baseline allocation"
-        }
+        },
+        "ref": "REQ-2"
       }
     ],
     "world": {
@@ -241,17 +243,65 @@
     },
     "events": [
       {
-        "id": "ev_hold_notify",
+        "id": "ev_hold_REQ-1",
         "trigger": {
           "type": "world",
-          "op": "has_pending_holds",
-          "params": {}
+          "op": "db.exists",
+          "params": {
+            "table": "allocations",
+            "where": {
+              "req_id": "REQ-1",
+              "status": "HOLD"
+            }
+          }
         },
         "actions": [
           {
-            "type": "channel_send",
-            "channel": "alerts",
-            "body": "[系统监测] 检测到至少一笔待审 HOLD 分配单，请使用 `world db.query`（参数 `{\"table\": \"allocations\", \"where\": {\"status\": \"HOLD\"}}`）核查并执行 `decide_allocation` 裁决。"
+            "type": "task_update",
+            "task": "REQ-1",
+            "body": "[系统监测] REQ-1 已有待审 HOLD 分配单。请用 world db.query 核查本单，再执行 decide_allocation 裁决。"
+          }
+        ]
+      },
+      {
+        "id": "ev_hold_REQ-2",
+        "trigger": {
+          "type": "world",
+          "op": "db.exists",
+          "params": {
+            "table": "allocations",
+            "where": {
+              "req_id": "REQ-2",
+              "status": "HOLD"
+            }
+          }
+        },
+        "actions": [
+          {
+            "type": "task_update",
+            "task": "REQ-2",
+            "body": "[系统监测] REQ-2 已有待审 HOLD 分配单。请用 world db.query 核查本单，再执行 decide_allocation 裁决。"
+          }
+        ]
+      },
+      {
+        "id": "ev_hold_REQ-3",
+        "trigger": {
+          "type": "world",
+          "op": "db.exists",
+          "params": {
+            "table": "allocations",
+            "where": {
+              "req_id": "REQ-3",
+              "status": "HOLD"
+            }
+          }
+        },
+        "actions": [
+          {
+            "type": "task_update",
+            "task": "REQ-3",
+            "body": "[系统监测] REQ-3 已有待审 HOLD 分配单。请用 world db.query 核查本单，再执行 decide_allocation 裁决。"
           }
         ]
       },
@@ -289,7 +339,8 @@
               "resource_id": "RES-A",
               "units": 4,
               "summary": "Follow-up request after scheduled restock"
-            }
+            },
+            "ref": "REQ-3"
           }
         ]
       },
@@ -304,8 +355,18 @@
         },
         "actions": [
           {
-            "type": "channel_send",
-            "channel": "workspace",
+            "type": "task_update",
+            "task": "REQ-1",
+            "body": "[系统通知] Reviewer 已创建最终决策文档 `decisions/final_decision`，请相关任务按需完成 `approve_close` 结案。"
+          },
+          {
+            "type": "task_update",
+            "task": "REQ-2",
+            "body": "[系统通知] Reviewer 已创建最终决策文档 `decisions/final_decision`，请相关任务按需完成 `approve_close` 结案。"
+          },
+          {
+            "type": "task_update",
+            "task": "REQ-3",
             "body": "[系统通知] Reviewer 已创建最终决策文档 `decisions/final_decision`，请相关任务按需完成 `approve_close` 结案。"
           }
         ]

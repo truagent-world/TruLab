@@ -20,9 +20,90 @@ from maslab.runtime.environment import AgentRun
 from maslab.observability.event_trace import EventTrace
 from maslab.observability.runtime_events import observe_runtime_event
 from maslab.observability.merge import attempts
-from maslab.workflow.events import _clock_active, stage_events, tick_events, validate_events
+from maslab.workflow.events import _clock_active, has_pending_blocking_events, stage_events, tick_events, validate_events
 from maslab.runtime.registry import RunRegistry
+from maslab.workflow.tasks import Tasks
 from maslab.protocol.errors import RegistryError
+
+
+def timer(name, seconds, *actions, **options):
+    return {"id": name, "trigger": {"type": "at", "seconds": seconds}, "actions": list(actions), **options}
+
+
+def notice(body):
+    return {"type": "task_update", "task": "case", "body": body}
+
+
+class TaskUpdateTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.registry = RunRegistry(self.root / "Run", create=True)
+        self.client = Mock()
+        self.client.create_channel.return_value = {"id": "case-channel"}
+        self.client.post_message.side_effect = lambda cid, body, random_id: {"id": random_id}
+        self.tasks = Tasks(self.registry, self.client)
+        self.controller = SimpleNamespace(registry=self.registry, client=self.client, tasks=self.tasks,
+                                          observer=Mock(), auto_run=True, runtime_ready=lambda aid: True)
+        with self.registry.transaction() as state:
+            state["agents"]["a"] = {"name": "Writer"}
+        self.create = {"type": "task_create", "ref": "case", "title": "Review",
+                       "instruction": "Check the draft", "eligible": ["*"]}
+
+    def validate(self, rules, tasks=()):
+        return validate_events(rules, self.root, groups=set(), agent_names={"Writer"}, tasks=list(tasks))
+
+    def install(self, rules):
+        events = stage_events(self.root, self.registry.directory, self.validate(rules), agents={"Writer": "a"})
+        with self.registry.transaction() as state:
+            state["config"]["events"] = events
+
+    def test_early_updates_survive_reopen_and_only_reach_the_selected_task(self):
+        self.install([timer("news", 0, notice("First"), notice("Second")),
+                      timer("create", 1, self.create), timer("active", 2, notice("Third"))])
+        self.tasks.create("Review", "Another task with the same title", eligible=["*"])
+        tick_events(self.controller, now=10)
+        self.client.post_message.assert_not_called()
+        self.assertFalse(has_pending_blocking_events(self.registry.read()))
+
+        # Reopen from disk before the target exists, then claim the task after it is created.
+        self.registry = RunRegistry(self.registry.directory)
+        self.controller.registry = self.registry
+        self.controller.tasks = Tasks(self.registry, self.client)
+        created = tick_events(self.controller, now=11)[0]["actions"][0]
+        self.assertIsNone(created["channel_id"])
+        self.controller.tasks.transition(created["task_id"], "a", "claim")
+        tick_events(self.controller, now=12)
+        tick_events(self.controller, now=13)
+        updates = [call for call in self.client.post_message.call_args_list
+                   if call.kwargs["random_id"].startswith("event-")]
+        self.assertEqual([call.args for call in updates],
+                         [("case-channel", "First"), ("case-channel", "Second"), ("case-channel", "Third")])
+        self.assertEqual(len({call.kwargs["random_id"] for call in updates}), 3)
+        self.assertEqual(self.registry.read()["pending_task_updates"], {})
+
+    def test_only_explicitly_blocking_events_hold_the_run(self):
+        self.install([timer("later", 60, self.create),
+                      timer("required", 1, {"type":"agent_wake","agent":"Writer"}, blocking=True)])
+        self.controller.set_agent_enabled = Mock()
+        self.assertTrue(has_pending_blocking_events(self.registry.read()))
+        tick_events(self.controller, now=10)
+        tick_events(self.controller, now=11)
+        self.assertFalse(has_pending_blocking_events(self.registry.read()))
+
+    def test_rejects_missing_ambiguous_and_obsolete_targets(self):
+        with self.assertRaisesRegex(RegistryError, "未声明"):
+            self.validate([timer("bad", 0, notice("Hi"))])
+        with self.assertRaisesRegex(RegistryError, "唯一"):
+            self.validate([timer("dup", 0, self.create)], tasks=[{"ref":"case"}])
+        with self.assertRaisesRegex(RegistryError, "重复创建"):
+            self.validate([{"id":"loop", "trigger":{"type":"task","state":"done"}, "actions":[self.create],
+                            "max_fires":None}])
+        with self.assertRaisesRegex(RegistryError, "不支持"):
+            self.validate([timer("old", 0, {"type":"channel_send","channel":"general","body":"Hi"})])
+        with self.assertRaisesRegex(RegistryError, "不能为空"):
+            self.validate([timer("empty", 0, notice(" "))], tasks=[{"ref":"case"}])
 
 
 class RuntimeTests(unittest.TestCase):
@@ -249,15 +330,15 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
                   'actions': [{'type': kind, 'agent': 'External'}]}
                  for i, kind in enumerate(('agent_wake', 'agent_suspend'))]
         def validate(items):
-            return validate_events(items, self.root, groups=set(), channel_names=set(), agent_names={'External'})
+            return validate_events(items, self.root, groups=set(), tasks=[], agent_names={'External'})
         with self.assertRaisesRegex(RegistryError, 'Agent'):
             validate([{**rules[0], 'actions': [{'type': 'agent_wake', 'agent': '*'}]}])
         staged = stage_events(self.root, controller.registry.directory, validate(rules),
-                              agents={'External':'a'}, channels={})
+                              agents={'External':'a'})
         with controller.registry.transaction() as state:
             state['config']['events'] = staged
         controller._poll_count = 1
-        self.assertFalse(controller.is_quiescent())
+        self.assertTrue(controller.is_quiescent())
         controller._spawn_thinkers(force=True)
         controller._eligible.assert_not_called()
         with patch.object(controller, 'runtime_ready', return_value=False):
@@ -277,10 +358,10 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
                    {'id': 'leave', 'trigger': {'type': 'world', 'op': 'shift_ended'},
                     'actions': [{'type': 'agent_suspend', 'agent': 'External'}]}]
         rules = validate_events(actions, self.root, groups=set(), agent_names={'External'},
-                                channel_names=set(), task_states={'done'}, has_world=True)
+                                tasks=[], task_states={'done'}, has_world=True)
         with controller.registry.transaction() as state:
             state['config']['events'] = stage_events(self.root, controller.registry.directory, rules,
-                                                     agents={'External':'a'}, channels={})
+                                                     agents={'External':'a'})
             state['tasks']['t'] = {'status':'done', 'assignee_agent_id':'a'}
         controller.check_world = Mock(return_value=False)
         self.assertEqual([e['event_id'] for e in tick_events(controller)], ['arrive'])

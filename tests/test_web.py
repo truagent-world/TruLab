@@ -20,6 +20,8 @@ class WebTests(unittest.TestCase):
             config, _, _ = load_template(target)
             self.assertFalse(config['agents'][0]['enabled'])
             self.assertEqual(config['events'][-1]['actions'], [{'type':'agent_wake','agent':config['agents'][0]['name']}])
+            self.assertEqual(config['events'][-2]['actions'], [
+                {'type':'task_update','task':config['tasks'][0]['ref'],'body':'更新'}])
             self.assertEqual(len(config['tasks']), 2)
             self.assertEqual(config['world']['handler'], 'world/handler.py')
 

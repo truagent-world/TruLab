@@ -15,7 +15,7 @@
 | **多态状态机 + 字符串 `world` 门禁** | `open: unassigned`、`claimed: active`、`in_review`（active，`wake: ["reviewers"]`）、`done: terminal`；单源迁移的 `from` 是字符串；`approve_close` 使用 `"guard": "has_decided_allocation"` |
 | **可复用任务模板与外部覆写** | `task_templates.process_request`（`eligible: ["operators"]`，无 `channel`）配合 `examples/tasks_overlay.json`（`--tasks-file`） |
 | **两层服务型资源** | L1：`world/seed.sql`（`database.defaults.read_by: ["*"]`）+ 文档 `guidelines`、`restock_notice`、集合 `worklogs` 与 `decisions`；L2：`world/handler.py` |
-| **声明式事件规则（`Trigger × Action[]`）** | `ev_hold_notify`（`world` `has_pending_holds` → `channel_send`）、`ev_timed_restock`（`at` 60s：`system_restock` + `doc.write` + `task_create`）、`ev_handoff_detected`（`world` `doc.exists` `decisions/final_decision`） |
+| **声明式事件规则（`Trigger × Action[]`）** | `ev_hold_REQ-1/2/3`（按申请单检查 `db.exists`，通过 `task_update` 通知对应任务）、`ev_timed_restock`（`at` 60s：`system_restock` + `doc.write` + `task_create`）、`ev_handoff_detected`（`world` `doc.exists` `decisions/final_decision`） |
 
 ---
 
@@ -78,7 +78,7 @@ python3 -m maslab view TemplateRun
 本目录同时给出两档入口：
 
 - **L1 零代码配套示例**：`examples/minimal_db_scenario.json`（`schema_version: "3.0"`）只声明 `db.get` / `db.update`，用 `--db scenarios/scenario_template/world/seed.sql` 校验或导入，不需要 `world/handler.py`，也不声明 `database.invariants`。
-- **L1 + L2**：根目录 `scenario.json` 在同一份 `world/handler.py` 上同时服务 Agent 可见动作（`reserve_resource`、`decide_allocation`、`system_restock`）和内部 `@guard`。`has_pending_holds` 与 `has_decided_allocation` 不出现在 Agent 的 `world help` 里，但仍作为 `approve_close` 的状态机门禁和 `ev_hold_notify` 的 `type: world` 触发器。`ev_handoff_detected` 在 Reviewer `doc.create` 出 `decisions/final_decision` 之后才为真。
+- **L1 + L2**：根目录 `scenario.json` 在同一份 `world/handler.py` 上同时服务 Agent 可见动作（`reserve_resource`、`decide_allocation`、`system_restock`）和内部 `@guard`。`approve_close` 使用内部 guard `has_decided_allocation` 检查审批记录。各申请单的 HOLD 通知使用 `db.exists`。`ev_handoff_detected` 在 Reviewer `doc.create` 出 `decisions/final_decision` 之后才为真。
 
 可按需追加：
 - **只读外部挂载（`config.world.mounts`）**：`"mounts": {"web": {"preset": "web_readonly", "allowed_by": ["group:reviewers"], "allowed_domains": ["..."]}}` 暴露 `web.fetch`。

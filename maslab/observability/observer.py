@@ -83,7 +83,7 @@ class Observer:
             if event.get('type')=='result.saved' and event.get('data',{}).get('result_id'):
                 self._results[event['data']['result_id']]={k:event.get(k) for k in ('agent_id','channel_id','invocation_id')}
                 self._results[event['data']['result_id']]['source_run_id']=event.get('run_id')
-            if event.get('type')=='message.sent' and event.get('data',{}).get('sender_type')=='system':
+            if event.get('type')=='message.sent' and event.get('data',{}).get('sender_type') in ('scheduled_event','system'):
                 receipt=event['data'].get('receipt') or {}
                 mid=receipt.get('messageId') or receipt.get('id')
                 if mid:self._system_publications.add((event.get('channel_id'),mid))
@@ -355,13 +355,8 @@ class Observer:
         self.request_export()
 
     def event_message(self,channel_id,body,receipt,**metadata):
-        fields=self.channel_scope(channel_id)
-        self.trace.emit('message.sent',channel_id=channel_id,
-            platform_task_id=metadata.get('platform_task_id') or fields['platform_task_id'],
-            channel_kind=fields['channel_kind'],channel_name=fields['channel_name'],
-            data={'sender':'scheduled_event','sender_type':'scheduled_event',
-            'content':body,'receipt':receipt,**_scope_data(fields),**metadata})
-        self.request_export()
+        self.system_publication(channel_id, body, receipt, sender='scheduled_event',
+                                sender_type='scheduled_event', **metadata)
 
     def event_fired(self,detail):
         self.trace.emit('scenario.event_fired',channel_id=detail.get('channel_id'),

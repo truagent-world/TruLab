@@ -13,10 +13,14 @@ TEXT_LIMITS = {"title": 256, "instruction": 64 * 1024}
 _TEMPLATE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
 _FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}|[{}]")
 _TAG_RE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
-_TASK_FIELDS = frozenset({"title", "instruction", "assignee", "eligible", "tags", "template"})
+_TASK_FIELDS = frozenset({"title", "instruction", "assignee", "eligible", "tags", "template", "ref"})
 _TEMPLATE_FIELDS = frozenset({"title", "instruction", "assignee", "eligible", "tags"})
-_INSTANCE_FIELDS = frozenset({"template", "params", "assignee", "eligible", "tags"})
+_INSTANCE_FIELDS = frozenset({"template", "params", "assignee", "eligible", "tags", "ref"})
 _REMOVED_ASSIGNEE = frozenset({"*", "assignee", "eligible", "system", "board", "member"})
+
+
+def task_ref_key(ref: str) -> str:
+    return f"scenario-task:{ref}"
 
 
 def _render(text, params, required, field):
@@ -149,16 +153,16 @@ def expand_task(spec, templates):
     if "assignee" in spec and "eligible" in spec:
         raise RegistryError("Task 不能同时指定 assignee 与 eligible")
     if "template" not in spec:
-        if set(spec) - {"title", "instruction", "assignee", "eligible", "tags"}:
+        if set(spec) - (_TASK_FIELDS - {"template"}):
             raise RegistryError("Task 包含未知字段")
-        task = {key: spec[key] for key in ("title", "instruction") if key in spec}
+        task = {key: spec[key] for key in ("title", "instruction", "ref") if key in spec}
         task.update(_assignment_from(spec))
         if "tags" in spec:
             task["tags"] = spec["tags"]
         return task
 
     if set(spec) - _INSTANCE_FIELDS:
-        raise RegistryError("模板 Task 仅支持 template、params、assignee、eligible、tags")
+        raise RegistryError("模板 Task 仅支持 template、params、assignee、eligible、tags、ref")
     name = spec["template"]
     if not isinstance(name, str) or name not in templates:
         raise RegistryError("Task 引用了未知模板")
@@ -185,6 +189,8 @@ def expand_task(spec, templates):
         "instruction": template.get("instruction"),
         "template": name,
     }
+    if "ref" in spec:
+        task["ref"] = spec["ref"]
     if "assignee" in spec or "eligible" in spec:
         task.update(_assignment_from(spec))
     else:
@@ -219,6 +225,8 @@ def validate_task(
     _reject_channel(task, "Task")
     if set(task) - _TASK_FIELDS:
         raise RegistryError("Task 包含未知字段")
+    if "ref" in task and (not isinstance(task["ref"], str) or not _TAG_RE.fullmatch(task["ref"])):
+        raise RegistryError("Task ref 必须为 1–64 位字母、数字、点、冒号、下划线或短横线")
     if "template" in task:
         template_name = task["template"]
         if not isinstance(template_name, str) or not _TEMPLATE_NAME.fullmatch(template_name):

@@ -36,7 +36,7 @@ flowchart LR
     REV -->|conclude<br/>PI · guard: Critic 已 APPROVED| DONE["concluded<br/>(terminal)"]
 ```
 
-状态机使用 v3 节点唤醒：清单里的 `wake` / `by` 是无前缀选择器，加载后解析为 `group:`。`team_meeting`、`experimenting`、`critique_review` 在节点上声明 `wake`，转换上的 `guard` 写成操作名字符串（`has_approved_hypothesis`、`has_verified_experiment`、`has_approved_review`）。任务首次进入 active 后使用 Task Channel。两条 `at` 事件省略默认的 `blocking: true` 与 `max_fires: 1`，运行时仍按定时事件阻塞直到触发。
+状态机使用 v3 节点唤醒：清单里的 `wake` / `by` 是无前缀选择器，加载后解析为 `group:`。`team_meeting`、`experimenting`、`critique_review` 在节点上声明 `wake`，转换上的 `guard` 写成操作名字符串（`has_approved_hypothesis`、`has_verified_experiment`、`has_approved_review`）。任务首次进入 active 后使用 Task Channel。两条 `at` 事件各触发一次。未到触发时间时，实验可按空闲退出条件结束。
 
 ### 1. 五角色分工与私有参考资料（`world doc.read` `private/<Agent>/...`）
 
