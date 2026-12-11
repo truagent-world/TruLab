@@ -49,6 +49,19 @@ assert.equal(config.tasks[0].assignee,'Reviewer');
 assert.ok(!('eligible' in config.tasks[0]));
 Object.assign(task,{assignment:'eligible',allAgents:false,agents:['a']});
 assert.deepEqual(serialize(simple,new Map()).config.tasks[0].eligible,['Editor']);
+simple.agents[1].enabled=false;
+simple.events=['agent_wake','agent_suspend'].map((type,i)=>({id:'event'+i,seconds:10+i,type,agentId:'b'}));
+assert.deepEqual(validate(simple,new Map()),[]);
+config=serialize(simple,new Map()).config;
+assert.equal(config.agents[1].enabled,false);
+assert.deepEqual(config.events.map(e=>e.actions),[
+  [{type:'agent_wake',agent:'Reviewer'}],[{type:'agent_suspend',agent:'Reviewer'}]]);
+simple.events[0].agentId='missing';
+assert.ok(validate(simple,new Map()).some(e=>e.target==='event0'));
 // Python also consumes this exact frontend payload through the current scenario loader.
-if (process.argv.includes('--emit')) process.stdout.write(JSON.stringify(result));
+if (process.argv.includes('--emit')) {
+  draft.agents[0].enabled=false;
+  draft.events=[{id:'activate',seconds:1,type:'agent_wake',agentId:draft.agents[0].id}];
+  process.stdout.write(JSON.stringify(serialize(draft,files)));
+}
 else console.log('PASS: frontend preset, assets, permissions, task fields and output paths match current backend');

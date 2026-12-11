@@ -10,6 +10,7 @@ from pathlib import Path
 
 from maslab.runtime.adapters import ProcessRuntime
 from maslab.runtime.harness import DshHarness
+from maslab.runtime.interface import AgentRuntime
 
 
 def validate_config(value):
@@ -88,7 +89,7 @@ class RuntimeRouter:
         spec = self.spec(aid)
         return bool(self.credential(aid) if spec.get('credential_env') else keys.get(aid)) if spec['kind'] in ('dsh', 'pi') or spec.get('credential_env') else True
 
-    def adapter(self, aid):
+    def adapter(self, aid) -> AgentRuntime:
         with self._lock:
             if aid not in self.adapters:
                 spec = self.spec(aid)
@@ -102,6 +103,14 @@ class RuntimeRouter:
 
     def turn(self, aid, *args, **kwargs):
         return self.adapter(aid).turn(aid, *args, **kwargs)
+
+    def interrupt_agent(self, aid):
+        self.adapter(aid).cancel_all()
+
+    def allow_agent(self, aid):
+        with self._lock:
+            if not self._stopped:
+                self.adapter(aid).allow_runs()
 
     def cancel_all(self):
         with self._lock:
@@ -123,7 +132,7 @@ def for_run(directory, config_path=None, timeout=None, runtime=None):
             raise ValueError('已有 Run 的 runtime 绑定不可改变，请创建新的 Run')
         return RuntimeRouter(saved, timeout=timeout, runtime=runtime)
     if not config_path:
-        return DshHarness(timeout=timeout, runtime=runtime)
+        return RuntimeRouter({}, timeout=timeout, runtime=runtime)
     if (Path(directory) / 'state.json').exists():
         raise ValueError('已有 Run 未记录 runtime 绑定，不能改用其他实现；请新建 Run')
     config = load_config(config_path)

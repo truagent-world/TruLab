@@ -68,7 +68,7 @@ World 只识别 `Agent`、`Group` 与 `system`。它不读取频道成员，也�
 
 - **调度**：同一 Agent 在所有频道上严格串行，不同 Agent 并行。每个 `(Agent, Channel)` 使用独立的 `dsh` 会话，目录为 `sandboxes/<agent_id>/sessions/<channel_id>/`。
 - **领单轮**：尚未指派的池任务不把全员灌进空频道。空闲的合格 Agent 进入轻量竞争轮 `__claim_queue__`。这一轮不暴露 `world` 工具，并按 `max_claims_per_turn` 做原子占位。抢到之后才进入该任务的 Task Channel。定向 `assignee` 的任务由控制面直接激活，不经过领单轮。
-- **EventEngine** 是 3×4 的纯控制面：触发器 `at`、`world`、`task`（按 `template` / `tag` / `state` / `phase`）乘以动作 `world_call`（可用 `payload_src` 把 `events/` 文件直接注入参数）、`task_create`、`task_transition`、`channel_send`。
+- **EventEngine** 支持三种触发条件和六种动作。触发器 `at`、`world`、`task`（按 `template` / `tag` / `state` / `phase` 筛选）均可搭配 `world_call`（可用 `payload_src` 把 `events/` 文件直接注入参数）、`task_create`、`task_transition`、`channel_send`、`agent_wake` 和 `agent_suspend`。
 - **平台安全不变量（D2.5）**：进频道或被 `@` 不会获得 World 权限；拥有相同资源权限也不会自动打通聊天。白名单系统消息只写状态名、角色名和资源 ID，不会把受限世界正文展开进频道。`maslab validate` 在展开后打印静态跨平面警告，运行期不提权、不拦截聊天：
   - `WORKFLOW_DEADLOCK_RISK`
   - `BLIND_REVIEW_RISK`

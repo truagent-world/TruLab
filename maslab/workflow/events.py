@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Control-plane events: at / world / task triggers and four system actions."""
+"""Control-plane events: at / world / task triggers and system actions."""
 
 import json
 import os
@@ -244,6 +244,11 @@ def _validate_action(
         elif "payload_param" in action or "payload_format" in action:
             raise RegistryError(f"Event {eid} actions[{idx}] payload_param 仅能与 payload_src 一起使用")
         return normalized
+    if atype in ("agent_wake", "agent_suspend"):
+        agent = action.get("agent")
+        if set(action) != {"type", "agent"} or not isinstance(agent, str) or agent not in agent_names:
+            raise RegistryError(f"Event {eid} actions[{idx}] {atype} 需要一个已声明的具体 Agent 名称")
+        return {"type": atype, "agent": agent}
     if atype == "task_create":
         spec = {key: value for key, value in action.items() if key != "type"}
         task = expand_task(spec, task_templates)
@@ -412,6 +417,8 @@ def stage_events(
                 if staged_payload and not staged["payload_format"]:
                     staged["payload_format"] = _default_payload_format(action["payload_src"])
                 staged_actions.append(staged)
+            elif atype in ("agent_wake", "agent_suspend"):
+                staged_actions.append({**action, "agent_id": agents[action["agent"]]})
             elif atype == "task_create":
                 item = {"type": "task_create", "title": action["title"], "instruction": action["instruction"]}
                 for key in ("assignee", "eligible", "template", "tags"):
@@ -656,7 +663,14 @@ def _exec_channel_send(controller, event: dict, fire_no: int, step_idx: int, act
     }
 
 
+def _exec_agent_enabled(controller, event: dict, fire_no: int, step_idx: int, action: dict) -> dict:
+    controller.set_agent_enabled(action["agent_id"], action["type"] == "agent_wake")
+    return {"type": action["type"], "agent_id": action["agent_id"]}
+
+
 ACTION_EXECUTORS = {
+    "agent_wake": _exec_agent_enabled,
+    "agent_suspend": _exec_agent_enabled,
     "world_call": _exec_world_call,
     "task_create": _exec_task_create,
     "task_transition": _exec_task_transition,
@@ -711,9 +725,7 @@ def _clock_active(controller, state: dict) -> bool:
     agents = state.get("agents") or {}
     if not agents:
         return True
-    keys = getattr(controller, "api_keys", {})
-    ready = getattr(controller, 'runtime_ready', lambda aid: aid in keys)
-    return all(ready(aid) for aid in agents)
+    return all(controller.runtime_ready(aid) for aid, agent in agents.items() if agent.get("enabled", True))
 
 
 def has_pending_blocking_events(state: dict) -> bool:

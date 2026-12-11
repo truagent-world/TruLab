@@ -131,11 +131,10 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             key = original_keys[matches[0]]
         if template is not None:
             initialize(session, template, None, prepared=prepared)
-        if hasattr(harness, 'validate_agents'):
-            harness.validate_agents()
+        harness.validate_agents()
         if key:
             for aid in session.registry.read()["agents"]:
-                if not hasattr(harness, 'kind_for') or harness.kind_for(aid) == 'dsh':
+                if harness.kind_for(aid) == 'dsh':
                     session.bind_key(aid, key)
         if args.init_only:
             print(f"Run {args.id} 已初始化；文件和会话不会在恢复时重置。")

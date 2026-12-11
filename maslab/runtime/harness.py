@@ -5,6 +5,7 @@ reads a credential file or calls the model HTTP API itself.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -468,30 +469,26 @@ def _run(
     event_sink=None,
     process_env=None,
 ) -> subprocess.CompletedProcess[str]:
-    if harness is not None and harness._stop:
-        raise HarnessStopped("harness stopped")
     env = dict(process_env) if process_env is not None else (_deepseek_env(api_key) if expose_key else _base_env(api_key))
     if extra_env:
         env.update(extra_env)
-    try:
-        proc = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=workspace,
-            env=env,
-            text=True,
-            start_new_session=True,
-        )
-    except OSError as exc:
-        raise HarnessUnavailable(str(exc)) from exc
-    if harness is not None:
-        with harness._proc_lock:
-            if harness._stop:
-                _kill_process_group(proc)
-                proc.wait()
-                raise HarnessStopped("harness stopped")
+    with harness._proc_lock if harness is not None else nullcontext():
+        if harness is not None and harness._stop:
+            raise HarnessStopped("harness stopped", reason="cancelled")
+        try:
+            proc = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=workspace,
+                env=env,
+                text=True,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise HarnessUnavailable(str(exc)) from exc
+        if harness is not None:
             harness._procs.append(proc)
     stdout_parts, stderr_parts = [], []
     stream = {"json_errors":0, "callback_errors":0, "partial_final_line":False, "read_errors":0}

@@ -18,6 +18,8 @@ class WebTests(unittest.TestCase):
             shutil.copytree(web.ROOT / 'scenarios/openlibrary_sampled', target)
             (target / 'scenario.json').write_text(json.dumps(manifest))
             config, _, _ = load_template(target)
+            self.assertFalse(config['agents'][0]['enabled'])
+            self.assertEqual(config['events'][-1]['actions'], [{'type':'agent_wake','agent':config['agents'][0]['name']}])
             self.assertEqual(len(config['tasks']), 2)
             self.assertEqual(config['world']['handler'], 'world/handler.py')
 
@@ -136,7 +138,7 @@ class WorkerTests(unittest.TestCase):
             session.registry.read.return_value={'agents':{'a1':{'name':'ImportOp'}},'tasks':{'t1':{'phase':phase}}}
             session.api_keys={}
             payload={'job':str(job),'api_key':'sk-test-only-not-real','duration':60}
-            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('maslab.engine.repl.connect'),patch('maslab.engine.controller.RunController',return_value=session),patch('maslab.runtime.harness.DshHarness'),patch('maslab.scenario.initialize'),patch('maslab.engine.repl._loop',side_effect=loop_error):
+            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('maslab.engine.repl.connect'),patch('maslab.engine.controller.RunController',return_value=session),patch('maslab.scenario.initialize'),patch('maslab.engine.repl._loop',side_effect=loop_error):
                 main()
             status=json.loads((job/'status.json').read_text())
             self.assertNotIn(payload['api_key'],(job/'status.json').read_text())

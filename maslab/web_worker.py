@@ -31,13 +31,12 @@ def main():
     try:
         status('initializing')
         from maslab.engine.controller import RunController
-        from maslab.runtime.harness import DshHarness
         from maslab.engine.repl import connect, _loop
         from maslab.scenario import initialize
         def no_prompt(_):
             raise RuntimeError('请先在终端完成隔离环境的管理员权限配置')
         from maslab.runtime.router import for_run
-        harness = for_run(run, request['runtimes']) if request.get('runtimes') else DshHarness()
+        harness = for_run(run, request.get('runtimes'))
         session = RunController(connect(), harness, run, create=True, read_secret=no_prompt)
         stage = "准备隔离环境"
         note = session.prepare_admin()
@@ -45,11 +44,11 @@ def main():
             raise RuntimeError(note)
         stage = '初始化场景'
         initialize(session, root / 'scenario')
-        if hasattr(harness, 'validate_agents'): harness.validate_agents()
+        harness.validate_agents()
         # Use existing runtime's short-lived protected key files, without bind_key's saved key store.
         session.observer.trace.register_secret(key)
         for aid in session.registry.read()['agents']:
-            if key and (chosen is not None or not hasattr(harness, 'kind_for') or harness.kind_for(aid) == 'dsh'):
+            if key and (chosen is not None or harness.kind_for(aid) == 'dsh'):
                 session.api_keys[aid] = key
                 session.harness.set_api_key(aid, key)
         stage = '执行 Agent'

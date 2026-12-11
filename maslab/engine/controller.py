@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Run commands, flat channel scheduling, and durable Agent conversations."""
 
+from collections import defaultdict
 from contextlib import nullcontext
 import getpass
 import queue
@@ -32,8 +33,8 @@ from maslab.protocol.policy import ContextPolicy
 from maslab.protocol.runtime_config import RuntimeConfig
 from maslab.raft.client import RaftError
 from maslab.runtime.environment import EnvError, RunEnvironment
-from maslab.runtime.harness import HarnessError
-from maslab.runtime.interface import AgentRuntime
+from maslab.runtime.harness import HarnessError, HarnessStopped
+from maslab.runtime.router import RuntimeRouter, for_run
 from maslab.runtime.key_store import load_keys, save_keys
 from maslab.runtime.registry import RunRegistry
 from maslab.runtime.tools import TaskServer
@@ -49,7 +50,7 @@ class RunController:
     def __init__(
         self,
         client,
-        harness: AgentRuntime,
+        harness: RuntimeRouter,
         directory,
         *,
         create=False,
@@ -76,6 +77,8 @@ class RunController:
         self.world = None
         self._notes = queue.Queue()
         self._thinking_agents = set()
+        self._agent_locks = defaultdict(threading.RLock)
+        self._interrupted_agents = set()
         self._retry_after = {}
         self._schedule_elapsed = None
         self._schedule_last_tick = None
@@ -114,8 +117,7 @@ class RunController:
 
     def reload(self):
         state = self.registry.read()
-        if hasattr(self.harness, 'bind'):
-            self.harness.bind(state)
+        self.harness.bind(state)
         self.agents = [{**agent, "id": aid} for aid, agent in state["agents"].items()]
         self.channels = [{**channel, "id": cid} for cid, channel in state["channels"].items()]
         self._ensure_world_loaded(state)
@@ -327,6 +329,9 @@ class RunController:
         return tool_router.task_receipts(self)
 
     def tool_dispatch(self, aid, request):
+        with self._agent_locks[aid]:
+            if aid in self._interrupted_agents or not self.registry.read()["agents"][aid].get("enabled", True):
+                raise RegistryError("Agent 已暂停")
         return tool_router.tool_dispatch(self, aid, request)
 
     def transition_task(self, task_id, aid, action, *, note=None, from_tool=False):
@@ -358,7 +363,23 @@ class RunController:
         safe = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:23] or kind
         return f"{safe}-{uuid4().hex[:8]}"
 
-    def create_agent(self, name, role="", api_key=None):
+    def set_agent_enabled(self, aid, enabled):
+        with self._agent_locks[aid]:
+            with self.registry.transaction() as state:
+                state["agents"][aid]["enabled"] = enabled
+            if not enabled:
+                with self.lock:
+                    self._retry_after.pop(aid, None)
+                    running = aid in self._thinking_agents
+                if running:
+                    self._interrupted_agents.add(aid)
+                    self.harness.interrupt_agent(aid)
+
+    def _check_turn(self, aid):
+        if aid in self._interrupted_agents:
+            raise HarnessStopped("Agent 回合已中断", reason="cancelled")
+
+    def create_agent(self, name, role="", api_key=None, *, enabled=True):
         if any(agent["name"] == name for agent in self.registry.read()["agents"].values()):
             raise RegistryError("已有同名 Agent")
         agent = self.client.create_agent(
@@ -367,12 +388,12 @@ class RunController:
         )
         aid = agent["id"]
         with self.registry.transaction() as state:
-            state["agents"][aid] = {"name": name, "raft_name": agent["name"], "role": role, "groups": []}
+            state["agents"][aid] = {"name": name, "raft_name": agent["name"], "role": role, "groups": [], "enabled": enabled}
         self.env.ensure_agent(aid)
-        if api_key:
-            self.bind_key(aid, api_key)
         self._enroll_agent(aid)
         self.reload()
+        if api_key:
+            self.bind_key(aid, api_key)
         return aid
 
     def _enroll_agent(self, aid):
@@ -854,8 +875,8 @@ class RunController:
             if not op.get("receipt_sent") and not op.get("receipt_skipped"):
                 return False
         targets = self._targets()
-        for aid in (state.get("agents") or {}):
-            if not self.runtime_ready(aid):
+        for aid, agent in state["agents"].items():
+            if not agent.get("enabled", True) or not self.runtime_ready(aid):
                 continue
             for target in targets:
                 if self._eligible(aid, target, state):
@@ -868,7 +889,9 @@ class RunController:
         if self.stop_runs.is_set() or (not force and not self.auto_run):
             return
         targets = self._targets()
-        for aid in list(self.registry.read()["agents"]):
+        for aid, agent in self.registry.read()["agents"].items():
+            if not agent.get("enabled", True):
+                continue
             with self.lock:
                 if aid in self._thinking_agents or self._retry_after.get(aid, 0) > time.monotonic():
                     continue
@@ -909,15 +932,19 @@ class RunController:
                         break
             if mode is None:
                 continue
-            with self.lock:
-                if self.stop_runs.is_set() or aid in self._thinking_agents:
+            with self._agent_locks[aid]:
+                if not self.registry.read()["agents"][aid].get("enabled", True):
                     continue
-                self._thinking_agents.add(aid)
-                self._last_activity_at = time.monotonic()
-            if mode == "claim":
-                threading.Thread(target=self._work_claim, args=(aid,), daemon=True).start()
-            else:
-                threading.Thread(target=self._work, args=(aid, chosen), daemon=True).start()
+                with self.lock:
+                    if self.stop_runs.is_set() or aid in self._thinking_agents:
+                        continue
+                    self._thinking_agents.add(aid)
+                    self._last_activity_at = time.monotonic()
+                # Reopen the adapter only once the interrupted worker has exited.
+                if aid in self._interrupted_agents:
+                    self.harness.allow_agent(aid)
+                    self._interrupted_agents.remove(aid)
+            threading.Thread(target=self._work, args=(aid, chosen), daemon=True).start()
 
     def _fail_work(self, aid, target_id, exc):
         error_event = {"op": "work_failed", "agent_id": aid, "target_id": target_id, "error_type": type(exc).__name__}
@@ -939,19 +966,14 @@ class RunController:
 
     def _work(self, aid, target):
         try:
-            self.reply_once(aid, target)
+            if target is None:
+                self.claim_once(aid)
+            else:
+                self.reply_once(aid, target)
         except Exception as exc:
-            self._fail_work(aid, target["id"], exc)
-        finally:
-            with self.lock:
-                self._thinking_agents.discard(aid)
-                self._last_activity_at = time.monotonic()
-
-    def _work_claim(self, aid):
-        try:
-            self.claim_once(aid)
-        except Exception as exc:
-            self._fail_work(aid, CLAIM_TARGET_ID, exc)
+            with self._agent_locks[aid]:
+                if aid not in self._interrupted_agents:
+                    self._fail_work(aid, target["id"] if target else CLAIM_TARGET_ID, exc)
         finally:
             with self.lock:
                 self._thinking_agents.discard(aid)
@@ -1078,7 +1100,9 @@ class RunController:
         if isinstance(pending_existing, dict) and pending_existing.get("held"):
             held_pending = pending_existing
         elif pending_existing:
-            self._deliver(aid, target, pending_existing)
+            with self._agent_locks[aid]:
+                self._check_turn(aid)
+                self._deliver(aid, target, pending_existing)
             return
         state = self.registry.read()
         fsm = self.tasks.machine(state)
@@ -1182,12 +1206,14 @@ class RunController:
             pending = {"id": str(uuid4()), "body": body or "", "seen": consumed}
             if held_pending:
                 pending["held_count"] = int(held_pending.get("held_count", 0))
-            self.registry.update_progress(aid, cid, id=result.session_id or session_id, pending=pending)
-            if observer:
-                observer.saved(pending["id"])
-            if getattr(self, "trace", None):
-                self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": cid, "result_id": pending["id"]})
-            self._deliver(aid, target, pending)
+            with self._agent_locks[aid]:
+                self._check_turn(aid)
+                self.registry.update_progress(aid, cid, id=result.session_id or session_id, pending=pending)
+                if observer:
+                    observer.saved(pending["id"])
+                if getattr(self, "trace", None):
+                    self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": cid, "result_id": pending["id"]})
+                self._deliver(aid, target, pending)
         finally:
             with self.lock:
                 self.__dict__.setdefault("_active_prompt_seen", {}).pop((aid, cid), None)
@@ -1248,19 +1274,21 @@ class RunController:
                     key.unlink(missing_ok=True)
                 key = self.env.write_key(credential) if credential else None
                 result = turn(prompt, None)
-            self.registry.update_progress(
-                aid,
-                CLAIM_TARGET_ID,
-                id=result.session_id or session_id,
-                queue_seen=rev,
-                recheck_seen=recheck_rev,
-            )
-            if getattr(self, "trace", None):
-                self.trace.append({
-                    "op": "claim_turn_completed",
-                    "agent_id": aid,
-                    "claimed_ids": list(slot.get("claimed_ids") or []),
-                })
+            with self._agent_locks[aid]:
+                self._check_turn(aid)
+                self.registry.update_progress(
+                    aid,
+                    CLAIM_TARGET_ID,
+                    id=result.session_id or session_id,
+                    queue_seen=rev,
+                    recheck_seen=recheck_rev,
+                )
+                if getattr(self, "trace", None):
+                    self.trace.append({
+                        "op": "claim_turn_completed",
+                        "agent_id": aid,
+                        "claimed_ids": list(slot.get("claimed_ids") or []),
+                    })
         finally:
             with self.lock:
                 self.__dict__.setdefault("_active_claim_turns", {}).pop(aid, None)
@@ -1269,8 +1297,8 @@ class RunController:
 
     def _runtime_credentials(self, aid):
         harness = self.harness
-        kind = harness.kind_for(aid) if hasattr(harness, "kind_for") else getattr(harness, "kind", "dsh")
-        if hasattr(harness, "credential") and harness.spec(aid).get("credential_env"):
+        kind = harness.kind_for(aid)
+        if harness.spec(aid).get("credential_env"):
             credential = harness.credential(aid)
         else:
             credential = self.api_keys.get(aid)
@@ -1281,9 +1309,7 @@ class RunController:
         return kind, credential
 
     def runtime_ready(self, aid):
-        if hasattr(self.harness, 'ready'):
-            return self.harness.ready(aid, self.api_keys)
-        return aid in self.api_keys
+        return self.harness.ready(aid, self.api_keys)
 
     def _note(self, text):
         if text:
@@ -1340,12 +1366,10 @@ def run_experiment(
     agent_runtimes=None,
 ):
     rt = runtime or RuntimeConfig()
-    from maslab.runtime.router import for_run
     harness = for_run(directory, agent_runtimes, timeout=timeout if timeout is not None else rt.harness_timeout_seconds, runtime=rt)
     session = RunController(client or connect(), harness, directory, create=create, runtime=rt)
     try:
-        if hasattr(harness, 'validate_agents'):
-            harness.validate_agents()
+        harness.validate_agents()
         _loop(session, duration=duration, idle_timeout=idle_timeout, non_interactive=non_interactive)
     finally:
         session._halt_agents()

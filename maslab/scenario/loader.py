@@ -699,7 +699,7 @@ def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=
     actors = []
     for item in ir.agents:
         kwargs = {"api_key": api_key} if api_key else {}
-        aid = controller.create_agent(item["name"], item.get("role", ""), **kwargs)
+        aid = controller.create_agent(item["name"], item.get("role", ""), enabled=item.get("enabled", True), **kwargs)
         controller.env.ensure_agent(aid)
         agent_map[item["name"]] = aid
         if join_group is not None:

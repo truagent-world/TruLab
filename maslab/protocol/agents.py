@@ -9,7 +9,7 @@ from maslab.protocol.errors import RegistryError
 
 FORBIDDEN_NAMES = frozenset({".env", "credentials.json", "agent-keys.json", "state.json", "tools.sock"})
 _NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
-_AGENT_FIELDS = frozenset({"name", "role", "groups", "count"})
+_AGENT_FIELDS = frozenset({"name", "role", "groups", "count", "enabled"})
 _MAX_AGENTS = 50
 _MAX_COUNT = 50
 
@@ -60,7 +60,7 @@ def collect_and_expand_agents(
     if not isinstance(raw_agents, list):
         raise RegistryError("agents 必须是列表")
 
-    parsed: list[tuple[str, str, list[str], int | None]] = []
+    parsed: list[tuple[str, str, list[str], int | None, bool]] = []
     template_names: list[str] = []
     for item in raw_agents:
         if not isinstance(item, dict) or set(item) - _AGENT_FIELDS:
@@ -81,7 +81,10 @@ def collect_and_expand_agents(
         count = item.get("count", None)
         if count is not None and (type(count) is not int or count < 1 or count > _MAX_COUNT):
             raise RegistryError("Agent count 必须是 1–50 的正整数")
-        parsed.append((base_name, role, groups, count))
+        enabled = item.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise RegistryError("Agent enabled 必须是布尔值")
+        parsed.append((base_name, role, groups, count, enabled))
     if len(set(template_names)) != len(template_names):
         raise RegistryError("Agent 名称重复: %s" % ", ".join(
             sorted({name for name in template_names if template_names.count(name) > 1})
@@ -90,7 +93,7 @@ def collect_and_expand_agents(
     expanded: list[dict] = []
     pool_names: set[str] = set()
     single_names: set[str] = set()
-    for base_name, role, groups, count in parsed:
+    for base_name, role, groups, count, enabled in parsed:
         if count is None or count == 1:
             single_names.add(base_name)
             expanded.append(
@@ -98,6 +101,7 @@ def collect_and_expand_agents(
                     "name": base_name,
                     "base_name": base_name,
                     "role": role,
+                    **({} if enabled else {"enabled": False}),
                     "groups": list(groups),
                 }
             )
@@ -115,6 +119,7 @@ def collect_and_expand_agents(
                     "name": instance,
                     "base_name": base_name,
                     "role": role,
+                    **({} if enabled else {"enabled": False}),
                     "groups": list(member_groups),
                 }
             )

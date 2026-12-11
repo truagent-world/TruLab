@@ -1,3 +1,5 @@
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -18,7 +20,9 @@ from maslab.runtime.environment import AgentRun
 from maslab.observability.event_trace import EventTrace
 from maslab.observability.runtime_events import observe_runtime_event
 from maslab.observability.merge import attempts
-from maslab.workflow.events import _clock_active
+from maslab.workflow.events import _clock_active, stage_events, tick_events, validate_events
+from maslab.runtime.registry import RunRegistry
+from maslab.protocol.errors import RegistryError
 
 
 class RuntimeTests(unittest.TestCase):
@@ -98,6 +102,38 @@ for row in [{'type':'session','id':sid},
         self.assertFalse(thread.is_alive())
         self.assertEqual(failures[0].reason, 'cancelled')
 
+    def test_interrupt_is_scoped_to_one_process_adapter(self):
+        adapter = self.adapter("""import json, sys, time
+from pathlib import Path
+request = json.loads(sys.stdin.readline())
+if request['prompt'] == 'wait':
+    Path(request['agent_id'] + '.ready').touch()
+    while not Path('release').exists():
+        time.sleep(.01)
+print(json.dumps({'type':'result','status':'completed','text':'done'}))
+""", timeout=5)
+        router = RuntimeRouter({'default': adapter.config})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(router.turn, 'a', 'wait', self.root)
+            second = pool.submit(router.turn, 'b', 'wait', self.root)
+            try:
+                deadline = time.monotonic() + 3
+                while not all((self.root / name).exists() for name in ('a.ready', 'b.ready')):
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.01)
+                router.interrupt_agent('a')
+                with self.assertRaises(HarnessError) as caught:
+                    first.result(timeout=2)
+                self.assertEqual(caught.exception.reason, 'cancelled')
+                self.assertFalse(second.done())
+                with self.assertRaises(HarnessError):
+                    router.turn('a', 'new', self.root)
+                router.allow_agent('a')
+                self.assertEqual(router.turn('a', 'new', self.root).text, 'done')
+            finally:
+                (self.root / 'release').touch()
+            self.assertEqual(second.result(timeout=2).text, 'done')
+
     def test_router_mixed_agents_and_no_key_readiness(self):
         router = RuntimeRouter({'agents': {'External': {'kind':'command','command':['python3','agent.py']},
                                          'Pi': {'kind':'pi','provider':'x','model':'x','credential_env':'X_API_KEY','key_env':'X_API_KEY'}}})
@@ -110,8 +146,8 @@ for row in [{'type':'session','id':sid},
         controller = SimpleNamespace(auto_run=True, runtime_ready=lambda aid: router.ready(aid, {}))
         self.assertTrue(_clock_active(controller, {'agents': {'a': {}}}))
 
-    def test_v3_claim_and_channel_turns_with_keyless_command(self):
-        from maslab.engine.controller import RunController, CLAIM_TARGET_ID
+    def command_controller(self):
+        from maslab.engine.controller import RunController
         adapter = self.adapter("""import json, sys
 turn = json.loads(sys.stdin.readline())
 print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
@@ -121,10 +157,19 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller.harness = RuntimeRouter({'default': adapter.config})
         controller.api_keys = {}
         controller.lock = threading.RLock()
-        controller.registry = Mock()
-        controller.registry.progress.return_value = {}
-        controller.registry.read.return_value = {'agents': {'a': {'name': 'External'}},
-            'channels': {'c': {'name': 'general', 'kind': 'collab'}}}
+        controller._agent_locks = defaultdict(threading.RLock)
+        controller._interrupted_agents = set()
+        controller.registry = RunRegistry(self.root / 'Run', create=True)
+        with controller.registry.transaction() as state:
+            state['agents']['a'] = {'name': 'External'}
+            state['channels']['c'] = {'name': 'general', 'kind': 'collab'}
+        controller._note = Mock()
+        controller._thinking_agents = set()
+        controller._retry_after = {}
+        controller._targets = Mock(return_value=[{'id': 'c'}])
+        controller._eligible = Mock(return_value=True)
+        controller.auto_run = True
+        controller.stop_runs = threading.Event()
         controller.harness.bind(controller.registry.read())
         controller.env = Mock()
         # Exercise the process adapter without provisioning OS accounts in a unit test.
@@ -141,17 +186,111 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller._actor_for = Mock()
         controller._readonly_workspace_dirs = Mock(return_value=())
         controller._deliver = Mock()
+        return controller
+
+    def test_v3_claim_and_channel_turns_with_keyless_command(self):
+        from maslab.engine.controller import CLAIM_TARGET_ID
+        controller = self.command_controller()
         with patch('maslab.engine.controller.build_claim_prompt', return_value='check queue'):
             controller.claim_once('a')
-        controller.registry.update_progress.assert_called_with('a', CLAIM_TARGET_ID,
-            id='new-session', queue_seen=1, recheck_seen=0)
-        controller.registry.progress.return_value = {'id': 'channel-session'}
+        self.assertEqual(controller.registry.progress('a', CLAIM_TARGET_ID),
+                         dict(id='new-session', queue_seen=1, recheck_seen=0))
+        controller.registry.update_progress('a', 'c', id='channel-session')
         with patch('maslab.engine.controller.build_turn_prompt',
                    return_value=('read channel', lambda rows: ('', {}))):
             controller.reply_once('a', {'id': 'c'})
-        self.assertEqual(controller.registry.update_progress.call_args.kwargs['id'], 'channel-session')
+        self.assertEqual(controller.registry.progress('a', 'c')['id'], 'channel-session')
         controller.env.write_key.assert_not_called()
         controller._deliver.assert_called_once()
+
+    def test_suspend_then_wake_discards_old_channel_and_claim_results(self):
+        from maslab.engine.controller import CLAIM_TARGET_ID
+        controller = self.command_controller()
+        for target in ({'id': 'c'}, None):
+            with self.subTest(target=target):
+                completed, release = threading.Event(), threading.Event()
+                result = SimpleNamespace(text="late reply", session_id="late")
+                def late_result(*args, **kwargs):
+                    completed.set()
+                    release.wait(3)
+                    return result
+
+                controller._thinking_agents.add('a')
+                with patch.object(controller.harness, 'turn', side_effect=late_result), \
+                     patch('maslab.engine.controller.build_claim_prompt', return_value='claim'), \
+                     patch('maslab.engine.controller.build_turn_prompt', return_value=('turn', lambda rows: ('', {}))):
+                    worker = threading.Thread(target=controller._work, args=('a', target))
+                    worker.start()
+                    try:
+                        self.assertTrue(completed.wait(2))
+                        controller.set_agent_enabled('a', False)
+                        with self.assertRaisesRegex(RegistryError, '暂停'):
+                            controller.tool_dispatch('a', {'action': 'list'})
+                        controller.set_agent_enabled('a', True)
+                        controller._spawn_thinkers()
+                        self.assertIn('a', controller._interrupted_agents)
+                    finally:
+                        release.set()
+                        worker.join(2)
+                self.assertFalse(worker.is_alive())
+                controller._deliver.assert_not_called()
+                self.assertEqual(controller.registry.progress('a', 'c' if target else CLAIM_TARGET_ID), {})
+                self.assertFalse(controller._retry_after)
+                with patch.object(threading.Thread, 'start') as start:
+                    controller._spawn_thinkers()
+                    start.assert_called_once()
+                self.assertNotIn('a', controller._interrupted_agents)
+                controller._thinking_agents.clear()
+
+    def test_event_lifecycle_survives_idle_and_reopen(self):
+        controller = self.command_controller()
+        controller.set_agent_enabled('a', False)
+        rules = [{'id': kind, 'trigger': {'type': 'at', 'seconds': i + 1},
+                  'actions': [{'type': kind, 'agent': 'External'}]}
+                 for i, kind in enumerate(('agent_wake', 'agent_suspend'))]
+        def validate(items):
+            return validate_events(items, self.root, groups=set(), channel_names=set(), agent_names={'External'})
+        with self.assertRaisesRegex(RegistryError, 'Agent'):
+            validate([{**rules[0], 'actions': [{'type': 'agent_wake', 'agent': '*'}]}])
+        staged = stage_events(self.root, controller.registry.directory, validate(rules),
+                              agents={'External':'a'}, channels={})
+        with controller.registry.transaction() as state:
+            state['config']['events'] = staged
+        controller._poll_count = 1
+        self.assertFalse(controller.is_quiescent())
+        controller._spawn_thinkers(force=True)
+        controller._eligible.assert_not_called()
+        with patch.object(controller, 'runtime_ready', return_value=False):
+            self.assertFalse(tick_events(controller, now=10))
+            self.assertEqual(tick_events(controller, now=11)[0]['actions'][0]['agent_id'], 'a')
+        self.assertTrue(controller.registry.read()['agents']['a']['enabled'])
+        self.assertEqual(tick_events(controller, now=12)[0]['event_id'], 'agent_suspend')
+        self.assertTrue(controller.is_quiescent())
+        reopened = RunRegistry(controller.registry.directory)
+        self.assertFalse(reopened.read()['agents']['a']['enabled'])
+
+    def test_task_and_world_triggers_control_agent_availability(self):
+        controller = self.command_controller()
+        controller.set_agent_enabled('a', False)
+        actions = [{'id': 'arrive', 'trigger': {'type': 'task', 'state': 'done'},
+                    'actions': [{'type': 'agent_wake', 'agent': 'External'}]},
+                   {'id': 'leave', 'trigger': {'type': 'world', 'op': 'shift_ended'},
+                    'actions': [{'type': 'agent_suspend', 'agent': 'External'}]}]
+        rules = validate_events(actions, self.root, groups=set(), agent_names={'External'},
+                                channel_names=set(), task_states={'done'}, has_world=True)
+        with controller.registry.transaction() as state:
+            state['config']['events'] = stage_events(self.root, controller.registry.directory, rules,
+                                                     agents={'External':'a'}, channels={})
+            state['tasks']['t'] = {'status':'done', 'assignee_agent_id':'a'}
+        controller.check_world = Mock(return_value=False)
+        self.assertEqual([e['event_id'] for e in tick_events(controller)], ['arrive'])
+        self.assertTrue(controller.registry.read()['agents']['a']['enabled'])
+        controller.check_world.return_value = True
+        self.assertEqual([e['event_id'] for e in tick_events(controller)], ['leave'])
+        state = controller.registry.read()
+        self.assertFalse(state['agents']['a']['enabled'])
+        self.assertEqual(state['tasks']['t']['assignee_agent_id'], 'a')
+        self.assertEqual(tick_events(controller), [])
 
     def test_binding_is_persistent_and_cannot_be_swapped(self):
         config = self.root / 'bindings.json'

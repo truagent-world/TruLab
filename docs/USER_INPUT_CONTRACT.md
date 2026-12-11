@@ -6,7 +6,7 @@
 
 | 要素 | 用户提供 | 平台负责 |
 | --- | --- | --- |
-| 主体 | `config.agents`（可选 `groups`、`count`、`role`）。不写顶层群组表 | 展开同质池，收集隐式 Group，创建 Raft 空间、账号与成员关系 |
+| 主体 | `config.agents`（可选 `groups`、`count`、`role`、`enabled`）。不写顶层群组表 | 展开同质池，收集隐式 Group，创建 Raft 空间、账号与成员关系 |
 | 频道 | 可选 `config.channels`、`default_channel`、`adhoc_channels` | 按规则衍生 `general`，运行期懒建 Task Channel，并按 `adhoc_channels` 受理 `channel-open` |
 | 世界 | `world/` 下的文档、数据库、工作区、`handler.py`，以及 `config.world` | `WorldGateway` 经 `tools.sock` 识别 UID，分发 `db.*` / `doc.*` / `ws.*` / mounts / L2，并把调用记入 `events.jsonl` |
 | 流程 | `tasks`、`task_templates`、`task_machine`、`events`，以及可选的包外任务文件 | 校验引用与文本大小，创建任务，执行转移，保存每个 Run 的状态与产物 |
@@ -80,7 +80,7 @@ scenarios/<name>/
 { "name": "Support", "count": 1, "role": "在线零售客服", "groups": ["support"] }
 ```
 
-字段只有 `name`、`role`、`groups`、`count`。`name` 以字母开头，后接字母、数字、下划线或短横线。
+字段只有 `name`、`role`、`groups`、`count`、`enabled`。`enabled` 默认为 `true`。设置为 `false` 时，账号与权限照常建立，首次调度要等启用事件；同质池里的各实例继承这个初始值。`name` 以字母开头，后接字母、数字、下划线或短横线。
 
 ### channels、default_channel、adhoc_channels
 
@@ -166,10 +166,12 @@ scenarios/<name>/
 | `world` | `op`，可选 `params` | 场景已声明 `world`。只读求值 |
 | `task` | `state` 与 `phase` 至少其一，可选 `template`、`tag`、`count_gte` | 不按频道过滤 |
 
-动作只有四种：
+事件动作如下。
 
 | type | 字段 |
 | --- | --- |
+| `agent_wake` | `agent` 为具体 Agent 名称，例如 `Support_1`。启用后由调度器处理符合条件的消息和任务。 |
+| `agent_suspend` | `agent` 为具体 Agent 名称。暂停调度，并向该 Agent 的 harness 发送中断。已经发出的消息、已经提交的操作和任务归属保留。 |
 | `world_call` | `op`，可选 `params`。若有 `payload_src`（必须位于 `events/` 内），则必须同时给出 `payload_param`。`payload_format` 为 `jsonl`、`json` 或 `text`；省略时按扩展名默认。文件内容注入到该参数，不让处理器自己去读目录。 |
 | `task_create` | 与一条任务实例相同的字段（模板或标题说明，外加指派）。 |
 | `task_transition` | `transition`，以及 `task_id` 或 `match`（`template` / `tag` / `state` / `phase`）。可选 `note`。 |

@@ -32,7 +32,7 @@ _TOP_FIELDS = frozenset({
     "world",
     "warnings",
 })
-_AGENT_FIELDS = frozenset({"name", "base_name", "role", "groups"})
+_AGENT_FIELDS = frozenset({"name", "base_name", "role", "groups", "enabled"})
 _CHANNEL_FIELDS = frozenset({"name", "members", "wake_mode", "task_id", "description"})
 
 
@@ -75,7 +75,12 @@ def _normalize_agents(raw: object) -> tuple[list[dict], set[str]]:
             checked = _ident(group_name, "Group 名称")
             if checked not in groups:
                 groups.append(checked)
-        agents.append({"name": name, "base_name": base_name, "role": role, "groups": groups})
+        agent = {"name": name, "base_name": base_name, "role": role, "groups": groups}
+        if not isinstance(item.get("enabled", True), bool):
+            raise RegistryError("Agent enabled 必须是布尔值")
+        if item.get("enabled") is False:
+            agent["enabled"] = False
+        agents.append(agent)
         names.append(name)
     return agents, validate_names(names, "Agent")
 
