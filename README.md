@@ -1,10 +1,6 @@
 # Context-server
 
-**Context-server**（CLI 包名 `maslab`）是一个基于 **Raft** 与 **dsh** 的多 Agent 协作实验平台。每次实验（Run）从 `schema_version: "3.0"` 的声明式场景启动，在相互隔离的沙盒里运行多个角色，统一管理上下文边界、任务流转与受控世界，并留下可回放的轨迹。
-
-加载期把简洁声明展开成唯一的 **Core IR**。引擎只消费这份 IR。`python3 -m maslab validate <场景> --resolved` 会打印展开结果。
-
----
+**Context-server**（CLI 包名 `maslab`）是一个基于 **Raft** 与隔离沙盒的多 Agent 共享上下文协作与受控世界实验平台。每次实验（Run）从声明式场景定义启动，在相互隔离的可交互环境中运行多个角色 Agent，统一管理上下文边界、频道协作、任务流转与受控业务状态，并沉淀完整可回放的运行轨迹。
 
 ## TruAgent 网页入口
 
@@ -15,118 +11,76 @@
 网页服务直接使用本仓库的 `engine`、`scenario`、`observability` 和运行环境模块。
 Open Library 预设以 `scenarios/openlibrary_sampled/` 为准；更新场景后运行
 `python3 tools/build_frontend.py` 同步用于静态发布与导出的前端预设。
-本机服务直接读取当前场景，世界权限、处理器和任务状态机由服务端安装版本决定。
 具体接口、环境准备与当前运行范围见 [网页接口说明](docs/builder/API.md)。
 
 ## Agent runtime
 
-支持原有 DeepSeek/dsh、Pi 和用户自有 Agent 混合运行。网页直接选择 Pi 或 dsh，填写模型 API Key 即可提交运行；Pi 支持选择 DeepSeek、Kimi、Google Gemini、OpenAI，并从下拉菜单选择模型。高级用法通过 `--agent-runtimes` 按 Agent 名称绑定 harness，配置与 scenario 分离，会话在同一 Run 内恢复。接入协议、密钥配置和示例见 [Agent runtime 接入](docs/AGENT_RUNTIME.md)。
+支持 DeepSeek/dsh、Pi 和用户自有 Agent 混合运行。网页端可直接选择 Pi 或 dsh，填写模型 API Key 提交运行；Pi 支持选择 DeepSeek、Kimi、Google Gemini、OpenAI 及其对应模型。高级用法可通过 `--agent-runtimes` 按角色绑定不同 harness，运行配置与场景解耦，会话在同一 Run 内持续恢复。接入协议与示例见 [Agent runtime 接入](docs/AGENT_RUNTIME.md)。
 
-## 核心原语与两条管道
+## 核心抽象与语义模型
 
-平台把一次实验收成 **3 个正交原语**、**2 条对称管道** 和一块 **控制面**。权限就是上下文边界：身份只决定能进哪些频道、能领哪些任务、能调用哪些世界操作。
+为了让复杂多 Agent 协作能够被清晰建模与复现，Context-server 将一次实验收拢为 **3 类正交原语**、**2 条对称管道**与一块**控制面**，并以**权限即上下文边界**作为贯穿全局的基本约束——每个角色所属的身份与授权配置，直接决定它能进入哪些频道、领取哪些任务以及调用哪些世界能力。
 
-| 层 | 对象 | 职责 |
+| 层 | 语义对象 | 抽象职责 |
 | --- | --- | --- |
-| **原语** | **Agent** | 自主执行主体。`Group` 只是可选标签：来自 `agents[].groups`，或在 `count > 1` 时由同质池自动成组。`count = 1` 仍是单个具名 Agent，不生成同名池。 |
-| | **World** | 全部可交互资源：`documents`、`database`、`workspaces`、`mounts`，以及可选的 L2 `WorldHandler`。 |
-| | **Task** | 独立工作单元。创建时不绑定频道，第一次进入 `active` 才激活自己的任务频道。 |
-| **管道** | **WorldGateway** | `Agent ↔ World`。所有资源调用的唯一门控。 |
-| | **Channel** | `Agent ↔ Task`，以及跨任务协作。一种管道，两种形态。 |
-| **控制面** | **RunController / EventEngine** | 按 `(Agent, Channel)` 串行调度，并用纯事件驱动世界、任务与频道。 |
+| **正交原语** | **Agent** | 在具名岗位与权限边界内自主协作的执行主体，持有跨轮持久化的私有会话；**Group** 作为可选分组标签用于复用权限 |
+| | **World** | 统一承载所有可交互资源的受控世界，覆盖文档、数据库、工作区、外部只读服务及可选领域处理器 |
+| | **Task** | 承载协作交付的独立工作单元，基于三阶段内核相位（未认领 / 进行中 / 终态）支持自定义多态工作流与角色接棒 |
+| **对称管道** | **WorldGateway** | 连接 `Agent ↔ World` 的唯一资源门控，集中执行身份鉴权、工具面裁剪、一致性校验与全量审计 |
+| | **Channel** | 连接 `Agent ↔ Task` 与跨任务协作的统一通信管道，以同构形态承载按需建立的**任务频道**与显式/动态的**协作频道** |
+| **控制面** | **RunController & EventEngine** | 统筹并发调度与上下文装配，并由时间（`at`）、任务（`task`）与世界状态（`world`）事件静默驱动任务流转、世界演进与 Agent 启停 |
 
-![三正交原语、双对称管道与控制面](docs/assets/kernel-objects-and-context.svg)
+围绕这组抽象，平台按 **`(Agent, Channel)`** 维度严格隔离上下文：每个 Agent 在不同协作频道与任务频道中维护独立的消费游标与持久化会话——首轮全量注入角色设定、背景简报与环境契约，续轮仅按统一上下文预算增量推进未读变化，使多条并行工作流彼此清晰隔离、互不串台。
 
-### WorldGateway（Agent ↔ World）
+![Context-server 核心抽象与上下文装配](docs/assets/kernel-objects-and-context.svg)
 
-`WorldGateway` 是全部资源的唯一门控，按调用方身份裁剪工具面，并写入审计事件：
+## 系统架构：解耦与控制面 / 执行面分离
 
-- `db.*`：表、行、列策略，乐观锁，以及 `database.defaults` 上的只读基线。
-- `doc.*`：受控文档。`world/public/` 自动注册为全员只读文档，`world/private/<Agent>/` 自动注册为该 Agent（或同质池）只读文档。
-- `ws.*`：工作区投影与产物提交（`ws.submit`、`ws.artifacts`、`ws.read`、`ws.fetch`，另有 `ws.list`）。
-- 只读 `mounts`：外部 Web / MCP，不占用本地写锁。
-- L2 自定义操作：`WorldHandler` 上的 `@action` / `@query` / `@guard`。
+有了上述语义底座，Context-server 在系统架构上通过**声明式解耦**与**控制面 / 执行面分离**，将多 Agent 协作组织成可观测、可复现的运行闭环：
 
-World 只识别 `Agent`、`Group` 与 `system`。它不读取频道成员，也不读取任务看板。任务边上的门禁由控制面单向调用网关谓词。
+- **平台能力与场景语义解耦（声明式驱动）**：
+  - 全部业务语义（角色与分组、协作频道与唤醒策略、任务工作流、事件规则、受控世界与权限边界）通过声明式场景包外置输入；上下文预算、退避策略与沙盒护栏等工程参数则收拢在独立运行配置（`RuntimeConfig`）中。
+  - 平台内核只实现通用语义引擎，不耦合具体行业逻辑；同一套底座无需改代码即可承载截然不同的协作实验。
+- **控制面与执行面分离**：
+  - **控制面（编排与状态托管）**：由 `RunController`、`TaskEngine` 与 `EventEngine` 集中承担编排——监听事件触发、驱动任务状态流转、按 `(Agent, Channel)` 装配增量上下文，并以「跨 Agent 并行、同 Agent 串行」协调调度；同时独占托管 Raft 协作服务与受控世界状态，将全过程事件写入 `events.jsonl` 供离线分析与时间线回放。
+  - **执行面（隔离沙盒执行）**：每个 Agent 运行在独立的受限沙盒（支持 `dsh` / `Pi` / 自定义 Agent）中专注局部推理与本地计算，沙盒内仅以只读或独立副本方式投影获权工作区；所有跨 Agent 通信、任务流转与受控世界读写及产物提交均经受控接口发往控制面，产生的新消息与状态变化再回流驱动下一轮调度。
 
-### Channel（Agent ↔ Task，以及跨任务协作）
+![Context-server 系统架构与运行闭环](docs/assets/platform-kernel-architecture.svg)
 
-对话与任务记录都在 Channel 上。底层只有一种频道对象，按是否绑定 `task_id` 分成两种形态：
+在代码组织上，`maslab/` 采用单向无环的 6 层结构落地上述架构：`protocol/`（数据契约与运行配置）位于底层；其上是 `raft/`（协作服务客户端）与 `runtime/`（隔离沙盒与多运行时适配）；`world/`（受控世界网关）、`workflow/`（任务与事件引擎）和 `observability/`（轨迹与报告）构成核心能力层；再向上依次为 `scenario/`（装载、校验与入库）、`engine/`（主控制器）和 `cli/`（命令行入口）。
 
-| 形态 | 标识 | 何时出现 | 成员 |
-| --- | --- | --- | --- |
-| **Task Channel** | `kind="task"`，`task_id != null` | 任务第一次进入 `active` 时懒创建，1:1 绑定该任务 | 最小需要：当前 `assignee` 与该状态要叫醒的角色。执行者换人后，责任立刻切走；默认 `member_policy: "retain"` 把前任降为 `silent_members`（只在被 `@` 时醒来）。`strict_replace` 则把前任移出频道。 |
-| **Collaboration Channel** | `kind="collab"`，`task_id == null` | 作者声明，或由加载器衍生 | 见下面三层 |
+## 受控世界抽象与场景注入
 
-协作频道分三层：
+真实协作场景往往同时涉及规范与私有材料、结构化数据库、代码或数据工作区以及外部信息源。Context-server 不向 Agent 暴露共享可写存储，而是通过 **`WorldGateway`** 建立统一的受控世界抽象：
 
-1. **L1**：Agent 不少于 2 人时，自动追加全员频道 `general`（`wake_mode: "all"`）。若已经有名为 `general` 的频道，或已有频道覆盖全体成员，则不重复创建。`default_channel: false` 关闭这一条。只有 1 个 Agent 时，协作频道数量为 0。
-2. **L2**：作者用 `config.channels` 声明静态语义频道（制度隔离、`mention_only` 值守、系统入口）。
-3. **L3**：运行期 `channel-open`，由 `adhoc_channels` 控制：`"off"`（默认）、`"shared_peers"`（只能拉已经同频道的人）、`"any"`（可拉任意 Agent）。拉人不会附带 World 权限。
+- **四类统一资源与统一裁决**：所有资源调用均经网关受理，按角色身份动态裁剪可见工具面，统一执行权限校验、乐观锁与全量审计：
+  - **受控文档（`documents`）**：统一承载公共规范、角色私有材料与可写文档集，全程记录读写轨迹。
+  - **结构化数据库（`database`）**：支持表/行/列级权限、自动署名、约束校验与乐观锁并发控制。
+  - **受控工作区（`workspaces`）**：按只读或每角色独立副本投影至各自沙盒，跨角色正式交付产物经网关提交归档与读取。
+  - **只读外部挂载（`mounts`）**：并发接入受控 Web 文档与只读 MCP 服务。
+- **两级扩展（L1 声明式 × L2 代码扩展）与单向解耦**：
+  - **L1 声明式策略**：通过 JSON 直接声明数据库、文档、工作区与外部挂载规则，零代码覆盖大多数通用场景。
+  - **L2 `WorldHandler` 扩展**：需要跨表原子事务、复杂领域动作或业务红线时，附加单个 Python 处理器（继承 `maslab.world_sdk.WorldHandler`），以 `@action` / `@query` / `@invariant` / `@guard` 表达领域逻辑。世界层仅感知调用方身份与自身状态，不反向依赖频道与任务；流程门禁由控制面单向查询网关。
 
-### 控制面（EventEngine 与 RunController）
+![Context-server 统一受控世界网关与场景注入](docs/assets/world-gateway-and-semantics.svg)
 
-- **调度**：同一 Agent 在所有频道上严格串行，不同 Agent 并行。每个 `(Agent, Channel)` 使用独立的 `dsh` 会话，目录为 `sandboxes/<agent_id>/sessions/<channel_id>/`。
-- **领单轮**：尚未指派的池任务不把全员灌进空频道。空闲的合格 Agent 进入轻量竞争轮 `__claim_queue__`。这一轮不暴露 `world` 工具，并按 `max_claims_per_turn` 做原子占位。抢到之后才进入该任务的 Task Channel。定向 `assignee` 的任务由控制面直接激活，不经过领单轮。
-- **EventEngine** 支持三种触发条件和六种动作。触发器 `at`、`world`、`task`（按 `template` / `tag` / `state` / `phase` 筛选）均可搭配 `world_call`（可用 `payload_src` 把 `events/` 文件直接注入参数）、`task_create`、`task_transition`、`task_update`（按任务引用发送到对应频道）、`agent_wake` 和 `agent_suspend`。
-- **平台安全不变量（D2.5）**：进频道或被 `@` 不会获得 World 权限；拥有相同资源权限也不会自动打通聊天。白名单系统消息只写状态名、角色名和资源 ID，不会把受限世界正文展开进频道。`maslab validate` 在展开后打印静态跨平面警告，运行期不提权、不拦截聊天：
-  - `WORKFLOW_DEADLOCK_RISK`
-  - `BLIND_REVIEW_RISK`
-  - `PRIVATE_DOC_IN_SHARED_CHANNEL`
+### 如何在不改平台代码的前提下注入新场景
 
----
+依托上述解耦架构，构建或迁移一个新场景只需提供声明包：
 
-## 系统架构
+1. **声明角色、世界与流程（`scenario.json`）**：定义 `agents`（按需附加分组）、受控世界策略、任务状态机、初始任务与事件规则，并按需声明协作频道；单 Agent 工单场景无需额外配置频道即可直接运行。
+2. **准备初始资源与可选处理器**：放入公共与私有文档、数据库种子、工作区文件与事件载荷，复杂领域事务与不变量按需放入 `world/handler.py`。
+3. **离线校验并入库复用**：通过 `maslab validate`（含处理器时同步运行 `maslab world validate-handler`）完成静态一致性与隔离冒烟检查，再通过 `maslab scenario import` 入库复用；运行时还可用 `--tasks-file` 覆写任务流或用 `maslab batch` 并行批跑。
 
-业务语义全部来自场景包。上下文预算、退避和沙盒护栏留在 `RuntimeConfig`。内核实现通用引擎，不内置具体行业流程。
-
-- **控制面**托管 Raft 协作服务、任务状态、事件规则和受控世界，把过程写入 `events.jsonl`。
-- **执行面**里每个 Agent 只在自己的沙盒中推理。跨 Agent 通信、任务流转和世界读写都经受控接口回到控制面。
-
-![六层无环内核与控制面 / 执行面](docs/assets/platform-kernel-architecture.svg)
-
-`maslab/` 是单向无环的六层：`cli` → `engine` → `scenario` → `world` / `workflow` / `observability` → `raft` / `runtime` → `protocol`。上层依赖下层，`protocol` 只使用标准库。
-
-### 运行时沙盒隔离
-
-每个 Agent 有固定工作目录 `sandboxes/<agent_id>/`（`0700`）。`dsh` 的家目录按频道分开，放在 `sandboxes/<agent_id>/sessions/<channel_id>/`。
-
-工作区投影只有两种：
-
-- `readonly`：只读树放在 `workspaces_ro/<ws_id>/`，获权 Agent 只能读。
-- `isolated_copy`：可写副本放在该 Agent 自己的 `sandboxes/<agent_id>/workspaces/<ws_id>/`。
-
-跨 Agent 的正式产物必须经网关提交：`ws.submit` 写入控制面独占归档，其他人用 `ws.artifacts`、`ws.read`、`ws.fetch` 读取。沙盒之间没有共享的可写目录。临时脚本留在本人沙盒里。
-
----
-
-## 受控世界与场景注入
-
-文件型共享目录不再作为资源模型。规范、私有材料、数据库、代码仓、数据集和外部只读服务都经 `WorldGateway`：
-
-- **L1** 用 JSON 声明数据库与受控文档。写权限必须逐表、逐文档写出；`defaults` 只能给读权限和并发策略。
-- **L2** 在 `world/handler.py` 放唯一的 `maslab.world_sdk.WorldHandler` 子类，用 `self.tx`、`self.docs`、`self.workspaces` 操作世界内部状态。
-- **mounts** 接入只读 Web / MCP。
-
-![统一 WorldGateway：L1 资源与 L2 处理器](docs/assets/world-gateway-and-semantics.svg)
-
-注入一个新场景：
-
-1. 在 `scenario.json` 里声明 `agents`，按需声明 `world`、`channels`、`task_machine`、`tasks` 与 `events`。单 Agent 工单可以不写频道，直接用 `assignee`。
-2. 把种子放进 `world/public/`、`world/private/<Agent>/`、`world/docs/`、`world/workspaces/<ws_id>/`，以及 `seed.sql` 或 `*.sqlite`、可选的 `handler.py`。外部事件载荷放在 `events/`。
-3. 用下面的校验命令展开 Core IR。含处理器时再跑 `validate-handler`。之后用 `maslab scenario import` 入库，运行时还可以用 `--tasks-file` 替换任务流。
-
-仓库里有 4 个官方场景和 1 个参考模板（另附纯 L1 双文件示例）。说明见 [scenarios/README.md](scenarios/README.md)。字段契约见 [docs/USER_INPUT_CONTRACT.md](docs/USER_INPUT_CONTRACT.md)，图和静态查看器见 [docs/README.md](docs/README.md)。
-
----
+仓库内置 **4 个完整场景**与 **1 个参考模板**（`scenario_template`、`cooperbench`、`openlibrary_sampled`、`science_virtual_lab`、`tau_retail_fulfillment`），每个场景均配有逻辑说明图，详见 [scenarios/README.md](scenarios/README.md)；完整字段契约见 [docs/USER_INPUT_CONTRACT.md](docs/USER_INPUT_CONTRACT.md) 与 [docs/README.md](docs/README.md)。
 
 ## 快速开始
 
 ### 1. 环境准备
 
-需要 **Python 3.12**、支持 headless 的 **`dsh`**、**`zstd`**，以及创建隔离账号的 `sudo`（Linux 或 macOS；Windows 使用 WSL 的 Linux 文件系统）。
+需要 **Python 3.12**、支持 headless 模式的 **`dsh`**（或 **Pi**）、**`zstd`**，以及创建隔离账号所需的 `sudo` 权限（Linux 或 macOS；Windows 需使用 WSL Linux 文件系统）。
 
-先在本地启动 Raft：
+先在本地启动 Raft 协作服务：
 
 ```bash
 # 在 raft-source 根目录执行
@@ -135,60 +89,65 @@ pnpm install
 ./raftdev ports maslab
 ```
 
-控制器默认连接 `http://localhost:13055`，并读取 `~/code/raft-source/.dev-env-maslab.json`。
+控制器默认连接本机 Raft 服务（`http://localhost:13055`）并读取 `~/code/raft-source/.dev-env-maslab.json` 凭据。
 
-### 2. 校验并运行
+### 2. 校验场景并运行实验
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 
-# 展开 Core IR（目录、ZIP，或单个 scenario.json）
-python3 -m maslab validate scenarios/<name> --resolved
+# 1. 离线校验场景（支持目录 / ZIP / 单文件 + --db），带 L2 处理器时同步校验 handler
+python3 -m maslab validate scenarios/scenario_template --resolved
+python3 -m maslab world validate-handler scenarios/scenario_template
 
-# 纯 L1 双文件示例
-python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
-  --db scenarios/scenario_template/world/seed.sql --resolved
+# （可选）导入自定义场景包
+python3 -m maslab scenario import my_scenario.json --db app.db
 
-# 含 world/handler.py 的场景：四阶段静态检查与隔离子进程冒烟
-python3 -m maslab world validate-handler scenarios/<name>
-
-# 初始化实验并进入控制台（agents 看成员，key <agent> 绑定模型密钥）
+# 2. 初始化实验并进入交互式控制台（用 `agents` 查看成员，`key <agent>` 绑定模型密钥）
 python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
 python3 -m maslab chat --run TauRetailRun
 ```
 
-无头运行、任务覆写与批跑：
+**无头自动运行、任务覆写与并行批跑**：
 
 ```bash
+# 一步初始化、复用已有凭据、叠加外部任务流并无头运行至空闲结束
 python3 -m maslab run OLSampledRun --scenario openlibrary_sampled \
   --tasks-file plans/custom_tasks.json --key-from PrevRun/LIT \
   --non-interactive --idle-timeout 60 --duration 3600
 
+# 多实验并行批跑
 python3 -m maslab batch plans/batch.json
 ```
 
-恢复同一个 Run 时再次执行 `python3 -m maslab chat --run <RunID>`。清理用 `python3 -m maslab delete <RunID> --yes`。
+**实验恢复与清理**：
+
+- **恢复运行**：重复执行 `python3 -m maslab chat --run <RunID>` 即可恢复原环境、世界库与 Agent 会话。
+- **删除清理**：在控制台退出后执行 `python3 -m maslab delete <RunID> --yes`，清理对应协作服务、本地目录与隔离账号。
 
 <details>
-<summary>交互式控制台常用命令</summary>
+<summary>展开查看交互式控制台常用命令</summary>
 
 | 用途 | 命令 |
 | --- | --- |
 | 查看组织与成员 | `channels` · `groups` · `agents` · `who` |
-| 管理成员与密钥 | `group <名字>` · `agent <名字> dsh` · `key <agent>` · `join/leave <agent> <group>` |
-| 频道与消息 | `create <频道> [group...]` · `use <频道名或ID>` · `send <文本>` · `log` |
-| 任务 | `tasks` · `task create "标题" "说明"` · `task schema` · `task transition <K-ID> <动作> <agent>` |
-| 调度与退出 | `auto on` · `auto off` · `run` · `events` · `env` · `help` · `quit` |
+| 管理成员与绑定密钥 | `group <组名>` · `agent <名字> dsh` · `key <agent>` · `join/leave <agent> <group>` |
+| 频道与消息讨论 | `create <频道> [group...]` · `use <频道名或ID>` · `send <文本>` · `log` |
+| 任务看板与人工流转 | `tasks` · `task create "标题" "说明"` · `task schema` · `task transition <K-ID> <动作> <agent>` |
+| 调度控制与退出 | `auto on` · `auto off` · `run` · `events` · `env` · `help` · `quit` |
 
 </details>
 
-### 3. 轨迹、报告与查看器
+### 3. 轨迹观测与可视化
 
 ```bash
-python3 -m maslab trace <RunID> --sudo-read   # Linux 隔离账号读取原生 session 时加上 --sudo-read
-python3 -m maslab report <RunID>
+# 合并 Agent 原生轨迹与平台事件，并启动本地时间线查看器（默认 http://localhost:8771）
+python3 -m maslab trace <RunID> --sudo-read   # Linux 隔离账号环境读取原生 session 时加上 --sudo-read
 python3 -m maslab view <RunID> [--port 8772]
+
+# 生成离线文本摘要报告
+python3 -m maslab report <RunID>
 ```
 
 也可以直接打开静态页面 [docs/viewer/](docs/viewer/) 并导入本地 `runs/<RunID>/trace/merged.json` 离线查看；事件格式与前端说明见 [docs/viewer/README.md](docs/viewer/README.md) 与 [docs/viewer/docs/EVENTS.md](docs/viewer/docs/EVENTS.md)。
