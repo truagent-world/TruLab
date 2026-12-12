@@ -22,6 +22,7 @@ workspaces/
 
 # Keep experiment state and trace snapshots local.
 /runs/
+/scenarios/ol_handoff/
 /docs/viewer/trace.json
 
 # Keep platform and scenario tests local (3A).
@@ -73,3 +74,4 @@ workspaces/
 !/tests/test_web.py
 !/tests/test_frontend_contract.mjs
 !/tests/test_runtimes.py
+!/tests/test_env_account_identity.py

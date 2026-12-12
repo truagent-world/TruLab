@@ -537,6 +537,8 @@ def _ensure_agent_account(state: _State, name: str, lab: pwd.struct_passwd) -> d
     agents = state.data.setdefault("agents", {})
     saved = agents.get(name)
     if isinstance(saved, dict) and _user_id(str(saved.get("user"))) is not None:
+        if _user_id(str(saved["user"])) != saved.get("uid") or saved.get("uid", 0) < ID_START:
+            raise AdminError("已有 Agent 账号的实际 UID 与记录不一致，拒绝复用")
         return saved
     namespace = "" if state.path.name == "env-accounts.json" else str(state.path) + ":"
     digest = hashlib.sha256((namespace + name).encode("utf-8")).hexdigest()
@@ -550,8 +552,12 @@ def _ensure_agent_account(state: _State, name: str, lab: pwd.struct_passwd) -> d
     if uid is None:
         uid = _free_id(state)
         _create_user(user_name, uid, gid, "/var/empty", f"maslab-agent:{name}")
+    elif uid < ID_START:
+        raise AdminError("已有 Agent 账号 UID 不在实验范围，拒绝复用")
     elif pwd.getpwnam(user_name).pw_gid != gid:
         _set_primary_group(user_name, gid)
+    if not _wait_user_identity(user_name, uid, gid):
+        raise AdminError("Agent 主用户组未正确设置，拒绝继续初始化")
     _add_member(user_name, group_name)
     record = {"user": user_name, "uid": uid, "group": group_name, "gid": gid, "name": name}
     agents[name] = record
@@ -770,7 +776,7 @@ def _create_user(name: str, uid: int, gid: int, home: str, real: str) -> None:
                     "-fullName", real, "-UID", str(uid), "-GID", str(gid),
                     "-shell", "/usr/bin/false", "-home", home, "-password", password,
                 ],
-                30,
+                120,
             )
             _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "IsHidden", "1"], 5)
     finally:
@@ -782,17 +788,41 @@ def _create_user(name: str, uid: int, gid: int, home: str, real: str) -> None:
     if _user_id(name) is None:
         detail = _without_secrets(stderr or stdout)
         raise AdminError(detail or f"创建用户失败 ({code})")
+    # sysadminctl can time out after creating a default-UID record, before
+    # applying -UID. Only repair the account created by this invocation; never
+    # persist the requested UID while the OS account has a different identity.
+    actual = pwd.getpwnam(name)
+    if actual.pw_uid != uid and not _linux():
+        if (not USER_NAME.fullmatch(name) or uid < ID_START
+                or actual.pw_gecos != real or actual.pw_dir != home):
+            raise AdminError("新 Agent 账号身份与创建参数不一致")
+        _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "UniqueID", str(uid)], 30)
+    if not _wait_user_identity(name, uid):
+        raise AdminError("新 Agent 账号 UID 未正确设置，拒绝继续初始化")
     if pwd.getpwnam(name).pw_gid != gid:
         _set_primary_group(name, gid)
+
+
+def _wait_user_identity(name: str, uid: int, gid: int | None = None) -> bool:
+    # Directory writes may complete before macOS's passwd lookup cache updates.
+    for _ in range(100):
+        try:
+            account = pwd.getpwnam(name)
+            if account.pw_uid == uid and (gid is None or account.pw_gid == gid):
+                return True
+        except KeyError:
+            pass
+        time.sleep(0.1)
+    return False
 
 
 def _set_primary_group(name: str, gid: int) -> None:
     if _linux():
         _run_bounded(["usermod", "-g", str(gid), name], 15)
         return
-    # Directory updates from dscl are often killed on macOS. Supplementary
-    # groups and the setgid bit still carry group and channel access.
-    _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "PrimaryGroupID", str(gid)], 8)
+    # macOS directory writes can take longer than eight seconds. Allow the
+    # update to finish; callers verify the resulting OS identity before use.
+    _run_bounded(["dscl", ".", "-create", f"/Users/{name}", "PrimaryGroupID", str(gid)], 30)
 
 
 def _run_bounded(command: list[str], timeout: float) -> tuple[int, str, str]:

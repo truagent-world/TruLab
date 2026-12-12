@@ -81,6 +81,8 @@ Open Library 预设以 `scenarios/openlibrary_sampled/` 为准；更新场景后
 
 ---
 
+独立实验：[Open Library 中断接手实验](experiments/openlibrary_handoff/README.md)，包含正常/接手对照、离线验收和客观指标汇总。
+
 ## 快速开始
 
 ### 1. 环境准备
