@@ -89,15 +89,15 @@ def resource_manifest(roots, *, max_files=256, max_bytes=64*1024*1024):
 
 def resource_kind_for(op, explicit=None):
     """Classify a WorldGateway op. ``explicit`` wins when it is one of the v3 kinds."""
-    kinds = ("database", "document", "workspace", "mount", "handler")
+    kinds = ("database", "file", "workspace", "mount", "handler")
     if explicit in kinds:
         return explicit
     if not isinstance(op, str) or not op:
         return None
     if op.startswith("db."):
         return "database"
-    if op.startswith("doc."):
-        return "document"
+    if op.startswith("file."):
+        return "file"
     if op.startswith("ws."):
         return "workspace"
     if op == "mounts" or op.startswith("mount.") or op.startswith("mounts."):

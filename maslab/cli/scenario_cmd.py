@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Offline scenario validate and import commands."""
+"""Offline scenario validate, import, save, and case-management commands."""
 
 import argparse
 import json
@@ -30,8 +30,13 @@ def _contains_user_symlink(path: Path) -> bool:
     return False
 
 
+def _print_save_warnings(warnings) -> None:
+    for warning in warnings:
+        print(f"WARNING [{warning.get('code')}]: {warning.get('message')}")
+
+
 def add_scenario(sub: argparse._SubParsersAction) -> None:
-    packages = sub.add_parser("scenario", help="Validate/import declarative public scenario packages")
+    packages = sub.add_parser("scenario", help="Validate, import, save, and catalog scenarios and cases")
     package_actions = packages.add_subparsers(dest="scenario_action", required=True)
     check = package_actions.add_parser("validate")
     check.add_argument("path", type=Path)
@@ -41,6 +46,31 @@ def add_scenario(sub: argparse._SubParsersAction) -> None:
     upload.add_argument("path", type=Path)
     upload.add_argument("--destination", type=Path, default=Path("scenarios"))
     upload.add_argument("--db", type=Path, default=None, help="Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json")
+    listing = package_actions.add_parser("list", help="List scenarios and their cases")
+    listing.add_argument("--root", type=Path, default=Path("scenarios"))
+    save = package_actions.add_parser("save", help="Save a scenario directory or ZIP as <name>")
+    save.add_argument("path", type=Path)
+    save.add_argument("--name", required=True, help="Scenario name (also written to manifest.id)")
+    save.add_argument("--overwrite", action="store_true", help="Replace an existing scenario while preserving its cases/ directory")
+    save.add_argument("--root", type=Path, default=Path("scenarios"))
+    cases = package_actions.add_parser("case", help="List, clone, save, or delete cases under a scenario")
+    case_actions = cases.add_subparsers(dest="case_action", required=True)
+    case_list = case_actions.add_parser("list")
+    case_list.add_argument("scenario")
+    case_list.add_argument("--root", type=Path, default=Path("scenarios"))
+    case_clone = case_actions.add_parser("clone", help="Copy a scenario or case into a work directory for editing")
+    case_clone.add_argument("ref")
+    case_clone.add_argument("--out", type=Path, required=True)
+    case_clone.add_argument("--root", type=Path, default=Path("scenarios"))
+    case_save = case_actions.add_parser("save", help="Save a case directory or ZIP as <scenario>/<case>")
+    case_save.add_argument("path", type=Path)
+    case_save.add_argument("--as", dest="as_ref", required=True, help="Destination reference <scenario>/<case>")
+    case_save.add_argument("--overwrite", action="store_true")
+    case_save.add_argument("--root", type=Path, default=Path("scenarios"))
+    case_delete = case_actions.add_parser("delete", help="Delete a case from its parent scenario")
+    case_delete.add_argument("ref")
+    case_delete.add_argument("--yes", action="store_true", help="Confirm deletion")
+    case_delete.add_argument("--root", type=Path, default=Path("scenarios"))
 
 
 def add_validate(sub: argparse._SubParsersAction) -> None:
@@ -50,13 +80,102 @@ def add_validate(sub: argparse._SubParsersAction) -> None:
     validate.add_argument("--resolved", action="store_true", help="Print canonical resolved v3 CoreIR JSON")
 
 
+def _resolve_validate_target(value: Path) -> tuple[Path, str | None]:
+    """Resolve a filesystem path, falling back to a ``<scenario>[/<case>]`` catalog ref."""
+    from maslab.protocol.errors import RegistryError
+    from maslab.scenario import parse_scenario_ref, scenario_path
+
+    path = Path(value)
+    if path.exists() or path.is_symlink():
+        return path, None
+    try:
+        _scenario_name, case_name = parse_scenario_ref(str(path))
+    except RegistryError:
+        return path, None
+    return scenario_path(str(path)), case_name
+
+
+def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    from maslab.protocol.errors import RegistryError
+    from maslab.scenario import (
+        clone_to_workdir,
+        delete_case,
+        list_cases,
+        list_catalog,
+        parse_scenario_ref,
+        save_case,
+        save_scenario,
+    )
+
+    try:
+        if args.scenario_action == "list":
+            for scenario in list_catalog(args.root):
+                print(
+                    f"SCENARIO {scenario['name']} id={scenario['id']} "
+                    f"version={scenario['version']} agents={scenario['agents_count']} "
+                    f"tasks={scenario['tasks_count']} handler={int(scenario['has_handler'])} "
+                    f"cases={len(scenario['cases'])}"
+                )
+                for case in scenario["cases"]:
+                    print(
+                        f"  CASE {case['ref']} id={case['id']} version={case['version']} "
+                        f"agents={case['agents_count']} tasks={case['tasks_count']} "
+                        f"handler={int(case['has_handler'])}"
+                    )
+            return
+        if args.scenario_action == "save":
+            result = save_scenario(args.path, args.name, root=args.root, overwrite=args.overwrite)
+            print("SAVED " + result["ref"])
+            _print_save_warnings(result["warnings"])
+            return
+        if args.case_action == "list":
+            for case in list_cases(args.scenario, root=args.root):
+                print(
+                    f"CASE {case['ref']} id={case['id']} version={case['version']} "
+                    f"agents={case['agents_count']} tasks={case['tasks_count']} "
+                    f"handler={int(case['has_handler'])}"
+                )
+            return
+        if args.case_action == "clone":
+            destination = clone_to_workdir(args.ref, args.out, root=args.root)
+            print(f"CLONED {args.ref} -> {destination}")
+            return
+        if args.case_action == "save":
+            scenario_name, case_name = parse_scenario_ref(args.as_ref)
+            if case_name is None:
+                raise RegistryError("--as 必须是 <scenario>/<case>")
+            result = save_case(
+                args.path,
+                scenario_name,
+                case_name,
+                root=args.root,
+                overwrite=args.overwrite,
+            )
+            print("SAVED " + result["ref"])
+            _print_save_warnings(result["warnings"])
+            return
+        if args.case_action == "delete":
+            scenario_name, case_name = parse_scenario_ref(args.ref)
+            if case_name is None:
+                raise RegistryError("Case 引用必须是 <scenario>/<case>")
+            if not args.yes:
+                raise RegistryError("删除 Case 需要 --yes")
+            delete_case(scenario_name, case_name, root=args.root)
+            print(f"DELETED {scenario_name}/{case_name}")
+            return
+        parser.error("未知 scenario 子命令")
+    except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        parser.error(str(exc))
+
+
 def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     from maslab.protocol.errors import RegistryError
     from maslab.scenario import catalog_key, import_files, import_zip, load_template
 
+    if args.command == "scenario" and args.scenario_action in {"list", "save", "case"}:
+        _handle_catalog(args, parser)
+        return
     try:
-        if args.db is not None and _contains_user_symlink(args.db):
-            raise RegistryError("数据库文件路径不能是符号链接")
         if args.command == "scenario" and args.scenario_action == "import":
             if not args.path.is_dir() and args.path.suffix.lower() == ".json":
                 if _contains_user_symlink(args.path):
@@ -67,10 +186,14 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                     raise RegistryError("ZIP 场景包不支持与 --db 同用")
                 print("IMPORTED " + str(import_zip(args.path, args.destination)))
             return
-        path = args.path
+        path, case_name = _resolve_validate_target(args.path)
         if _contains_user_symlink(path):
             raise RegistryError("场景包路径不能是符号链接")
-        if not path.is_dir() and path.suffix.lower() == ".json":
+        if case_name is not None:
+            if args.db is not None:
+                raise RegistryError("Case 场景包不支持与 --db 同用")
+            config, fingerprint, manifest = load_template(path, allow_cases_dir=False)
+        elif not path.is_dir() and path.suffix.lower() == ".json":
             with tempfile.TemporaryDirectory(prefix="maslab-validate-") as temp:
                 config, fingerprint, manifest = load_template(import_files(path, Path(temp), db_path=args.db))
         elif path.is_file():
@@ -93,20 +216,20 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             f"adhoc_channels={adhoc}"
         )
         database = world.get("database") or {}
-        documents = world.get("documents") or {}
+        files = world.get("files") or {}
         tables = database.get("tables") if isinstance(database, dict) else {}
-        doc_items = documents.get("items") if isinstance(documents, dict) else {}
-        doc_collections = documents.get("collections") if isinstance(documents, dict) else {}
+        file_items = files.get("items") if isinstance(files, dict) else {}
+        file_collections = files.get("collections") if isinstance(files, dict) else {}
         workspaces = world.get("workspaces") if isinstance(world, dict) else {}
         mounts = world.get("mounts") if isinstance(world, dict) else {}
         table_count = len(tables) if isinstance(tables, dict) else 0
-        doc_count = (len(doc_items) if isinstance(doc_items, dict) else 0) + (
-            len(doc_collections) if isinstance(doc_collections, dict) else 0
+        file_count = (len(file_items) if isinstance(file_items, dict) else 0) + (
+            len(file_collections) if isinstance(file_collections, dict) else 0
         )
         print(
             f"database={int(isinstance(world, dict) and world.get('database') is not None)} "
             f"tables={table_count} "
-            f"docs={doc_count} "
+            f"files={file_count} "
             f"workspaces={len(workspaces) if isinstance(workspaces, dict) else 0} "
             f"handler={int(bool(isinstance(world, dict) and world.get('handler')))} "
             f"mounts={len(mounts) if isinstance(mounts, dict) else 0}"

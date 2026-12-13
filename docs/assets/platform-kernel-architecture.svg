@@ -70,7 +70,7 @@
   <rect x="354.0" y="402.0" width="4.0" height="124.0" rx="2" fill="#0f766e" stroke="#0f766e" stroke-width="0"/>
   <text x="370.0" y="427.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">Raft 协作服务 &amp; WorldGateway</text>
   <line x1="370.0" y1="438.0" x2="744.0" y2="438.0" stroke="#e2e8f0" stroke-width="1.0"/>
-  <text x="370.0" y="459.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.8" font-weight="400" fill="#334155" text-anchor="start">独占托管频道消息、受控世界存储与交付归档</text>
+  <text x="370.0" y="459.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.8" font-weight="400" fill="#334155" text-anchor="start">独占托管频道消息、受控世界状态与审计轨迹</text>
   <text x="370.0" y="480.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.8" font-weight="400" fill="#334155" text-anchor="start">按调用方身份裁决工具权限并执行乐观锁校验</text>
   <text x="370.0" y="501.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.8" font-weight="400" fill="#64748b" text-anchor="start">全过程沉淀至 events.jsonl 供轨迹回放与分析</text>
   <line x1="772.0" y1="215.0" x2="804.0" y2="215.0" stroke="#2563eb" stroke-width="1.8" marker-end="url(#ar-blue)"/>

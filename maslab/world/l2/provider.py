@@ -98,10 +98,9 @@ class CustomHandlerProvider:
         handler_path: Path,
         *,
         store: SqliteStore | None,
-        docs: Any = None,
+        files: Any = None,
         run_dir: Path,
         config: dict[str, Any],
-        workspaces: Any = None,
     ) -> "CustomHandlerProvider":
         mod_name = f"_maslab_world_{uuid4().hex}"
         spec = importlib.util.spec_from_file_location(mod_name, handler_path)
@@ -123,8 +122,7 @@ class CustomHandlerProvider:
             raise RegistryError("world/handler.py 只能定义一个 WorldHandler 子类")
         handler = subclasses[0](
             store=store,
-            docs=docs,
-            workspaces=workspaces,
+            files=files,
             run_dir=run_dir,
             config=dict(config),
         )

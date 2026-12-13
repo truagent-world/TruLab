@@ -13,8 +13,8 @@ from maslab.observability.resources import resource_kind_for
 from maslab.observability.trace import read_trace, service_op
 
 
-_DOC_READS = {"doc.list", "doc.read", "doc.search", "doc.exists", "doc.history"}
-_DOC_WRITES = {"doc.create", "doc.write", "doc.patch", "doc.append", "doc.delete"}
+_FILE_READS = {"file.list", "file.read", "file.search", "file.exists", "file.history", "file.download"}
+_FILE_WRITES = {"file.create", "file.write", "file.patch", "file.append", "file.delete", "file.upload"}
 
 
 def _json_objects(path: Path):
@@ -34,17 +34,17 @@ def _json_objects(path: Path):
     return rows
 
 
-def _doc_visibility(call):
+def _file_visibility(call):
     blobs = []
     keys = call.get("target_keys") or []
     if isinstance(keys, (list, tuple)):
         blobs.extend(str(key) for key in keys)
     details = call.get("details")
-    if isinstance(details, dict) and details.get("doc_id"):
-        blobs.append("doc:" + str(details["doc_id"]))
+    if isinstance(details, dict) and details.get("file_id"):
+        blobs.append("file:" + str(details["file_id"]))
     found = set()
     for blob in blobs:
-        text = blob[4:] if blob.startswith("doc:") else blob
+        text = blob[5:] if blob.startswith("file:") else blob
         if text.startswith("private/") or "/private/" in text:
             found.add("private")
         elif text.startswith("public/") or "/public/" in text:
@@ -56,11 +56,11 @@ def _doc_visibility(call):
     return "other"
 
 
-def _doc_write(call):
+def _file_write(call):
     op = str(call.get("op") or "")
-    if op in _DOC_WRITES:
+    if op in _FILE_WRITES:
         return True
-    if op in _DOC_READS:
+    if op in _FILE_READS:
         return False
     return call.get("mutated") is True
 
@@ -96,10 +96,10 @@ def _service_calls(directory: Path, operational):
 def _resource_rows(calls):
     buckets = {
         "db_read": 0, "db_write": 0,
-        "doc_public_read": 0, "doc_public_write": 0,
-        "doc_private_read": 0, "doc_private_write": 0,
-        "doc_other_read": 0, "doc_other_write": 0,
-        "ws_submit": 0, "ws_fetch": 0, "ws_other": 0,
+        "file_public_read": 0, "file_public_write": 0,
+        "file_private_read": 0, "file_private_write": 0,
+        "file_other_read": 0, "file_other_write": 0,
+        "ws_other": 0,
         "mounts": 0, "handler": 0,
     }
     for call in calls:
@@ -108,17 +108,12 @@ def _resource_rows(calls):
         mutated = call.get("mutated") is True
         if kind == "database" or op.startswith("db."):
             buckets["db_write" if mutated else "db_read"] += 1
-        elif kind == "document" or op.startswith("doc."):
-            vis = _doc_visibility(call)
-            key = "doc_%s_%s" % (vis, "write" if _doc_write(call) else "read")
+        elif kind == "file" or op.startswith("file."):
+            vis = _file_visibility(call)
+            key = "file_%s_%s" % (vis, "write" if _file_write(call) else "read")
             buckets[key] += 1
         elif kind == "workspace" or op.startswith("ws."):
-            if op == "ws.submit":
-                buckets["ws_submit"] += 1
-            elif op == "ws.fetch":
-                buckets["ws_fetch"] += 1
-            else:
-                buckets["ws_other"] += 1
+            buckets["ws_other"] += 1
         elif kind == "mount" or op == "mounts" or op.startswith("mount.") or op.startswith("mounts."):
             buckets["mounts"] += 1
         else:
@@ -126,15 +121,13 @@ def _resource_rows(calls):
     return [
         ("db.* 读取", buckets["db_read"]),
         ("db.* 写入", buckets["db_write"]),
-        ("doc.* 公共读取", buckets["doc_public_read"]),
-        ("doc.* 公共写入", buckets["doc_public_write"]),
-        ("doc.* 私有读取", buckets["doc_private_read"]),
-        ("doc.* 私有写入", buckets["doc_private_write"]),
-        ("doc.* 其他读取", buckets["doc_other_read"]),
-        ("doc.* 其他写入", buckets["doc_other_write"]),
-        ("ws.submit 产物提交", buckets["ws_submit"]),
-        ("ws.fetch 产物获取", buckets["ws_fetch"]),
-        ("ws.* 其他", buckets["ws_other"]),
+        ("file.* 公共读取", buckets["file_public_read"]),
+        ("file.* 公共写入", buckets["file_public_write"]),
+        ("file.* 私有读取", buckets["file_private_read"]),
+        ("file.* 私有写入", buckets["file_private_write"]),
+        ("file.* 其他读取", buckets["file_other_read"]),
+        ("file.* 其他写入", buckets["file_other_write"]),
+        ("ws.* 目录工作区", buckets["ws_other"]),
         ("mounts 挂载", buckets["mounts"]),
         ("L2 handler", buckets["handler"]),
     ]

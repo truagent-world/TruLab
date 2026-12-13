@@ -12,7 +12,7 @@
   </defs>
   <rect x="0.5" y="0.5" width="1119.0" height="719.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.0"/>
   <text x="28.0" y="38.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a" text-anchor="start">scenario_template</text>
-  <text x="1092.0" y="36.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="end">3 Agents · 2 Groups · 3 协作频道 · L1 表与文档 + L2 处理器</text>
+  <text x="1092.0" y="36.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="end">3 Agents · 2 Groups · 3 协作频道 · L1 表与文件 + L2 处理器</text>
   <text x="28.0" y="62.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">两层世界参考模板：申请者占位资源、审签者复核裁决，由时间与世界条件事件自动推送任务更新与补货</text>
   <line x1="28.0" y1="76.0" x2="1092.0" y2="76.0" stroke="#e2e8f0" stroke-width="1.0"/>
   <rect x="28.0" y="90.0" width="518.0" height="386.0" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.15"/>
@@ -43,7 +43,7 @@
   <text x="57.0" y="384.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" font-weight="700" fill="#0f172a" text-anchor="start">事件规则（at / world 触发）</text>
   <line x1="57.0" y1="394.5" x2="520.0" y2="394.5" stroke="#e2e8f0" stroke-width="1.0"/>
   <text x="57.0" y="414.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#334155" text-anchor="start">0s 初始创建 REQ-1 / REQ-2；60s 自动补货并新增 REQ-3</text>
-  <text x="57.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#64748b" text-anchor="start">world 检测到 HOLD 或最终决策文档时，自动发送任务更新</text>
+  <text x="57.0" y="435.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#64748b" text-anchor="start">world 检测到 HOLD 或最终决策文件时，自动发送任务更新</text>
   <rect x="574.0" y="90.0" width="518.0" height="386.0" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.15"/>
   <circle cx="599.0" cy="113.0" r="10.5" fill="#0f172a"/>
   <text x="599.0" y="117.2" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
@@ -51,11 +51,11 @@
   <rect x="588.0" y="134.0" width="490.0" height="130.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <rect x="588.0" y="134.0" width="4.0" height="130.0" rx="2" fill="#0f766e" stroke="#0f766e" stroke-width="0"/>
   <rect x="1017.9" y="143.5" width="48.1" height="20.0" rx="5" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.0"/>
-  <text x="1042.0" y="157.5" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.0" font-weight="600" fill="#0f766e" text-anchor="middle">doc.*</text>
-  <text x="603.0" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" font-weight="700" fill="#0f172a" text-anchor="start">受控文档（documents）</text>
+  <text x="1042.0" y="157.5" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.0" font-weight="600" fill="#0f766e" text-anchor="middle">file.*</text>
+  <text x="603.0" y="158.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.0" font-weight="700" fill="#0f172a" text-anchor="start">受控文件（files）</text>
   <line x1="603.0" y1="168.5" x2="1066.0" y2="168.5" stroke="#e2e8f0" stroke-width="1.0"/>
   <text x="603.0" y="188.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#334155" text-anchor="start">角色私有 SOP：Operator / Reviewer 各自专属操作清单</text>
-  <text x="603.0" y="209.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#334155" text-anchor="start">受控单文档：guidelines（审签可改）、restock_notice（补货通知）</text>
+  <text x="603.0" y="209.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#334155" text-anchor="start">受控单文件：guidelines（审签可改）、restock_notice（补货通知）</text>
   <text x="603.0" y="229.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.6" font-weight="400" fill="#64748b" text-anchor="start">可写集合：worklogs（工作日志）、decisions（最终决策书）</text>
   <rect x="588.0" y="276.0" width="490.0" height="188.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <rect x="588.0" y="276.0" width="4.0" height="188.0" rx="2" fill="#7c3aed" stroke="#7c3aed" stroke-width="0"/>

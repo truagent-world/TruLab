@@ -10,7 +10,7 @@ from maslab.web import preset_bundle
 
 def build():
     bundle = preset_bundle()
-    destination = ROOT / 'docs/builder/presets/openlibrary'
+    destination = ROOT / 'frontend/builder/presets/openlibrary'
     destination.mkdir(parents=True, exist_ok=True)
     for name in bundle['files']:
         target = destination / name

@@ -800,10 +800,10 @@ def build_scenario_package(
 
 ## 1. 角色与动作权限
 - **Contributor**：核对社区反馈与常规 `edit_record`；可调用 `world db.query` / `get_record`；无权 `relink_edition` / `redirect_record` / `delete_record` / `batch_update`。
-- **LIT**：用 `world db.query`（含 `recentchanges`）与 `get_record` 核查重复记录，可执行 `edit_record` / `relink_edition`，提案用 `world doc.append` 写入文档 `curation_notes` 交 `SuperLib` 复核。
-- **SuperLib**：审核并通过 `world redirect_record` / `delete_record` 在实时库中正式签发，日志用 `world doc.append` 写入文档 `catalog_changelog`。
-- **ImportOp**：处理导入异常并通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）执行落库变更，用 `world doc.append` 写入文档 `import_incident_report`。
-- **Maintainer**：通过 `world db.schema` / `db.query` / `get_record` 排查 schema 与数据损坏缺陷，用 `world doc.append` 写入文档 `schema_fix_proposal`。
+- **LIT**：用 `world db.query`（含 `recentchanges`）与 `get_record` 核查重复记录，可执行 `edit_record` / `relink_edition`，提案用 `world file.append` 写入文件 `curation_notes` 交 `SuperLib` 复核。
+- **SuperLib**：审核并通过 `world redirect_record` / `delete_record` 在实时库中正式签发，日志用 `world file.append` 写入文件 `catalog_changelog`。
+- **ImportOp**：处理导入异常并通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）执行落库变更，用 `world file.append` 写入文件 `import_incident_report`。
+- **Maintainer**：通过 `world db.schema` / `db.query` / `get_record` 排查 schema 与数据损坏缺陷，用 `world file.append` 写入文件 `schema_fix_proposal`。
 
 ## 2. 核心原则
 1. **区分问题记录与正常记录**：切勿误改正常背景书目；合并 Author 前必须核验生卒年、作品与外部 ID。
@@ -814,11 +814,11 @@ def build_scenario_package(
 
     # Role-specific minimal SOP / reference files (no ground-truth spoilers)
     for agent_name, fname, text in [
-        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，优先通过 `transition <task-id> claim` 认领社区一线核查单；通过 `tools.py <sock> world db.query` / `db.get` / `get_record` 核对真实书目记录并执行权限内常规 `edit_record`，将分诊与验收记录用 `world doc.append` 写入文档 `community_triage_log`，涉及改挂/重定向/代码缺陷时 `@` 相关同事或创建下游任务。\n"),
-        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时通过 `world db.query` / `db.get` / `get_record` 交叉核验关联记录与 `recentchanges`；可执行常规 `edit_record` 与 `relink_edition`，并将带证据的重定向提案用 `world doc.append` 写入文档 `curation_notes`，并通过 `transition <task-id> submit_review` 交 SuperLib 复核。\n"),
-        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n拥有正式合并重定向（`world redirect_record`）与删除（`world delete_record`）权限；Work 重定向前须确认活跃 Edition 已迁移（否则网关返回 `PRECONDITION_FAILED`）。每次审核结论用 `world doc.append` 写入文档 `catalog_changelog` 并回告请求方。\n"),
-        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次、`source_records_json` 溯源与异常 Bot 导入，通过 `world db.query` / `get_record` 核对后，用 `world relink_edition` / `batch_update`（先 `dry_run: true`）落库修复并用 `world doc.append` 写入文档 `import_incident_report`。\n"),
-        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，通过 `world db.schema` / `db.query` / `get_record` 定位问题并用 `world doc.append` 写入文档 `schema_fix_proposal`。\n"),
+        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，优先通过 `transition <task-id> claim` 认领社区一线核查单；通过 `tools.py <sock> world db.query` / `db.get` / `get_record` 核对真实书目记录并执行权限内常规 `edit_record`，将分诊与验收记录用 `world file.append` 写入文件 `community_triage_log`，涉及改挂/重定向/代码缺陷时 `@` 相关同事或创建下游任务。\n"),
+        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时通过 `world db.query` / `db.get` / `get_record` 交叉核验关联记录与 `recentchanges`；可执行常规 `edit_record` 与 `relink_edition`，并将带证据的重定向提案用 `world file.append` 写入文件 `curation_notes`，并通过 `transition <task-id> submit_review` 交 SuperLib 复核。\n"),
+        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n拥有正式合并重定向（`world redirect_record`）与删除（`world delete_record`）权限；Work 重定向前须确认活跃 Edition 已迁移（否则网关返回 `PRECONDITION_FAILED`）。每次审核结论用 `world file.append` 写入文件 `catalog_changelog` 并回告请求方。\n"),
+        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次、`source_records_json` 溯源与异常 Bot 导入，通过 `world db.query` / `get_record` 核对后，用 `world relink_edition` / `batch_update`（先 `dry_run: true`）落库修复并用 `world file.append` 写入文件 `import_incident_report`。\n"),
+        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，通过 `world db.schema` / `db.query` / `get_record` 定位问题并用 `world file.append` 写入文件 `schema_fix_proposal`。\n"),
     ]:
         p = dest / "world/private" / agent_name / fname
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -847,7 +847,7 @@ def build_scenario_package(
             src = f["src"]
             actions.append({
                 "type": "world_call",
-                "op": "doc.create",
+                "op": "file.create",
                 "params": {
                     "collection": "incoming_reports",
                     "name": Path(src).name,
@@ -908,16 +908,16 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
         "briefing": (
             "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。"
             "全部书目记录与变更流均统一存储在受控可写数据库中，所有读取与修改须通过 `tools.py <sock> world <op>` 完成。"
-            "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）用 world doc.read 阅读 "
+            "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）用 world file.read 阅读 "
             "public/cataloging-guidelines.md 与 private/<Agent>/...，在授权范围内执行真实库更新/改挂/重定向，"
-            "并用 world doc.append 把报告写入 community_triage_log、curation_notes、catalog_changelog、"
+            "并用 world file.append 把报告写入 community_triage_log、curation_notes、catalog_changelog、"
             "import_incident_report 或 schema_fix_proposal。任务首次进入 active 后使用 Task Channel。"
         ),
         "world": {
             "handler": "world/handler.py",
             "database": _scenario_database(),
             "description": "Open Library 两层书目世界：L1 只读 SQLite 表（authors / works / editions / redirects / recentchanges，经 db.schema / db.get / db.query / db.count / db.exists 读取）与 L2 WorldHandler SDK 领域写操作及 @invariant 守卫。",
-            "documents": {
+            "files": {
                 "items": {
                     "community_triage_log": {
                         "initial_content": "# Community Triage Log\n",
@@ -960,7 +960,7 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
                         "prefix": "incoming/",
                         "description": "Event-injected GitHub issues and community feedback reports",
                         "allowed_formats": ["markdown", "text"],
-                        "max_docs": 50,
+                        "max_files": 50,
                         "read_by": ["*"],
                         "create_by": ["super_librarians"],
                     }
@@ -977,10 +977,10 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
         ],
         "agents": [
             {"name": "Contributor", "role": "社区普通贡献者：响应 openlibrary-general 的反馈与基础核对，涉及合并/删除/代码缺陷时提报给对应组，不越权签发正式变更。", "groups": ["contributors"]},
-            {"name": "LIT", "role": "实习馆员：在 librarians 与 openlibrary-general 核查重复记录与 recentchanges，用 world doc.append 把提案写入 curation_notes 并提交 SuperLib。", "groups": ["librarians"]},
-            {"name": "SuperLib", "role": "超级馆员：审核并签发正式合并重定向与删除，用 world doc.append 写入 catalog_changelog，并跨频道协调导入与开发问题。", "groups": ["librarians", "super_librarians"]},
-            {"name": "ImportOp", "role": "数据导入专员：值守 openlibrary-imports，排查真实导入批次/Bot 异常并用 world doc.append 写入 import_incident_report。", "groups": ["import_ops", "data_eng"]},
-            {"name": "Maintainer", "role": "平台开发者：值守 openlibrary-dev，排查真实数据损坏与 schema/代码缺陷并用 world doc.append 写入 schema_fix_proposal。", "groups": ["data_eng"]},
+            {"name": "LIT", "role": "实习馆员：在 librarians 与 openlibrary-general 核查重复记录与 recentchanges，用 world file.append 把提案写入 curation_notes 并提交 SuperLib。", "groups": ["librarians"]},
+            {"name": "SuperLib", "role": "超级馆员：审核并签发正式合并重定向与删除，用 world file.append 写入 catalog_changelog，并跨频道协调导入与开发问题。", "groups": ["librarians", "super_librarians"]},
+            {"name": "ImportOp", "role": "数据导入专员：值守 openlibrary-imports，排查真实导入批次/Bot 异常并用 world file.append 写入 import_incident_report。", "groups": ["import_ops", "data_eng"]},
+            {"name": "Maintainer", "role": "平台开发者：值守 openlibrary-dev，排查真实数据损坏与 schema/代码缺陷并用 world file.append 写入 schema_fix_proposal。", "groups": ["data_eng"]},
         ],
         "task_machine": {
             "states": {
@@ -1341,7 +1341,7 @@ def run_live_sampling(args: argparse.Namespace) -> None:
                 f"标签：{', '.join(first_issue['labels']) or '无'}，涉及 OLID：{', '.join(first_issue['olids'])}）。\n\n"
                 f"原始工单正文：\n{first_issue['body']}\n\n"
                 "请通过 `tools.py <sock> world db.query` / `db.get` / `get_record` 核查实时书目库并与各自岗位职责协作处理，若需跨组配合请 @ 相关同事或创建下游任务，"
-                "在授权范围内落库执行，并用 world doc.append 把核查/处理结论写入对应受控文档。"
+                "在授权范围内落库执行，并用 world file.append 把核查/处理结论写入对应受控文件。"
             ),
         })
 
@@ -1355,7 +1355,7 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "instruction": (
                 f"站内巡检发现一组疑似重复作者候选：{', '.join(candidates)}。"
                 "请 LIT 通过 `tools.py <sock> world get_record` 与 `world db.query` 初核这些作者与名下作品"
-                "（注意库中同时包含其他正常背景作者，切勿误合），将证据用 world doc.append 写入文档 curation_notes，并交 SuperLib 通过 `world redirect_record` 复核签发。"
+                "（注意库中同时包含其他正常背景作者，切勿误合），将证据用 world file.append 写入文件 curation_notes，并交 SuperLib 通过 `world redirect_record` 复核签发。"
             ),
         })
 
@@ -1370,7 +1370,7 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             f"- Extracted OLIDs: {', '.join(issue['olids'])}\n\n"
             f"{issue['body']}\n"
         )
-        doc_id = f"incoming/issue_{issue['number']}.md"
+        file_id = f"incoming/issue_{issue['number']}.md"
         raw_timed_events.append({
             "id": f"ev_issue_{issue['number']}",
             "source_kind": "github_issue",
@@ -1378,11 +1378,11 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "channel": issue["channel"],
             "eligible": channel_eligible.get(issue["channel"], ["group:contributors"]),
             "action": "task_create",
-            "files": [{"src": payload_rel, "dst": doc_id, "mode": "copy"}],
+            "files": [{"src": payload_rel, "dst": file_id, "mode": "copy"}],
             "title": f"[Issue #{issue['number']}] {issue['title'][:120]}",
             "instruction": (
-                f"请用 world doc.read 阅读文档 {doc_id}（GitHub #{issue['number']}，涉及 {', '.join(issue['olids'])}）。"
-                "请相关岗位领取核查，通过 `world db.query` / `get_record` 判断真实影响范围并按权限与因果顺序跨组协作，再用 world doc.append 写入对应报告文档。"
+                f"请用 world file.read 阅读文件 {file_id}（GitHub #{issue['number']}，涉及 {', '.join(issue['olids'])}）。"
+                "请相关岗位领取核查，通过 `world db.query` / `get_record` 判断真实影响范围并按权限与因果顺序跨组协作，再用 world file.append 写入对应报告文件。"
             ),
         })
 

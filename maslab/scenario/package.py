@@ -39,7 +39,7 @@ _MANIFEST_KEYS = frozenset({
     "config",
 })
 _LEGACY_TOP = frozenset({"public", "channels", "sources"})
-_ALLOWED_TOP_DIRS = frozenset({"world", "events", "scripts", "reports", "tests", "examples"})
+_ALLOWED_TOP_DIRS = frozenset({"world", "events", "scripts", "reports", "tests", "examples", "cases"})
 _NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 _VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})")
@@ -171,7 +171,7 @@ def load_manifest(template: Path) -> dict:
     return manifest
 
 
-def _check_top_level(template: Path) -> None:
+def _check_top_level(template: Path, *, allow_cases_dir: bool = True) -> None:
     for entry in template.iterdir():
         if entry.name in {"__pycache__", ".DS_Store"} or entry.name.endswith(".pyc"):
             continue
@@ -179,10 +179,14 @@ def _check_top_level(template: Path) -> None:
             raise RegistryError("场景包不允许符号链接")
         _reject_legacy_top(entry.name)
         if entry.is_dir():
+            if entry.name == "cases":
+                if allow_cases_dir:
+                    continue
+                raise RegistryError("Nested cases/ inside a Case is not allowed.")
             if entry.name not in _ALLOWED_TOP_DIRS:
                 raise RegistryError(
                     f"场景包不允许顶层目录 {entry.name}/；"
-                    "允许 world/、events/，以及开发用的 scripts/、reports/、tests/"
+                    "允许 world/、events/、cases/，以及开发用的 scripts/、reports/、tests/"
                 )
             continue
         if entry.is_file():
@@ -195,21 +199,30 @@ def _check_top_level(template: Path) -> None:
         raise RegistryError("场景包不允许特殊文件")
 
 
-def validate_package(template: Path) -> dict:
+def validate_package(template: Path, *, allow_cases_dir: bool = True) -> dict:
+    """Validate one scenario package.
+
+    ``allow_cases_dir=True`` is used for top-level scenarios: the ``cases/``
+    directory belongs to the catalog layer, so it is skipped entirely during
+    path, size, and count checks. ``allow_cases_dir=False`` is used for Cases,
+    which are self-contained packages and must not own nested cases.
+    """
     template = Path(template)
     if template.is_symlink():
         raise RegistryError("场景包不允许符号链接")
     if not template.is_dir():
         raise RegistryError("场景包必须是目录")
     manifest = load_manifest(template)
-    _check_top_level(template)
+    _check_top_level(template, allow_cases_dir=allow_cases_dir)
 
     file_count = 0
     total = 0
     for path in template.rglob("*"):
+        rel = path.relative_to(template)
+        if allow_cases_dir and rel.parts and rel.parts[0] == "cases":
+            continue
         if path.is_symlink():
             raise RegistryError("场景包不允许符号链接")
-        rel = path.relative_to(template)
         if "__pycache__" in rel.parts or path.suffix == ".pyc" or path.name == ".DS_Store":
             continue
         safe_path(rel.as_posix())

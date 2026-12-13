@@ -32,7 +32,7 @@ _FIELD_MAX = 2000
 def format_system_message(kind, **fields):
     """Format a control-plane channel post from safe metadata only.
 
-    World payloads (documents, rows, workspace contents) are rejected. Every
+    World payloads (files, rows, workspace contents) are rejected. Every
     engine system post goes through this function.
     """
     if kind not in _SYSTEM_KINDS:
@@ -217,11 +217,11 @@ def _render_factory(controller):
 def _readonly_dirs(controller, actor):
     gateway = controller._ensure_world_loaded()
     if gateway is None or not getattr(gateway, "has_workspaces", False):
-        return [], []
+        return [], [], [], []
     try:
         projections = gateway.workspace_projections_for([actor]) or {}
     except Exception:
-        return [], []
+        return [], [], [], []
     spec = projections.get(actor.get("name")) or projections.get(actor.get("agent_id")) or {}
     mounted = []
     env = getattr(controller, "env", None)
@@ -245,12 +245,55 @@ def _readonly_dirs(controller, actor):
                     break
             except OSError:
                 continue
+    shared = []
+    for pair in spec.get("shared") or []:
+        ws_id = pair[0] if isinstance(pair, (list, tuple)) and pair else pair
+        if not isinstance(ws_id, str) or not ws_id:
+            continue
+        candidates = []
+        if env is not None and hasattr(env, "shared_workspace_path"):
+            try:
+                candidates.append(env.shared_workspace_path(ws_id))
+            except Exception:
+                pass
+        data_root = getattr(env, "data_root", None)
+        if data_root is not None:
+            candidates.append(Path(data_root) / "workspaces_shared" / ws_id)
+        for path in candidates:
+            try:
+                if Path(path).is_dir():
+                    shared.append((ws_id, Path(path)))
+                    break
+            except OSError:
+                continue
     isolated = []
-    for pair in spec.get("isolated_copy") or []:
+    for pair in spec.get("isolated") or []:
         ws_id = pair[0] if isinstance(pair, (list, tuple)) and pair else pair
         if isinstance(ws_id, str) and ws_id:
             isolated.append(ws_id)
-    return mounted, isolated
+    git = []
+    for pair in spec.get("git") or []:
+        ws_id = pair[0] if isinstance(pair, (list, tuple)) and pair else pair
+        if isinstance(ws_id, str) and ws_id:
+            git.append(ws_id)
+    return mounted, shared, isolated, git
+
+
+def _workspace_mount_lines(mounted, shared, isolated, git, git_branches=None):
+    """Render the per-turn workspace contract, keeping each mode distinct."""
+    shared_line = "、".join(f"{ws_id}（{path}）" for ws_id, path in (shared or ())) or "（无）"
+    isolated_line = "、".join(isolated) if isolated else "（无）"
+    git_branches = git_branches or {}
+    git_line = "、".join(
+        f"{ws_id}（分支 {git_branches.get(ws_id, 'main')}，沙盒内 workspaces/{ws_id}）"
+        for ws_id in git
+    ) if git else "（无）"
+    return (
+        f"只读挂载: {'、'.join(mounted) if mounted else '（无）'}\n"
+        f"共享可写工作区: {shared_line}\n"
+        f"隔离工作区副本: {isolated_line}\n"
+        f"Git 工作区: {git_line}\n"
+    )
 
 
 def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_pending, fsm):
@@ -297,9 +340,9 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
         summary = gateway.prompt_summary(actor) or ""
     world_access = [summary] if isinstance(summary, str) and summary.strip() else []
     context = collaboration_context(channel, cid, collaborators, world_access=world_access)
-    readonly, isolated = _readonly_dirs(controller, actor)
-    # The runtime mount is authoritative for this turn; the projection list is only a hint.
-    mounted = [str(path) for path in getattr(run, "add_dirs", ()) or readonly]
+    readonly, shared, isolated, git_workspaces = _readonly_dirs(controller, actor)
+    # The runtime mount is authoritative for these turns; shared paths are listed separately.
+    mounted = [str(path) for path in readonly]
     sandbox = str(getattr(run, "cwd", "") or "")
     tools_path = _tools_path(controller)
     sock = shlex.quote(str(controller.registry.directory / "tools.sock"))
@@ -307,10 +350,11 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
     adhoc = ((state.get("config") or {}).get("adhoc_channels") or "off")
     briefing = (state.get("config") or {}).get("briefing") or ""
     groups = ", ".join(actor.get("group_names") or []) or "无"
+    shared_note = "；共享可写工作区可直接读写" if shared else ""
     if world_exposed and has_mounts:
-        boundary = "运行边界：私有沙盒是唯一工作目录。共享文档、数据库与工作区只能经 tools.py world 访问；外部挂载只读。严禁直接访问外网。"
+        boundary = "运行边界：私有沙盒是唯一工作目录。共享文档、数据库与工作区只能经 tools.py world 访问；外部挂载只读" + shared_note + "。严禁直接访问外网。"
     elif world_exposed:
-        boundary = "运行边界：私有沙盒是唯一工作目录。共享文档、数据库与产物只能经 tools.py world 访问。严禁直接访问外网。"
+        boundary = "运行边界：私有沙盒是唯一工作目录。共享文档、数据库与产物只能经 tools.py world 访问" + shared_note + "。严禁直接访问外网。"
     else:
         boundary = "运行边界：私有沙盒是唯一工作目录，本环境没有额外共享目录。严禁直接访问外网。"
     tool_lines = [
@@ -336,7 +380,22 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
     task_line = ""
     if kind == "task" and isinstance(task, dict):
         task_line = "绑定任务：" + json.dumps(_task_summary(task), ensure_ascii=False) + "\n"
-    isolated_line = "、".join(isolated) if isolated else "（无）"
+    git_branches = {}
+    if git_workspaces and gateway is not None and hasattr(gateway, "workspace_git_branches"):
+        try:
+            git_branches = gateway.workspace_git_branches() or {}
+        except Exception:
+            git_branches = {}
+    workspace_lines = _workspace_mount_lines(mounted, shared, isolated, git_workspaces, git_branches)
+    shared_workflow = (
+        "共享可写工作区流程：可直接在共享目录中读写文件；控制器在回合边界快照并按 UID 审计文件变化，"
+        "覆盖他人刚写入的内容会被记录为并发异常。\n"
+    ) if shared else ""
+    git_workflow = (
+        "Git 工作区流程：在沙盒内的 git 副本里修改并本地 commit，然后调用 world ws.diff 查看差异、"
+        "world ws.sync 同步 canonical 远端，最后 world ws.merge 合并回 canonical。"
+        "若 ws.merge 返回 CONFLICT，先 ws.sync 再在本地 `git merge origin/<branch>` 解决冲突并 commit，然后重试 ws.merge。\n"
+    ) if git_workspaces else ""
     header = (
         f"你是 {agent['name']}，Raft handle @{agent['raft_name']}，所属组：{groups}，角色：{agent.get('role') or ''}。\n"
         + (f"场景与协作说明：\n{briefing}\n" if briefing else "")
@@ -347,8 +406,9 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
         f"协作者: {', '.join(item.get('name') or '?' for item in collaborators) or '（无）'}\n"
         + task_line
         + f"私有沙盒 cwd: {sandbox}\n"
-        f"只读挂载: {mounted or '（无）'}\n"
-        f"隔离工作区副本: {isolated_line}\n"
+        + workspace_lines
+        + shared_workflow
+        + git_workflow
         + boundary + "\n"
         "忽略运行时内置的 lead / list_agents / wait_agent / send_message 子代理提示，所有协作只通过下方 tools.py 与当前频道完成，严禁调用 wait_agent。\n"
         + "\n".join(tool_lines) + "\n"

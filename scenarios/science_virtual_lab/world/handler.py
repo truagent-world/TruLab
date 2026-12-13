@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=323c8620c90d) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=80c28aa9246b) ===
 class Groups:
     CRITIC = "group:critic"
     EXPERIMENTALISTS = "group:experimentalists"
@@ -96,13 +96,14 @@ class Columns:
         DATASET_PATH = "dataset_path"
         REV = "rev"
 
-class Docs:
+class Files:
     LAB_GUIDELINES = "lab_guidelines"
     LAB_CHANGELOG = "lab_changelog"
 
-class DocCollections:
+class FileCollections:
     STUDY_REPORTS = "study_reports"
     REVIEW_NOTES = "review_notes"
+    SUBMISSIONS = "submissions"
 
 class Workspaces:
     DKPES = "dkpes"
@@ -175,13 +176,22 @@ def _int_range(name: str, value: int, *, minimum: int, maximum: int | None = Non
 
 
 def _safe_script_path(path: str) -> bool:
-    """Accept a relative artifact id such as ``study01_similarity_eda.py`` or ``scripts/study01.py``."""
+    """Accept a relative script path such as ``study01_similarity_eda.py`` or ``scripts/study01.py``."""
     if not path or path.startswith(("/", ".")) or "\\" in path or ":" in path:
         return False
     parts = path.split("/")
     if any(not part or part in {".", ".."} or part.startswith(".") for part in parts):
         return False
     return True
+
+
+def _submission_file_id(path: str) -> str | None:
+    """Map a sandbox-relative script path to its ``submissions/<name>`` file id."""
+    if not _safe_script_path(path):
+        return None
+    if path.startswith("submissions/"):
+        return path
+    return "submissions/" + path.rsplit("/", 1)[-1]
 
 
 class ScienceVirtualLabHandler(WorldHandler):
@@ -494,9 +504,8 @@ class ScienceVirtualLabHandler(WorldHandler):
         if not isinstance(metrics, dict):
             _fail("VALIDATION_ERROR", "参数 metrics 必须是对象", param="metrics", rule="type")
         metrics_json = json.dumps(metrics, ensure_ascii=False)
-        script_exists = (
-            self.workspaces.exists("dkpes", script_path) if _safe_script_path(script_path) else False
-        )
+        submission_id = _submission_file_id(script_path)
+        script_exists = self.files.exists(submission_id) if submission_id else False
         with self.tx(tables=[Tables.EXPERIMENTS, Tables.LAB_AUDIT_LOG]) as tx:
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
                 _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)
@@ -566,7 +575,7 @@ class ScienceVirtualLabHandler(WorldHandler):
 
     @action(
         roles=[Groups.CRITIC],
-        summary="提交审稿决议，并在批准时可选锁定研究报告（review_id 须以 REV- 开头，如 REV-0101）",
+        summary="提交审稿决议，并在批准时可选登记研究报告（review_id 须以 REV- 开头，如 REV-0101）",
     )
     def submit_review(
         self,
@@ -575,15 +584,15 @@ class ScienceVirtualLabHandler(WorldHandler):
         study_id: str,
         decision: Literal["APPROVED", "REVISION_REQUESTED", "ESCALATE_MEETING"],
         comments: str,
-        report_doc_id: str | None = None,
+        report_file_id: str | None = None,
     ) -> dict[str, Any]:
         review_id = _ident("review_id", review_id, _REV_ID)
         study_id = _ident("study_id", study_id, _STUDY_ID)
         comments = _text("comments", comments, max_length=1000, not_blank=True)
-        if report_doc_id is not None:
-            report_doc_id = _text("report_doc_id", report_doc_id, max_length=200, not_blank=True)
-        if decision == "APPROVED" and report_doc_id and not self.docs.exists(report_doc_id):
-            _fail("NOT_FOUND", "审稿引用的报告文档不存在", doc_id=report_doc_id)
+        if report_file_id is not None:
+            report_file_id = _text("report_file_id", report_file_id, max_length=200, not_blank=True)
+        if decision == "APPROVED" and report_file_id and not self.files.exists(report_file_id):
+            _fail("NOT_FOUND", "审稿引用的报告文件不存在", file_id=report_file_id)
         with self.tx(tables=[Tables.REVIEWS, Tables.LAB_AUDIT_LOG]) as tx:
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
                 _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)
@@ -602,11 +611,9 @@ class ScienceVirtualLabHandler(WorldHandler):
             )
         if row is None:
             _fail("INTERNAL_ERROR", "提交审稿后未能读回", review_id=review_id)
-        self.docs.append(
-            Docs.LAB_CHANGELOG,
+        self.files.append(
+            Files.LAB_CHANGELOG,
             f"- [{study_id}] Review `{review_id}` ({decision}): {comments}\n",
             summary=review_id,
         )
-        if decision == "APPROVED" and report_doc_id:
-            self.docs.lock(report_doc_id, reason=f"Approved by {review_id}")
         return row

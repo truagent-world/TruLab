@@ -1,0 +1,19 @@
+# Tru Agent / Context-server — Python dependency manifest
+#
+# The `maslab` core depends on **zero third-party Python packages**. It runs on
+# the Python >= 3.9 standard library alone, including the built-in `sqlite3`
+# module, so `pip install -r requirements.txt` succeeds cleanly out of the box
+# and installs nothing.
+#
+# External runtime tools are not Python packages. `python3 tools/check_env.py`
+# probes them and prints per-item guidance; only the Python core is a hard
+# requirement for previewing and validating scenarios.
+#
+#   git      — required to project `git` workspaces (branch, diff, merge)
+#   zstd     — required by the `dsh` Agent runtime (compressed session payloads)
+#   Raft     — local collaboration service on 127.0.0.1:13055; required before
+#              launching live Agent runs (Web preview and validation work
+#              without it)
+#   dsh/pi   — at least one Agent runtime must be installed to run live Agents;
+#              alternatively bind your own Agent command via --agent-runtimes
+#   node     — optional; only needed to execute the frontend contract tests

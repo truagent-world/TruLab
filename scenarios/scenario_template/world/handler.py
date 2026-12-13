@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=d7af80ea79cd) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=02e0fb1415ed) ===
 class Groups:
     OPERATOR = "group:Operator"
     OPERATORS = "group:operators"
@@ -48,11 +48,11 @@ class Columns:
         RESERVED = "reserved"
         REV = "rev"
 
-class Docs:
+class Files:
     GUIDELINES = "guidelines"
     RESTOCK_NOTICE = "restock_notice"
 
-class DocCollections:
+class FileCollections:
     DECISIONS = "decisions"
     WORKLOGS = "worklogs"
 

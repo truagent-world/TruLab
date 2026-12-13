@@ -14,7 +14,7 @@ from typing import Any, Callable
 from maslab.protocol.runtime_config import RuntimeConfig
 from maslab.world.concurrency import ConcurrencyTracker, extract_conflict_keys
 from maslab.world.l1.database import GenericDbProvider, verify_l1_database_schema
-from maslab.world.l1.documents import DocumentProvider, DocumentStore, validate_documents_config
+from maslab.world.l1.files import FileProvider, FileStore, validate_files_config
 from maslab.world.l1.mounts import (
     ReadOnlyMcpMount,
     ReadOnlyWebMount,
@@ -24,7 +24,6 @@ from maslab.world.l1.mounts import (
 )
 from maslab.world.l1.workspaces import (
     WorkspaceProvider,
-    WorkspaceStore,
     projection_specs,
     stage_workspaces,
     validate_workspaces_config,
@@ -42,7 +41,7 @@ from maslab.world.store import (
 from maslab.protocol.errors import RegistryError, WorldError
 
 
-ALLOWED_WORLD_KEYS = {"handler", "database", "documents", "description", "settings", "mounts", "workspaces"}
+ALLOWED_WORLD_KEYS = {"handler", "database", "files", "description", "settings", "mounts", "workspaces"}
 _DB_KEYS = frozenset({"engine", "seed_sql", "db", "tables", "defaults"})
 _DEFAULT_KEYS = frozenset({"read_by", "concurrency"})
 _DEFAULT_WRITE_KEYS = frozenset({"write_by", "insert_by", "update_by", "delete_by"})
@@ -453,11 +452,15 @@ def validate_world_config(
         raise RegistryError(
             "world.expose_to_agents 已移除；config.world 仅用于面向 Agent 的服务型资源，事件观测请改用 events 的 file 触发器或 world.handler 的 @guard"
         )
+    if isinstance(world_cfg, dict) and "documents" in world_cfg:
+        raise RegistryError(
+            "world.documents 已移除；请改用 world.files（file.* 工具命名空间）"
+        )
     if isinstance(world_cfg, dict) and "db" in world_cfg:
         raise RegistryError("顶层 world.db 已移除；请改用 world.database.db（可与 world.handler 共存）")
     if isinstance(world_cfg, dict) and "operations" in world_cfg:
         raise RegistryError(
-            "world.operations 已移除；简单表/文档规则请使用 L1 (world.database.tables / world.documents)，"
+            "world.operations 已移除；简单表/文件规则请使用 L1 (world.database.tables / world.files)，"
             "复杂领域逻辑请使用 L2 world.handler (maslab.world_sdk.WorldHandler)"
         )
     if not isinstance(world_cfg, dict) or set(world_cfg) - ALLOWED_WORLD_KEYS:
@@ -477,21 +480,27 @@ def validate_world_config(
     if world_cfg.get("database") is not None:
         if "db" in mounts:
             raise RegistryError("声明 world.database 时不能将挂载命名为 'db'")
+        # ``defaults`` alone is a complete read-only policy: the loader
+        # introspects every user table and applies the declared defaults.
+        # Declaring tables is therefore optional for UI-generated scenarios.
         database = _database_config(
             world_cfg["database"],
             template,
-            allow_empty_tables=(handler_rel is not None),
+            allow_empty_tables=(
+                handler_rel is not None
+                or (isinstance(world_cfg["database"], dict) and "defaults" in world_cfg["database"])
+            ),
             groups=groups,
             agent_names=agent_names,
         )
     if handler_rel is not None and "handler" in mounts:
         raise RegistryError("声明 world.handler 时不能将挂载命名为 'handler'")
 
-    documents = None
-    if "doc" in mounts and (world_cfg.get("documents") is not None or (template / WORLD_DIR / "public").exists() or (template / WORLD_DIR / "private").exists()):
-        raise RegistryError("声明 world.documents 时不能将挂载命名为 'doc'")
-    documents = validate_documents_config(
-        world_cfg.get("documents"),
+    files = None
+    if "file" in mounts and (world_cfg.get("files") is not None or (template / WORLD_DIR / "public").exists() or (template / WORLD_DIR / "private").exists()):
+        raise RegistryError("声明 world.files 时不能将挂载命名为 'file'")
+    files = validate_files_config(
+        world_cfg.get("files"),
         template,
         groups=groups,
         agent_names=agent_names,
@@ -511,9 +520,9 @@ def validate_world_config(
     has_generic_db = bool(
         database is not None and any(_table_exposed(policy) for policy in database["tables"].values())
     )
-    if handler_rel is None and not has_generic_db and not mounts and documents is None and not workspaces:
+    if handler_rel is None and not has_generic_db and not mounts and files is None and not workspaces:
         raise RegistryError(
-            "config.world 至少需要声明 handler、带读写权限的 database.tables、documents、workspaces 或 mounts"
+            "config.world 至少需要声明 handler、带读写权限的 database.tables、files、workspaces 或 mounts"
         )
 
     if database is not None:
@@ -533,8 +542,8 @@ def validate_world_config(
     }
     if database is not None:
         result["database"] = database
-    if documents is not None:
-        result["documents"] = documents
+    if files is not None:
+        result["files"] = files
     if workspaces:
         result["workspaces"] = workspaces
     if mounts:
@@ -555,7 +564,9 @@ def stage_world(
     assert normalized is not None
     run_root = run_root.resolve()
     source_root = template / WORLD_DIR
-    requires_template = bool(normalized.get("handler") or normalized.get("database") or normalized.get("documents"))
+    files_cfg = normalized.get("files") or {}
+    requires_files = any("src" in spec for spec in (files_cfg.get("items") or {}).values())
+    requires_template = bool(normalized.get("handler") or normalized.get("database") or requires_files)
     if source_root.is_symlink() or (source_root.exists() and not source_root.is_dir()):
         raise RegistryError("场景缺少 world/ 目录")
     if not source_root.exists():
@@ -621,16 +632,14 @@ class WorldGateway:
         *,
         store: SqliteStore | None = None,
         providers: list[WorldProvider] | None = None,
-        doc_store: DocumentStore | None = None,
-        workspace_store: WorkspaceStore | None = None,
+        file_store: FileStore | None = None,
         sandbox_root_resolver: Callable[[str], Path | None] | None = None,
         runtime: RuntimeConfig | None = None,
     ) -> None:
         self.run_dir = Path(run_dir).resolve()
         self.config = dict(config)
         self.store = store
-        self.doc_store = doc_store
-        self.workspace_store = workspace_store
+        self.file_store = file_store
         self.sandbox_root_resolver = sandbox_root_resolver
         self.providers: list[WorldProvider] = list(providers or [])
         self.runtime = runtime or RuntimeConfig()
@@ -672,7 +681,7 @@ class WorldGateway:
 
         if (
             config.get("database") is not None
-            or config.get("documents") is not None
+            or config.get("files") is not None
             or config.get("handler")
             or config.get("workspaces")
         ):
@@ -682,29 +691,33 @@ class WorldGateway:
         if config.get("database") is not None:
             store = SqliteStore(run_dir, config["database"])
 
+        def _run_db_invariants() -> None:
+            if store is None or not store._py_invariants:
+                return
+            with store.read_tx() as conn:
+                store.check_invariants(conn)
+
         providers: list[WorldProvider] = []
-        doc_store: DocumentStore | None = None
+        file_store: FileStore | None = None
         try:
             if store is not None and any(_table_exposed(policy) for policy in store.tables_policy.values()):
                 providers.append(GenericDbProvider(store))
 
-            if config.get("documents") is not None:
-                doc_store = DocumentStore(run_dir, config["documents"])
-                providers.append(DocumentProvider(doc_store))
+            if config.get("files") is not None:
+                file_store = FileStore(
+                    run_dir,
+                    config["files"],
+                    invariant_runner=_run_db_invariants if store is not None else None,
+                )
+                providers.append(
+                    FileProvider(file_store, sandbox_root_resolver=sandbox_root_resolver)
+                )
 
-            ws_store: WorkspaceStore | None = None
             if config.get("workspaces"):
-                ws_store = WorkspaceStore(run_dir, config["workspaces"])
-
-                def _run_db_invariants() -> None:
-                    if store is None or not store._py_invariants:
-                        return
-                    with store.read_tx() as conn:
-                        store.check_invariants(conn)
-
                 providers.append(
                     WorkspaceProvider(
-                        ws_store,
+                        config["workspaces"],
+                        run_dir=run_dir,
                         sandbox_root_resolver=sandbox_root_resolver,
                         invariant_runner=_run_db_invariants if store is not None else None,
                     )
@@ -723,8 +736,7 @@ class WorldGateway:
                     CustomHandlerProvider.from_file(
                         handler_path,
                         store=store,
-                        docs=doc_store,
-                        workspaces=ws_store,
+                        files=file_store,
                         run_dir=run_dir,
                         config=dict(config),
                     )
@@ -742,8 +754,7 @@ class WorldGateway:
             config,
             store=store,
             providers=providers,
-            doc_store=doc_store,
-            workspace_store=ws_store,
+            file_store=file_store,
             sandbox_root_resolver=sandbox_root_resolver,
             runtime=rt,
         )
@@ -752,10 +763,8 @@ class WorldGateway:
         with self._local_lock:
             if self.store is not None:
                 self.store.initialize()
-            if self.doc_store is not None:
-                self.doc_store.initialize()
-            if self.workspace_store is not None:
-                self.workspace_store.initialize()
+            if self.file_store is not None:
+                self.file_store.initialize()
         for provider in self.providers:
             ctx = self._local_lock if provider.concurrency == "serialized" else nullcontext()
             with ctx:
@@ -779,8 +788,16 @@ class WorldGateway:
         return bool(self.config.get("workspaces"))
 
     def workspace_projections_for(self, actors: Any) -> dict[str, Any]:
-        """Per-agent readonly and isolated_copy seed projections for runtime mounts."""
+        """Per-agent readonly, isolated, and git seed projections for runtime mounts."""
         return projection_specs(self.config.get("workspaces") or {}, self.run_dir / WORLD_DIR, actors)
+
+    def workspace_git_branches(self) -> dict[str, str]:
+        """Return ``{ws_id: branch}`` for every declared ``git`` workspace."""
+        return {
+            ws_id: (spec.get("branch") or "main")
+            for ws_id, spec in (self.config.get("workspaces") or {}).items()
+            if isinstance(spec, dict) and spec.get("mode") == "git"
+        }
 
     def concurrency_summary(self) -> dict[str, Any]:
         """Return runtime concurrency signal summary across all resource keys."""
@@ -810,7 +827,7 @@ class WorldGateway:
         """Return True when any provider exposes an operation to this actor.
 
         A zero-tool rule handler (only ``@guard`` and/or ``roles=["system"]``
-        actions, with no database, documents, or mounts) returns False for an
+        actions, with no database, files, or mounts) returns False for an
         agent actor because ``help`` hides those internal operations.
         """
         if not isinstance(actor, dict):
@@ -845,8 +862,8 @@ class WorldGateway:
             if isinstance(provider, CustomHandlerProvider):
                 res = provider.execute(actor, sub_op, payload, read_only_check=True, task=task)
             else:
-                # L1 db.*/doc.* predicates act as system-level transition/event gates
-                # and return only a boolean without exposing restricted rows/docs.
+                # L1 db.*/file.* predicates act as system-level transition/event gates
+                # and return only a boolean without exposing restricted rows/files.
                 check_actor = dict(actor) if isinstance(actor, dict) else {"name": "system", "group_names": []}
                 check_actor["is_system"] = True
                 res = provider.execute(check_actor, sub_op, payload, read_only_check=True)

@@ -42,6 +42,6 @@ def handle_trace(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
 
 def handle_view(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     del parser
-    from docs.viewer.viewer import main as view_main
+    from frontend.viewer.viewer import main as view_main
 
     view_main(["--input", str(Path("runs") / args.id / "trace/merged.json"), "--reload-input", "--port", str(args.port)])

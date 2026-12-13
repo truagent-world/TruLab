@@ -22,6 +22,25 @@ def add_world(sub: argparse._SubParsersAction) -> None:
     check_handler.add_argument("--no-smoke", action="store_true", help="Skip the isolated subprocess smoke load")
 
 
+def _resolve_scenario_target(value: Path) -> tuple[Path, bool]:
+    """Resolve a filesystem path or a ``<scenario>[/<case>]`` catalog ref.
+
+    Returns ``(path, allow_cases_dir)`` so Case packages skip any cases/ tree
+    while parent Scenarios keep it as catalog-only data.
+    """
+    from maslab.protocol.errors import RegistryError
+    from maslab.scenario import parse_scenario_ref, scenario_path
+
+    path = Path(value)
+    if path.exists() or path.is_symlink():
+        return path, True
+    try:
+        _scenario_name, case_name = parse_scenario_ref(str(path))
+    except RegistryError:
+        return path, True
+    return scenario_path(str(path)), case_name is None
+
+
 def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     from maslab.protocol.errors import RegistryError
     from maslab.scenario import load_template
@@ -53,11 +72,13 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             print(f"WROTE {out_path} (context_hash={context_hash})")
             return
         if args.world_action == "validate-handler":
+            scenario, allow_cases_dir = _resolve_scenario_target(args.scenario_dir)
             reports: list = []
             load_template(
-                Path(args.scenario_dir),
+                scenario,
                 handler_report_out=reports,
                 run_handler_smoke=not args.no_smoke,
+                allow_cases_dir=allow_cases_dir,
             )
             if not reports:
                 raise RegistryError("场景未配置 world.handler")

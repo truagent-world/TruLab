@@ -48,4 +48,4 @@ if __name__=='__main__':
     p.add_argument('--dest',type=Path,default=Path('artifacts/public-viewer'))
     p.add_argument('--redact',action='append',default=[],help='Local identity to remove from embedded command/output text; repeat as needed')
     args=p.parse_args()
-    print(json.dumps(build(Path(__file__).resolve().parents[1]/'docs/viewer',args.dest,args.trace,args.redact),ensure_ascii=False))
+    print(json.dumps(build(Path(__file__).resolve().parents[1]/'frontend/viewer',args.dest,args.trace,args.redact),ensure_ascii=False))

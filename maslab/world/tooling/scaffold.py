@@ -23,7 +23,7 @@ _CONTEXT_RE = re.compile(
     r"# === MASLAB SCENARIO CONTEXT[^\n]* ===\n.*?# === END MASLAB SCENARIO CONTEXT ===",
     re.DOTALL,
 )
-_EXTERNAL_PREFIXES = frozenset({"db", "doc", "ws"})
+_EXTERNAL_PREFIXES = frozenset({"db", "file", "ws"})
 
 
 def to_const_name(name: str) -> str:
@@ -98,37 +98,37 @@ def _emit_columns(table_pairs: list[tuple[str, str]], columns_by_table: dict[str
 
 
 def _public_files(template: Path) -> list[str]:
-    root = template / "public"
+    root = template / WORLD_DIR / "public"
     if not root.exists():
         return []
     if root.is_symlink() or not root.is_dir():
-        raise RegistryError("public 必须是目录且不能是符号链接")
+        raise RegistryError("world/public 必须是目录且不能是符号链接")
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
         kept: list[str] = []
         for dirname in list(dirnames):
             path = current / dirname
-            rel = path.relative_to(template).as_posix()
+            rel = path.relative_to(root).as_posix()
             if path.is_symlink():
-                raise RegistryError(f"public 不允许符号链接: {rel}")
+                raise RegistryError(f"world/public 不允许符号链接: {rel}")
             if dirname.startswith("."):
                 continue
             kept.append(dirname)
         dirnames[:] = kept
         for filename in filenames:
             path = current / filename
-            rel = path.relative_to(template).as_posix()
+            rel = path.relative_to(root).as_posix()
             if filename.startswith(".") or any(part.startswith(".") for part in Path(rel).parts):
                 continue
             if path.is_symlink():
-                raise RegistryError(f"public 不允许符号链接: {rel}")
+                raise RegistryError(f"world/public 不允许符号链接: {rel}")
             try:
                 info = path.lstat()
             except OSError as exc:
-                raise RegistryError(f"无法读取 public 文件: {rel}") from exc
+                raise RegistryError(f"无法读取 world/public 文件: {rel}") from exc
             if stat.S_ISREG(info.st_mode):
-                found.append(rel)
+                found.append("public/" + rel)
     found.sort()
     return found[:50]
 
@@ -178,15 +178,15 @@ def _database_tables(template: Path, world: dict[str, Any]) -> list[dict[str, An
     return [table for table in tables if isinstance(table, dict) and isinstance(table.get("name"), str)]
 
 
-def _document_ids(world: dict[str, Any]) -> tuple[list[str], list[str]]:
-    documents = world.get("documents")
-    if not isinstance(documents, dict):
+def _file_ids(world: dict[str, Any]) -> tuple[list[str], list[str]]:
+    files = world.get("files")
+    if not isinstance(files, dict):
         return [], []
-    items = documents.get("items") if isinstance(documents.get("items"), dict) else {}
-    collections = documents.get("collections") if isinstance(documents.get("collections"), dict) else {}
-    doc_ids = [key for key in items.keys() if isinstance(key, str)]
+    items = files.get("items") if isinstance(files.get("items"), dict) else {}
+    collections = files.get("collections") if isinstance(files.get("collections"), dict) else {}
+    file_ids = [key for key in items.keys() if isinstance(key, str)]
     col_ids = [key for key in collections.keys() if isinstance(key, str)]
-    return doc_ids, col_ids
+    return file_ids, col_ids
 
 
 def _workspace_ids(world: dict[str, Any]) -> list[str]:
@@ -386,7 +386,7 @@ def build_context_block(template: Path, *, manifest: dict[str, Any] | None = Non
     output_paths = _output_paths(manifest)
     public_files = _public_files(template)
     tables = _database_tables(template, world)
-    doc_ids, collection_ids = _document_ids(world)
+    file_ids, collection_ids = _file_ids(world)
     workspace_ids = _workspace_ids(world)
     table_pairs = _assign_const_names([table["name"] for table in tables])
     columns_by_table = {
@@ -399,8 +399,8 @@ def build_context_block(template: Path, *, manifest: dict[str, Any] | None = Non
         _emit_value_class("Channels", _assign_const_names(channel_names)),
         _emit_value_class("Tables", table_pairs),
         _emit_columns(table_pairs, columns_by_table),
-        _emit_value_class("Docs", _assign_const_names(doc_ids)),
-        _emit_value_class("DocCollections", _assign_const_names(collection_ids)),
+        _emit_value_class("Files", _assign_const_names(file_ids)),
+        _emit_value_class("FileCollections", _assign_const_names(collection_ids)),
         _emit_value_class("Workspaces", _assign_const_names(workspace_ids)),
         _emit_value_class("WorkspaceOutputs", _assign_const_names(output_paths)),
         _emit_value_class("WorkspaceFiles", _assign_const_names(public_files)),

@@ -14,8 +14,10 @@ prefix.
 
 Each agent gets one OS account, one private group, and one sandbox under
 env_root/sandboxes. Readonly workspaces live under env_root/workspaces_ro
-and are projected with per-agent read-only ACLs. Other agent accounts get
-no access to either tree.
+and are projected with per-agent read-only ACLs. Shared workspaces live under
+env_root/workspaces_shared and are projected with per-agent read+write
+inherited ACLs, so no polling repair daemon is needed. Other agent accounts get
+no access to these trees.
 """
 
 import argparse
@@ -52,6 +54,7 @@ SANDBOX_CHILDREN = ("workspaces", "tmp", "sessions")
 COMMANDS = (
     "ensure-agent",
     "stage-workspace-ro",
+    "stage-workspace-shared",
     "stage-workspace-copy",
     "run",
     "stop-user",
@@ -89,6 +92,8 @@ def _dispatch(command: str, argv: list[str]) -> None:
         ensure_agent(_agent_args(argv))
     elif command == "stage-workspace-ro":
         stage_workspace_ro(_stage_ro_args(argv))
+    elif command == "stage-workspace-shared":
+        stage_workspace_shared(_stage_shared_args(argv))
     elif command == "stage-workspace-copy":
         stage_workspace_copy(_stage_copy_args(argv))
     elif command == "run":
@@ -131,6 +136,17 @@ def stage_workspace_ro(args: argparse.Namespace) -> None:
     with _State(args.state, lab) as state:
         users = [_recorded_user(state, name) for name in _agent_names(args)]
     _publish_readonly(env_root, ws_id, src, users, lab)
+
+
+def stage_workspace_shared(args: argparse.Namespace) -> None:
+    lab = _lab(args.lab_user)
+    home = Path(lab.pw_dir)
+    env_root = _contained(args.env_root, home)
+    ws_id = _segment(args.ws_id)
+    src = _contained(args.src, home) if args.src is not None else None
+    with _State(args.state, lab) as state:
+        users = [_recorded_user(state, name) for name in _agent_names(args)]
+    _publish_shared(env_root, ws_id, src, users, lab)
 
 
 def stage_workspace_copy(args: argparse.Namespace) -> None:
@@ -337,7 +353,7 @@ def delete_run_data(args: argparse.Namespace) -> None:
                     raise AdminError("用户组仍被其他账号使用")
                 command = ["groupdel", group] if _linux() else ["dseditgroup", "-o", "delete", group]
                 _run_text(command, "删除 Run 用户组失败")
-    for name in ("sandboxes", "workspaces_ro"):
+    for name in ("sandboxes", "workspaces_ro", "workspaces_shared"):
         path = root / name
         if path.is_symlink():
             path.unlink()
@@ -421,6 +437,10 @@ def _stage_ro_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--agents", default="")
     parser.add_argument("--agent", action="append", default=[])
     return parser.parse_args(argv)
+
+
+def _stage_shared_args(argv: list[str]) -> argparse.Namespace:
+    return _stage_ro_args(argv)
 
 
 def _stage_copy_args(argv: list[str]) -> argparse.Namespace:
@@ -587,6 +607,30 @@ def _publish_readonly(
 
     def fill(staging: Path) -> None:
         _apply_readonly_tree(staging, lab, user_names)
+
+    _replace_with_tree(dest, src, fill)
+    _lock_controller_private(env_root, lab)
+    _harden_workspace_layout(env_root, lab)
+    return dest
+
+
+def _publish_shared(
+    env_root: Path,
+    ws_id: str,
+    src: Path | None,
+    user_names: list[str],
+    lab: pwd.struct_passwd,
+) -> Path:
+    """Materialize a shared writable workspace with zero-polling ACL inheritance."""
+    if env_root.is_symlink():
+        raise AdminError("环境目录不能是符号链接")
+    _traverse_only(env_root, lab)
+    root = env_root / "workspaces_shared"
+    _traverse_only(root, lab)
+    dest = root / ws_id
+
+    def fill(staging: Path) -> None:
+        _apply_shared_tree(staging, lab, user_names)
 
     _replace_with_tree(dest, src, fill)
     _lock_controller_private(env_root, lab)
@@ -806,6 +850,57 @@ def _own_readonly(path: Path, lab: pwd.struct_passwd, is_dir: bool) -> None:
     _clear_acl(path)
 
 
+def _apply_shared_tree(root: Path, lab: pwd.struct_passwd, user_names: list[str]) -> None:
+    """Own the tree as ``lab`` and grant every authorized agent read+write ACLs.
+
+    Directories receive inheritable ACLs so files an agent creates later stay
+    writable by the other authorized agents without any background repair loop.
+    Files receive the same rights without inheritance flags.
+    """
+    writers = list(dict.fromkeys([lab.pw_name, *user_names]))
+    for directory, files in _iter_tree(root):
+        _own_shared(directory, lab, True)
+        for writer in writers:
+            for command in _shared_acl_commands(directory, writer, True):
+                _run_text(command, "设置共享工作区 ACL 失败")
+        for name in files:
+            file_path = directory / name
+            _own_shared(file_path, lab, False)
+            for writer in writers:
+                for command in _shared_acl_commands(file_path, writer, False):
+                    _run_text(command, "设置共享工作区 ACL 失败")
+
+
+def _own_shared(path: Path, lab: pwd.struct_passwd, is_dir: bool) -> None:
+    if path.is_symlink():
+        raise AdminError("拒绝符号链接")
+    os.chown(path, lab.pw_uid, lab.pw_gid)
+    os.chmod(path, 0o700 if is_dir else 0o600)
+    _clear_acl(path)
+
+
+_SHARED_ACL_DIR_RIGHTS = (
+    "read,write,delete,append,add_file,add_subdirectory,delete_child,search,list,"
+    "readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit"
+)
+_SHARED_ACL_FILE_RIGHTS = (
+    "read,write,delete,append,add_file,add_subdirectory,delete_child,search,list,"
+    "readattr,writeattr,readextattr,writeextattr,readsecurity"
+)
+
+
+def _shared_acl_commands(path: Path, user_name: str, is_dir: bool) -> list[list[str]]:
+    """Return ACL commands granting one writer access to a shared workspace path."""
+    if _linux():
+        mode = "rwX"
+        commands = [["setfacl", "-m", "u:%s:%s" % (user_name, mode), str(path)]]
+        if is_dir:
+            commands.append(["setfacl", "-d", "-m", "u:%s:%s" % (user_name, mode), str(path)])
+        return commands
+    rights = _SHARED_ACL_DIR_RIGHTS if is_dir else _SHARED_ACL_FILE_RIGHTS
+    return [["chmod", "+a", "user:%s allow %s" % (user_name, rights), str(path)]]
+
+
 def _readonly_acl_command(path: Path, user_name: str, is_dir: bool) -> list[str]:
     if _linux():
         bits = "r-x" if is_dir else "r--"
@@ -969,6 +1064,10 @@ def _harden_workspace_layout(env_root: Path, lab: pwd.struct_passwd) -> None:
     """Restrict listing of Run/repo roots while keeping traverse-only access to Run scopes."""
     if env_root.is_symlink() or env_root.parent.is_symlink():
         return
+    for name in ("workspaces_ro", "workspaces_shared"):
+        workspace_root = env_root / name
+        if _can_chmod(workspace_root, lab):
+            os.chmod(workspace_root, 0o711)
     runs_dir = env_root.parent
     if runs_dir.name != "runs":
         return
@@ -1291,7 +1390,10 @@ def _existing_dir(path: Path, home: Path) -> Path:
 
 
 def _checked_command(command: list[str], env_root: Path, home: Path) -> list[str]:
-    ro_root = (env_root / "workspaces_ro").resolve()
+    workspace_roots = [
+        (env_root / "workspaces_ro").resolve(),
+        (env_root / "workspaces_shared").resolve(),
+    ]
     sandbox = home.resolve()
     checked: list[str] = []
     index = 0
@@ -1301,10 +1403,10 @@ def _checked_command(command: list[str], env_root: Path, home: Path) -> list[str
             if index + 1 >= len(command):
                 raise AdminError("add-dir 缺少路径")
             target = _under(env_root, Path(command[index + 1]))
-            in_ro = target == ro_root or ro_root in target.parents
+            in_workspace = any(target == root or root in target.parents for root in workspace_roots)
             in_sandbox = target == sandbox or sandbox in target.parents
-            if not in_ro and not in_sandbox:
-                raise AdminError("add-dir 只能是只读工作区或这个 Agent 的沙盒")
+            if not in_workspace and not in_sandbox:
+                raise AdminError("add-dir 只能是工作区或这个 Agent 的沙盒")
             checked.extend(["--add-dir", str(target)])
             index += 2
             continue

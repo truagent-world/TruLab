@@ -102,4 +102,11 @@ def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cac
     atomic_json(directory/'trace/merged.json',output)
     from datetime import datetime,timezone
     atomic_json(directory/'trace/status.json',{**output['auto_merge'],'updated_at':datetime.now(timezone.utc).isoformat(),'event_count':len(output['events'])})
+    try:
+        from maslab.observability.run_artifacts import ensure_run_html_artifacts
+        ensure_run_html_artifacts(directory)
+    except Exception:
+        # The trace snapshot is authoritative; HTML rendering must never make
+        # an otherwise successful export fail.
+        pass
     return output,native

@@ -49,6 +49,108 @@ def add_batch(sub: argparse._SubParsersAction) -> None:
     batch.add_argument("path", type=Path)
 
 
+def add_runs(sub: argparse._SubParsersAction) -> None:
+    runs = sub.add_parser("runs", help="List, inspect, or delete Run artifact bundles")
+    actions = runs.add_subparsers(dest="runs_action", required=True)
+    listing = actions.add_parser("list", help="List Run bundles")
+    listing.add_argument("--scenario", help="Only Runs for this Scenario or Case (<scenario> or <scenario>/<case>)")
+    listing.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    listing.add_argument("--state-dir", type=Path, default=None, help="Web Run status directory (default: state/web-runs)")
+    show = actions.add_parser("show", help="Show one Run summary, generate its HTML views, and list artifacts")
+    show.add_argument("run_id")
+    show.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    show.add_argument("--state-dir", type=Path, default=None, help="Web Run status directory (default: state/web-runs)")
+    deletion = actions.add_parser("delete", help="Delete one entire Run artifact bundle")
+    deletion.add_argument("run_id")
+    deletion.add_argument("--yes", action="store_true", help="Confirm permanent deletion of the entire bundle")
+    deletion.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    deletion.add_argument("--state-dir", type=Path, default=None, help="Web Run status directory (default: state/web-runs)")
+
+
+def _runs_state_root(runs_dir: Path, explicit: Path | None) -> Path:
+    if explicit is not None:
+        return Path(explicit)
+    runs_dir = Path(runs_dir)
+    if runs_dir == Path("runs"):
+        return Path("state/web-runs")
+    return runs_dir.parent / "state/web-runs"
+
+
+def handle_runs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    from maslab.observability.run_artifacts import (
+        delete_run_bundle,
+        ensure_run_html_artifacts,
+        inspect_run_bundle,
+        list_run_files,
+        list_runs,
+        validate_run_id,
+    )
+
+    state_root = _runs_state_root(args.runs_dir, args.state_dir)
+    try:
+        if args.runs_action == "list":
+            entries = list_runs(
+                runs_root=args.runs_dir,
+                state_root=state_root,
+                scenario=args.scenario,
+            )
+            if not entries:
+                print("No runs found.")
+                return
+            for entry in entries:
+                summary = entry.get("task_summary") or {}
+                print(
+                    f"RUN {entry['run_id']} status={entry.get('status')} "
+                    f"scenario={entry.get('scenario') or 'unknown'} "
+                    f"tasks={summary.get('done', 0)}/{summary.get('total', 0)} "
+                    f"updated_at={entry.get('updated_at') or '-'}"
+                )
+            return
+
+        run_id = validate_run_id(args.run_id)
+        run_dir = Path(args.runs_dir) / run_id
+        if args.runs_action == "show":
+            generated = ensure_run_html_artifacts(run_dir)
+            info = inspect_run_bundle(
+                run_id,
+                runs_root=args.runs_dir,
+                state_root=state_root,
+            )
+            summary = info.get("task_summary") or {}
+            print(f"RUN {run_id}")
+            print(f"Scenario: {info.get('scenario') or 'unknown'}")
+            print(f"Status: {info.get('status')}")
+            print(f"Tasks: {summary.get('done', 0)}/{summary.get('total', 0)} complete")
+            print(f"Size: {info.get('size_bytes', 0)} bytes")
+            print("Agents: " + (", ".join(agent["name"] for agent in info.get("agents") or []) or "none"))
+            chat = generated.get("chat")
+            trace = generated.get("trace")
+            print("Chat: " + (str(Path(chat).resolve()) if chat else "Not available"))
+            print("Trace: " + (str(Path(trace).resolve()) if trace else "Not available"))
+            print("Artifacts:")
+            for item in list_run_files(run_dir, run_id):
+                local = run_dir / item["name"]
+                location = str(local.resolve()) if local.is_file() else item["url"]
+                print(
+                    f"  [{item['category']}] {item['name']} "
+                    f"({item['size_bytes']} bytes) {location}"
+                )
+            return
+
+        if not args.yes:
+            parser.error("Deleting a Run removes its entire artifact bundle; pass --yes to confirm.")
+        result = delete_run_bundle(
+            run_id,
+            runs_root=args.runs_dir,
+            state_root=state_root,
+        )
+        print(f"DELETED {run_id}")
+        for path in result["removed"]:
+            print(path)
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        parser.error(str(exc))
+
+
 def handle_batch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     from maslab.engine.batch import run_batch
     from maslab.protocol.errors import RegistryError

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=a76074165541) ===
+# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=3bc6554e57eb) ===
 class Groups:
     CONTRIBUTORS = "group:contributors"
     DATA_ENG = "group:data_eng"
@@ -83,14 +83,14 @@ class Columns:
         LAST_MODIFIED = "last_modified"
         RAW_JSON = "raw_json"
 
-class Docs:
+class Files:
     COMMUNITY_TRIAGE_LOG = "community_triage_log"
     CURATION_NOTES = "curation_notes"
     CATALOG_CHANGELOG = "catalog_changelog"
     IMPORT_INCIDENT_REPORT = "import_incident_report"
     SCHEMA_FIX_PROPOSAL = "schema_fix_proposal"
 
-class DocCollections:
+class FileCollections:
     INCOMING_REPORTS = "incoming_reports"
 
 class Workspaces:
@@ -100,7 +100,7 @@ class WorkspaceOutputs:
     pass
 
 class WorkspaceFiles:
-    pass
+    PUBLIC_CATALOGING_GUIDELINES_MD = "public/cataloging-guidelines.md"
 # === END MASLAB SCENARIO CONTEXT ===
 
 import json

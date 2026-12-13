@@ -22,7 +22,7 @@ workspaces/
 
 # Keep experiment state and trace snapshots local.
 /runs/
-/docs/viewer/trace.json
+/frontend/viewer/trace.json
 
 # Keep platform and scenario tests local (3A).
 /tests/
@@ -61,11 +61,12 @@ workspaces/
 !/scenarios/**/*.log
 
 # Public Quick Start fixture (not runtime user data).
-!/docs/builder/presets/openlibrary/world/openlibrary.sqlite
+!/frontend/builder/presets/openlibrary/world/openlibrary.sqlite
 !/tools/
 /tools/*
 !/tools/build_public_viewer.py
 !/tools/build_frontend.py
+!/tools/check_env.py
 
 # Keep the web integration contract tests with its implementation.
 !/tests/

@@ -26,6 +26,7 @@ def _build_parser() -> argparse.ArgumentParser:
     scenario_cmd.add_scenario(sub)
     scenario_cmd.add_validate(sub)
     run_cmd.add_batch(sub)
+    run_cmd.add_runs(sub)
     world_cmd.add_world(sub)
     return parser
 
@@ -41,6 +42,9 @@ def _main() -> None:
         return
     if args.command == "batch":
         run_cmd.handle_batch(args, parser)
+        return
+    if args.command == "runs":
+        run_cmd.handle_runs(args, parser)
         return
     run_id = args.run if args.command == "chat" else args.id
     if run_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", run_id):

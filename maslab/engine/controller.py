@@ -41,6 +41,7 @@ from maslab.runtime.tools import TaskServer
 from maslab.workflow.events import has_pending_blocking_events, persist_clock, tick_events
 from maslab.workflow.tasks import Tasks
 from maslab.world.gateway import WorldGateway
+from maslab.world.l1.workspaces import diff_shared_snapshots, snapshot_shared_workspace
 
 
 MAX_HELD_REREVIEWS = RuntimeConfig.max_held_rereviews
@@ -1090,6 +1091,146 @@ class RunController:
                     continue
         return tuple(found)
 
+    def _shared_workspace_paths(self, actor):
+        """Resolve ``[(ws_id, path)]`` for the shared workspaces this actor may write."""
+        gateway = self._ensure_world_loaded()
+        if gateway is None or not getattr(gateway, "has_workspaces", False):
+            return []
+        try:
+            projections = gateway.workspace_projections_for([actor]) or {}
+        except Exception:
+            return []
+        spec = projections.get(actor.get("name")) or projections.get(actor.get("agent_id")) or {}
+        found: list[tuple[str, Path]] = []
+        for pair in spec.get("shared") or []:
+            ws_id = pair[0] if isinstance(pair, (list, tuple)) and pair else pair
+            if not isinstance(ws_id, str) or not ws_id:
+                continue
+            candidates = []
+            if hasattr(self.env, "shared_workspace_path"):
+                try:
+                    candidates.append(self.env.shared_workspace_path(ws_id))
+                except Exception:
+                    pass
+            data_root = getattr(self.env, "data_root", None)
+            if data_root is not None:
+                candidates.append(Path(data_root) / "workspaces_shared" / ws_id)
+            for path in candidates:
+                try:
+                    if Path(path).is_dir():
+                        found.append((ws_id, Path(path)))
+                        break
+                except OSError:
+                    continue
+        return found
+
+    def _shared_workspace_dirs(self, actor):
+        return tuple(path for _ws_id, path in self._shared_workspace_paths(actor))
+
+    def _uid_actor_names(self) -> dict[int, str]:
+        """Map shared-workspace file UIDs to scenario actor names."""
+        try:
+            raw = self.env.uid_to_agent_map() or {}
+        except Exception:
+            return {}
+        if not raw:
+            return {}
+        try:
+            agents = self.registry.read().get("agents") or {}
+        except Exception:
+            agents = {}
+        names: dict[int, str] = {}
+        for uid, agent_id in raw.items():
+            agent = agents.get(agent_id) if isinstance(agents, dict) else None
+            if isinstance(agent, dict) and agent.get("name"):
+                names[uid] = str(agent["name"])
+            else:
+                names[uid] = str(agent_id)
+        return names
+
+    def _begin_shared_turn(self, actor):
+        """Snapshot every accessible shared workspace and record the actor's reads."""
+        before: dict[str, dict] = {}
+        paths = self._shared_workspace_paths(actor)
+        if not paths:
+            return before
+        gateway = self._ensure_world_loaded()
+        if gateway is None:
+            return before
+        actor_name = str(actor.get("name") or actor.get("agent_id") or "")
+        for ws_id, path in paths:
+            try:
+                snapshot = snapshot_shared_workspace(path)
+            except Exception:
+                continue
+            before[ws_id] = snapshot
+            keys = [f"ws_shared:{ws_id}/{rel}" for rel in snapshot]
+            if keys:
+                try:
+                    gateway.tracker.record_read(actor_name, keys)
+                except Exception:
+                    continue
+        return before
+
+    def _finish_shared_turn(self, actor, before, *, aid=None):
+        """Diff turn-boundary shared snapshots, feed the tracker, and emit an audit event."""
+        if not before:
+            return []
+        gateway = self._ensure_world_loaded()
+        if gateway is None:
+            return []
+        actor_name = str(actor.get("name") or actor.get("agent_id") or "")
+        uid_to_actor = self._uid_actor_names()
+        paths = dict(self._shared_workspace_paths(actor))
+        observer = getattr(self, "observer", None)
+        audited: list[dict] = []
+        for ws_id, snapshot in before.items():
+            path = paths.get(ws_id)
+            if path is None:
+                continue
+            try:
+                after = snapshot_shared_workspace(path)
+            except Exception:
+                continue
+            diff = diff_shared_snapshots(
+                snapshot,
+                after,
+                uid_to_actor=uid_to_actor,
+                default_actor=actor_name,
+            )
+            changes = list(diff.get("changes") or [])
+            if not changes:
+                continue
+            signals: list[dict] = []
+            for change in changes:
+                keys = [f"ws_shared:{ws_id}/{change.get('path')}"]
+                try:
+                    detected = gateway.tracker.record_write(
+                        str(change.get("actor") or actor_name),
+                        f"ws.shared.{change.get('action')}",
+                        keys,
+                    )
+                except Exception:
+                    detected = []
+                for signal in detected:
+                    signals.append({"workspace": ws_id, "path": change.get("path"), **signal})
+            audited.extend({**change, "workspace": ws_id} for change in changes)
+            if observer is not None:
+                try:
+                    observer.observe_workspace_fs_changed(
+                        ws_id,
+                        actor_name,
+                        created=diff.get("created") or [],
+                        modified=diff.get("modified") or [],
+                        deleted=diff.get("deleted") or [],
+                        changes=changes,
+                        concurrency_signals=signals,
+                        agent_id=aid,
+                    )
+                except Exception:
+                    pass
+        return audited
+
     @observed_reply
     def reply_once(self, aid, target):
         cid = target["id"]
@@ -1130,7 +1271,14 @@ class RunController:
         actor = self._actor_for(aid, state)
         self.env.ensure_agent(aid)
         readonly_dirs = self._readonly_workspace_dirs(actor)
-        run = self.env.agent_run(aid, cid, readonly_workspace_dirs=readonly_dirs)
+        shared_dirs = self._shared_workspace_dirs(actor)
+        shared_before = self._begin_shared_turn(actor)
+        run = self.env.agent_run(
+            aid,
+            cid,
+            readonly_workspace_dirs=readonly_dirs,
+            shared_workspace_dirs=shared_dirs,
+        )
         session_id = progress.get("id")
         if observer:
             observer.observe_turn_prepared(
@@ -1215,6 +1363,7 @@ class RunController:
                     self.trace.append({"op": "result_saved", "agent_id": aid, "target_id": cid, "result_id": pending["id"]})
                 self._deliver(aid, target, pending)
         finally:
+            self._finish_shared_turn(actor, shared_before, aid=aid)
             with self.lock:
                 self.__dict__.setdefault("_active_prompt_seen", {}).pop((aid, cid), None)
             if key:

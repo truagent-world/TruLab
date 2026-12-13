@@ -19,15 +19,14 @@ from maslab.world.store import (
     scan_sql_statement,
 )
 from maslab.world.l1.database import GenericDbProvider, verify_l1_database_schema
-from maslab.world.l1.documents import (
-    DocumentProvider,
-    DocumentStore,
-    discover_convention_documents,
-    validate_documents_config,
+from maslab.world.l1.files import (
+    FileProvider,
+    FileStore,
+    discover_convention_files,
+    validate_files_config,
 )
 from maslab.world.l1.workspaces import (
     WorkspaceProvider,
-    WorkspaceStore,
     projection_specs,
     stage_workspaces,
     validate_workspaces_config,
@@ -39,7 +38,7 @@ from maslab.world.l1.mounts import (
     validate_mounts_config,
     validate_url_target,
 )
-from maslab.world.l2.facades import DocsFacade, ReadContext, TxContext, WorkspacesFacade
+from maslab.world.l2.facades import FilesFacade, ReadContext, TxContext, WorkspacesFacade
 from maslab.world.l2.handler import WorldHandler, action, guard, invariant, query
 from maslab.world.l2.provider import CustomHandlerProvider
 from maslab.world.l2.types import (
@@ -81,7 +80,7 @@ __all__ = [
     "CustomHandlerProvider",
     "fit_world_response",
     "Actor",
-    "DocsFacade",
+    "FilesFacade",
     "WorkspacesFacade",
     "ReadContext",
     "TxContext",
@@ -92,11 +91,10 @@ __all__ = [
     "query",
     "GenericDbProvider",
     "verify_l1_database_schema",
-    "DocumentStore",
-    "DocumentProvider",
-    "validate_documents_config",
-    "discover_convention_documents",
-    "WorkspaceStore",
+    "FileStore",
+    "FileProvider",
+    "validate_files_config",
+    "discover_convention_files",
     "WorkspaceProvider",
     "validate_workspaces_config",
     "stage_workspaces",

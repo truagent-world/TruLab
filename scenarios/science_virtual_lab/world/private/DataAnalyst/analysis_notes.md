@@ -12,5 +12,5 @@
 ## 2. 统计分析与探索建议
 - 在进入分类建模前，建议先查看 `Signal-inhibition` 的分位数、直方图分布与自然断点（例如对比 `>= 0.50` 与 `>= 0.60` 的正负样本比例），把定量分布摘要带入 `team-meeting` 讨论确认阈值。
 - 评估 `Signal-inhibition` 与 `TanimotoCombo` 等相似度指标的相关性时，建议同时报告 Pearson 与 Spearman 相关系数及显著性检验，避免单靠线性假设得出片面结论。
-- 对比 Top-10 与 Bottom-10 活性分子的官能团分布时，可同时统计出现频次、均值差异与检验 p 值，并将分析脚本与结构化汇总保存至 `dkpes` 工作区（先在私有 sandbox 运行，再 `world ws.submit`）。
+- 对比 Top-10 与 Bottom-10 活性分子的官能团分布时，可同时统计出现频次、均值差异与检验 p 值，并将分析脚本与结构化汇总保存至 `submissions` 文件集合（先在私有 sandbox 运行，再 `world file.upload`）。
 - 运行较完整的统计分析或特征选择脚本前，先通过 `world reserve_compute` 预约 `CPU_ANALYTICS` 或 `MODEL_COMPUTE` 槽位，跑完及时 `world release_compute`。

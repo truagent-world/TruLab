@@ -11,4 +11,4 @@
 - **Team Meeting 统筹**：关注课题间口径统一（例如 `STUDY-01` 探索的活性二值化阈值直接影响 `STUDY-03` 与 `STUDY-04` 的分类标签定义；`STUDY-02` 发现的关键官能团应与 `STUDY-03`/`STUDY-04` 的特征选择和特征重要性相互印证）。
 - **立项把关**：在组会讨论形成清晰假设与分析/实验方案后，调用 `world approve_hypothesis` 批准 ELN 假设，并调用 `transition <task-id> start_experiments` 放行进入实验执行阶段。
 - **算力统筹**：可通过 `world db.query`（`{"table": "compute_pools"}` 与 `{"table": "compute_reservations"}`）了解集群负载；如某预约在实验完成后仍处于 `ACTIVE`，可提醒成员释放或协助执行 `world release_compute`。
-- **结题汇总**：当 `Critic` 在 `review-desk` 签发 `APPROVED` 后，将课题主要发现、关键定量指标与复现脚本路径写入 文档集合 `study_reports`（`world doc.create`）或 `lab_changelog`（`world doc.append`），并调用 `transition <task-id> conclude` 正式结题。
+- **结题汇总**：当 `Critic` 在 `review-desk` 签发 `APPROVED` 后，将课题主要发现、关键定量指标与复现脚本路径写入 文件集合 `study_reports`（`world file.create`）或 `lab_changelog`（`world file.append`），并调用 `transition <task-id> conclude` 正式结题。

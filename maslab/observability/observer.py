@@ -363,6 +363,24 @@ class Observer:
             platform_task_id=detail.get('task_id'),data=detail)
         self.request_export()
 
+    def observe_workspace_fs_changed(self, workspace, actor, *, created=(), modified=(), deleted=(), changes=(), concurrency_signals=(), agent_id=None):
+        """Record a turn-boundary filesystem diff for one shared writable workspace."""
+        meta = self.meta()
+        if agent_id:
+            meta['agent_id'] = agent_id
+        data = {
+            'workspace': workspace,
+            'actor': actor,
+            'created': list(created),
+            'modified': list(modified),
+            'deleted': list(deleted),
+            'changes': [dict(change) for change in (changes or ())],
+            'concurrency_signals': [dict(signal) for signal in (concurrency_signals or ())],
+        }
+        self.trace.emit('workspace.fs_changed', **meta, data=data)
+        self.request_export()
+        return data
+
     def observe_service_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None):
         scope=CURRENT.get()
         meta=self.meta() if scope and scope['started'] and (aid is None or scope.get('agent_id')==aid) else {'agent_id':aid}

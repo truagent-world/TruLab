@@ -6,15 +6,15 @@
   "description": "Two developers implement separate internationalization features for pallets/jinja from one baseline and coordinate integration through a shared engineering channel.",
   "license": "MIT (CooperBench feature briefs).",
   "config": {
-    "briefing": "Read the shared repository conventions with `world doc.read` `{\"doc_id\": \"public/repository.md\"}` and your private feature brief with `world doc.read` (`private/DevA/feature.md` or `private/DevB/feature.md`). Implement the assigned Jinja feature in your isolated `jinja` workspace, coordinate shared edits in `#engineering`, submit the patch and test report with `world ws.submit` to workspace `jinja`, then run `transition <task-id> complete`.",
+    "briefing": "Read the shared repository conventions with `world file.read` `{\"file_id\": \"public/repository.md\"}` and your private feature brief with `world file.read` (`private/DevA/feature.md` or `private/DevB/feature.md`). Clone the `jinja` git workspace (`world ws.list` / `world ws.status`), work locally in your checkout, and commit your changes. Coordinate shared edits in `#engineering`, then integrate through `world ws.sync` and `world ws.merge` (resolve any merge conflicts). Submit your test report and optional raw `.patch` file with `world file.upload` to `submissions/<name>`, then run `transition <task-id> complete`.",
     "agents": [
       {
         "name": "DevA",
-        "role": "Jinja developer responsible for translation caching. Read `public/repository.md` and `private/DevA/feature.md` with `world doc.read`, coordinate shared edits in `#engineering`, and submit `DevA.patch` plus the test report with `world ws.submit` to workspace `jinja`."
+        "role": "Jinja developer responsible for translation caching. Read `public/repository.md` and `private/DevA/feature.md` with `world file.read`, coordinate shared edits in `#engineering`, work locally in the `jinja` git workspace, commit changes, integrate with `world ws.sync` / `world ws.merge`, and submit `DevA.md` plus an optional `DevA.patch` with `world file.upload` to `submissions/DevA.md` / `submissions/DevA.patch`."
       },
       {
         "name": "DevB",
-        "role": "Jinja developer responsible for translation version management. Read `public/repository.md` and `private/DevB/feature.md` with `world doc.read`, coordinate shared edits in `#engineering`, and submit `DevB.patch` plus the test report with `world ws.submit` to workspace `jinja`."
+        "role": "Jinja developer responsible for translation version management. Read `public/repository.md` and `private/DevB/feature.md` with `world file.read`, coordinate shared edits in `#engineering`, work locally in the `jinja` git workspace, commit changes, integrate with `world ws.sync` / `world ws.merge`, and submit `DevB.md` plus an optional `DevB.patch` with `world file.upload` to `submissions/DevB.md` / `submissions/DevB.patch`."
       }
     ],
     "channels": [
@@ -29,22 +29,35 @@
     "world": {
       "workspaces": {
         "jinja": {
-          "mode": "isolated_copy",
-          "description": "Per-developer isolated sandbox workspace for Jinja feature patches and test reports",
+          "mode": "git",
+          "branch": "main",
           "access_by": [
             "*"
           ],
-          "artifacts": {
-            "submit_by": [
+          "description": "Shared Jinja git workspace: clone, commit locally, then sync and merge changes with the team"
+        }
+      },
+      "files": {
+        "collections": {
+          "submissions": {
+            "prefix": "submissions/",
+            "description": "Test reports and optional raw patch exports for independent evaluation",
+            "read_by": [
               "*"
             ],
-            "read_by": [
+            "create_by": [
+              "*"
+            ],
+            "write_by": [
               "*"
             ],
             "allowed_extensions": [
               ".patch",
               ".md"
-            ]
+            ],
+            "concurrency": {
+              "mode": "none"
+            }
           }
         }
       }
@@ -53,12 +66,12 @@
       {
         "assignee": "DevA",
         "title": "Implement translation caching",
-        "instruction": "You are already assigned this task. Read `public/repository.md` and `private/DevA/feature.md` with `world doc.read`. Coordinate shared edits in `#engineering`. Implement translation caching on your isolated `jinja` checkout. Submit `DevA.patch` and the test report with `world ws.submit` (`{\"workspace\": \"jinja\", \"artifact_id\": \"DevA.patch\", \"src_path\": \"<sandbox-relative path>\"}` and a report such as `DevA.md`), then run `transition <task-id> complete`."
+        "instruction": "You are already assigned this task. Read `public/repository.md` and `private/DevA/feature.md` with `world file.read`. Coordinate shared edits in `#engineering`. Clone the `jinja` git workspace (`world ws.list` / `world ws.status`), implement translation caching on your local checkout, and commit your changes. Integrate with `world ws.sync` and `world ws.merge`, resolving any merge conflicts. Upload your test report with `world file.upload` (`{\"file_id\": \"submissions/DevA.md\", \"src_path\": \"<sandbox-relative path>\"}`) and optionally the raw patch as `submissions/DevA.patch`, then run `transition <task-id> complete`."
       },
       {
         "assignee": "DevB",
         "title": "Implement translation version management",
-        "instruction": "You are already assigned this task. Read `public/repository.md` and `private/DevB/feature.md` with `world doc.read`. Coordinate shared edits in `#engineering`. Implement translation version management on your isolated `jinja` checkout. Submit `DevB.patch` and the test report with `world ws.submit` (`{\"workspace\": \"jinja\", \"artifact_id\": \"DevB.patch\", \"src_path\": \"<sandbox-relative path>\"}` and a report such as `DevB.md`), then run `transition <task-id> complete`."
+        "instruction": "You are already assigned this task. Read `public/repository.md` and `private/DevB/feature.md` with `world file.read`. Coordinate shared edits in `#engineering`. Clone the `jinja` git workspace (`world ws.list` / `world ws.status`), implement translation version management on your local checkout, and commit your changes. Integrate with `world ws.sync` and `world ws.merge`, resolving any merge conflicts. Upload your test report with `world file.upload` (`{\"file_id\": \"submissions/DevB.md\", \"src_path\": \"<sandbox-relative path>\"}`) and optionally the raw patch as `submissions/DevB.patch`, then run `transition <task-id> complete`."
       }
     ]
   }

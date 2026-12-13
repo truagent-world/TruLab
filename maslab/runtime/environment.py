@@ -116,6 +116,9 @@ class RunEnvironment:
     def readonly_workspace_path(self, ws_id: str) -> Path:
         return self.data_root / "workspaces_ro" / segment_name(ws_id)
 
+    def shared_workspace_path(self, ws_id: str) -> Path:
+        return self.data_root / "workspaces_shared" / segment_name(ws_id)
+
     def destroy(self) -> None:
         self._sudo(
             "delete-run",
@@ -149,6 +152,21 @@ class RunEnvironment:
             command.extend(["--agent", segment_name(agent_id)])
         self._sudo(*command)
         return self.readonly_workspace_path(ws_id)
+
+    def stage_workspace_shared(self, ws_id: str, src_dir: Path | None, agent_ids: list[str]) -> Path:
+        command = [
+            "stage-workspace-shared",
+            "--env-root", str(self.env_root),
+            "--state", str(self.state_path),
+            "--lab-user", _user_name(),
+            "--ws-id", segment_name(ws_id),
+        ]
+        if src_dir is not None:
+            command.extend(["--src", str(src_dir)])
+        for agent_id in agent_ids:
+            command.extend(["--agent", segment_name(agent_id)])
+        self._sudo(*command)
+        return self.shared_workspace_path(ws_id)
 
     def stage_workspace_copy(self, ws_id: str, src_dir: Path | None, agent_id: str) -> Path:
         command = [
@@ -308,12 +326,31 @@ class RunEnvironment:
         account = self._agent_account(agent_id)
         self._sudo("stop-user", "--user", str(account["user"]))
 
+    def uid_to_agent_map(self) -> dict[int, str]:
+        """Map recorded agent UIDs to agent ids, or ``{}`` when none are isolated."""
+        try:
+            data = self._load_state()
+        except EnvError:
+            return {}
+        agents = data.get("agents")
+        if not isinstance(agents, dict):
+            return {}
+        mapping: dict[int, str] = {}
+        for key, account in agents.items():
+            if not isinstance(account, dict):
+                continue
+            uid = account.get("uid")
+            if isinstance(uid, int):
+                mapping[uid] = str(account.get("name") or key)
+        return mapping
+
     def agent_run(
         self,
         agent_id: str,
         channel_id: str,
         *,
         readonly_workspace_dirs: tuple[Path, ...] | list[Path] = (),
+        shared_workspace_dirs: tuple[Path, ...] | list[Path] = (),
     ) -> AgentRun:
         account = self._agent_account(agent_id)
         home = self.sandbox_root(agent_id)
@@ -323,7 +360,7 @@ class RunEnvironment:
             home=home,
             tmpdir=home / "tmp",
             dsh_home=home / "sessions" / segment_name(channel_id),
-            add_dirs=tuple(dict.fromkeys(readonly_workspace_dirs)),
+            add_dirs=tuple(dict.fromkeys([*readonly_workspace_dirs, *shared_workspace_dirs])),
             lab_uid=os.getuid(),
             data_root=self.data_root,
             env_root=self.env_root,

@@ -90,7 +90,8 @@ _FORBIDDEN_ATTRS = frozenset(
         "__init_subclass__",
         "_open",
         "_store",
-        "_doc_store",
+        "_file_store",
+        "_workspace_store",
         "_connect",
         "set_authorizer",
     }
@@ -101,8 +102,8 @@ _CONSTANT_CLASSES = (
     "Channels",
     "Tables",
     "Columns",
-    "Docs",
-    "DocCollections",
+    "Files",
+    "FileCollections",
     "Workspaces",
 )
 _TASK_ANNOTATIONS = {"TaskView", "maslab.world_sdk.TaskView", "maslab.world.l2.types.TaskView", "maslab.world.l2.TaskView"}
@@ -138,10 +139,6 @@ def main():
             handler = getattr(provider, "handler", None)
             if not isinstance(handler, WorldHandler):
                 continue
-            if gw.has_workspaces:
-                listed = handler.workspaces.list()
-                if not isinstance(listed, list):
-                    raise RuntimeError("workspaces.list did not return a list")
             for op_name, spec in handler._ops.items():
                 if spec.kind != "guard":
                     continue
@@ -476,9 +473,9 @@ def _check_removed_apis(tree: ast.AST) -> None:
     """Fail handlers that still call the removed channel/task facades."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
-            if node.attr in {"files", "tasks"}:
+            if node.attr in {"docs", "tasks"}:
                 _fail(
-                    f"world/handler.py 禁止使用 self.{node.attr} (第 {node.lineno} 行)；请改用 self.workspaces"
+                    f"world/handler.py 禁止使用 self.{node.attr} (第 {node.lineno} 行)；请改用 self.files 或 self.workspaces"
                 )
         if isinstance(node, ast.Name) and node.id == "TaskView":
             _fail(f"world/handler.py 禁止使用 TaskView (第 {node.lineno} 行)")
@@ -681,15 +678,15 @@ def _check_constants(
                 _fail(
                     f"world/handler.py Columns.{table_const}.{col_const} 引用了表 {table_name} 中不存在的列: {col_name} (第 {lineno} 行)"
                 )
-    documents = world_cfg.get("documents") if isinstance(world_cfg.get("documents"), dict) else {}
-    items = set((documents.get("items") or {}).keys()) if isinstance(documents, dict) else set()
-    collections = set((documents.get("collections") or {}).keys()) if isinstance(documents, dict) else set()
-    for const, (value, lineno) in (constants.get("Docs") or {}).items():
+    files = world_cfg.get("files") if isinstance(world_cfg.get("files"), dict) else {}
+    items = set((files.get("items") or {}).keys()) if isinstance(files, dict) else set()
+    collections = set((files.get("collections") or {}).keys()) if isinstance(files, dict) else set()
+    for const, (value, lineno) in (constants.get("Files") or {}).items():
         if value not in items:
-            _fail(f"world/handler.py Docs.{const} 引用了不存在的文档: {value} (第 {lineno} 行)")
-    for const, (value, lineno) in (constants.get("DocCollections") or {}).items():
+            _fail(f"world/handler.py Files.{const} 引用了不存在的文件: {value} (第 {lineno} 行)")
+    for const, (value, lineno) in (constants.get("FileCollections") or {}).items():
         if value not in collections:
-            _fail(f"world/handler.py DocCollections.{const} 引用了不存在的文档集合: {value} (第 {lineno} 行)")
+            _fail(f"world/handler.py FileCollections.{const} 引用了不存在的文件集合: {value} (第 {lineno} 行)")
     workspaces = world_cfg.get("workspaces") if isinstance(world_cfg.get("workspaces"), dict) else {}
     workspace_ids = set(workspaces.keys()) if isinstance(workspaces, dict) else set()
     for const, (value, lineno) in (constants.get("Workspaces") or {}).items():
@@ -702,8 +699,8 @@ def _check_constants(
 
 
 def _check_constant_references(tree: ast.AST, constants: dict[str, Any]) -> None:
-    """Catch stale ``Tables.OLD`` / ``Docs.OLD`` / ``Columns.T.OLD`` references anywhere in the AST."""
-    flat_classes = {"Groups", "Agents", "Channels", "Tables", "Docs", "DocCollections", "Workspaces"}
+    """Catch stale ``Tables.OLD`` / ``Files.OLD`` / ``Columns.T.OLD`` references anywhere in the AST."""
+    flat_classes = {"Groups", "Agents", "Channels", "Tables", "Files", "FileCollections", "Workspaces"}
     columns_map: dict[str, dict[str, tuple[str, int]]] | None = constants.get("Columns")
     for node in ast.walk(tree):
         if not isinstance(node, ast.Attribute):
@@ -788,7 +785,7 @@ def _check_role_selectors(
 def _external_namespaces(world_cfg: dict[str, Any]) -> set[str]:
     mounts = world_cfg.get("mounts") or {}
     names = set(mounts.keys()) if isinstance(mounts, dict) else set()
-    return {"db", "doc", "ws"} | {name for name in names if isinstance(name, str)}
+    return {"db", "file", "ws"} | {name for name in names if isinstance(name, str)}
 
 
 def _is_external_op(op_name: str, external_namespaces: set[str]) -> bool:

@@ -15,13 +15,26 @@ def main():
     key = normalize_key(raw_key, chosen['provider']) if chosen else normalize_api_key(raw_key) if raw_key else ''
     root = Path(request['job'])
     run = Path('runs') / root.name
+    scenario_ref = request.get('scenario_ref')
+    if not isinstance(scenario_ref, str) or not scenario_ref:
+        scenario_ref = None
+        marker = root / 'scenario.json'
+        if marker.is_file():
+            try:
+                value = json.loads(marker.read_text(encoding='utf-8')).get('scenario')
+                scenario_ref = value if isinstance(value, str) and value else None
+            except (OSError, ValueError, AttributeError):
+                scenario_ref = None
     session = None
-    stage = "创建实验空间"
+    stage = "Creating the experiment workspace"
 
     def status(state, **extra):
         target = root / 'status.json'
         temporary = root / 'status.tmp'
-        temporary.write_text(json.dumps({'run_id': root.name, 'status': state, **extra}, ensure_ascii=False))
+        payload = {'run_id': root.name, 'status': state, **extra}
+        if scenario_ref:
+            payload['scenario'] = scenario_ref
+        temporary.write_text(json.dumps(payload, ensure_ascii=False))
         temporary.replace(target)
 
     def stop(*_):
@@ -34,16 +47,24 @@ def main():
         from maslab.engine.repl import connect, _loop
         from maslab.scenario import initialize
         def no_prompt(_):
-            raise RuntimeError('请先在终端完成隔离环境的管理员权限配置')
+            raise RuntimeError('Configure the sandbox administrator grant in a terminal first.')
         from maslab.runtime.router import for_run
         harness = for_run(run, request.get('runtimes'))
         session = RunController(connect(), harness, run, create=True, read_secret=no_prompt)
-        stage = "准备隔离环境"
+        stage = "Preparing the sandbox environment"
         note = session.prepare_admin()
         if note:
             raise RuntimeError(note)
-        stage = '初始化场景'
+        stage = 'Initializing the scenario'
         initialize(session, root / 'scenario')
+        if scenario_ref:
+            # The template directory name is an implementation detail. The
+            # associated Scenario or Case reference is the durable identity.
+            try:
+                with session.registry.transaction() as state:
+                    state['scenario'] = scenario_ref
+            except Exception:
+                pass
         harness.validate_agents()
         # Use existing runtime's short-lived protected key files, without bind_key's saved key store.
         session.observer.trace.register_secret(key)
@@ -51,7 +72,7 @@ def main():
             if key and (chosen is not None or harness.kind_for(aid) == 'dsh'):
                 session.api_keys[aid] = key
                 session.harness.set_api_key(aid, key)
-        stage = '执行 Agent'
+        stage = 'Running the agents'
         status('running')
         _loop(session, non_interactive=True, duration=request['duration'], idle_timeout=30)
         session._halt_agents()
@@ -59,14 +80,14 @@ def main():
         state = session.registry.read()
         tasks = list(state.get('tasks', {}).values())
         complete = bool(tasks) and not has_pending_blocking_events(state) and all(t.get('phase') == 'terminal' for t in tasks)
-        status('completed' if complete else 'incomplete', message='' if complete else '调度已结束，仍有未完成任务。')
+        status('completed' if complete else 'incomplete', message='' if complete else 'Scheduling ended with unfinished tasks.')
     except KeyboardInterrupt:
-        status('cancelled', message='运行已停止')
+        status('cancelled', message='Run stopped.')
     except Exception as exc:
         # Do not expose arbitrary exception strings containing provider credentials.
         from maslab.engine.lifecycle import WorkspaceCompatibilityError
-        detail = str(exc) if isinstance(exc, WorkspaceCompatibilityError) else f'{stage}失败（{type(exc).__name__}）。'
-        status('failed', stage=stage, message=detail + ('本次尚未调用模型。' if stage != '执行 Agent' else '请检查执行记录。'))
+        detail = str(exc) if isinstance(exc, WorkspaceCompatibilityError) else f'{stage} failed ({type(exc).__name__}).'
+        status('failed', stage=stage, message=detail + (' No model call was made.' if stage != 'Running the agents' else ' Check the execution trace.'))
     finally:
         if session:
             session._halt_agents()

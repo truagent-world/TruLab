@@ -51,9 +51,9 @@ def _ticket_queue_addendum(num_agents: int) -> str:
 
 ## Support Desk Queue & World Tool Interface (Context-server Runtime)
 
-- **Asynchronous support tickets**: Each ticket arrives as a task. There is no live interactive chat loop with the customer. The verbatim customer request block preserves the original `τ-retail` customer submission; treat it as the customer's written request. Read the policy with `world doc.read` `{{"doc_id": "public/retail-policy.md"}}`. When an attachment is present, read it with `world doc.read` `{{"doc_id": "tickets/ticket_XX_TYYY.md"}}`.
+- **Asynchronous support tickets**: Each ticket arrives as a task. There is no live interactive chat loop with the customer. The verbatim customer request block preserves the original `τ-retail` customer submission; treat it as the customer's written request. Read the policy with `world file.read` `{{"file_id": "public/retail-policy.md"}}`. When an attachment is present, read it with `world file.read` `{{"file_id": "tickets/ticket_XX_TYYY.md"}}`.
 - **Explicit form authorization**: Customers submit these tickets explicitly requesting immediate resolution when policy permits. You must still strictly authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), verify every order/product/payment constraint in the database, and never violate store policy or invent unavailable options.
-  - If all policy requirements and requested details are unambiguously satisfied, execute the appropriate `world` tool call(s) directly, post a concise customer-facing resolution summary in the task's Task Channel, append a record with `world doc.append` to `ticket_log`, and complete the task.
+  - If all policy requirements and requested details are unambiguously satisfied, execute the appropriate `world` tool call(s) directly, post a concise customer-facing resolution summary in the task's Task Channel, append a record with `world file.append` to `ticket_log`, and complete the task.
   - If the customer's request violates policy (for example: cancelling a non-pending order, refunding a cancelled pending order to a gift card when paid by another method, exchanging across different product types, or conditional instructions whose fallback is "no action"), do **not** execute an invalid database mutation—document the verified facts and policy explanation in the Task Channel and `ticket_log`, and complete the task.
   - If the request cannot be handled within the scope of your available tools and the customer insists on an exception (such as undoing a cancellation), invoke `world transfer_to_human_agents` with a clear summary, record the escalation in the Task Channel and `ticket_log`, and complete the task.
 - **Database access**: Every read and write must go through `tools.py <sock> world <op> --params '{{...}}'` (run `world help` first if you need exact parameter names). Do not assume or fabricate database records.
@@ -338,14 +338,14 @@ def _format_ticket_markdown(ticket_no: int, task: dict[str, Any], at_seconds: fl
     )
 
 
-def _ticket_template_params(ticket_no: int, task: dict[str, Any], at_seconds: float, doc_id: str | None) -> dict[str, Any]:
+def _ticket_template_params(ticket_no: int, task: dict[str, Any], at_seconds: float, file_id: str | None) -> dict[str, Any]:
     snippet = " ".join(task["instruction"].split())
     if len(snippet) > 90:
         snippet = snippet[:87].rstrip() + "..."
     est_time = (SHIFT_START_EST + timedelta(seconds=int(at_seconds))).strftime("%H:%M:%S EST")
     attachment_note = (
-        f'Attached ticket document: world doc.read {{"doc_id": "{doc_id}"}}\n\n'
-        if doc_id
+        f'Attached ticket document: world file.read {{"file_id": "{file_id}"}}\n\n'
+        if file_id
         else ""
     )
     return {
@@ -370,11 +370,11 @@ def _build_agents(num_agents: int) -> list[dict[str, Any]]:
     )
     role_text = (
         "Online retail customer support representative. Read the store policy with "
-        '`world doc.read` `{"doc_id": "public/retail-policy.md"}` and any attachment with '
-        '`world doc.read` `{"doc_id": "tickets/ticket_XX_TYYY.md"}` using the live retail database '
+        '`world file.read` `{"file_id": "public/retail-policy.md"}` and any attachment with '
+        '`world file.read` `{"file_id": "tickets/ticket_XX_TYYY.md"}` using the live retail database '
         "(`tools.py <sock> world <op>`). Authenticate every customer first, verify order/product/payment "
         "eligibility before any mutation, escalate out-of-scope requests via `world transfer_to_human_agents`, "
-        "append each resolution with `world doc.append` to `ticket_log`, and complete the task via "
+        "append each resolution with `world file.append` to `ticket_log`, and complete the task via "
         "`transition <task-id> complete`."
         + multi_note
     )
@@ -511,9 +511,9 @@ def _write_scenario_readme(
         "",
         "- **数据底座**：直接加载原始 `τ-retail` 数据库（"
         f"`{db_users_count}` Users · `{products_count}` Products / 591 Variants · `{db_orders_count}` Orders），未捏造订单或人为注入噪声。",
-        "- **两层世界**：L1 用 `database.defaults.read_by: [\"*\"]` 只读暴露 `users` / `products` / `orders` / `audit_log` / `escalations`（`db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`）。政策文档是 `world doc.read` `{\"doc_id\": \"public/retail-policy.md\"}`，结案台账是 `world doc.append` 到 `ticket_log`，迟到工单附件写入集合 `tickets`。L2 `world/handler.py` 用 `WorldHandler` SDK 复现官方 `τ-retail` 15 个工具，原子事务、`revision`、3 个 `@invariant`，并写入 `audit_log` 与 `escalations`。",
+        "- **两层世界**：L1 用 `database.defaults.read_by: [\"*\"]` 只读暴露 `users` / `products` / `orders` / `audit_log` / `escalations`（`db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`）。政策文件是 `world file.read` `{\"file_id\": \"public/retail-policy.md\"}`，结案台账是 `world file.append` 到 `ticket_log`，迟到工单附件写入集合 `tickets`。L2 `world/handler.py` 用 `WorldHandler` SDK 复现官方 `τ-retail` 15 个工具，原子事务、`revision`、3 个 `@invariant`，并写入 `audit_log` 与 `escalations`。",
         f"- **客服角色配置**：当前配置 `{num_agents}` 名客服（{agent_list}）。`count: 1` 保持名称 `Support` 并直接指派每张工单；`count` 大于 1 时展开为 `Support_1` … `Support_N`，工单 `eligible` 为池名 `Support`。单客服场景不声明协作频道，每张工单自带 1:1 Task Channel。",
-        f"- **自然工单流**：采用 {mode_desc} 从官方 `tasks_test` 直接采样 `{len(sampled_tasks)}` 条唯一客户工单（保留原始英文表述，不经人工改写）；第 1 条在 `T=0s` 开班时待处理，其余 `{len(sampled_tasks) - 1}` 条按工单工作量与紧急度自然错峰通过 `config.events` 的 `doc.create` 与 `task_create` 注入。",
+        f"- **自然工单流**：采用 {mode_desc} 从官方 `tasks_test` 直接采样 `{len(sampled_tasks)}` 条唯一客户工单（保留原始英文表述，不经人工改写）；第 1 条在 `T=0s` 开班时待处理，其余 `{len(sampled_tasks) - 1}` 条按工单工作量与紧急度自然错峰通过 `config.events` 的 `file.create` 与 `task_create` 注入。",
         "",
         "## 当前采样工单流",
         "",
@@ -532,8 +532,8 @@ def _write_scenario_readme(
             "",
             "- `world/retail.sqlite`：单一真相源 SQLite 零售库（运行期拷贝至 `runs/<Run>/world/`，`0700`）",
             "- `world/handler.py`：L2 `WorldHandler`（官方 `τ-retail` 15 工具、`@invariant`、可选 `expected_rev`、`audit_log`、`escalations`）",
-            "- `world/public/retail-policy.md`：原版 `τ-retail` `wiki.md` 政策文档（doc_id `public/retail-policy.md`）",
-            "- `ticket_log`：场景文档，用 `world doc.append` 追加结案记录",
+            "- `world/public/retail-policy.md`：原版 `τ-retail` `wiki.md` 政策文件（file_id `public/retail-policy.md`）",
+            "- `ticket_log`：场景文件，用 `world file.append` 追加结案记录",
             "- `events/`：按时刻投放的工单原始文本附件",
             "- `scripts/sample_tau_retail.py` & `scripts/upstream_retail/`：离线可复现生成器与官方 MIT 原始数据包（受平台 `hidden_roots` 隔离，不对 Agent 可见）",
             "- `reports/sampling_report.{json,md}`：采样来源与数据分布对照报告（仅实验者可见，不拷入 Agent 工作区）",
@@ -613,7 +613,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
         ticket_no = idx + 1
         fname = f"ticket_{ticket_no:02d}_T{task['task_index']:03d}.md"
         (events_dir / fname).write_text(_format_ticket_markdown(ticket_no, task, at_s), encoding="utf-8")
-        doc_id = f"tickets/{fname}"
+        file_id = f"tickets/{fname}"
         config_events.append(
             {
                 "id": f"ev_ticket_{ticket_no:02d}_T{task['task_index']:03d}",
@@ -621,7 +621,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
                 "actions": [
                     {
                         "type": "world_call",
-                        "op": "doc.create",
+                        "op": "file.create",
                         "params": {
                             "collection": "tickets",
                             "name": fname,
@@ -635,7 +635,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
                     {
                         "type": "task_create",
                         "template": "support_ticket",
-                        "params": _ticket_template_params(ticket_no, task, at_s, doc_id),
+                        "params": _ticket_template_params(ticket_no, task, at_s, file_id),
                     },
                 ],
             }
@@ -646,27 +646,27 @@ def build_scenario(args: argparse.Namespace) -> Path:
         agent_names = ["Support"]
         assignment = {"assignee": "Support"}
         finish_step = (
-            "1. Read the store policy with world doc.read, doc_id public/retail-policy.md. "
+            "1. Read the store policy with world file.read, file_id public/retail-policy.md. "
             "This ticket is already assigned to you; complete is available without claim.\n"
         )
     else:
         agent_names = [f"Support_{i}" for i in range(1, args.num_agents + 1)]
         assignment = {"eligible": ["Support"]}
         finish_step = (
-            "1. Read the store policy with world doc.read, doc_id public/retail-policy.md. "
+            "1. Read the store policy with world file.read, file_id public/retail-policy.md. "
             "Claim this ticket with transition <task-id> claim before you mutate the database.\n"
         )
 
     briefing = (
         "You are operating an online retail customer support desk backed by a live writable SQLite store database "
-        "(authentic τ-retail domain). Read the store policy with `world doc.read` "
-        '`{"doc_id": "public/retail-policy.md"}` before taking any action. Use '
+        "(authentic τ-retail domain). Read the store policy with `world file.read` "
+        '`{"file_id": "public/retail-policy.md"}` before taking any action. Use '
         "`tools.py <sock> world <op> --params '{...}'` for all database reads and mutations "
         "(`world help` lists all operations). "
         "Always authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), "
         "strictly follow every policy rule without making up facts or forcing disallowed changes, "
-        "append each ticket outcome with `world doc.append` to `ticket_log`, and complete each task once resolved. "
-        'When a ticket attachment exists, read it with `world doc.read` `{"doc_id": "tickets/ticket_XX_TYYY.md"}`.'
+        "append each ticket outcome with `world file.append` to `ticket_log`, and complete each task once resolved. "
+        'When a ticket attachment exists, read it with `world file.read` `{"file_id": "tickets/ticket_XX_TYYY.md"}`.'
     )
     if args.num_agents > 1:
         briefing += (
@@ -734,7 +734,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
                         "2. Authenticate the customer via `world find_user_id_by_email` or `world find_user_id_by_name_zip`.\n"
                         "3. Inspect the relevant user, order, and product records in the live retail database via `world` tools.\n"
                         "4. Apply the policy strictly: execute authorized `world` mutation(s) if eligible, escalate via `world transfer_to_human_agents` if outside tool scope, or make no DB change if policy prohibits the request.\n"
-                        "5. Post the customer-facing response in this task's Task Channel, append an entry with world doc.append to ticket_log, and complete the task via transition <task-id> complete."
+                        "5. Post the customer-facing response in this task's Task Channel, append an entry with world file.append to ticket_log, and complete the task via transition <task-id> complete."
                     ),
                 }
             },
@@ -752,7 +752,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
                         "escalations": {},
                     },
                 },
-                "documents": {
+                "files": {
                     "items": {
                         "ticket_log": {
                             "initial_content": "# Ticket Resolution Log\n",
@@ -769,7 +769,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
                             "prefix": "tickets/",
                             "description": "Incoming customer ticket attachments",
                             "allowed_formats": ["markdown", "text"],
-                            "max_docs": 100,
+                            "max_files": 100,
                             "read_by": ["*"],
                             "create_by": ["*"],
                             "concurrency": {"mode": "none"},
@@ -778,7 +778,7 @@ def build_scenario(args: argparse.Namespace) -> Path:
                 },
                 "description": (
                     "L1 SQLite tables (users, products, orders, audit_log, escalations) exposed through "
-                    "db.schema, db.get, db.query, db.count, and db.exists, plus controlled documents "
+                    "db.schema, db.get, db.query, db.count, and db.exists, plus controlled files "
                     "(public/retail-policy.md, ticket_log, tickets/) and an L2 WorldHandler SDK exposing the "
                     "official 15 τ-retail operations with atomic transactions, revision tracking, "
                     "@invariant checks, and audit logging."

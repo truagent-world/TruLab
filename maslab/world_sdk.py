@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from maslab.world.l2 import (
     Actor,
-    DocsFacade,
+    FilesFacade,
+    WorkspacesFacade,
     OpResult,
     ReadContext,
     TxContext,
-    WorkspacesFacade,
     WorldHandler,
     action,
     guard,
@@ -22,7 +22,7 @@ __all__ = [
     "OpResult",
     "TxContext",
     "ReadContext",
-    "DocsFacade",
+    "FilesFacade",
     "WorkspacesFacade",
     "action",
     "query",

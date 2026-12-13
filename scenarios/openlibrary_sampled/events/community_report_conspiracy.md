@@ -13,4 +13,4 @@
 
 ## 分诊要求
 
-请 **Contributor** 优先领取本工单完成一线查库核实，在权限范围内使用 `world edit_record` 修正可确认的常规元数据问题；对需要 `relink_edition` 或 `redirect_record` 的 Work 合并操作，请在频道/跨组通知 **LIT**、**SuperLib** 或 **ImportOp**，并在对方改库完成后于本频道复核验收、记录到 文档 `community_triage_log`（`world doc.append` / `doc.write`）。
+请 **Contributor** 优先领取本工单完成一线查库核实，在权限范围内使用 `world edit_record` 修正可确认的常规元数据问题；对需要 `relink_edition` 或 `redirect_record` 的 Work 合并操作，请在频道/跨组通知 **LIT**、**SuperLib** 或 **ImportOp**，并在对方改库完成后于本频道复核验收、记录到 文件 `community_triage_log`（`world file.append` / `file.write`）。

@@ -18,14 +18,14 @@ List holds with `db.query`:
 
 Pass the current `rev` as `expected_rev` on every optimistic write.
 
-## L1 documents
+## L1 files
 
-- `doc.read` on `guidelines` for shared rules.
-- Operators `doc.read` `private/Operator/sop.md`. Reviewers `doc.read` `private/Reviewer/sop.md`.
-- Operators `doc.create` in the `worklogs` collection (`doc_id` prefix `worklogs/`; name the request id).
-- Reviewers `doc.create` in the `decisions` collection. The consolidated decision uses name `final_decision`, so the doc_id is `decisions/final_decision`.
-- `doc.append` adds a note. Operators may append to decision memos; the server stamps the actor.
-- The system writes `restock_notice` with `doc.write`. Everyone may `doc.read` it.
+- `file.read` on `guidelines` for shared rules.
+- Operators `file.read` `private/Operator/sop.md`. Reviewers `file.read` `private/Reviewer/sop.md`.
+- Operators `file.create` in the `worklogs` collection (`file_id` prefix `worklogs/`; name the request id).
+- Reviewers `file.create` in the `decisions` collection. The consolidated decision uses name `final_decision`, so the file_id is `decisions/final_decision`.
+- `file.append` adds a note. Operators may append to decision memos; the server stamps the actor.
+- The system writes `restock_notice` with `file.write`. Everyone may `file.read` it.
 
 ## L2 actions
 

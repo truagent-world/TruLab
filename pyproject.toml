@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maslab"
+version = "1.0.0"
+description = "Tru Agent: the environment layer for the agentic AI stack"
+readme = "README.md"
+requires-python = ">=3.9"
+
+# The Tru Agent core is deliberately dependency-free: it imports only the
+# Python standard library (sqlite3 included). External tools such as git,
+# zstd, the local Raft service and an Agent runtime are checked separately by
+# `python3 tools/check_env.py` and are not Python package dependencies.
+dependencies = []
+
+[project.scripts]
+maslab = "maslab.cli.main:main"
+maslab-web = "maslab.web:main"
+
+[tool.setuptools.packages.find]
+include = ["maslab*"]

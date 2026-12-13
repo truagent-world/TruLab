@@ -28,19 +28,52 @@ from maslab.world.tooling.validator import validate_handler_file
 _CHANNEL_INPUT = frozenset({"name", "members", "groups", "agents", "wake_mode"})
 _NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _WRITE_TABLE_KEYS = ("write_by", "insert_by", "update_by", "delete_by")
-_WRITE_DOC_KEYS = ("write_by", "append_by", "create_by")
+_WRITE_FILE_KEYS = ("write_by", "append_by", "create_by")
 _SKIP_WAKE = frozenset({"assignee", "eligible"})
 
 
+_REF_PART_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+
+
+def parse_scenario_ref(ref: str) -> tuple[str, str | None]:
+    """Split ``<scenario>`` or ``<scenario>/<case>`` into a name pair.
+
+    References are catalog addresses, never filesystem paths: slashes are the
+    only separator, nested ``<scenario>/<case>/<case>`` references are rejected,
+    and each part is restricted to a conservative identifier alphabet.
+    """
+    if not isinstance(ref, str):
+        raise RegistryError("场景引用必须是字符串")
+    parts = ref.split("/")
+    if len(parts) > 2:
+        raise RegistryError("场景引用仅支持 <scenario> 或 <scenario>/<case>，不允许嵌套 cases")
+    if not parts or any(not _REF_PART_RE.fullmatch(part) for part in parts):
+        raise RegistryError(f"非法场景引用: {ref!r}（只允许字母、数字、下划线和短横线）")
+    return parts[0], (parts[1] if len(parts) == 2 else None)
+
+
 def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
-        raise RegistryError("场景名只允许字母、数字、下划线和短横线")
-    path = root / name
-    if path.is_symlink() or not path.is_dir() or not (path / "scenario.json").is_file():
-        raise RegistryError(f"找不到 v3 场景: {name}")
-    if not path.resolve().is_relative_to(root.resolve()):
+    """Resolve ``<scenario>`` or ``<scenario>/<case>`` inside ``root``.
+
+    Cases live at ``<root>/<scenario>/cases/<case>``. Every resolved component
+    must be a real directory (no symlinks) and must stay inside ``root``.
+    """
+    scenario_name, case_name = parse_scenario_ref(name)
+    root = Path(root)
+    scenario = root / scenario_name
+    target = scenario / "cases" / case_name if case_name is not None else scenario
+    components = [scenario]
+    if case_name is not None:
+        components.extend([scenario / "cases", target])
+    if any(component.is_symlink() for component in components):
+        raise RegistryError("场景路径不允许符号链接")
+    if not scenario.is_dir() or not (scenario / "scenario.json").is_file():
+        raise RegistryError(f"找不到 v3 场景: {scenario_name}")
+    if case_name is not None and (not target.is_dir() or not (target / "scenario.json").is_file()):
+        raise RegistryError(f"找不到 v3 Case: {scenario_name}/{case_name}")
+    if not target.resolve().is_relative_to(root.resolve()):
         raise RegistryError("场景必须位于 scenarios 内")
-    return path
+    return target
 
 
 def _with_tasks_file(config: dict, source: Path) -> dict:
@@ -196,17 +229,17 @@ def _can_mutate(agents: list, selectors_by_key: dict, keys: tuple) -> bool:
     return False
 
 
-def _doc_policies(documents: dict, doc_id, collection) -> list:
-    items = documents.get("items") if isinstance(documents.get("items"), dict) else {}
-    collections = documents.get("collections") if isinstance(documents.get("collections"), dict) else {}
+def _file_policies(files: dict, file_id, collection) -> list:
+    items = files.get("items") if isinstance(files.get("items"), dict) else {}
+    collections = files.get("collections") if isinstance(files.get("collections"), dict) else {}
     found = []
-    concrete = isinstance(doc_id, str) and doc_id and "$" not in doc_id
-    if concrete and doc_id in items:
-        found.append(items[doc_id])
+    concrete = isinstance(file_id, str) and file_id and "$" not in file_id
+    if concrete and file_id in items:
+        found.append(items[file_id])
     if concrete:
         for spec in collections.values():
             prefix = spec.get("prefix") if isinstance(spec, dict) else ""
-            if isinstance(prefix, str) and prefix and (doc_id == prefix.rstrip("/") or doc_id.startswith(prefix)):
+            if isinstance(prefix, str) and prefix and (file_id == prefix.rstrip("/") or file_id.startswith(prefix)):
                 found.append(spec)
     if isinstance(collection, str) and collection in collections:
         found.append(collections[collection])
@@ -222,8 +255,7 @@ def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
     world = data.get("world") if isinstance(data.get("world"), dict) else {}
     database = world.get("database") if isinstance(world.get("database"), dict) else {}
     tables = database.get("tables") if isinstance(database.get("tables"), dict) else {}
-    documents = world.get("documents") if isinstance(world.get("documents"), dict) else {}
-    workspaces = world.get("workspaces") if isinstance(world.get("workspaces"), dict) else {}
+    files = world.get("files") if isinstance(world.get("files"), dict) else {}
     warnings = []
     for action, transition in transitions.items():
         if not isinstance(transition, dict):
@@ -233,7 +265,7 @@ def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
             params = guard.get("params") if isinstance(guard.get("params"), dict) else {}
             if not isinstance(op, str) or not op:
                 continue
-            if not (op.startswith("db.") or op.startswith("doc.") or op.startswith("ws.")):
+            if not (op.startswith("db.") or op.startswith("file.")):
                 if has_handler:
                     continue
                 warnings.append(_warning(
@@ -255,34 +287,21 @@ def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
                     {"transition": action, "op": op, "resource": {"kind": "table", "name": table}},
                 ))
                 continue
-            if op.startswith("doc."):
-                policies = _doc_policies(documents, params.get("doc_id"), params.get("collection"))
-                if policies and any(_can_mutate(agents, policy, _WRITE_DOC_KEYS) for policy in policies):
+            if op.startswith("file."):
+                policies = _file_policies(files, params.get("file_id"), params.get("collection"))
+                if policies and any(_can_mutate(agents, policy, _WRITE_FILE_KEYS) for policy in policies):
                     continue
                 warnings.append(_warning(
                     "WORKFLOW_DEADLOCK_RISK",
-                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可写或可创建的文档" % (action, op),
+                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可写或可创建的文件" % (action, op),
                     {
                         "transition": action,
                         "op": op,
                         "resource": {
-                            "kind": "document",
-                            "name": params.get("doc_id") or params.get("collection"),
+                            "kind": "file",
+                            "name": params.get("file_id") or params.get("collection"),
                         },
                     },
-                ))
-                continue
-            if op.startswith("ws."):
-                workspace = params.get("workspace")
-                spec = workspaces.get(workspace) if isinstance(workspace, str) else None
-                artifacts = spec.get("artifacts") if isinstance(spec, dict) else None
-                submit_by = artifacts.get("submit_by") if isinstance(artifacts, dict) else []
-                if isinstance(spec, dict) and _can_mutate(agents, {"submit_by": submit_by}, ("submit_by",)):
-                    continue
-                warnings.append(_warning(
-                    "WORKFLOW_DEADLOCK_RISK",
-                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可提交的工作区 %s" % (action, op, workspace),
-                    {"transition": action, "op": op, "resource": {"kind": "workspace", "name": workspace}},
                 ))
     return warnings
 
@@ -309,18 +328,8 @@ def _review_selectors(machine: dict) -> tuple:
 
 def _submit_targets(world: dict) -> list:
     targets = []
-    workspaces = world.get("workspaces") if isinstance(world.get("workspaces"), dict) else {}
-    for ws_id, spec in workspaces.items():
-        artifacts = spec.get("artifacts") if isinstance(spec, dict) else None
-        if not isinstance(artifacts, dict) or not artifacts.get("submit_by"):
-            continue
-        targets.append({
-            "kind": "workspace",
-            "name": ws_id,
-            "read_by": list(artifacts.get("read_by") or []),
-        })
-    documents = world.get("documents") if isinstance(world.get("documents"), dict) else {}
-    collections = documents.get("collections") if isinstance(documents.get("collections"), dict) else {}
+    files = world.get("files") if isinstance(world.get("files"), dict) else {}
+    collections = files.get("collections") if isinstance(files.get("collections"), dict) else {}
     for col_id, spec in collections.items():
         if not isinstance(spec, dict) or not spec.get("create_by"):
             continue
@@ -376,17 +385,17 @@ def _shared_channels(channels: list, agents: list) -> list:
     return shared
 
 
-def _private_doc_warnings(data: dict, agents: list) -> list:
+def _private_file_warnings(data: dict, agents: list) -> list:
     world = data.get("world") if isinstance(data.get("world"), dict) else {}
-    documents = world.get("documents") if isinstance(world.get("documents"), dict) else {}
-    items = documents.get("items") if isinstance(documents.get("items"), dict) else {}
+    files = world.get("files") if isinstance(world.get("files"), dict) else {}
+    items = files.get("items") if isinstance(files.get("items"), dict) else {}
     channels = data.get("channels") or []
     shared = _shared_channels(channels, agents)
     if not shared:
         return []
     by_agent = {}
-    for doc_id, spec in items.items():
-        if not isinstance(doc_id, str) or not doc_id.startswith("private/") or not isinstance(spec, dict):
+    for file_id, spec in items.items():
+        if not isinstance(file_id, str) or not file_id.startswith("private/") or not isinstance(spec, dict):
             continue
         read_by = spec.get("read_by") or []
         if "*" in read_by:
@@ -401,9 +410,9 @@ def _private_doc_warnings(data: dict, agents: list) -> list:
             ]
             if not joined:
                 continue
-            bucket = by_agent.setdefault(name, {"documents": [], "channels": []})
-            if doc_id not in bucket["documents"]:
-                bucket["documents"].append(doc_id)
+            bucket = by_agent.setdefault(name, {"files": [], "channels": []})
+            if file_id not in bucket["files"]:
+                bucket["files"].append(file_id)
             for channel_name in joined:
                 if channel_name not in bucket["channels"]:
                     bucket["channels"].append(channel_name)
@@ -413,7 +422,7 @@ def _private_doc_warnings(data: dict, agents: list) -> list:
         warnings.append(_warning(
             "PRIVATE_DOC_IN_SHARED_CHANNEL",
             "Agent %s 拥有私有文档，同时参与多人协作频道；平台只隔离 WorldGateway，不审查聊天转述" % name,
-            {"agent": name, "documents": bucket["documents"], "channels": bucket["channels"]},
+            {"agent": name, "files": bucket["files"], "channels": bucket["channels"]},
         ))
     return warnings
 
@@ -427,18 +436,23 @@ def check_coherence_warnings(ir_dict) -> list:
     warnings = []
     warnings.extend(_deadlock_warnings(data, agents, has_handler))
     warnings.extend(_blind_review_warnings(data, agents))
-    warnings.extend(_private_doc_warnings(data, agents))
+    warnings.extend(_private_file_warnings(data, agents))
     return warnings
 
 
 def _fingerprint(ir: CoreIR, template: Path) -> str:
     digest = sha256(json.dumps(ir.to_dict(), ensure_ascii=False, sort_keys=True).encode("utf-8"))
     for file in sorted(template.rglob("*")):
+        rel = file.relative_to(template)
+        # Cases are independent packages: adding or editing one must never
+        # change the parent scenario fingerprint (or its run binding).
+        if rel.parts and rel.parts[0] == "cases":
+            continue
         if not file.is_file() or file.is_symlink():
             continue
-        if "__pycache__" in file.parts or file.suffix == ".pyc" or file.name == ".DS_Store":
+        if "__pycache__" in rel.parts or file.suffix == ".pyc" or file.name == ".DS_Store":
             continue
-        digest.update(str(file.relative_to(template)).encode("utf-8"))
+        digest.update(rel.as_posix().encode("utf-8"))
         with file.open("rb") as reader:
             for block in iter(lambda: reader.read(1024 * 1024), b""):
                 digest.update(block)
@@ -451,13 +465,25 @@ def desugar_scenario(
     tasks_file=None,
     handler_report_out=None,
     run_handler_smoke: bool = True,
+    allow_cases_dir: bool = True,
 ) -> tuple:
-    """Apply the five v3 desugaring rules and return ``(CoreIR, fingerprint, manifest)``."""
+    """Apply the five v3 desugaring rules and return ``(CoreIR, fingerprint, manifest)``.
+
+    ``allow_cases_dir=True`` marks a top-level Scenario: its ``cases/`` subtree
+    is catalog data and is skipped while validating and fingerprinting the
+    parent. Cases pass ``False`` so nested ``cases/`` is rejected.
+    """
     template = Path(template)
+    nested_cases = template / "cases"
+    if not allow_cases_dir and (nested_cases.exists() or nested_cases.is_symlink()):
+        raise RegistryError("Nested cases/ inside a Case is not allowed.")
     for entry in [template, *template.rglob("*")]:
+        rel = entry.relative_to(template)
+        if allow_cases_dir and rel.parts and rel.parts[0] == "cases":
+            continue
         if entry.is_symlink():
             raise RegistryError(f"场景模板不允许符号链接: {entry.name}")
-    manifest = validate_package(template)
+    manifest = validate_package(template, allow_cases_dir=allow_cases_dir)
     config = copy.deepcopy(manifest["config"])
     if tasks_file is not None:
         tasks_file = Path(tasks_file)
@@ -590,6 +616,7 @@ def load_ir(
     tasks_file=None,
     handler_report_out=None,
     run_handler_smoke: bool = True,
+    allow_cases_dir: bool = True,
 ) -> tuple:
     """Return ``(CoreIR, fingerprint, manifest)`` for ``maslab validate --resolved``."""
     return desugar_scenario(
@@ -597,6 +624,7 @@ def load_ir(
         tasks_file=tasks_file,
         handler_report_out=handler_report_out,
         run_handler_smoke=run_handler_smoke,
+        allow_cases_dir=allow_cases_dir,
     )
 
 
@@ -606,6 +634,7 @@ def load_template(
     tasks_file=None,
     handler_report_out=None,
     run_handler_smoke: bool = True,
+    allow_cases_dir: bool = True,
 ) -> tuple:
     """Return ``(ir.to_dict() plus ir, fingerprint, manifest)``."""
     ir, fingerprint, manifest = desugar_scenario(
@@ -613,6 +642,7 @@ def load_template(
         tasks_file=tasks_file,
         handler_report_out=handler_report_out,
         run_handler_smoke=run_handler_smoke,
+        allow_cases_dir=allow_cases_dir,
     )
     payload = ir.to_dict()
     payload["ir"] = ir
@@ -623,8 +653,12 @@ def load_template(
     return payload, fingerprint, manifest
 
 
-def load_scenario(template: Path, *, tasks_file=None) -> tuple:
-    config, fingerprint, _manifest = load_template(template, tasks_file=tasks_file)
+def load_scenario(template: Path, *, tasks_file=None, allow_cases_dir: bool = True) -> tuple:
+    config, fingerprint, _manifest = load_template(
+        template,
+        tasks_file=tasks_file,
+        allow_cases_dir=allow_cases_dir,
+    )
     return config, fingerprint
 
 
@@ -737,6 +771,7 @@ def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=
         if gateway.has_workspaces:
             projections = gateway.workspace_projections_for(actors)
             readonly = {}
+            shared = {}
             for name, spec in projections.items():
                 aid = agent_map.get(name)
                 if aid is None:
@@ -744,8 +779,15 @@ def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=
                 for ws_id, seed in spec.get("readonly") or []:
                     bucket = readonly.setdefault(ws_id, {"seed": seed, "agents": []})
                     bucket["agents"].append(aid)
-                for ws_id, seed in spec.get("isolated_copy") or []:
+                for ws_id, seed in spec.get("shared") or []:
+                    bucket = shared.setdefault(ws_id, {"seed": seed, "agents": []})
+                    bucket["agents"].append(aid)
+                for ws_id, seed in spec.get("isolated") or []:
                     controller.env.stage_workspace_copy(ws_id, seed, aid)
+                for ws_id, seed in spec.get("git") or []:
+                    controller.env.stage_workspace_copy(ws_id, seed, aid)
+            for ws_id, bucket in shared.items():
+                controller.env.stage_workspace_shared(ws_id, bucket["seed"], bucket["agents"])
             for ws_id, bucket in readonly.items():
                 controller.env.stage_workspace_ro(ws_id, bucket["seed"], bucket["agents"])
 

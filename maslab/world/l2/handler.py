@@ -13,7 +13,7 @@ from typing import Any, Iterator
 from uuid import uuid4
 
 from maslab.protocol.errors import RegistryError, WorldError
-from maslab.world.l2.facades import DocsFacade, ReadContext, TxContext, WorkspacesFacade
+from maslab.world.l2.facades import FilesFacade, ReadContext, TxContext, WorkspacesFacade
 from maslab.world.l2.types import (
     Actor,
     OpResult,
@@ -338,17 +338,15 @@ class WorldHandler:
         self,
         *,
         store: Any = None,
-        docs: Any = None,
-        workspaces: Any = None,
+        files: Any = None,
         run_dir: Path | None = None,
         config: dict[str, Any] | None = None,
     ) -> None:
         self.store = store
-        self._doc_store = docs
-        self._workspace_store = workspaces
+        self._file_store = files
         self.run_dir = Path(run_dir).resolve() if run_dir is not None else None
         self.config = dict(config or {})
-        self.docs = DocsFacade(self)
+        self.files = FilesFacade(self)
         self.workspaces = WorkspacesFacade(self)
 
     @property
@@ -362,9 +360,9 @@ class WorldHandler:
         raw = self.config.get("description") if isinstance(self.config, dict) else ""
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
-        doc = self.__class__.__doc__
-        if isinstance(doc, str) and doc.strip():
-            return doc.strip()
+        docstring = self.__class__.__doc__
+        if isinstance(docstring, str) and docstring.strip():
+            return docstring.strip()
         return ""
 
     def _register_invariants(self) -> None:
