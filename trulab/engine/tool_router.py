@@ -260,7 +260,8 @@ def task_receipts(controller):
                 assignee_name=assignee_name,
                 channel_id=task.get("channel_id") or "-",
             )
-            receipt = controller.client.post_message(target_id, body, random_id="task-done-" + task["id"])
+            with controller.registry.channel_lock(task_id=state["channels"][target_id].get("task_id"), channel_id=target_id):
+                receipt = controller.client.post_message(target_id, body, random_id="task-done-" + task["id"])
             controller._last_activity_at = time.monotonic()
             observer = getattr(controller, "observer", None)
             if observer:
@@ -399,7 +400,8 @@ def _open_adhoc(controller, aid, request):
         channel_id=cid,
         topic=topic,
     )
-    receipt = controller.client.post_message(cid, body, random_id="adhoc-open-" + cid)
+    with controller.registry.channel_lock(task_id=None, channel_id=cid):
+        receipt = controller.client.post_message(cid, body, random_id="adhoc-open-" + cid)
     observer = getattr(controller, "observer", None)
     if observer:
         observer.system_publication(cid, body, receipt, system_kind="adhoc_channel_opened")

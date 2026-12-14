@@ -1,6 +1,7 @@
 """Atomic Run state and exclusive controller lease."""
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import contextmanager
 import fcntl
 import json
@@ -22,6 +23,7 @@ class RunRegistry:
         self.directory = directory.resolve()
         self.path = self.directory / "state.json"
         self.lock = threading.RLock()
+        self._channel_locks = defaultdict(threading.Lock)
         self._lease = None
         if not self.path.exists():
             if not create:
@@ -34,6 +36,13 @@ class RunRegistry:
                                  sessions={}, operations={},
                                  config={})
         self.read()
+
+    def channel_lock(self, *, task_id, channel_id=None):
+        """Task IDs are stable before the first claim creates a channel."""
+        key = ("task", task_id) if task_id is not None else ("channel", channel_id)
+        # Return the lock without waiting for a sender inside the registry lock.
+        with self.lock:
+            return self._channel_locks[key]
 
     def acquire_controller(self) -> None:
         self._lease = open(self.directory / ".controller.lock", "a+b")

@@ -710,7 +710,7 @@ class RunController:
     @contextmanager
     def writable_channel(self, target):
         # A local task transition must not archive the channel between check and post.
-        with self.registry.lock:
+        with self.registry.channel_lock(task_id=target["task_id"], channel_id=target["id"]):
             channel = self.registry.read()["channels"][target["id"]]
             if is_archived(target) or is_archived(channel):
                 raise RegistryError("目标已归档，只读")

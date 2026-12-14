@@ -25,6 +25,7 @@ from trulab.runtime.registry import RunRegistry
 from trulab.workflow.tasks import Tasks
 from trulab.protocol.errors import RegistryError
 from trulab.protocol.policy import ContextPolicy
+from trulab.raft.client import RaftClient
 
 
 def timer(name, seconds, *actions, **options):
@@ -347,6 +348,104 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
             return row
         controller.client.post_message.side_effect = post
         return controller, logs
+
+    def test_http_requests_overlap_and_refresh_expired_login_once(self):
+        overlap = threading.Barrier(4)
+        logins = []
+
+        def transport(method, path, token, body, server):
+            if path == '/api/auth/login':
+                logins.append(path)
+                return 200, {'accessToken': 'old' if len(logins) == 1 else 'fresh'}
+            if token == 'old':
+                overlap.wait(timeout=3)
+                return 401, {}
+            self.assertEqual(token, 'fresh')
+            return 200, {'messages': []}
+
+        client = RaftClient('run', transport)
+        client.login('test', 'fake')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertEqual(list(pool.map(client.messages, 'abcd')), [[], [], [], []])
+        self.assertEqual(len(logins), 2)  # Initial login plus a single refresh.
+
+    def test_slow_send_orders_only_its_own_channel_against_archive(self):
+        controller, _ = self.discussion_controller()
+        controller.client.create_channel.return_value = {'id': 't'}
+        task = controller.tasks.create('Review', 'Check', assignee_agent_id='a')
+        with controller.registry.transaction() as state:
+            state['channels']['c'].update(archived=False, agents=['b'])
+            state['agents']['b'] = {'name': 'Peer', 'raft_name': 'peer'}
+        controller.raft_keys['b'] = 'peer-key'
+        entered, release = threading.Event(), threading.Event()
+        order = []
+
+        def transport(method, path, token, body, server):
+            if path.endswith('/members'):
+                return 200, {'agents': [{'id': 'a'}, {'id': 'b'}]}
+            if path.startswith('/api/channels/'):
+                return 200, {}
+            if path.startswith('/api/messages/channel/'):
+                return 200, {'messages': [{'seq': 1, 'id': 'm', 'content': 'hi'}]}
+            if path == '/internal/agent-api/send':
+                if body['content'] == 'slow':
+                    entered.set()
+                    self.assertTrue(release.wait(5))
+                order.append(body['content'])
+                return 200, {'seq': 2}
+            if path == '/api/messages':
+                order.append('status')
+                return 200, {'id': 'done'}
+            raise AssertionError(path)
+
+        controller.client = controller.tasks.client = RaftClient('run', transport)
+        target = controller.target('t')[0]
+
+        def send(aid, cid, body):
+            return controller.tool_dispatch(aid, {'action': 'send', 'target': cid, 'body': body,
+                                                   'request_id': body})
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            slow = pool.submit(send, 'a', 't', 'slow')
+            try:
+                self.assertTrue(entered.wait(2))
+                closing = pool.submit(controller.execute, f"task transition {task['id']} complete a")
+                read = pool.submit(controller.tool_dispatch, 'b', {'action': 'read', 'target': 'c'})
+                self.assertEqual(read.result(timeout=2)['last_seq'], 1)
+                self.assertEqual(controller.registry.progress('b', 'c')['read_seen'], 1)
+                self.assertEqual(pool.submit(send, 'b', 'c', 'fast').result(timeout=2)['seq'], 2)
+                self.assertFalse(closing.done())
+            finally:
+                release.set()
+            slow.result(timeout=2)
+            self.assertIn('done', closing.result(timeout=2))
+        self.assertEqual(order, ['fast', 'slow', 'status'])
+        with self.assertRaisesRegex(RegistryError, '只读'):
+            controller._publish('a', target, {'id': 'late', 'body': 'late', 'seen': 1})
+
+    def test_slow_cli_post_allows_agent_to_send_elsewhere(self):
+        controller, _ = self.discussion_controller()
+        controller.current = 'manual'
+        with controller.registry.transaction() as state:
+            state['channels']['manual'] = {'name': 'manual'}
+            state['channels']['c']['archived'] = False
+        entered, release = threading.Event(), threading.Event()
+
+        def post(cid, body, random_id):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return {'id': random_id}
+
+        controller.client.post_message.side_effect = post
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            manual = pool.submit(controller.execute, 'send slow')
+            try:
+                self.assertTrue(entered.wait(2))
+                message = {'action': 'send', 'target': 'c', 'body': 'fast', 'request_id': 'fast'}
+                self.assertEqual(pool.submit(controller.tool_dispatch, 'a', message).result(timeout=2), {'seq': 1})
+            finally:
+                release.set()
+            manual.result(timeout=2)
 
     def test_complete_during_turn_suppresses_reply_then_reads_terminal_note(self):
         controller, logs = self.discussion_controller()

@@ -630,7 +630,8 @@ def _deliver_task_updates(controller, state):
         if not task or not task["channel_id"]:
             continue
         cid = task["channel_id"]
-        receipt = controller.client.post_message(cid, update["body"], random_id=key)
+        with controller.registry.channel_lock(task_id=task["id"]):
+            receipt = controller.client.post_message(cid, update["body"], random_id=key)
         if controller.observer:
             controller.observer.event_message(
                 cid, update["body"], receipt, platform_task_id=task["id"],

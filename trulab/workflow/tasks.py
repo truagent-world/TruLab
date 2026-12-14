@@ -568,7 +568,8 @@ class Tasks:
             raise RegistryError("Task note 必须是字符串")
         note_text = note.strip() if isinstance(note, str) and note.strip() else None
         publications: list = []
-        with self.registry.transaction() as state:
+        # Take the channel lock first so a slow send never holds up unrelated state.
+        with self.registry.channel_lock(task_id=task_id), self.registry.transaction() as state:
             task = (state.get("tasks") or {}).get(task_id)
             if task is None:
                 raise RegistryError("没有这个 Task")

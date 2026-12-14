@@ -62,10 +62,11 @@ class RaftClient:
         self.token: Optional[str] = None
         self._email: Optional[str] = None
         self._password: Optional[str] = None
-        self._http_lock = threading.Lock()
+        self._auth_lock = threading.Lock()
+        self._auth_generation = 0
 
     def login(self, email: str, password: str) -> None:
-        with self._http_lock:
+        with self._auth_lock:
             self._email = email
             self._password = password
             self._login_once()
@@ -85,11 +86,13 @@ class RaftClient:
         if not isinstance(token, str):
             raise RaftError("登录响应里没有 access token")
         self.token = token
+        self._auth_generation += 1
 
     def for_server(self, server_id: str):
         from uuid import UUID
         scoped = RaftClient(str(UUID(server_id)), self.transport)
-        scoped.token, scoped._email, scoped._password = self.token, self._email, self._password
+        with self._auth_lock:
+            scoped.token, scoped._email, scoped._password = self.token, self._email, self._password
         return scoped
 
     def list_servers(self) -> list[dict]:
@@ -247,8 +250,7 @@ class RaftClient:
             body["continueAnyway"] = True
         if idempotency_key:
             body["idempotencyKey"] = idempotency_key
-        with self._http_lock:
-            status, payload = self.transport("POST", "/internal/agent-api/send", api_key, body, None)
+        status, payload = self.transport("POST", "/internal/agent-api/send", api_key, body, None)
         data = self._data(status, payload, "agent 发送")
         if data.get("state") == "held":
             raise RaftError("消息被 Raft 暂缓，结果已保留。检查 log 后可用 flush <agent> <target-id> 发送，不会重跑模型", code="send_held")
@@ -267,12 +269,19 @@ class RaftClient:
         )
 
     def _call(self, method: str, path: str, body: Optional[dict] = None, retry: bool = True) -> tuple[int, object]:
-        with self._http_lock:
-            status, payload = self.transport(method, path, self.token, body, self.server_id)
-            if status == 401 and retry and self._email:
-                self._login_once()
-                status, payload = self.transport(method, path, self.token, body, self.server_id)
+        with self._auth_lock:
+            token, generation = self.token, self._auth_generation
+        status, payload = self.transport(method, path, token, body, self.server_id)
+        if status != 401 or not retry:
             return status, payload
+        with self._auth_lock:
+            if not self._email:
+                return status, payload
+            # Only the first failed request for this login refreshes it.
+            if generation == self._auth_generation:
+                self._login_once()
+            token = self.token
+        return self.transport(method, path, token, body, self.server_id)
 
     def _data(self, status: int, payload: object, what: str) -> dict:
         if status >= 400 or not isinstance(payload, dict):

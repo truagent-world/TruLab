@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -294,12 +295,14 @@ Run 命令:
 def execute_command(controller, line):
     if getattr(controller, "observer", None):
         controller.observer.command(line)
-    with controller.lock:
-        try:
-            parts = shlex.split(line)
-            if not parts:
-                return ""
-            cmd, *args = parts
+    try:
+        parts = shlex.split(line)
+        if not parts:
+            return ""
+        cmd, *args = parts
+        # Commands that wait for a channel writer must not hold the scheduler lock.
+        channel_write = cmd in {"send", "flush"} or parts[:2] == ["task", "transition"]
+        with nullcontext() if channel_write else controller.lock:
             if cmd in {"quit", "exit"}:
                 return None
             if cmd == "help":
@@ -436,5 +439,5 @@ def execute_command(controller, line):
             if cmd == "log":
                 return "\n".join(f"{message_sender(r)}: {message_text(r)}" for r in controller.client.messages(info["id"]))
             return HELP
-        except (ValueError, KeyError, CredentialError, RegistryError, RaftError, EnvError) as exc:
-            return str(exc)
+    except (ValueError, KeyError, CredentialError, RegistryError, RaftError, EnvError) as exc:
+        return str(exc)
