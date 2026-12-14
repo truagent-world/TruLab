@@ -24,6 +24,7 @@ from trulab.workflow.events import _clock_active, has_pending_blocking_events, s
 from trulab.runtime.registry import RunRegistry
 from trulab.workflow.tasks import Tasks
 from trulab.protocol.errors import RegistryError
+from trulab.protocol.policy import ContextPolicy
 
 
 def timer(name, seconds, *actions, **options):
@@ -323,6 +324,154 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller._readonly_workspace_dirs = Mock(return_value=())
         controller._deliver = Mock()
         return controller
+
+    def discussion_controller(self):
+        controller = self.command_controller()
+        del controller._targets, controller._eligible, controller.require_member
+        del controller._claim_queue_check, controller._actor_for, controller._deliver
+        controller._poll_count = 1
+        controller.raft_keys = {'a': 'test-key'}
+        controller.tasks = Tasks(controller.registry, controller.client)
+        controller.policy = ContextPolicy()
+        with controller.registry.transaction() as state:
+            state['agents']['a']['raft_name'] = 'external'
+            state['channels']['c'].update(agents=['a'], archived=True, wake_mode='none')
+        controller.client.agent_members.return_value = [{'id': 'a'}]
+        controller.client.get_channel.return_value = {}
+        controller.client.send_as_agent.return_value = {'seq': 1}
+        logs = defaultdict(list)
+        controller.client.messages.side_effect = lambda cid, after=0: [r for r in logs[cid] if r['seq'] > after]
+        def post(cid, body, random_id):
+            row = {'seq': len(logs[cid]) + 1, 'id': random_id, 'content': body}
+            logs[cid].append(row)
+            return row
+        controller.client.post_message.side_effect = post
+        return controller, logs
+
+    def test_complete_during_turn_suppresses_reply_then_reads_terminal_note(self):
+        controller, logs = self.discussion_controller()
+        with controller.registry.transaction() as state:
+            state['channels']['c']['archived'] = False
+        controller.client.create_channel.return_value = {'id': 't'}
+        task = controller.tasks.create('Review', 'Check the draft', assignee_agent_id='a')
+        def finish(*args, **kwargs):
+            controller.tool_dispatch('a', {'action': 'transition', 'task': task['id'],
+                                            'transition': 'complete', 'note': 'Verify figures'})
+            return SimpleNamespace(session_id='one', text='Late reply')
+        with patch.object(controller.harness, 'turn', side_effect=finish):
+            controller.reply_once('a', controller.target('t')[0])
+        self.assertEqual(controller.registry.progress('a', 't')['seen'], 1)
+        self.assertFalse(controller.is_quiescent())
+        controller.client.send_as_agent.assert_not_called()
+        def follow_up(aid, prompt, *args, **kwargs):
+            self.assertIn('Verify figures', prompt)
+            self.assertIn('已归档，只读', prompt)
+            self.assertNotIn('raft-send', prompt)
+            controller.tool_dispatch(aid, {'action': 'send', 'target': 'general',
+                                           'body': 'Please check figures', 'request_id': 'follow'})
+            return SimpleNamespace(session_id='two', text='```raft-send\nDo not send\n```')
+        with patch.object(controller.harness, 'turn', side_effect=follow_up):
+            controller.reply_once('a', controller.target('t')[0])
+        self.assertEqual(controller.client.send_as_agent.call_count, 1)
+        self.assertEqual(controller.client.send_as_agent.call_args.args[1], 'general')
+        self.assertEqual(controller.registry.progress('a', 't')['seen'], logs['t'][-1]['seq'])
+        self.assertIsNone(controller.registry.progress('a', 't').get('pending'))
+        self.assertTrue(controller.is_quiescent())
+
+    def test_archived_scheduler_ignores_drafts_and_wakes_but_reads_other_members(self):
+        controller, logs = self.discussion_controller()
+        logs['c'] = [{'seq': 1, 'content': 'Already read'}, {'seq': 2, 'content': 'Mine', 'senderId': 'a'},
+                     {'seq': 3, 'content': 'System', 'messageType': 'system'}, {'seq': 4, 'content': ' '}]
+        draft = {'id': 'old', 'body': 'Unsent', 'seen': 1, 'held': True, 'held_needs_review': True, 'held_at_seq': 6}
+        controller.registry.update_progress('a', 'c', pending=draft, wake=True, tool_seen=6)
+        self.assertTrue(controller.is_quiescent())
+        logs['c'].append({'seq': 5, 'content': 'Unmentioned update', 'senderId': 'b'})
+        self.assertFalse(controller.is_quiescent())
+        with patch('trulab.engine.controller.threading.Thread') as thread:
+            controller._spawn_thinkers()
+            args = thread.call_args.kwargs['args']
+        self.assertEqual(args[1]['id'], 'c')
+        with patch.object(controller.harness, 'turn', return_value=SimpleNamespace(session_id='s', text='Late')) as turn:
+            controller._work(*args)
+        self.assertIn('Unmentioned update', turn.call_args.args[1])
+        self.assertNotIn('Unsent', turn.call_args.args[1])
+        self.assertEqual(controller.registry.progress('a', 'c')['seen'], 5)
+        self.assertTrue(controller.is_quiescent())
+        controller.client.send_as_agent.assert_not_called()
+
+    def test_archive_read_retry_and_batch_limit(self):
+        controller, logs = self.discussion_controller()
+        controller.policy = ContextPolicy(max_bytes=40)
+        logs['c'] = [{'seq': 1, 'content': 'first'}, {'seq': 2, 'content': 'second'}]
+        target = controller.target('c')[0]
+        with patch.object(controller.harness, 'turn', side_effect=HarnessError('failed')):
+            with self.assertRaises(HarnessError):
+                controller.reply_once('a', target)
+        self.assertNotIn('seen', controller.registry.progress('a', 'c'))
+        self.assertFalse(controller.is_quiescent())
+        for seq in (1, 2):
+            controller.reply_once('a', target)
+            self.assertEqual(controller.registry.progress('a', 'c')['seen'], seq)
+            self.assertEqual(controller.is_quiescent(), seq == 2)
+        controller.client.send_as_agent.assert_not_called()
+
+    def test_archive_cursors_are_per_member_and_live_channels_take_priority(self):
+        controller, logs = self.discussion_controller()
+        with controller.registry.transaction() as state:
+            state['agents']['b'] = {'name': 'Peer', 'raft_name': 'peer'}
+            state['channels']['c']['agents'].append('b')
+            state['channels']['open'] = {'name': 'active', 'agents': ['a']}
+        controller.harness.bind(controller.registry.read())
+        controller.client.agent_members.return_value = [{'id': 'a'}, {'id': 'b'}]
+        logs['c'].append({'seq': 1, 'content': 'For everyone'})
+        logs['open'].append({'seq': 1, 'content': 'Live update'})
+        with patch('trulab.engine.controller.threading.Thread') as thread:
+            controller._spawn_thinkers()
+            choices = [(aid, target['id']) for call in thread.call_args_list
+                       for aid, target in [call.kwargs['args']]]
+        self.assertEqual(choices, [('a', 'open'), ('b', 'c')])
+        controller._thinking_agents.clear()
+        controller.registry.update_progress('a', 'open', seen=1)
+        controller.tool_dispatch('a', {'action': 'read', 'target': 'c'})
+        self.assertFalse(controller.is_quiescent())
+        controller.reply_once('b', controller.target('c')[0])
+        self.assertTrue(controller.is_quiescent())
+        logs['c'].append({'seq': 2, 'content': 'New update', 'senderId': 'b'})
+        self.assertFalse(controller.is_quiescent())
+        controller.tool_dispatch('a', {'action': 'read', 'target': 'c', 'after': 1})
+        self.assertTrue(controller.is_quiescent())
+
+    def test_archive_tool_read_is_member_only_and_cannot_skip_unread(self):
+        controller, logs = self.discussion_controller()
+        logs['c'] = [{'seq': 1, 'content': 'first'}, {'seq': 3, 'content': 'last'}]
+        read = {'action': 'read', 'target': 'general'}
+        controller.client.agent_members.return_value = []
+        with self.assertRaises(RegistryError):
+            controller.tool_dispatch('a', read)
+        self.assertTrue(controller.is_quiescent())
+        controller.client.agent_members.return_value = [{'id': 'a'}]
+        self.assertTrue(controller.tool_dispatch('a', {'action': 'channels'})[0]['archived'])
+        for params in ({'after': 999}, {'after': 1}, {'limit': 1}):
+            controller.tool_dispatch('a', {**read, **params})
+            self.assertFalse(controller.is_quiescent())
+        self.assertEqual(controller.tool_dispatch('a', {**read, 'after': 1})['last_seq'], 3)
+        self.assertTrue(controller.is_quiescent())
+
+    def test_local_and_live_archives_reject_writes_including_flush(self):
+        controller, logs = self.discussion_controller()
+        controller.current = 'c'
+        controller.registry.update_progress('a', 'c', pending={'body': 'old', 'id': 'p', 'seen': 0})
+        for local in (True, False):
+            with controller.registry.transaction() as state:
+                state['channels']['c']['archived'] = local
+            controller.client.get_channel.return_value = {} if local else {'archivedAt': '2026-01-01'}
+            with self.assertRaisesRegex(RegistryError, '只读'):
+                controller.tool_dispatch('a', {'action': 'send', 'target': 'c', 'body': 'hi', 'request_id': 'n'})
+            self.assertIn('只读', controller.execute('flush a c'))
+            self.assertIn('只读', controller.execute('send hi'))
+            self.assertTrue(controller.is_quiescent())
+        controller.client.post_message.assert_not_called()
+        controller.client.send_as_agent.assert_not_called()
 
     def test_world_calls_on_tool_thread_use_only_current_agent_turn(self):
         from trulab.observability.observer import Observer

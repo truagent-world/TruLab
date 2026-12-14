@@ -71,6 +71,14 @@ def is_system(row: dict) -> bool:
     return row.get("messageType") == "system" or row.get("senderType") == "system"
 
 
+def is_archived(channel: dict) -> bool:
+    return bool(channel.get("archived") or channel.get("archivedAt"))
+
+
+def is_incoming(row: dict, aid: str) -> bool:
+    return not is_system(row) and row.get("senderId") != aid and bool(message_text(row))
+
+
 _RAFT_SEND = re.compile(r"```raft-send[^\n]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
 
@@ -204,7 +212,7 @@ def _header(controller, agent, actor, config, facts, *, peers=(), **surface):
     return "\n\n".join(sections) + "\n"
 
 
-def _channel_facts(controller, aid, cid, state, task, fsm, peers):
+def _channel_facts(controller, aid, cid, state, task, fsm, peers, archived):
     channel = state["channels"][cid]
     kind = _channel_kind(channel)
     name = channel.get("name") or cid
@@ -212,13 +220,16 @@ def _channel_facts(controller, aid, cid, state, task, fsm, peers):
     yield f"当前{label} {name}（ID {cid}）"
     if channel.get("topic"):
         yield f"频道主题 {channel['topic']}"
-    if kind == "task":
+    if archived:
+        mode = "archived"
+    elif kind == "task":
         mode = "all" if task and aid in (task.get("active_members") or []) else "mention_only"
         if task and fsm.is_terminal(task["status"]):
             mode = "none"
     else:
         mode = channel.get("wake_mode", "all")
     yield {
+        "archived": "当前频道已归档，只读。本轮仅补读未读消息，无需回复。",
         "all": "其他成员的新消息可以唤醒你。",
         "mention_only": "其他成员的新消息仅在提及你时可以唤醒你。",
         "none": "频道新消息不触发你的自动唤醒。",
@@ -231,7 +242,7 @@ def _channel_facts(controller, aid, cid, state, task, fsm, peers):
 
     others = []
     for key, other in state["channels"].items():
-        if key == cid or other.get("archived") or other.get("archivedAt"):
+        if key == cid or is_archived(other):
             continue
         if aid not in controller._desired_channel_members(state, key):
             continue
@@ -311,6 +322,7 @@ def _held_draft(pending):
 def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_pending, fsm):
     """Build a channel snapshot. Channel history is rendered separately under its byte budget."""
     cid = target["id"]
+    archived = is_archived(target) or is_archived(state["channels"][cid])
     actor = controller._actor_for(aid, state)
     config = state.get("config") or {}
     members = _raft_member_ids(controller, cid, state) & controller._desired_channel_members(state, cid)
@@ -319,7 +331,7 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
     world = gateway is not None and gateway.has_agent_tools(actor)
     workspaces, git = _workspace_facts(gateway, actor, run)
     facts = [
-        *_channel_facts(controller, aid, cid, state, task, fsm, peers),
+        *_channel_facts(controller, aid, cid, state, task, fsm, peers, archived),
         *_task_facts(state, actor, task, fsm),
         f"私有沙盒工作目录 {run.cwd}。本环境不允许直接访问外网。",
         *workspaces,
@@ -334,7 +346,7 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
     if held_pending:
         facts.append(_held_draft(held_pending))
     header = _header(controller, state["agents"][aid], actor, config, facts, peers=peers,
-                     adhoc=config.get("adhoc_channels") or "off", world=world, git=git)
+                     adhoc=config.get("adhoc_channels") or "off", world=world, git=git, archived=archived)
     return header, _render_factory(controller)
 
 

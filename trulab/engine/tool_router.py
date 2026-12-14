@@ -7,7 +7,7 @@ import re
 import time
 from uuid import uuid4
 
-from trulab.engine.prompt import format_system_message, is_system
+from trulab.engine.prompt import format_system_message, is_archived, is_incoming, is_system
 from trulab.protocol.agents import normalize_selectors
 from trulab.protocol.errors import RegistryError
 from trulab.raft.client import RaftError
@@ -51,26 +51,8 @@ def tool_target(controller, aid, value):
         if len(matches) != 1:
             raise RegistryError("目标不属于本 Run" if not matches else "目标频道名称不唯一")
         tid = matches[0]
-    stored = channels[tid]
-    if stored.get("archived") or stored.get("archivedAt"):
-        raise RegistryError("目标已归档")
     controller.require_member(aid, tid)
-    try:
-        live = controller.client.get_channel(tid)
-    except Exception:
-        live = None
-    if isinstance(live, dict) and (live.get("archivedAt") or live.get("archived")):
-        raise RegistryError("目标已归档")
-    kind = stored.get("kind")
-    if kind not in {"task", "collab"}:
-        kind = "task" if stored.get("task_id") else "collab"
-    return {
-        "id": tid,
-        "name": stored.get("name") or tid,
-        "raft_name": stored.get("raft_name") or stored.get("name") or tid,
-        "kind": kind,
-        "task_id": stored.get("task_id"),
-    }
+    return controller._channel_target(tid, channels[tid])
 
 
 def tool_request_id(request):
@@ -80,12 +62,24 @@ def tool_request_id(request):
     return value.strip()
 
 
+def read_through(progress):
+    # Saved drafts have already consumed their prompt. Send receipts and
+    # held_at_seq can include messages that were never shown to the Agent.
+    pending = progress.get("pending")
+    return max(int(progress.get("seen") or 0), int(progress.get("read_seen") or 0),
+               int(pending.get("seen") or 0) if isinstance(pending, dict) else 0)
+
+
 def read_discussion(controller, aid, request):
     target = controller._tool_target(aid, request.get("target"))
     after, limit = request.get("after", 0), request.get("limit", 50)
     if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100:
         raise RegistryError("after 必须非负，limit 必须为 1–100")
-    rows = controller.client.messages(target["id"], after)
+    progress = controller.registry.progress(aid, target["id"])
+    floor = read_through(progress)
+    rows = controller.client.messages(target["id"], min(after, floor))
+    skipped = any(floor < int(row.get("seq") or 0) <= after and is_incoming(row, aid) for row in rows)
+    rows = [row for row in rows if int(row.get("seq") or 0) > after]
     selected, size = [], 0
     read_limit = getattr(getattr(controller, "runtime", None), "tool_read_max_bytes", 48_000)
     for row in rows[:limit]:
@@ -98,8 +92,11 @@ def read_discussion(controller, aid, request):
         selected.append(item)
         size += length
     seen = max((int(row.get("seq") or 0) for row in selected), default=after)
-    prior = controller.registry.progress(aid, target["id"]).get("tool_seen", 0)
-    controller.registry.update_progress(aid, target["id"], tool_seen=max(int(prior or 0), seen))
+    if selected:
+        changes = {"tool_seen": max(int(progress.get("tool_seen") or 0), seen)}
+        if not skipped and seen > floor:
+            changes["read_seen"] = seen
+        controller.registry.update_progress(aid, target["id"], **changes)
     observer = getattr(controller, "observer", None)
     if observer:
         observer.observe_messages(selected, target["id"])
@@ -127,6 +124,8 @@ def advance_tool_seen(controller, aid, target_id, seq):
 
 def send_discussion(controller, aid, request):
     target = controller._tool_target(aid, request.get("target"))
+    if is_archived(target):
+        raise RegistryError("目标已归档，只读")
     body = request.get("body")
     msg_limit = getattr(getattr(controller, "runtime", None), "message_max_bytes", 32_000)
     if not isinstance(body, str) or not body.strip() or len(body.encode()) > msg_limit:
@@ -186,7 +185,7 @@ def _shares_channel(controller, state, aid, cid):
     if cid not in (state.get("channels") or {}):
         return False
     channel = state["channels"][cid]
-    if channel.get("archived") or channel.get("archivedAt"):
+    if is_archived(channel):
         return False
     try:
         desired = controller._desired_channel_members(state, cid)
@@ -317,16 +316,8 @@ def _channel_rows(controller, aid):
             controller.require_member(aid, cid)
         except RegistryError:
             continue
-        kind = channel.get("kind")
-        if kind not in {"task", "collab"}:
-            kind = "task" if channel.get("task_id") else "collab"
-        result.append({
-            "id": cid,
-            "name": channel.get("name") or cid,
-            "raft_name": channel.get("raft_name") or channel.get("name") or cid,
-            "kind": kind,
-            "task_id": channel.get("task_id"),
-        })
+        target = controller._channel_target(cid, channel)
+        result.append({k: target[k] for k in ("id", "name", "raft_name", "kind", "task_id", "archived")})
     return result
 
 

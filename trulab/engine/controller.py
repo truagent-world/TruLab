@@ -3,7 +3,7 @@ from __future__ import annotations
 """Run commands, flat channel scheduling, and durable Agent conversations."""
 
 from collections import defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import getpass
 import queue
 import re
@@ -17,7 +17,8 @@ from trulab.engine.prompt import (
     build_claim_prompt,
     build_turn_prompt,
     explicit_send,
-    is_system,
+    is_archived,
+    is_incoming,
     mentions_agent,
     message_text,
     rows_to_messages,
@@ -687,10 +688,11 @@ class RunController:
         state = self.registry.read()
         if tid not in state["channels"]:
             raise RegistryError("目标不属于本 Run")
-        stored = state["channels"][tid]
-        info = None
+        return self._channel_target(tid, state["channels"][tid]), tid
+
+    def _channel_target(self, tid, stored):
         try:
-            info = self.client.get_channel(tid)
+            info = {} if is_archived(stored) else self.client.get_channel(tid)
         except Exception:
             info = None
         if not isinstance(info, dict):
@@ -702,7 +704,17 @@ class RunController:
         merged["kind"] = self._channel_kind(stored)
         merged["task_id"] = stored.get("task_id")
         merged["wake_mode"] = stored.get("wake_mode", "all")
-        return merged, tid
+        merged["archived"] = is_archived(stored) or is_archived(info)
+        return merged
+
+    @contextmanager
+    def writable_channel(self, target):
+        # A local task transition must not archive the channel between check and post.
+        with self.registry.lock:
+            channel = self.registry.read()["channels"][target["id"]]
+            if is_archived(target) or is_archived(channel):
+                raise RegistryError("目标已归档，只读")
+            yield channel
 
     def board(self):
         state = self.registry.read()
@@ -729,31 +741,17 @@ class RunController:
         return execute_command(self, line)
 
     def _targets(self):
-        state = self.registry.read()
-        targets = []
-        for cid, stored in state["channels"].items():
-            if not isinstance(stored, dict) or stored.get("archived") or stored.get("archivedAt"):
-                continue
-            live = None
-            try:
-                live = self.client.get_channel(cid)
-            except Exception:
-                live = None
-            if isinstance(live, dict) and (live.get("archivedAt") or live.get("archived")):
-                continue
-            targets.append({
-                "id": cid,
-                "name": stored.get("name") or (live or {}).get("name") or cid,
-                "raft_name": stored.get("raft_name") or stored.get("name") or cid,
-                "kind": self._channel_kind(stored),
-                "task_id": stored.get("task_id"),
-                "wake_mode": stored.get("wake_mode", "all"),
-            })
-        return targets
+        return [self._channel_target(cid, stored)
+                for cid, stored in self.registry.read()["channels"].items() if isinstance(stored, dict)]
+
+    def _archive_unread(self, aid, cid, progress):
+        floor = tool_router.read_through(progress)
+        return [row for row in self.client.messages(cid, floor)
+                if int(row.get("seq") or 0) > floor and is_incoming(row, aid)]
 
     def _has_triggering_messages(self, aid, cid, target, state, task, seen_floor):
         rows = self.client.messages(cid, seen_floor)
-        fresh = [row for row in rows if not is_system(row) and row.get("senderId") != aid and message_text(row)]
+        fresh = [row for row in rows if is_incoming(row, aid)]
         if not fresh:
             return False
         channel = state["channels"].get(cid) or {}
@@ -784,6 +782,9 @@ class RunController:
         except RegistryError:
             return False
         channel = state["channels"].get(cid) or {}
+        progress = (state.get("sessions") or {}).get(f"{aid}:{cid}", {})
+        if is_archived(channel) or is_archived(target):
+            return bool(self._archive_unread(aid, cid, progress))
         kind = self._channel_kind(channel or target)
         task = None
         if kind == "task":
@@ -791,7 +792,6 @@ class RunController:
             if task_id:
                 task = (state.get("tasks") or {}).get(task_id)
         fsm = self.tasks.machine(state)
-        progress = (state.get("sessions") or {}).get(f"{aid}:{cid}", {})
         pending = progress.get("pending")
         if isinstance(pending, dict):
             if not pending.get("held"):
@@ -905,7 +905,11 @@ class RunController:
             task_targets = []
             collab_targets = []
             held_targets = []
+            archived_targets = []
             for target in targets:
+                if is_archived(target):
+                    archived_targets.append(target)
+                    continue
                 pending = (state.get("sessions") or {}).get(f"{aid}:{target['id']}", {}).get("pending")
                 if isinstance(pending, dict) and pending.get("held"):
                     held_targets.append(target)
@@ -928,7 +932,7 @@ class RunController:
             if mode is None and self._claim_queue_check(aid, state)[2]:
                 mode = "claim"
             if mode is None:
-                for target in held_targets:
+                for target in held_targets + archived_targets:
                     if self._eligible(aid, target, state):
                         chosen, mode = target, "channel"
                         break
@@ -989,13 +993,12 @@ class RunController:
             return self.raft_keys[aid]
 
     def _publish(self, aid, target, pending, continue_anyway=False):
-        cid = target["id"]
-        channel = self.registry.read()["channels"][cid]
-        raft_name = channel.get("raft_name") or channel["name"]
         observer = getattr(self, "observer", None)
         receipt = None
         if pending["body"]:
-            with observer.submission(aid, target, pending) if observer else nullcontext():
+            submission = observer.submission(aid, target, pending) if observer else nullcontext()
+            with self.writable_channel(target) as channel, submission:
+                raft_name = channel.get("raft_name") or channel["name"]
                 receipt = self.client.send_as_agent(
                     self._raft_key(aid),
                     raft_name,
@@ -1260,8 +1263,11 @@ class RunController:
     def reply_once(self, aid, target):
         cid = target["id"]
         self.require_member(aid, cid)
-        progress = self.registry.progress(aid, cid)
-        pending_existing = progress.get("pending")
+        state = self.registry.read()
+        channel = state["channels"][cid]
+        progress = state["sessions"].get(f"{aid}:{cid}", {})
+        archived = is_archived(channel) or is_archived(target)
+        pending_existing = None if archived else progress.get("pending")
         held_pending = None
         if isinstance(pending_existing, dict) and pending_existing.get("held"):
             held_pending = pending_existing
@@ -1270,15 +1276,16 @@ class RunController:
                 self._check_turn(aid)
                 self._deliver(aid, target, pending_existing)
             return
-        state = self.registry.read()
         fsm = self.tasks.machine(state)
-        channel = state["channels"][cid]
         task = None
         if self._channel_kind(channel) == "task" and channel.get("task_id"):
             task = (state.get("tasks") or {}).get(channel["task_id"])
-        if task and fsm.is_terminal(task["status"]) and not (held_pending and held_pending.get("held_needs_review")):
+        if (not archived and task and fsm.is_terminal(task["status"])
+                and not (held_pending and held_pending.get("held_needs_review"))):
             return
-        rows = self.client.messages(cid)
+        rows = self._archive_unread(aid, cid, progress) if archived else self.client.messages(cid)
+        if archived and not rows:
+            return
         observer = getattr(self, "observer", None)
         if observer:
             observer.observe_messages(rows, cid)
@@ -1347,6 +1354,17 @@ class RunController:
                     key.unlink(missing_ok=True)
                 key = self.env.write_key(credential) if credential else None
                 result = turn(full, None)
+            # A transition tool may have archived the channel during this turn.
+            # Only acknowledge the submitted batch, never the new terminal update.
+            if archived or is_archived(self.target(cid)[0]):
+                with self._agent_locks[aid]:
+                    self._check_turn(aid)
+                    self.registry.update_progress(aid, cid, id=result.session_id or session_id, seen=consumed, wake=False)
+                    if observer:
+                        observer.archive_read()
+                    if getattr(self, "trace", None):
+                        self.trace.append({"op": "archive_read", "agent_id": aid, "target_id": cid, "seen": consumed})
+                return
             with self.lock:
                 used_tool_send = self.__dict__.setdefault("_agent_tool_send_count", {}).get(aid, 0) > tool_sends_before
             body = explicit_send(result.text)

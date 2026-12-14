@@ -323,6 +323,11 @@ class Observer:
         finally:
             CURRENT.reset(token)
 
+    def archive_read(self):
+        scope = CURRENT.get()
+        if scope and scope['started']:
+            scope['outcome'] = 'no_reply'
+
     def saved(self,result_id):
         s=CURRENT.get()
         if s:

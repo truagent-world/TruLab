@@ -20,7 +20,7 @@ TOOL_USAGE = {
 }
 
 
-def interface_lines(tool, *, claim=False, adhoc="off", world=False, git=False):
+def interface_lines(tool, *, claim=False, adhoc="off", world=False, git=False, archived=False):
     """Describe the exposed CLI and return channel without choosing a workflow."""
     actions = ["list", "task-schema", "transition"]
     if not claim:
@@ -44,6 +44,7 @@ def interface_lines(tool, *, claim=False, adhoc="off", world=False, git=False):
     yield "列表用逗号分隔。选择器支持 agent:名称、group:组名、'*'。含空格的参数需加引号，文件参数用 - 表示标准输入。"
     yield "--request-id 为 1–128 字符。同一请求重试复用原 ID，目标或内容变化需用新 ID。"
     yield "本 Run 的 Agent 通过频道互发消息。频道可用名称或 ID，正文中的 @handle 表示提及。"
+    yield "channels 会标明归档状态。已归档的频道可以 read，不能 send。"
     yield "read 返回序号大于 after 的消息。after 非负，默认 0。limit 为 1–100，默认 50。"
     yield "has_more=true 表示还有消息，下一页的 --after 取本页 last_seq。"
     yield "send_held 表示频道有未读更新，本次未发出。send 使用目标频道的已读进度，read 可推进该进度。"
@@ -55,7 +56,11 @@ def interface_lines(tool, *, claim=False, adhoc="off", world=False, git=False):
         if git:
             yield ("Git 操作使用 workspace 参数。ws.diff 比较提交，ws.sync 更新 origin 的远端跟踪引用，"
                    "ws.merge 将本地提交合入共享仓库，要求工作区无未提交改动。")
-    yield ("频道轮的最终输出不改变任务状态。单独输出 NO_REPLY 不发言。"
+    if archived:
+        yield "本轮最终文本不会发布。若发现需要跟进的问题，可用 send 联系其他有权限的未归档频道。"
+        return
+    yield ("频道轮的最终输出不改变任务状态。若频道在本轮结束前归档，最终文本不会发布。"
+           "单独输出 NO_REPLY 不发言。"
            "本轮没有通过 send 新发消息时，普通文本会自动发往当前频道，否则普通文本不再发布。")
     yield ("显式发布到当前频道的格式如下。仅最后一个 raft-send 代码块的正文生效，即使本轮已用 send。\n"
            "```raft-send\n正文\n```")

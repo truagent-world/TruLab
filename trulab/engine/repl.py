@@ -405,6 +405,8 @@ def execute_command(controller, line):
             if cmd == "flush" and len(args) == 2:
                 aid = controller._named("agents", args[0])
                 target, _ = controller.target(args[1])
+                if target.get("archived"):
+                    raise RegistryError("目标已归档，只读")
                 pending = controller.registry.progress(aid, target["id"]).get("pending")
                 if not pending:
                     return "没有待发送结果"
@@ -426,7 +428,8 @@ def execute_command(controller, line):
                 return str(controller.client.agent_members(cid))
             if cmd == "send" and args:
                 body = " ".join(args)
-                receipt = controller.client.post_message(info["id"], body, random_id=str(uuid4()))
+                with controller.writable_channel(info):
+                    receipt = controller.client.post_message(info["id"], body, random_id=str(uuid4()))
                 if getattr(controller, "observer", None):
                     controller.observer.human_message(info, body, receipt)
                 return str(receipt["id"])
