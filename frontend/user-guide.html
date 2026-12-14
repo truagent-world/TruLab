@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf9f6">
-  <title>User Guide · TruAgent</title>
+  <title>User Guide · TruLab</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" type="image/svg+xml">
   <link rel="stylesheet" href="builder/landing.css">
   <link rel="stylesheet" href="builder/guide.css">
@@ -13,10 +13,10 @@
   <a class="skip" href="#main">Skip to content</a>
   <header>
     <div class="wrap header-row">
-      <a href="TruAgent.html#home" class="wordmark" aria-label="TruAgent home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruAgent</a>
+      <a href="TruLab.html#home" class="wordmark" aria-label="TruLab home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruLab</a>
       <nav aria-label="Main navigation">
-        <a href="TruAgent.html#exploration">Exploration</a>
-        <a href="TruAgent.html#traces">Trace</a>
+        <a href="TruLab.html#exploration">Exploration</a>
+        <a href="TruLab.html#traces">Trace</a>
       </nav>
       <nav class="nav-tools" aria-label="Resources">
         <a href="user-guide.html" aria-label="User Guide" data-label="Guide" aria-current="page">
@@ -58,7 +58,7 @@
         <p class="guide-lead">Two agents update the same record. Could one overwrite the other’s work?</p>
         <p>In Open Library, one agent corrects a book’s publication year while another moves the edition to a different page. Check whether the corrected year survives the move.</p>
         <dl>
-          <dt><a href="TruAgent.html#traces">Try the example</a></dt>
+          <dt><a href="TruLab.html#traces">Try the example</a></dt>
           <dd>In the Open Library sample trace, select the red marker at <strong>37s</strong> on the Librarian row. Compare it with the green marker at <strong>51s</strong>. This simulation needs no API key.</dd>
           <dt><a href="#first-run">Run it yourself</a></dt>
           <dd>Use the preset team and catalog. You’ll need a model API key and a working <a href="#setup">runtime</a>.</dd>
@@ -117,7 +117,7 @@
       </section>
       <section id="usage">
         <h2>Token usage</h2>
-        <p>TruAgent tracks token usage for each run. The status bar shows the latest count while the agents work.</p>
+        <p>TruLab tracks token usage for each run. The status bar shows the latest count while the agents work.</p>
         <p>Under <strong>Run → Saved Runs &amp; Artifacts</strong>, expand a run’s token total to see usage by <strong>Agent</strong>, <strong>Model</strong> or <strong>Task</strong>. Each view breaks down the same total.</p>
         <p>The total includes uncached input, cache reads, cache writes and output.</p>
         <p class="guide-note">If you see <strong>Partial data</strong>, check <strong>Coverage</strong>. For example, 8/10 means eight of ten records include token counts. A dash means the count is unknown.</p>
@@ -125,18 +125,20 @@
           <summary>Download usage data or generate an offline report</summary>
           <p>Download <code>usage.json</code> under <strong>Other Artifacts</strong>. It includes <code>by_agent</code>, <code>by_model</code> and <code>by_task</code>. Work without a task ID appears under <strong>No linked task</strong>.</p>
           <p>To rebuild <code>report.md</code> and <code>usage.json</code> from saved data, replace <code>DemoRun</code> with your run ID. These commands make no model calls.</p>
-          <pre><code>python3 -m maslab runs list
-python3 -m maslab runs show DemoRun
-python3 -m maslab report DemoRun</code></pre>
+          <pre><code>trulab runs list
+trulab runs show DemoRun
+trulab report DemoRun</code></pre>
         </details>
       </section>
       <section id="setup">
         <h2>Environment setup</h2>
         <p>In <a href="quick-start.html">Quick Start</a>, open a scenario and select <strong>Run → Check Environment</strong>. If all checks pass, you’re ready for <a href="#first-run">your first run</a>.</p>
         <h3>Local setup</h3>
-        <p>To host TruAgent yourself, use Python 3.9 or later and run these commands from the repository root.</p>
-        <pre><code>./setup.sh --check
-python3 -m maslab.web --port 8766</code></pre>
+        <p>To host TruLab yourself, use Python 3.9 or later and run these commands from the repository root.</p>
+        <pre><code>./setup.sh
+source .venv/bin/activate
+trulab --help
+python3 -m trulab.web --port 8766</code></pre>
         <p>Open <a href="http://localhost:8766/">localhost:8766</a>. You can browse examples and save cases without a model key.</p>
         <h3>Before you start a live run</h3>
         <p>The host needs Raft, an agent runtime, Git, zstd and sandbox access. Check these in a second terminal from the repository root.</p>
@@ -145,7 +147,7 @@ python3 -m maslab.web --port 8766</code></pre>
       <section id="troubleshooting">
         <h2>Troubleshooting</h2>
         <h3>Sandbox helper or Local admin grant is missing</h3>
-        <p>Ask the host administrator to review the sandbox setup. The current setup can store a local administrator password in plaintext. You can still <a href="TruAgent.html#traces">try the sample trace</a> without granting access.</p>
+        <p>Ask the host administrator to review the sandbox setup. The current setup can store a local administrator password in plaintext. You can still <a href="TruLab.html#traces">try the sample trace</a> without granting access.</p>
         <h3>The server reports CUSTOM_HANDLER_DISABLED</h3>
         <p>The package includes Python code that runs on the host. For a trusted package, the server operator can restart the web app with <code>--allow-custom-handler</code>.</p>
         <h3>The reader’s report never arrived</h3>
@@ -158,7 +160,7 @@ python3 -m maslab.web --port 8766</code></pre>
   <script src="builder/guide.js"></script>
   <footer>
     <div class="wrap footer-row">
-      <a href="TruAgent.html#home" class="wordmark" aria-label="TruAgent home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruAgent</a>
+      <a href="TruLab.html#home" class="wordmark" aria-label="TruLab home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruLab</a>
       <a href="https://mincyu.github.io/" class="lab-link" data-label="Visit">S4 LAB</a>
       <a class="email" data-label="Contact us" href="mailto:yuminchen@cuhk.edu.cn" aria-label="Contact us by email"><img src="builder/mail.svg" width="30" height="30" alt=""></a>
     </div>

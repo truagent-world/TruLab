@@ -13,17 +13,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from maslab.runtime.adapters import ProcessRuntime
-from maslab.runtime.router import RuntimeRouter, for_run, validate_config
-from maslab.runtime.harness import DshHarness, HarnessError
-from maslab.runtime.environment import AgentRun
-from maslab.observability.event_trace import EventTrace
-from maslab.observability.runtime_events import observe_runtime_event
-from maslab.observability.merge import attempts
-from maslab.workflow.events import _clock_active, has_pending_blocking_events, stage_events, tick_events, validate_events
-from maslab.runtime.registry import RunRegistry
-from maslab.workflow.tasks import Tasks
-from maslab.protocol.errors import RegistryError
+from trulab.runtime.adapters import ProcessRuntime
+from trulab.runtime.router import RuntimeRouter, for_run, validate_config
+from trulab.runtime.harness import DshHarness, HarnessError
+from trulab.runtime.environment import AgentRun
+from trulab.observability.event_trace import EventTrace
+from trulab.observability.runtime_events import observe_runtime_event
+from trulab.observability.merge import attempts
+from trulab.workflow.events import _clock_active, has_pending_blocking_events, stage_events, tick_events, validate_events
+from trulab.runtime.registry import RunRegistry
+from trulab.workflow.tasks import Tasks
+from trulab.protocol.errors import RegistryError
 
 
 def timer(name, seconds, *actions, **options):
@@ -92,7 +92,7 @@ class TaskUpdateTests(unittest.TestCase):
         self.assertTrue(any(note in call.args[1] for call in self.client.post_message.call_args_list))
 
     def test_timer_runs_during_slow_poll(self):
-        from maslab.engine.repl import _loop
+        from trulab.engine.repl import _loop
         import queue
         self.install([timer("create", 0.1, self.create)])
         session = self.controller
@@ -119,12 +119,12 @@ class TaskUpdateTests(unittest.TestCase):
             release.set()
 
     def test_loop_exit_reasons(self):
-        from maslab.engine.repl import _loop
+        from trulab.engine.repl import _loop
         session = self.controller
         session.prepare_admin = lambda: None
         session.agents = []
         session.is_quiescent = Mock(return_value=True)
-        with patch('maslab.engine.repl._watch', return_value=None):
+        with patch('trulab.engine.repl._watch', return_value=None):
             for reason, effect in [('converged', None), ('manual_stop', KeyboardInterrupt)]:
                 session.is_quiescent.side_effect = effect
                 session._halt_agents = Mock()
@@ -132,7 +132,7 @@ class TaskUpdateTests(unittest.TestCase):
                 self.assertEqual(result, reason)
                 session._halt_agents.assert_called_once_with(reason)
             session._halt_agents = Mock()
-            with patch('maslab.engine.repl.format_events', side_effect=RuntimeError('test')):
+            with patch('trulab.engine.repl.format_events', side_effect=RuntimeError('test')):
                 with self.assertRaises(RuntimeError):
                     _loop(session, stdout=io.StringIO(), duration=0.01)
             session._halt_agents.assert_called_once_with('error')
@@ -174,7 +174,7 @@ class RuntimeTests(unittest.TestCase):
     def test_custom_agent_without_model_key_and_session_resume(self):
         runtime = self.adapter('''import json,sys,os
 r=json.loads(sys.stdin.readline())
-assert r['protocol']=='truagent-runtime-v1'
+assert r['protocol']=='trulab-runtime-v1'
 assert 'UNRELATED_API_KEY' not in os.environ
 print(json.dumps({'type':'result','status':'completed','text':r['prompt'],'session_id':r['session_id'] or 'session1'}))
 ''')
@@ -282,7 +282,7 @@ print(json.dumps({'type':'result','status':'completed','text':'done'}))
         self.assertTrue(_clock_active(controller, {'agents': {'a': {}}}))
 
     def command_controller(self):
-        from maslab.engine.controller import RunController
+        from trulab.engine.controller import RunController
         adapter = self.adapter("""import json, sys
 turn = json.loads(sys.stdin.readline())
 print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
@@ -325,7 +325,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         return controller
 
     def test_world_calls_on_tool_thread_use_only_current_agent_turn(self):
-        from maslab.observability.observer import Observer
+        from trulab.observability.observer import Observer
         controller = self.command_controller()
         with controller.registry.transaction() as state:
             state['channels']['c'].update(kind='task', task_id='T')
@@ -343,7 +343,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
                 call('b')
                 return SimpleNamespace(session_id='session', text='NO_REPLY')
             with patch.object(controller.harness, 'turn', side_effect=turn), \
-                 patch('maslab.engine.controller.build_turn_prompt', return_value=('prompt', lambda rows: ('', {}))):
+                 patch('trulab.engine.controller.build_turn_prompt', return_value=('prompt', lambda rows: ('', {}))):
                 controller.reply_once('a', {'id': 'c'})
             call('a')
         controller.observer.close()
@@ -355,11 +355,17 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         self.assertEqual([e['channel_id'] for e in calls], ['c', 'c', None, None])
         self.assertEqual([e['platform_task_id'] for e in calls], ['T', 'T', None, None])
 
+    def test_cli_help_uses_program_name(self):
+        result = subprocess.run([sys.executable, '-m', 'trulab', '--help'],
+                                capture_output=True, text=True, check=True)
+        self.assertIn('usage: trulab ', result.stdout)
+        self.assertIn('TruLab', result.stdout)
+
     def test_claim_usage_without_synthetic_channel(self):
-        from maslab.observability.observer import Observer
+        from trulab.observability.observer import Observer
         controller = self.command_controller()
         controller.observer = Observer(controller.registry, start_worker=False)
-        with patch('maslab.engine.controller.build_claim_prompt', return_value='check queue'):
+        with patch('trulab.engine.controller.build_claim_prompt', return_value='check queue'):
             controller.claim_once('a')
         controller.observer.close()
         root = controller.registry.directory
@@ -372,14 +378,14 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         self.assertEqual(list(controller.registry.read()['channels']), ['c'])
 
     def test_v3_claim_and_channel_turns_with_keyless_command(self):
-        from maslab.engine.controller import CLAIM_TARGET_ID
+        from trulab.engine.controller import CLAIM_TARGET_ID
         controller = self.command_controller()
-        with patch('maslab.engine.controller.build_claim_prompt', return_value='check queue'):
+        with patch('trulab.engine.controller.build_claim_prompt', return_value='check queue'):
             controller.claim_once('a')
         self.assertEqual(controller.registry.progress('a', CLAIM_TARGET_ID),
                          dict(id='new-session', queue_seen=1, recheck_seen=0))
         controller.registry.update_progress('a', 'c', id='channel-session')
-        with patch('maslab.engine.controller.build_turn_prompt',
+        with patch('trulab.engine.controller.build_turn_prompt',
                    return_value=('read channel', lambda rows: ('', {}))):
             controller.reply_once('a', {'id': 'c'})
         self.assertEqual(controller.registry.progress('a', 'c')['id'], 'channel-session')
@@ -387,7 +393,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller._deliver.assert_called_once()
 
     def test_suspend_then_wake_discards_old_channel_and_claim_results(self):
-        from maslab.engine.controller import CLAIM_TARGET_ID
+        from trulab.engine.controller import CLAIM_TARGET_ID
         controller = self.command_controller()
         for target in ({'id': 'c'}, None):
             with self.subTest(target=target):
@@ -400,8 +406,8 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
 
                 controller._thinking_agents.add('a')
                 with patch.object(controller.harness, 'turn', side_effect=late_result), \
-                     patch('maslab.engine.controller.build_claim_prompt', return_value='claim'), \
-                     patch('maslab.engine.controller.build_turn_prompt', return_value=('turn', lambda rows: ('', {}))):
+                     patch('trulab.engine.controller.build_claim_prompt', return_value='claim'), \
+                     patch('trulab.engine.controller.build_turn_prompt', return_value=('turn', lambda rows: ('', {}))):
                     worker = threading.Thread(target=controller._work, args=('a', target))
                     worker.start()
                     try:
@@ -553,7 +559,7 @@ class PiIntegrationTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 root=Path(folder).resolve()
-                config=root/'.truagent/a/pi-config';config.mkdir(parents=True)
+                config=root/'.trulab/a/pi-config';config.mkdir(parents=True)
                 # Only a test fixture overrides the endpoint. No real credential/network provider is used.
                 (config/'models.json').write_text(json.dumps({'providers':{provider:{'baseUrl':f'http://127.0.0.1:{server.server_port}/v1'}}}))
                 runtime=ProcessRuntime({'kind':'pi','command':[os.environ['PI_TEST_BINARY']],
@@ -570,7 +576,7 @@ class PiIntegrationTests(unittest.TestCase):
                 self.assertIn('first turn',json.dumps(requests[2]['messages']))
                 self.assertIn('second turn',json.dumps(requests[2]['messages']))
                 self.assertTrue(any(e.get('type')=='tool_execution_end' for e in events))
-                from maslab.observability.usage import summarize
+                from trulab.observability.usage import summarize
                 trace = EventTrace(root / 'trace.jsonl')
                 for event in events:
                     observe_runtime_event(trace, event, {'agent_id': 'a'}, 'first', 'pi')

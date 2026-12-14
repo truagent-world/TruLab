@@ -14,7 +14,7 @@ Controller 的 run 是一次控制器会话，不自动等于业务任务。事�
 
 工具通过 session/turn/call ID 配对；后台 job 通过对应 job/call ID 合并。未结束保留未知端点。模型条表示可观察响应区间，不标为纯推理时间。原始事件始终保留。
 
-未来的 block 事件需由实际 CRUD 提交边界产生，包含 block_id/revision；当前 Context-server 的旧 blocks 配置已迁移为 groups，不能据此声称有独立 block 生命周期。
+未来的 block 事件需由实际 CRUD 提交边界产生，包含 block_id/revision；当前 TruLab 的旧 blocks 配置已迁移为 groups，不能据此声称有独立 block 生命周期。
 
 受控服务型资源网关调用记录为 `resource.service_called`（`source: "controller"`，由 Agent 调用 `tools.py world <op>` 或系统事件动作 `world_call` 触发），`data` 包含 `op`、`ok`、`mutated`、`target_keys`，并发冲突或滞后覆盖时附带 `concurrency_signals`（`stale_overwrite` / `blind_write` / `optimistic_conflict` / `post_conflict_overwrite`），失败时附带结构化 `error_code`、`error` 与可选 `details`；事件触发记录为 `scenario.event_fired`（`trigger` 为 `at` / `task` / `file` / `observer` / `world`），仅在条件静默轮询（`check_world` / `file` / `observer`）时不刷新活动时钟也不写 `resource.service_called`。展示层据此区分服务型资源查询、写入、权限拒绝/冲突/并发信号与事件触发。
 

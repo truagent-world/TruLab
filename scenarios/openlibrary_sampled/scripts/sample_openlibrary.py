@@ -3,7 +3,7 @@
 normal background records, and explicit sampling-vs-raw distribution diff reports.
 
 Outputs:
-  1. Declarative scenario package at scenarios/<scenario_id>/ (passes `maslab scenario validate`)
+  1. Declarative scenario package at scenarios/<scenario_id>/ (passes `trulab validate`)
   2. Sampling provenance & distribution-shift report at scenarios/<scenario_id>/reports/<scenario_id>_sampling_report.{json,md}
      (stored under scenarios/<scenario_id>/reports/ for experimenters; never copied into Agent Run workspaces).
 """
@@ -23,7 +23,7 @@ import sys
 import time
 import urllib.parse
 
-UA = "ContextServerCoSampler/1.0 (https://github.com/internetarchive/openlibrary; research benchmark)"
+UA = "TruLabCoSampler/1.0 (https://github.com/internetarchive/openlibrary; research benchmark)"
 OLID_RE = re.compile(r"\bOL\d+[AWM]\b")
 IMAGE_MD_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)|<img\b", re.IGNORECASE)
 
@@ -505,7 +505,7 @@ def compute_distribution_diff(
             "truncations": truncation_counts,
             "missing_private_channels": [
                 "Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; "
-                "public GitHub Issues and RecentChanges are projected onto Context-server channels by label/kind."
+                "public GitHub Issues and RecentChanges are projected onto TruLab channels by label/kind."
             ],
         },
     }
@@ -776,8 +776,8 @@ def build_scenario_package(
         _repo_root = Path(__file__).resolve().parents[3]
         if str(_repo_root) not in _sys.path:
             _sys.path.insert(0, str(_repo_root))
-        from maslab.world.l2.provider import CustomHandlerProvider
-        from maslab.world.store import SqliteStore
+        from trulab.world.l2.provider import CustomHandlerProvider
+        from trulab.world.store import SqliteStore
         _store = SqliteStore(dest, {"engine": "sqlite", **_l1_database()})
         _store.initialize()
         provider = CustomHandlerProvider.from_file(world_dir / "handler.py", store=_store, run_dir=dest, config={})
@@ -895,10 +895,10 @@ def build_scenario_package(
 ## 校验与运行
 
 ```bash
-python3 -m maslab scenario validate scenarios/{scenario_id}
-python3 -m maslab world validate-handler scenarios/{scenario_id}
-python3 -m maslab run {scenario_id[:20]}Run --scenario {scenario_id} --init-only
-python3 -m maslab chat --run {scenario_id[:20]}Run
+trulab validate scenarios/{scenario_id}
+trulab world validate-handler scenarios/{scenario_id}
+trulab run {scenario_id[:20]}Run --scenario {scenario_id} --init-only
+trulab chat --run {scenario_id[:20]}Run
 ```
 """,
         encoding="utf-8",
@@ -1020,7 +1020,7 @@ python3 -m maslab chat --run {scenario_id[:20]}Run
     (dest / "scenario.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     repo_root = Path(__file__).resolve().parents[3]
     subprocess.run(
-        [sys.executable, "-m", "maslab", "world", "scaffold", str(dest), "--sync"],
+        [sys.executable, "-m", "trulab", "world", "scaffold", str(dest), "--sync"],
         check=True,
         cwd=repo_root,
     )

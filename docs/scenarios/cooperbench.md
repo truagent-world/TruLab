@@ -45,11 +45,11 @@ file.upload 提交测试报告与可选补丁 → complete
 ## 校验与运行
 
 ```bash
-python3 -m maslab validate scenarios/cooperbench --resolved
-python3 -m maslab run CooperRun --scenario cooperbench --init-only
-python3 -m maslab run CooperRun --non-interactive --idle-timeout 60 --duration 3600
+trulab validate scenarios/cooperbench --resolved
+trulab run CooperRun --scenario cooperbench --init-only
+trulab run CooperRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
-场景没有 L2 handler，因此不需要 `validate-handler`。运行后可用 `python3 -m maslab view CooperRun` 查看两人的消息、工作区操作与文件交付轨迹。
+场景没有 L2 handler，因此不需要 `validate-handler`。运行后可用 `trulab view CooperRun` 查看两人的消息、工作区操作与文件交付轨迹。
 
 返回[场景总览](README.md) · 了解[场景构建与转换协议](../04-scenario-protocol.md) 与[场景声明契约](../reference/scenario-contract.md)。

@@ -1,6 +1,6 @@
-# Tru Agent 用户手册
+# TruLab 用户手册
 
-**Tru Agent**（仓库名 `Context-server`，CLI 包名 `maslab`）是 Agentic AI 技术栈中的**环境层（The Environment Layer for the Agentic AI Stack）**。本手册从设计理念、整体架构、内核设计、场景协议到运行时接入，完整说明这一层如何被构建、扩展与使用。
+**TruLab** 是 Agentic AI 技术栈中的**环境层（The Environment Layer for the Agentic AI Stack）**。本手册从设计理念、整体架构、内核设计、场景协议到运行时接入，完整说明这一层如何被构建、扩展与使用。
 
 如果你只想尽快跑起来，请先阅读根目录的[快速开始](../README.md)；本手册面向希望理解系统边界、编写场景或扩展内核的读者。
 
@@ -26,7 +26,7 @@
 
 ## 术语约定
 
-- **平台**：Tru Agent / Context-server；命令行入口为 `maslab`。
+- **平台**：TruLab。运行 `./setup.sh` 并执行 `source .venv/bin/activate` 后可使用 `trulab` 命令。
 - **三原语**：`Agent`（可选标签 `Group`）、`World`、`Task`。
 - **对称管道**：`WorldGateway` 连接 `Agent ↔ World`；`Channel` 连接 `Agent ↔ Task` 与跨任务协作。
 - **控制面**：`RunController`、`TaskEngine`、`EventEngine`，以 `Core IR` 为唯一中间表示、以 `RuntimeConfig` 承载工程参数。

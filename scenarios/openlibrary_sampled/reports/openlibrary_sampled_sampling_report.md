@@ -50,7 +50,7 @@
 
 - **GitHub Issues 过滤统计**：扫描 `40` 条 → 过滤 PR `2` · 无 OLID `23` · 依赖外部图片 `2` · 去重 `2` → 保留候选 `11` 条。
 - **隐私与长度清洗**：剥离 `ip` 字段 `0` 条；`subjects` 截断 `4` 条；`description` 截断 `4` 条。
-- **渠道缺失说明**：Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; public GitHub Issues and RecentChanges are projected onto Context-server channels by label/kind.
+- **渠道缺失说明**：Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; public GitHub Issues and RecentChanges are projected onto TruLab channels by label/kind.
 
 ## 6. 事后对照参考（Ground Truth · 不向 Agent 暴露）
 

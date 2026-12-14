@@ -1,6 +1,6 @@
-# Tru Agent（Context-server）
+# TruLab
 
-**Tru Agent**（仓库名 `Context-server`，CLI 包名 `maslab`）是 Agentic AI 技术栈中的**环境层（The Environment Layer for the Agentic AI Stack）**。它把真实生产协作建模为可声明、可隔离、可复现的实验世界，让多个 Agent 在贴近真实业务逻辑的环境中协作、竞争与决策，并把全过程沉淀为可审计、可回放的运行轨迹。
+**TruLab** 是 Agentic AI 技术栈中的**环境层（The Environment Layer for the Agentic AI Stack）**。它把真实生产协作建模为可声明、可隔离、可复现的实验世界，让多个 Agent 在贴近真实业务逻辑的环境中协作、竞争与决策，并把全过程沉淀为可审计、可回放的运行轨迹。
 
 > **完整用户手册**：[docs/README.md](docs/README.md) — [01 设计理念](docs/01-design-philosophy.md) · [02 整体架构](docs/02-overall-architecture.md) · [03 内核设计](docs/03-kernel-design.md) · [04 场景构建与转换协议](docs/04-scenario-protocol.md) · [05 Agent Runtime 接入](docs/05-agent-runtime.md) · [06 场景示例与模板](docs/scenarios/README.md)
 
@@ -14,27 +14,31 @@
 - **实时实验另需**：本地 Raft 协作服务、Agent Runtime（`dsh` / `Pi` 或自定义 Agent）、`git` 与 `zstd`，以及创建隔离账号所需的本地管理员权限。仅做 Web 预览、场景校验与静态管理时不需要这些实时依赖。
 
 ```bash
-./setup.sh                  # 创建 .venv、校验依赖并输出就绪报告
+./setup.sh                  # 创建 .venv、安装 TruLab 并输出就绪报告
+source .venv/bin/activate   # 新开终端后再次激活
+trulab --help
 ./setup.sh --check          # 仅检查环境，不改动 .venv
 python3 tools/check_env.py --strict   # 严格检查实时运行条件，未就绪时退出码为 1
 ```
 
-启动本地 Raft 协作服务（在 raft-source 根目录执行）：
+也可以在仓库根目录执行 `python3 -m trulab --help`，无需安装命令行入口。
+
+启动本地 Raft 协作服务（在 raft-source 根目录执行）。默认实例名为 `trulab`，服务端口为 `13051`。
 
 ```bash
 pnpm install
-./raftdev start maslab
-./raftdev ports maslab
+./raftdev start trulab
+./raftdev ports trulab
 ```
 
-### 2. Web 前端模式（TruAgent）
+### 2. Web 前端模式（TruLab）
 
 ```bash
-python3 -m maslab.web --port 8766          # 也可运行 ./setup.sh --web
-python3 -m maslab.web --port 8766 --allow-custom-handler   # 运行自带 L2 WorldHandler 的自定义场景时追加
+python3 -m trulab.web --port 8766          # 也可运行 ./setup.sh --web
+python3 -m trulab.web --port 8766 --allow-custom-handler   # 运行自带 L2 WorldHandler 的自定义场景时追加
 ```
 
-- **TruAgent 首页**：<http://localhost:8766/>
+- **TruLab 首页**：<http://localhost:8766/>
 - **Quick Start 五步构建器**：<http://localhost:8766/quick-start.html>，固定为 `Scenario -> Agents -> World -> Tasks -> Run`
 
 在 Web UI 中你可以：
@@ -47,30 +51,30 @@ python3 -m maslab.web --port 8766 --allow-custom-handler   # 运行自带 L2 Wor
 
 接口、Custom Code 端点与安全边界详见 [frontend/builder/API.md](frontend/builder/API.md)。
 
-### 3. CLI 命令行模式（`maslab`）
+### 3. CLI 命令行模式（`trulab`）
 
 **场景与 Case 校验管理**
 
 ```bash
-python3 -m maslab validate scenarios/openlibrary_sampled --resolved
-python3 -m maslab world validate-handler scenarios/openlibrary_sampled
-python3 -m maslab scenario list
-python3 -m maslab scenario save ./my-package --name my_scenario
-python3 -m maslab scenario case list my_scenario
-python3 -m maslab scenario case clone my_scenario/case_one --out ./case_work
-python3 -m maslab scenario case save ./case_work --as my_scenario/case_two
-python3 -m maslab scenario case delete my_scenario/case_two --yes
+trulab validate scenarios/openlibrary_sampled --resolved
+trulab world validate-handler scenarios/openlibrary_sampled
+trulab scenario list
+trulab scenario save ./my-package --name my_scenario
+trulab scenario case list my_scenario
+trulab scenario case clone my_scenario/case_one --out ./case_work
+trulab scenario case save ./case_work --as my_scenario/case_two
+trulab scenario case delete my_scenario/case_two --yes
 ```
 
 **启动、恢复与批跑实验**
 
 ```bash
-python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
-python3 -m maslab chat --run TauRetailRun
-python3 -m maslab run OLSampledRun --scenario openlibrary_sampled \
+trulab run TauRetailRun --scenario tau_retail_fulfillment --init-only
+trulab chat --run TauRetailRun
+trulab run OLSampledRun --scenario openlibrary_sampled \
   --non-interactive --idle-timeout 60 --duration 3600
-python3 -m maslab batch plans/batch.json
-python3 -m maslab delete TauRetailRun --yes
+trulab batch plans/batch.json
+trulab delete TauRetailRun --yes
 ```
 
 **观测报告与产物管理**
@@ -78,12 +82,12 @@ python3 -m maslab delete TauRetailRun --yes
 Run 页面和 `runs/<id>/usage.json` 按 Agent、服务商与模型、任务分别汇总 Token 用量，包括非缓存输入、缓存读取、缓存写入和输出。详见 [Token 统计口径](docs/guide/usage.md)。
 
 ```bash
-python3 -m maslab trace OLSampledRun          # 合并原生轨迹与平台事件
-python3 -m maslab view OLSampledRun --port 8771
-python3 -m maslab report OLSampledRun         # 离线 report.md 摘要
-python3 -m maslab runs list --scenario openlibrary_sampled
-python3 -m maslab runs show OLSampledRun
-python3 -m maslab runs delete OLSampledRun --yes
+trulab trace OLSampledRun          # 合并原生轨迹与平台事件
+trulab view OLSampledRun --port 8771
+trulab report OLSampledRun         # 离线 report.md 摘要
+trulab runs list --scenario openlibrary_sampled
+trulab runs show OLSampledRun
+trulab runs delete OLSampledRun --yes
 ```
 
 <details>
@@ -103,7 +107,7 @@ python3 -m maslab runs delete OLSampledRun --yes
 
 | 现象 | 处理 |
 | --- | --- |
-| 端口被占用 | 换端口：`python3 -m maslab.web --port 8790`，或 `./setup.sh --web 8790`。 |
+| 端口被占用 | 换端口：`python3 -m trulab.web --port 8790`，或 `./setup.sh --web 8790`。 |
 | 自定义场景返回 `CUSTOM_HANDLER_DISABLED` | 以 `--allow-custom-handler` 重启 Web 服务；该开关默认关闭，避免任意场景执行自带代码。 |
 | `check_env.py --strict` 退出码为 1 | 按输出补齐 Raft、Agent 运行时或沙盒授权；仅预览与校验场景时可直接忽略实时条件。 |
 | 找不到运行产物 | 每次运行写入 `runs/<run_id>/`，其中 `artifacts/chat.html` 与 `artifacts/trace.html` 可离线打开。 |

@@ -63,7 +63,7 @@ Open Library 在网页上按职责显示岗位名称。原始记录和场景配�
 
 ## 后端已记录的字段和后续补充
 
-[现有 Observer](../../maslab/observability/observer.py) 收到的工具调用可能只有 Agent 身份，尤其是独立 socket 处理线程。Open Library 已通过处理器的 `record_revision` 记录 `data.revisions[]`，单次读取包含 `resource_key` 与 `read_rev`，成功写入包含 `resource_key`、`before_rev` 与 `after_rev`。预演、失败和回滚不生成提交。仍可分阶段补充以下能力。
+[现有 Observer](../../trulab/observability/observer.py) 收到的工具调用可能只有 Agent 身份，尤其是独立 socket 处理线程。Open Library 已通过处理器的 `record_revision` 记录 `data.revisions[]`，单次读取包含 `resource_key` 与 `read_rev`，成功写入包含 `resource_key`、`before_rev` 与 `after_rev`。预演、失败和回滚不生成提交。仍可分阶段补充以下能力。
 
 - 由控制器分配 `operation_id`，把可确认的 `invocation_id`、`attempt_id` 和任务引用传到工具请求处理处。无法唯一匹配就留空。
 - 让更多场景显式记录各对象的读写版本。版本可能重置时另加对象代次或不可复用的提交标识。

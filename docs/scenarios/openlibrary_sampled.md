@@ -58,10 +58,10 @@ open --claim--> claimed --submit_review--> in_review --complete--> done
 ## 校验与运行
 
 ```bash
-python3 -m maslab validate scenarios/openlibrary_sampled --resolved
-python3 -m maslab world validate-handler scenarios/openlibrary_sampled
-python3 -m maslab run OLSampledRun --scenario openlibrary_sampled --init-only
-python3 -m maslab run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
+trulab validate scenarios/openlibrary_sampled --resolved
+trulab world validate-handler scenarios/openlibrary_sampled
+trulab run OLSampledRun --scenario openlibrary_sampled --init-only
+trulab run OLSampledRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
 采样溯源与偏差报告位于 `reports/openlibrary_sampled_sampling_report.{md,json}`，仅供实验者查看。

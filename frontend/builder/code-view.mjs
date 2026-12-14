@@ -1,4 +1,4 @@
-// JSON-only "Defined in Code" panels for the TruAgent builder.
+// JSON-only "Defined in Code" panels for the TruLab builder.
 //
 // Hydration writes every UI-expressible L1 setting into the editable controls
 // on the five steps.  What remains here is only the configuration the controls

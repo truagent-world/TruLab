@@ -1,4 +1,4 @@
-// Pure scenario model for the TruAgent Quick Start builder.
+// Pure scenario model for the TruLab Quick Start builder.
 //
 // The builder follows one path: a single scenario package with
 // schema_version "3.0".  Open Library is the only packaged example; every

@@ -3,13 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from maslab.observability.event_trace import EventTrace
-from maslab.observability.export import export_snapshot
-from maslab.observability.report import generate_report
-from maslab.observability.run_artifacts import inspect_run_bundle
-from maslab.observability.runtime_events import observe_runtime_event
-from maslab.observability.usage import save_usage, summarize
-from maslab.runtime.registry import RunRegistry
+from trulab.observability.event_trace import EventTrace
+from trulab.observability.export import export_snapshot
+from trulab.observability.report import generate_report
+from trulab.observability.run_artifacts import inspect_run_bundle
+from trulab.observability.runtime_events import observe_runtime_event
+from trulab.observability.usage import save_usage, summarize
+from trulab.runtime.registry import RunRegistry
 
 
 def response(eid, **data):
@@ -82,7 +82,7 @@ class UsageTests(unittest.TestCase):
 
     def test_missing_session_does_not_discard_readable_usage(self):
         from unittest.mock import patch
-        from maslab.observability.merge import stamp
+        from trulab.observability.merge import stamp
         for sid in ('available', 'missing'):
             meta = dict(agent_id='a', invocation_id=sid, data={'attempt_id': sid})
             start = self.trace.emit('harness.started', **meta)
@@ -92,8 +92,8 @@ class UsageTests(unittest.TestCase):
             self.trace.emit('harness.ended', session_id=sid, **meta)
         self.trace.close()
         path = self.root / 'sandboxes/a/sessions/available/session.v4.jsonl.zstd'
-        with patch('maslab.observability.export._zstd_bin', return_value='zstd'), \
-             patch('maslab.observability.export.subprocess.check_output',
+        with patch('trulab.observability.export._zstd_bin', return_value='zstd'), \
+             patch('trulab.observability.export.subprocess.check_output',
                    side_effect=[str(path), json.dumps(record).encode()]):
             output, _ = export_snapshot(self.root)
         usage = json.loads((self.root / 'usage.json').read_text())
@@ -109,7 +109,7 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(summarize([start, end])['missing_attempts'], 0)
 
     def test_artifacts_are_private_on_create_and_reuse(self):
-        from maslab.observability.run_artifacts import _artifacts_dir
+        from trulab.observability.run_artifacts import _artifacts_dir
         path = _artifacts_dir(self.root)
         self.assertEqual(path.stat().st_mode & 0o777, 0o700)
         path.chmod(0o755)

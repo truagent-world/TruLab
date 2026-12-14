@@ -61,10 +61,10 @@
 ## 校验与运行
 
 ```bash
-python3 -m maslab validate scenarios/tau_retail_fulfillment --resolved
-python3 -m maslab world validate-handler scenarios/tau_retail_fulfillment
-python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only
-python3 -m maslab run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
+trulab validate scenarios/tau_retail_fulfillment --resolved
+trulab world validate-handler scenarios/tau_retail_fulfillment
+trulab run TauRetailRun --scenario tau_retail_fulfillment --init-only
+trulab run TauRetailRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
 默认单客服直接运行；需要并发客服时，先用 `scripts/sample_tau_retail.py --num-agents N` 重新生成场景清单，再以新的 Run ID 初始化。采样来源与分布对照见 `reports/sampling_report.{md,json}`。

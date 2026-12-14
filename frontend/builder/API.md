@@ -3,16 +3,16 @@
 在项目根目录启动：
 
 ```sh
-python3 -m maslab.web --port 8766
+python3 -m trulab.web --port 8766
 ```
 
 允许自定义场景执行其自带的 L2 `WorldHandler` 时，显式加上操作者开关：
 
 ```sh
-python3 -m maslab.web --port 8766 --allow-custom-handler
+python3 -m trulab.web --port 8766 --allow-custom-handler
 ```
 
-打开 `http://localhost:8766/` 进入 TruAgent 首页，或打开 `http://localhost:8766/quick-start.html`。普通 `python3 -m http.server` 只能预览静态页面并在浏览器本地解析 Custom Code，不提供环境检查、服务端 Custom Code 校验或运行接口。
+打开 `http://localhost:8766/` 进入 TruLab 首页，或打开 `http://localhost:8766/quick-start.html`。普通 `python3 -m http.server` 只能预览静态页面并在浏览器本地解析 Custom Code，不提供环境检查、服务端 Custom Code 校验或运行接口。
 
 ## 五步英文构建器
 
@@ -35,7 +35,7 @@ Quick Start 固定为五个英文步骤：`Scenario -> Agents -> World -> Tasks 
 
 ## 与当前后端保持一致
 
-服务直接调用本仓库 `maslab.engine`、`maslab.scenario`、`maslab.observability`，不依赖旧项目的 `maslab.app` 或 `maslab.analysis`。
+服务直接调用本仓库 `trulab.engine`、`trulab.scenario`、`trulab.observability`。
 `/builder/presets/openlibrary/` 直接提供当前 `scenarios/openlibrary_sampled/` 的清单和资源。静态发布前执行 `python3 tools/build_frontend.py` 刷新打包预设；不要手动维护另一套 world 权限、handler 或任务状态机。
 
 Open Library 的既有运行路径仍由服务端安装的 world 与 task_machine 定义约束：网页可编辑角色说明、任务、Channel 权限和交付说明，并允许替换数据库；最终由当前场景加载器校验。自定义场景不再套用该预设，而是提交完整 ZIP，由服务端解包、应用 Custom Code 后用同一个加载器完整校验，没有任何 legacy 回退。
@@ -75,7 +75,7 @@ Scenario 是 `scenarios/<name>/` 下的完整 v3 包；Case 是 `scenarios/<scen
 - `POST /api/scenarios/save`：请求体 `{"target_kind": "scenario"|"case", "scenario_name": "...", "case_name": "...", "overwrite": false, "editing_origin": {"kind": "scenario"|"case", "scenario": "...", "case": "..."} | null, "package_zip_base64": "..."}`，需要 `X-Quickstart-Request: 1`。`editing_origin` 指向当前打开的 Scenario/Case 时允许覆盖同一目标；其余同名目标返回 409。保存成功返回 `{"ok": true, "kind", "name", "ref", "path", "content_fingerprint", "warnings": [...]}`。Case 保存到 `scenarios/<scenario>/cases/<case>`；内容指纹与父 Scenario 或同级 Case 相同的只返回 `DUPLICATE_PARENT_CONTENT` / `DUPLICATE_CASE_CONTENT` 警告，不阻止保存。
 - `POST /api/runs` 的 `scenario_ref` 可选，取值为 `<scenario>` 或 `<scenario>/<case>`；持久化到 `state/web-runs/<id>/status.json` 与 Run 的 `state.json`，并用于 `GET /api/runs?scenario=` 过滤与 `runs list|show`。
 
-命令行等价入口：`maslab scenario list|save`、`maslab scenario case list|clone|save|delete`、`maslab runs list|show|delete`；后者同样接受 `<scenario>` / `<scenario>/<case>` 地址。详见根 README 与 `frontend/builder/README.md`。
+命令行等价入口：`trulab scenario list|save`、`trulab scenario case list|clone|save|delete`、`trulab runs list|show|delete`；后者同样接受 `<scenario>` / `<scenario>/<case>` 地址。详见根 README 与 `frontend/builder/README.md`。
 
 `runtime` 不含密钥。仅允许 Pi/dsh 与内置服务商，不接受命令、环境变量和任意 runtime 配置。服务以 `--agent-runtimes` 启动时进入固定绑定模式，前端显示操作者绑定并隐藏选择器，后端拒绝网页覆盖。
 
@@ -90,7 +90,7 @@ Scenario 是 `scenarios/<name>/` 下的完整 v3 包；Case 是 `scenarios/<scen
 
 配置版本位于 `state/web-runs/<id>/scenario`，运行位于 `runs/<id>`。每次网页运行只允许一个活动 worker；重启 Web 服务不会自动恢复模型执行，失去 worker 的活动记录显示失败。
 
-Key 在请求体传入，通过 stdin 交给 worker，不放入命令行、localStorage 或持久化 Key 配置。worker 不允许在 HTTP 后台交互索取管理员密码；环境管理员权限需要先在终端完成配置（`python3 -m maslab.web --setup --port 8767`）。
+Key 在请求体传入，通过 stdin 交给 worker，不放入命令行、localStorage 或持久化 Key 配置。worker 不允许在 HTTP 后台交互索取管理员密码；环境管理员权限需要先在终端完成配置（`python3 -m trulab.web --setup --port 8767`）。
 
 ## 运行与 Trace
 
@@ -98,7 +98,7 @@ worker 使用现有 `RunController`、`initialize` 和调度循环。任务全�
 
 ## 环境准备
 
-沿用项目根 README 的 Raft/dsh/隔离运行环境安装流程。当前控制器的 Raft 地址为 localhost:13055，配置位于 ~/code/raft-source/.dev-env-maslab.json。缺失检查项会在运行页列出。Raft 使用容器依赖时，先运行 `colima start`，再到 `~/code/raft-source` 执行 `./raftdev start maslab`，完成后在网页点击检查环境。
+沿用项目根 README 的 Raft/dsh/隔离运行环境安装流程。当前控制器的 Raft 地址为 localhost:13051，配置位于 ~/code/raft-source/.dev-env-trulab.json。缺失检查项会在运行页列出。Raft 使用容器依赖时，先运行 `colima start`，再到 `~/code/raft-source` 执行 `./raftdev start trulab`，完成后在网页点击检查环境。
 
 ## 验证
 

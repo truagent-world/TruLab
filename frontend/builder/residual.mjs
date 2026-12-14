@@ -1,4 +1,4 @@
-// Non-UI residual configuration for the TruAgent builder.
+// Non-UI residual configuration for the TruLab builder.
 //
 // Every L1 setting that an editable UI control can express is hydrated into the
 // draft (see bundle.mjs).  This module keeps the *other* settings: the

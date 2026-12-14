@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=80c28aa9246b) ===
+# === TRULAB SCENARIO CONTEXT (auto-generated; context_hash=80c28aa9246b) ===
 class Groups:
     CRITIC = "group:critic"
     EXPERIMENTALISTS = "group:experimentalists"
@@ -113,13 +113,13 @@ class WorkspaceOutputs:
 
 class WorkspaceFiles:
     pass
-# === END MASLAB SCENARIO CONTEXT ===
+# === END TRULAB SCENARIO CONTEXT ===
 
 import json
 import re
 from typing import Any, Literal
 
-from maslab.world_sdk import Actor, WorldError, WorldHandler, action, guard, invariant
+from trulab.world_sdk import Actor, WorldError, WorldHandler, action, guard, invariant
 
 _HYP_ID = re.compile(r"^HYP-[A-Za-z0-9_-]{1,32}$")
 _STUDY_ID = re.compile(r"^STUDY-[0-9]{2}$")

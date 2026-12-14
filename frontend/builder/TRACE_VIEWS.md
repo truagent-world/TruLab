@@ -5,8 +5,8 @@ All viewer source, assets, build scripts, fixtures and tests live in `frontend/v
 and proportional execution timeline (`#timing`). The home page uses `builder/trace-example.js` to render the synthetic timelines in `viewer/examples/library.json`, `retail.json` and `research.json`. Each example pairs a standard event stream with a `presentation` object. Its notes, overview evidence and related actions reference the original event IDs. Message links come from recorded context inclusion.
 
 - Static site: `/viewer/index.html`, then import local JSON/JSONL.
-- TruAgent run: `/viewer/index.html?run=web_<id>#timeline`.
-- Local CLI: `python3 -m maslab view <Run>` serves the same page and assets.
+- TruLab run: `/viewer/index.html?run=web_<id>#timeline`.
+- Local CLI: `trulab view <Run>` serves the same page and assets.
 - `/runs/<id>/view/` serves that same page with its trace endpoint selected.
 
 `trace-model.js` handles recorded evidence; `maze-renderer.js` renders detailed timelines;

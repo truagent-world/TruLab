@@ -5,6 +5,9 @@ state/
 traces/
 workspaces/
 .venv/
+*.egg-info/
+/build/
+/dist/
 .DS_Store
 
 # Local configuration and credentials; keep reusable templates visible.

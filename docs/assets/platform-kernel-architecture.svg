@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="756" viewBox="0 0 1120 756" role="img" aria-label="Context-server 系统架构与运行闭环">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="756" viewBox="0 0 1120 756" role="img" aria-label="TruLab 系统架构与运行闭环">
   <defs>
     <marker id="ar-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>
@@ -14,7 +14,7 @@
     </marker>
   </defs>
   <rect x="0.5" y="0.5" width="1119.0" height="755.0" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.0"/>
-  <text x="28.0" y="38.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a" text-anchor="start">Context-server 系统架构与运行闭环</text>
+  <text x="28.0" y="38.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a" text-anchor="start">TruLab 系统架构与运行闭环</text>
   <text x="1092.0" y="36.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="end">声明式解耦 · 控制面 / 执行面分离 · 6 层无环内核</text>
   <text x="28.0" y="62.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">场景声明与工程配置解耦输入，控制面统筹调度、任务与受控世界，执行面在独立沙盒中推理并经受控接口回流</text>
   <line x1="28.0" y1="76.0" x2="1092.0" y2="76.0" stroke="#e2e8f0" stroke-width="1.0"/>
@@ -41,7 +41,7 @@
   <rect x="42.0" y="402.0" width="248.0" height="124.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <rect x="217.1" y="412.0" width="60.9" height="20.0" rx="5" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.0"/>
   <text x="247.6" y="426.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.0" font-weight="600" fill="#0f766e" text-anchor="middle">交互入口</text>
-  <text x="56.0" y="427.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">TruAgent Web / CLI</text>
+  <text x="56.0" y="427.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0f172a" text-anchor="start">TruLab Web / CLI</text>
   <line x1="56.0" y1="438.0" x2="278.0" y2="438.0" stroke="#e2e8f0" stroke-width="1.0"/>
   <text x="56.0" y="459.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.8" font-weight="400" fill="#334155" text-anchor="start">网页端可视化配置、运行与回放</text>
   <text x="56.0" y="480.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.8" font-weight="400" fill="#334155" text-anchor="start">CLI 校验、入库、批跑与观测</text>
@@ -108,7 +108,7 @@
   <rect x="28.0" y="560.0" width="1064.0" height="176.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <circle cx="53.0" cy="583.0" r="10.5" fill="#0f172a"/>
   <text x="53.0" y="587.2" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
-  <text x="70.0" y="588.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">6 层无环代码组织（maslab/）</text>
+  <text x="70.0" y="588.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">6 层无环代码组织（trulab/）</text>
   <text x="286.4" y="587.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#64748b" text-anchor="start">自底向上单向依赖，严禁反向耦合</text>
   <rect x="42.0" y="604.0" width="158.0" height="114.0" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.15"/>
   <text x="54.0" y="626.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#475569" text-anchor="start">L1</text>
@@ -150,5 +150,5 @@
   <text x="931.5" y="648.0" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.0" font-weight="700" fill="#0f172a" text-anchor="start">cli/ · web</text>
   <line x1="931.5" y1="658.0" x2="1065.5" y2="658.0" stroke="#cbd5e1" stroke-width="1.0"/>
   <text x="931.5" y="680.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.2" font-weight="400" fill="#334155" text-anchor="start">命令行入口</text>
-  <text x="931.5" y="701.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.0" font-weight="400" fill="#64748b" text-anchor="start">TruAgent 网页服务</text>
+  <text x="931.5" y="701.0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.0" font-weight="400" fill="#64748b" text-anchor="start">TruLab 网页服务</text>
 </svg>

@@ -1,11 +1,11 @@
-// Single unified Python Custom Code file for TruAgent scenarios.
+// Single unified Python Custom Code file for TruLab scenarios.
 //
 // One optional Python file carries both layers:
 //   L1: a literal `OVERRIDES = {...}` dict (never executed, parsed only), and
 //   L2: at most one top-level `WorldHandler` subclass (executed only when the
 //       server is started with --allow-custom-handler).
 //
-// This module mirrors maslab/scenario/escape_hatch.py deterministically: a
+// This module mirrors trulab/scenario/escape_hatch.py deterministically: a
 // small Python-literal parser and a zero-eval summary reader that never run
 // user source.  The browser uses the backend parser when it is reachable and
 // falls back to this module on a static HTTP server.
@@ -238,7 +238,7 @@ OVERRIDES = {
 # Keep at most one WorldHandler subclass in this file. Remove the leading
 # "# " from the block below to enable it.
 #
-# from maslab.world_sdk import WorldHandler, action, guard, invariant, query
+# from trulab.world_sdk import WorldHandler, action, guard, invariant, query
 #
 #
 # class CustomWorld(WorldHandler):
@@ -390,7 +390,7 @@ function appendUniqueEntries(base, addition) {
 // ---------------------------------------------------------------------------
 // Zero-eval handler summary.
 //
-// A deterministic static mirror of maslab.scenario.escape_hatch
+// A deterministic static mirror of trulab.scenario.escape_hatch
 // (_handler_summary_from_tree).  It never imports or executes user source: it
 // tokenises logical Python lines, walks top-level classes and decorated
 // methods, and resolves helper-class string constants such as
@@ -1910,7 +1910,7 @@ export function detectCustomCodeConflicts(draft, uploads = new Map(), parsed = n
 // now: the complete non-UI OVERRIDES dict across every step, plus the full
 // existing WorldHandler source when one is active (loaded Scenario/Case or a
 // previously uploaded file).  It round-trips through parseCustomCode() here and
-// maslab.scenario.escape_hatch.parse_escape_hatch() in Python.
+// trulab.scenario.escape_hatch.parse_escape_hatch() in Python.
 // ---------------------------------------------------------------------------
 
 const RESIDUAL_KEY_ORDER = ['world', 'task_machine', 'task_templates', 'tasks', 'events'];

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=6ea0f7152b3b) ===
+# === TRULAB SCENARIO CONTEXT (auto-generated; context_hash=6ea0f7152b3b) ===
 class Groups:
     SUPPORT = "group:support"
 
@@ -68,13 +68,13 @@ class WorkspaceOutputs:
 
 class WorkspaceFiles:
     PUBLIC_RETAIL_POLICY_MD = "public/retail-policy.md"
-# === END MASLAB SCENARIO CONTEXT ===
+# === END TRULAB SCENARIO CONTEXT ===
 
 import json
 import math
 from typing import Any, Literal
 
-from maslab.world_sdk import Actor, WorldError, WorldHandler, action, invariant, query
+from trulab.world_sdk import Actor, WorldError, WorldHandler, action, invariant, query
 
 _EXPR_CHARS = set("0123456789+-*/(). ")
 

@@ -4,14 +4,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from maslab import web
+from trulab import web
 
 
 class WebTests(unittest.TestCase):
     def test_frontend_payload_passes_current_loader(self):
         import shutil
         import subprocess
-        from maslab.scenario import load_template
+        from trulab.scenario import load_template
         payload = subprocess.check_output(['node', 'tests/test_frontend_contract.mjs', '--emit'], cwd=web.ROOT)
         manifest = web.prepare_manifest(json.loads(payload))
         with tempfile.TemporaryDirectory() as raw:
@@ -30,10 +30,10 @@ class WebTests(unittest.TestCase):
         with patch('socket.create_connection', side_effect=OSError):
             result = web.readiness()
         self.assertFalse(result['ready'])
-        self.assertIn({'name': 'Raft service :13055', 'ok': False}, result['checks'])
+        self.assertIn({'name': 'Raft service :13051', 'ok': False}, result['checks'])
 
     def test_preset_bundle_includes_the_openlibrary_handler_summary(self):
-        from maslab.scenario.escape_hatch import extract_handler_summary
+        from trulab.scenario.escape_hatch import extract_handler_summary
         bundle = web.preset_bundle()
         summary = bundle['handler_summary']
         self.assertIsNotNone(summary)
@@ -55,7 +55,7 @@ class WebTests(unittest.TestCase):
 
     def test_static_javascript_summary_matches_python_handler_summary(self):
         import subprocess
-        from maslab.scenario.escape_hatch import extract_handler_summary
+        from trulab.scenario.escape_hatch import extract_handler_summary
         root = Path(web.ROOT)
         source = (root / 'scenarios/openlibrary_sampled/world/handler.py').read_text(encoding='utf-8')
         script = (
@@ -71,7 +71,7 @@ class WebTests(unittest.TestCase):
         return json.loads((web.ROOT / 'scenarios/openlibrary_sampled/scenario.json').read_text())
 
     def test_open_library_current_custom_code_round_trips(self):
-        from maslab.scenario.escape_hatch import parse_escape_hatch
+        from trulab.scenario.escape_hatch import parse_escape_hatch
         source = _node_current_custom_code()
         self.assertEqual(len(re.findall(r'^OVERRIDES\s*=', source, flags=re.MULTILINE)), 1,
                          'the downloaded file has exactly one OVERRIDES assignment')
@@ -203,7 +203,7 @@ class WorkerTests(unittest.TestCase):
     def run_worker(self, phase, loop_error=None):
         import io
         from unittest.mock import MagicMock
-        from maslab.web_worker import main
+        from trulab.web_worker import main
         with tempfile.TemporaryDirectory() as raw:
             job=Path(raw)/('web_'+'c'*16);job.mkdir()
             session=MagicMock()
@@ -211,7 +211,7 @@ class WorkerTests(unittest.TestCase):
             session.registry.read.return_value={'agents':{'a1':{'name':'ImportOp'}},'tasks':{'t1':{'phase':phase}}}
             session.api_keys={}
             payload={'job':str(job),'api_key':'sk-test-only-not-real','duration':60}
-            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('maslab.engine.repl.connect'),patch('maslab.engine.controller.RunController',return_value=session),patch('maslab.scenario.initialize'),patch('maslab.engine.repl._loop',side_effect=loop_error):
+            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('trulab.engine.repl.connect'),patch('trulab.engine.controller.RunController',return_value=session),patch('trulab.scenario.initialize'),patch('trulab.engine.repl._loop',side_effect=loop_error):
                 main()
             status=json.loads((job/'status.json').read_text())
             self.assertNotIn(payload['api_key'],(job/'status.json').read_text())
@@ -236,8 +236,8 @@ class WorkerTests(unittest.TestCase):
 
 class RuntimeSelectionTests(unittest.TestCase):
     def test_allowed_combinations_and_model_defaults(self):
-        from maslab.runtime import catalog
-        from maslab.runtime.router import RuntimeRouter
+        from trulab.runtime import catalog
+        from trulab.runtime.router import RuntimeRouter
         for provider, key_env in [('deepseek','DEEPSEEK_API_KEY'),('moonshotai-cn','MOONSHOT_API_KEY'),('google','GEMINI_API_KEY'),('openai','OPENAI_API_KEY')]:
             config = catalog.bindings({'harness':'pi','provider':provider})
             router = RuntimeRouter(config)
@@ -252,7 +252,7 @@ class RuntimeSelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError): catalog.bindings(invalid)
 
     def test_every_dropdown_model_can_be_submitted(self):
-        from maslab.runtime import catalog
+        from trulab.runtime import catalog
         choices=catalog.options()['providers']
         self.assertEqual(len(choices),4)
         for provider,item in choices.items():
@@ -262,7 +262,7 @@ class RuntimeSelectionTests(unittest.TestCase):
                 self.assertEqual(catalog.bindings(selected)['default']['model'],model)
 
     def test_provider_keys_are_not_all_deepseek_keys(self):
-        from maslab.runtime.catalog import normalize_key
+        from trulab.runtime.catalog import normalize_key
         self.assertEqual(normalize_key('AIza-test-not-a-real-key','google'),'AIza-test-not-a-real-key')
         for value in ('', 'short', 'long key with spaces', 'a'*5000, None):
             with self.assertRaises(ValueError): normalize_key(value,'google')
@@ -305,7 +305,7 @@ class RuntimeSelectionTests(unittest.TestCase):
         process=MagicMock();process.stdin=stream
         # Preserve the stream for assertions after the producer closes it.
         stream.close=lambda:None
-        with tempfile.TemporaryDirectory() as folder,patch.object(web,'JOBS',Path(folder)),patch.object(web,'PROCESSES',{}),patch.object(web,'RUNTIME_CONFIG',None),patch('maslab.scenario.load_template'),patch('subprocess.Popen',return_value=process) as launch:
+        with tempfile.TemporaryDirectory() as folder,patch.object(web,'JOBS',Path(folder)),patch.object(web,'PROCESSES',{}),patch.object(web,'RUNTIME_CONFIG',None),patch('trulab.scenario.load_template'),patch('subprocess.Popen',return_value=process) as launch:
             result=web.create_job(manifest,key,60,runtime={'harness':'pi','provider':'google'})
             payload=json.loads(stream.getvalue())
             job=Path(folder)/result['run_id']
@@ -320,9 +320,9 @@ class RuntimeSelectionTests(unittest.TestCase):
     def test_worker_injects_browser_key_into_pi_without_saving(self):
         import io
         from unittest.mock import MagicMock
-        from maslab.runtime.router import RuntimeRouter
-        from maslab.runtime.catalog import bindings
-        from maslab.web_worker import main
+        from trulab.runtime.router import RuntimeRouter
+        from trulab.runtime.catalog import bindings
+        from trulab.web_worker import main
         key='AIza-test-only-not-real'
         chosen={'harness':'pi','provider':'google'}
         router=RuntimeRouter(bindings(chosen))
@@ -336,7 +336,7 @@ class RuntimeSelectionTests(unittest.TestCase):
                 self.assertEqual(session.api_keys['agent1'],key)
                 self.assertEqual(router.adapter('agent1').api_keys['agent1'],key)
                 self.assertTrue(router.ready('agent1',session.api_keys))
-            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('maslab.runtime.router.for_run',return_value=router),patch('maslab.engine.repl.connect'),patch('maslab.engine.controller.RunController',return_value=session),patch('maslab.scenario.initialize'),patch('maslab.engine.repl._loop',side_effect=run_loop):
+            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('trulab.runtime.router.for_run',return_value=router),patch('trulab.engine.repl.connect'),patch('trulab.engine.controller.RunController',return_value=session),patch('trulab.scenario.initialize'),patch('trulab.engine.repl._loop',side_effect=run_loop):
                 main()
             self.assertEqual(json.loads((job/'status.json').read_text())['status'],'completed')
             session.bind_key.assert_not_called()
@@ -347,8 +347,8 @@ class WorkspaceCompatibilityTests(unittest.TestCase):
     def test_backend_private_channels_are_not_scenario_channels(self):
         from uuid import uuid4
         from unittest.mock import Mock
-        from maslab.runtime.registry import RunRegistry
-        from maslab.engine.lifecycle import ensure_server, WorkspaceCompatibilityError
+        from trulab.runtime.registry import RunRegistry
+        from trulab.engine.lifecycle import ensure_server, WorkspaceCompatibilityError
         client = Mock()
         client.list_servers.return_value = []
         client.create_server.side_effect = lambda name, slug: {'id': str(uuid4()), 'slug': slug}
@@ -370,7 +370,7 @@ class WorkspaceCompatibilityTests(unittest.TestCase):
 
     def test_active_agents_and_shared_objects_remain_rejected(self):
         from unittest.mock import Mock
-        from maslab.engine.lifecycle import workspace_channels, WorkspaceCompatibilityError
+        from trulab.engine.lifecycle import workspace_channels, WorkspaceCompatibilityError
         client = Mock()
         client.list_agents.return_value = [{'id': 'hosted'}]
         with self.assertRaises(WorkspaceCompatibilityError): workspace_channels(client)
@@ -382,7 +382,7 @@ class WorkspaceCompatibilityTests(unittest.TestCase):
 
     def test_open_port_does_not_imply_working_backend(self):
         from unittest.mock import MagicMock
-        with patch('socket.create_connection', return_value=MagicMock()), patch('maslab.engine.repl.connect', side_effect=RuntimeError):
+        with patch('socket.create_connection', return_value=MagicMock()), patch('trulab.engine.repl.connect', side_effect=RuntimeError):
             result = web.readiness()
         self.assertFalse(result['ready'])
         self.assertIn({'name': 'Raft login and space API', 'ok': False}, result['checks'])
@@ -656,7 +656,7 @@ L1_L2_CUSTOM_CODE = '''OVERRIDES = {
     "adhoc_channels": "any",
 }
 
-from maslab.world_sdk import WorldHandler, guard, query
+from trulab.world_sdk import WorldHandler, guard, query
 
 
 class CourierWorld(WorldHandler):
@@ -679,7 +679,7 @@ L1_L2_MERGE_CODE = '''OVERRIDES = {
     "briefing": "Code Briefing",
 }
 
-from maslab.world_sdk import WorldHandler, query
+from trulab.world_sdk import WorldHandler, query
 
 
 class PostUploadWorld(WorldHandler):
@@ -756,7 +756,7 @@ L1_CUSTOM_CODE = '''OVERRIDES = {
 '''
 
 CUSTOM_HANDLER = '''
-from maslab.world_sdk import WorldHandler
+from trulab.world_sdk import WorldHandler
 
 class CustomWorld(WorldHandler):
     pass
@@ -815,7 +815,7 @@ class WebApiTests(unittest.TestCase):
         with patch.object(web, 'readiness', return_value={'ready': True}), \
                 patch.object(web, 'ALLOW_CUSTOM_HANDLER', allow_custom_handler), \
                 patch('subprocess.Popen', return_value=process), \
-                patch('maslab.world.tooling.validator._run_smoke', return_value={'ok': True}):
+                patch('trulab.world.tooling.validator._run_smoke', return_value={'ok': True}):
             result = self.request('POST', '/api/runs', payload)
         return result, process
 
@@ -828,7 +828,7 @@ class WebApiTests(unittest.TestCase):
         }
 
     def test_custom_code_template_download(self):
-        from maslab.scenario.escape_hatch import parse_escape_hatch
+        from trulab.scenario.escape_hatch import parse_escape_hatch
         response = self.request('GET', '/api/custom-code/template?title=Demo%20Scene')
         self.assertEqual(response['status'], 200)
         self.assertEqual(response['content_type'], 'text/x-python; charset=utf-8')
@@ -853,7 +853,7 @@ class WebApiTests(unittest.TestCase):
         self.assertFalse(payload['has_handler'])
         self.assertIsNone(payload['handler_summary'])
 
-        handler = 'from maslab.world_sdk import WorldHandler\nclass CustomWorld(WorldHandler):\n    pass\n'
+        handler = 'from trulab.world_sdk import WorldHandler\nclass CustomWorld(WorldHandler):\n    pass\n'
         payload = json.loads(self.request('POST', '/api/custom-code/parse', {'source': handler})['body'])
         self.assertTrue(payload['has_handler'])
         self.assertEqual(payload['handler_class'], 'CustomWorld')
@@ -862,7 +862,7 @@ class WebApiTests(unittest.TestCase):
         })
 
         action_handler = (
-            'from maslab.world_sdk import WorldHandler, action\n'
+            'from trulab.world_sdk import WorldHandler, action\n'
             'class Groups:\n'
             '    ADMINS = "group:admins"\n'
             'class SummarizedWorld(WorldHandler):\n'
@@ -946,7 +946,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(config['world']['handler'], 'world/handler.py')
 
     def test_node_built_pure_l1_custom_package_end_to_end(self):
-        from maslab.scenario import load_template
+        from trulab.scenario import load_template
         built = _node_package(L1_ONLY_CUSTOM_CODE)
         self.assertEqual(built['custom_code'], {
             'has_handler': False,
@@ -1014,7 +1014,7 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('deliveries/delivery.md', payload['tasks'][0]['instruction'])
 
     def test_node_built_l1_l2_custom_package_requires_custom_handler_opt_in(self):
-        from maslab.scenario import load_template
+        from trulab.scenario import load_template
         built = _node_package(L1_L2_CUSTOM_CODE)
         self.assertEqual(built['custom_code'], {
             'has_handler': True,
@@ -1029,7 +1029,7 @@ class WebApiTests(unittest.TestCase):
         self.assertNotRegex(handler_text, r'(?m)^\s*OVERRIDES\s*[:=]',
                             'the packaged handler carries no stale OVERRIDES assignment')
         self.assertIn('class CourierWorld(WorldHandler)', handler_text)
-        from maslab.scenario.escape_hatch import parse_escape_hatch
+        from trulab.scenario.escape_hatch import parse_escape_hatch
         self.assertEqual(parse_escape_hatch(handler_text)['overrides'], {})
         scenario = json.loads(entries['scenario.json'])
         self.assertEqual(scenario['config']['world']['handler'], 'world/handler.py')
@@ -1082,8 +1082,8 @@ class WebApiTests(unittest.TestCase):
         must be clean, otherwise _prepare_custom_package re-applies the file's
         OVERRIDES and silently reverts the UI edit.
         """
-        from maslab.scenario import load_template
-        from maslab.scenario.escape_hatch import parse_escape_hatch
+        from trulab.scenario import load_template
+        from trulab.scenario.escape_hatch import parse_escape_hatch
         built = _node_package(L1_L2_MERGE_CODE, post_upload_briefing='Post-Upload UI Briefing')
         self.assertTrue(built['cancel_unchanged'], 'cancel leaves the draft byte-identical')
         self.assertIn('briefing', built['conflicts'], 'the conflicting briefing is detected')
@@ -1454,7 +1454,7 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
 
     # -- Run artifacts -------------------------------------------------
     def test_run_usage_with_download(self):
-        from maslab.observability.usage import save_usage
+        from trulab.observability.usage import save_usage
         run = self.write_run()
         usage = save_usage(run, [dict(type='message.output', event_id='test', agent_id='a1',
                            data={'usage': {'input': 123, 'output': 5}})])
@@ -1553,7 +1553,15 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         self.assertIn('text/html', quick_start['content_type'])
         self.assertIn(b'Quick Start', quick_start['body'])
 
-        self.assertEqual(self.request('GET', '/TruAgent.html')['status'], 200)
+        home = self.request('GET', '/')
+        self.assertEqual(home['status'], 200)
+        self.assertEqual(home['body'], self.request('GET', '/TruLab.html')['body'])
+        self.assertIn(b'TruLab home', home['body'])
+        for route in ('/quick-start.html', '/user-guide.html', '/case.html', '/viewer/index.html'):
+            with self.subTest(route=route):
+                page = self.request('GET', route)
+                self.assertEqual(page['status'], 200)
+                self.assertRegex(page['body'], rb'<title>[^<]*TruLab[^<]*</title>')
 
         bundle = self.request('GET', '/builder/bundle.mjs')
         self.assertEqual(bundle['status'], 200)
@@ -1622,7 +1630,7 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
     def test_worker_persists_scenario_ref_into_run_state(self):
         import io
         from unittest.mock import MagicMock
-        from maslab.web_worker import main
+        from trulab.web_worker import main
 
         with tempfile.TemporaryDirectory() as raw:
             job = Path(raw) / ('web_' + 'e' * 16)
@@ -1652,10 +1660,10 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
             }
             with patch('sys.stdin', io.StringIO(json.dumps(payload) + '\n')), \
                     patch('signal.signal'), \
-                    patch('maslab.engine.repl.connect'), \
-                    patch('maslab.engine.controller.RunController', return_value=session), \
-                    patch('maslab.scenario.initialize'), \
-                    patch('maslab.engine.repl._loop'):
+                    patch('trulab.engine.repl.connect'), \
+                    patch('trulab.engine.controller.RunController', return_value=session), \
+                    patch('trulab.scenario.initialize'), \
+                    patch('trulab.engine.repl._loop'):
                 main()
             self.assertEqual(captured['scenario'], 'openlibrary_sampled/custom_case')
             status = json.loads((job / 'status.json').read_text())

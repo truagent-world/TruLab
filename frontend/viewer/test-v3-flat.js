@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const M = require('./trace-model.js');
 const {extractMessageLinks, digest} = require('./message-links.js');
 
@@ -71,8 +72,8 @@ assert.equal(historical.items.find(item => item.e.event_id === 'v2-msg').cat, 'm
   assert.equal(graph.links[0].source_invocation_id, 'i1');
 
   const runs = [
-    '/Users/rbnzzz/Documents/project/Context-server/runs/TauRetailRun2/trace/merged.json',
-    '/Users/rbnzzz/Documents/project/Context-server/runs/OLSampledRun3/trace/merged.json',
+    path.resolve(__dirname, '../../runs/TauRetailRun2/trace/merged.json'),
+    path.resolve(__dirname, '../../runs/OLSampledRun3/trace/merged.json'),
   ];
   for (const file of runs) {
     if (!fs.existsSync(file)) continue;

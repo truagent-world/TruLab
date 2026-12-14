@@ -42,7 +42,7 @@ def normalize(payload, name='import'):
                     'channel_id':None, 'session_id':sid,
                     'turn_id':str(d['turn']) if 'turn' in d else None,
                     'data':d, 'original_type':raw.get('type')})
-        meta = {'schema_version':'maslab-events-v1', 'label':name,
+        meta = {'schema_version':'trulab-events-v1', 'label':name,
             'warnings':['导入编号仅用于分组，不是真实实验 run_id。',
                         '旧日志未记录 observed_at 和 channel_id，保留为空。',
                         '事件仅代表可观测行为，不代表完整模型内部思考。'],

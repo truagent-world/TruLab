@@ -154,7 +154,7 @@
         "description_truncated": 4
       },
       "missing_private_channels": [
-        "Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; public GitHub Issues and RecentChanges are projected onto Context-server channels by label/kind."
+        "Private Slack (#open-librarians-g, #openlibrary-imports-g) is not publicly accessible; public GitHub Issues and RecentChanges are projected onto TruLab channels by label/kind."
       ]
     }
   },

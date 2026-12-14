@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from maslab.protocol.errors import WorldError
-from maslab.scenario.loader import load_ir
-from maslab.world.gateway import WorldGateway, stage_world
+from trulab.protocol.errors import WorldError
+from trulab.scenario.loader import load_ir
+from trulab.world.gateway import WorldGateway, stage_world
 
 SOURCE = ROOT / "scenarios/openlibrary_sampled"
 BOOK = "/books/OL40459144M"

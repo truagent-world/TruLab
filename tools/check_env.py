@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Tru Agent environment and dependency checker (standard library only).
+"""TruLab environment and dependency checker (standard library only).
 
 Usage:
     python3 tools/check_env.py [--mode all|web|cli] [--json] [--strict]
 
 Exit status:
-    0  every hard core prerequisite passes: Python >= 3.9, `sqlite3`, importable `maslab`
+    0  every hard core prerequisite passes: Python >= 3.9, `sqlite3`, importable `trulab`
     1  a hard core prerequisite fails, or `--strict` is set and a live-run check
        (Raft service, Agent runtime, sandbox isolation) is not ready
 
@@ -30,7 +30,7 @@ from typing import Callable, List, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAFT_HOST = "127.0.0.1"
-RAFT_PORT = 13055
+RAFT_PORT = 13051
 MIN_PYTHON = (3, 9)
 HELPER_PASSWORD = REPO_ROOT / "state" / "admin-password"
 
@@ -95,21 +95,21 @@ def _check_sqlite() -> Tuple[str, str, str]:
     return OK, "SQLite %s" % sqlite3.sqlite_version, ""
 
 
-def _check_maslab() -> Tuple[str, str, str]:
+def _check_trulab() -> Tuple[str, str, str]:
     try:
-        import maslab  # noqa: F401
+        import trulab  # noqa: F401
     except Exception:
         _ensure_root_on_path()
         try:
-            import maslab  # noqa: F401
+            import trulab  # noqa: F401
         except Exception as exc:
             return (
                 FAIL,
                 "无法导入（%s）" % exc,
-                "在仓库根目录执行 `./setup.sh` 创建 .venv，或激活已安装 maslab 的环境后重试。",
+                "在仓库根目录执行 `./setup.sh` 创建 .venv，或激活已安装 trulab 的环境后重试。",
             )
-    package = Path(maslab.__file__).resolve().parent
-    version = getattr(maslab, "__version__", "unknown")
+    package = Path(trulab.__file__).resolve().parent
+    version = getattr(trulab, "__version__", "unknown")
     return OK, "%s（版本 %s）" % (package, version), ""
 
 
@@ -142,7 +142,7 @@ def _dsh_binary() -> str:
     if found:
         return found
     try:
-        from maslab.runtime.harness import DSH_BIN
+        from trulab.runtime.harness import DSH_BIN
     except Exception:
         return ""
     candidate = Path(DSH_BIN)
@@ -170,9 +170,9 @@ def _check_runtime() -> Tuple[str, str, str]:
 
 def _raft_env_path() -> Path:
     try:
-        from maslab.engine.repl import ENV_PATH
+        from trulab.engine.repl import ENV_PATH
     except Exception:
-        return Path.home() / "code" / "raft-source" / ".dev-env-maslab.json"
+        return Path.home() / "code" / "raft-source" / ".dev-env-trulab.json"
     return Path(ENV_PATH).expanduser()
 
 
@@ -199,12 +199,12 @@ def _check_raft() -> Tuple[str, str, str]:
     hints = []
     if not config_ok:
         hints.append(
-            "本机 Raft 凭据尚未就绪：在 raft-source 根目录执行 `./raftdev start maslab`，"
+            "本机 Raft 凭据尚未就绪：在 raft-source 根目录执行 `./raftdev start trulab`，"
             "默认生成 %s。" % env_path
         )
     if not reachable:
         hints.append(
-            "启动本地 Raft 协作服务：`./raftdev start maslab`，用 `./raftdev ports maslab` 确认 "
+            "启动本地 Raft 协作服务：`./raftdev start trulab`，用 `./raftdev ports trulab` 确认 "
             "%s:%d 正在监听。" % (RAFT_HOST, RAFT_PORT)
         )
     if reachable and not config_ok:
@@ -218,7 +218,7 @@ def _check_sandbox() -> Tuple[str, str, str]:
     helper_error = ""
     try:
         _ensure_root_on_path()
-        from maslab.runtime.environment import _helper_current
+        from trulab.runtime.environment import _helper_current
 
         helper_ready = bool(_helper_current())
     except Exception as exc:
@@ -248,7 +248,7 @@ def _check_sandbox() -> Tuple[str, str, str]:
         INFO,
         "；".join(parts),
         "隔离 OS 沙盒执行需要该授权。启动 Web 时加 `--setup`（"
-        "`python3 -m maslab.web --setup --port 8766`）安装 helper 并保存本机管理员密码；"
+        "`python3 -m trulab.web --setup --port 8766`）安装 helper 并保存本机管理员密码；"
         "仅做预览、校验与静态管理时可跳过。",
     )
 
@@ -275,7 +275,7 @@ def _check_node() -> Tuple[str, str, str]:
 CHECKS: Sequence[Tuple[str, str, Callable[[], Tuple[str, str, str]], bool, bool]] = (
     ("python", "Python 版本", _check_python, True, False),
     ("sqlite", "sqlite3 标准库", _check_sqlite, True, False),
-    ("maslab", "maslab 可导入", _check_maslab, True, False),
+    ("trulab", "TruLab 可导入", _check_trulab, True, False),
     ("git", "git 可执行文件", _check_git, False, False),
     ("zstd", "zstd 可执行文件", _check_zstd, False, False),
     ("runtime", "Agent 运行时（dsh / pi）", _check_runtime, False, True),
@@ -343,9 +343,9 @@ def _summary_line(counts: dict) -> str:
 def _next_steps(mode: str) -> List[str]:
     steps = [
         "启动 Web 前端：./setup.sh --web            # 默认 http://localhost:8766",
-        "启动实时实验前先开 Raft：./raftdev start maslab",
-        "校验场景：python3 -m maslab validate scenarios/scenario_template --resolved",
-        "浏览全部命令：python3 -m maslab --help",
+        "启动实时实验前先开 Raft：./raftdev start trulab",
+        "校验场景：trulab validate scenarios/scenario_template --resolved",
+        "浏览全部命令：trulab --help",
     ]
     if mode == "cli":
         steps = [step for step in steps if not step.startswith("启动 Web")]
@@ -354,7 +354,7 @@ def _next_steps(mode: str) -> List[str]:
 
 def print_report(results: Sequence[CheckResult], mode: str, strict: bool) -> None:
     counts = _counts(results)
-    title = "Tru Agent 环境与依赖检查"
+    title = "TruLab 环境与依赖检查"
     meta = "mode=%s · Python %d.%d.%d" % (
         mode,
         sys.version_info[0],
@@ -398,7 +398,7 @@ def print_report(results: Sequence[CheckResult], mode: str, strict: bool) -> Non
 def payload(results: Sequence[CheckResult], mode: str, strict: bool, exit_code: int) -> dict:
     counts = _counts(results)
     return {
-        "tool": "maslab-check-env",
+        "tool": "trulab-check-env",
         "version": 1,
         "mode": mode,
         "strict": bool(strict),
@@ -433,7 +433,7 @@ def resolve_exit_code(results: Sequence[CheckResult], strict: bool) -> int:
 
 def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="检查 Tru Agent 的 Python 内核前置条件、外部工具与实时运行条件。",
+        description="检查 TruLab 的 Python 内核前置条件、外部工具与实时运行条件。",
         epilog="--strict 会把 Raft、Agent 运行时与沙盒授权未就绪视为失败（退出码 1）。",
     )
     parser.add_argument(

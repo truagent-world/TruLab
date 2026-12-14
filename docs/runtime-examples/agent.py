@@ -11,7 +11,7 @@ def answer(request):
 
 
 request = json.load(sys.stdin)
-if request.get('protocol') != 'truagent-runtime-v1' or request.get('type') != 'turn':
+if request.get('protocol') != 'trulab-runtime-v1' or request.get('type') != 'turn':
     raise ValueError('Unsupported runtime protocol')
 print(json.dumps({'type': 'result', 'status': 'completed', 'text': answer(request),
                   'session_id': request.get('session_id') or uuid4().hex}), flush=True)

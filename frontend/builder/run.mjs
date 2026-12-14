@@ -107,7 +107,7 @@ async function api(path, body, method) {
   try {
     data = await response.json();
   } catch {
-    throw Error('Open this page through the backend: python3 -m maslab.web');
+    throw Error('Open this page through the backend: python3 -m trulab.web');
   }
   if (!response.ok) throw Error(data.error || 'The request failed.');
   return data;
@@ -125,7 +125,7 @@ function renderHandlerNotice(hasHandler) {
   if (!element) return;
   if (hasHandler && health && health.capabilities && health.capabilities.custom_handler === false) {
     element.hidden = false;
-    element.textContent = 'This scenario includes a Custom Code L2 WorldHandler, but this server was started with custom handlers disabled. Restart with python3 -m maslab.web --allow-custom-handler, or download the package and run it with the CLI.';
+    element.textContent = 'This scenario includes a Custom Code L2 WorldHandler, but this server was started with custom handlers disabled. Restart with python3 -m trulab.web --allow-custom-handler, or download the package and run it with the CLI.';
     return;
   }
   element.hidden = true;
@@ -140,7 +140,7 @@ async function checkHealth(hasHandler = () => false) {
   try {
     const query = runtimeOptions && !runtimeLocked ? '?harness=' + encodeURIComponent(choice.harness) : '';
     const response = await fetch('/api/health' + query, {signal: AbortSignal.timeout(8000)});
-    if (response.status === 404) throw Error('Start the backend from the project root: python3 -m maslab.web --port 8766, then open http://localhost:8766/quick-start.html');
+    if (response.status === 404) throw Error('Start the backend from the project root: python3 -m trulab.web --port 8766, then open http://localhost:8766/quick-start.html');
     if (!response.ok) throw Error('The environment check failed. Confirm the web service is running.');
     const result = await response.json();
     if (version !== healthVersion) return;

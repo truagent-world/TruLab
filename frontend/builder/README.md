@@ -51,7 +51,7 @@ There is exactly one optional `.py` file per scenario, covering both layers:
 3. Upload it in the dialog. The browser sends it to `POST /api/custom-code/parse`, which validates the literal `OVERRIDES` dict and reports the override keys, the `WorldHandler` subclass and its structured summary. There is no in-browser code editor. Uploading hydrates every UI-expressible L1 field straight into the editable controls (Custom Code wins on upload); only non-UI rules stay residual.
 
 - **L1** `OVERRIDES` is read with `ast.literal_eval` and merged directly into `scenario.json`. A pure-L1 file therefore produces no `world/handler.py` entry in the ZIP.
-- **L2** is one optional `WorldHandler` subclass using the `maslab.world_sdk` decorators (`@action`, `@query`, `@guard`, `@invariant`). It is packed as `world/handler.py`, referenced by `config.world.handler`, and runs only when the server is started with `--allow-custom-handler`.
+- **L2** is one optional `WorldHandler` subclass using the `trulab.world_sdk` decorators (`@action`, `@query`, `@guard`, `@invariant`). It is packed as `world/handler.py`, referenced by `config.world.handler`, and runs only when the server is started with `--allow-custom-handler`.
 - **Precedence is absolute**: Custom Code values always win over UI selections on conflict. `world` and `task_templates` merge recursively; a nested `None` deletes a UI-generated entry; list/atomic sections are replaced as a whole.
 
 Only the settings the editable controls cannot express remain in a single collapsed `Defined in Code` panel at the bottom of the World and Tasks steps: non-UI database table keys (`insert_by`, `update_by`, `delete_by`, `row_policy`, `columns`), non-UI file/collection keys, `world.settings`, a custom `task_machine`, `task_templates`, template/tagged tasks and non-UI events — plus the clean structured `WorldHandler` summary (`class_name`, `actions`, `queries`, `guards`, `invariants`). The panel is JSON only (`<pre class="code-json">`), never Python source, and it is not rendered when a step has no residual rules. The `Custom Code` button in the top-right bar shows a wrench icon whenever the scenario or Case contains Custom Code: a `WorldHandler`, non-UI `Defined in Code` rules, an uploaded Custom Code `.py` file or event payloads. Pure-UI drafts, including Open Library before any Custom Code is attached, show no wrench.
@@ -75,15 +75,15 @@ Without `--allow-custom-handler`, a package whose Custom Code declares an L2 han
 The builder uses the same catalog as the CLI:
 
 ```sh
-python3 -m maslab scenario list
-python3 -m maslab scenario save ./package --name my_scenario
-python3 -m maslab scenario case list my_scenario
-python3 -m maslab scenario case clone my_scenario/case_one --out ./case_work
-python3 -m maslab scenario case save ./case_work --as my_scenario/case_two
-python3 -m maslab scenario case delete my_scenario/case_two --yes
-python3 -m maslab runs list --scenario my_scenario
-python3 -m maslab runs show <run_id>
-python3 -m maslab runs delete <run_id> --yes
+trulab scenario list
+trulab scenario save ./package --name my_scenario
+trulab scenario case list my_scenario
+trulab scenario case clone my_scenario/case_one --out ./case_work
+trulab scenario case save ./case_work --as my_scenario/case_two
+trulab scenario case delete my_scenario/case_two --yes
+trulab runs list --scenario my_scenario
+trulab runs show <run_id>
+trulab runs delete <run_id> --yes
 ```
 
 A Scenario or Case is addressed as `<scenario>` or `<scenario>/<case>`. The Web API mirrors it: `GET /api/scenarios`, `GET /api/scenarios/<scenario>`, `GET /api/scenarios/<scenario>/cases/<case>`, `GET .../files/<path>`, `POST /api/scenarios/save`, `GET /api/runs?scenario=<ref>`, `GET /api/runs/<id>`, `DELETE /api/runs/<id>`, plus `/runs/<id>/chat.html` and `/runs/<id>/trace.html`. See [API.md](API.md) for payloads and status codes.

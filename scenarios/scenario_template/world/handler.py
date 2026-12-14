@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=02e0fb1415ed) ===
+# === TRULAB SCENARIO CONTEXT (auto-generated; context_hash=02e0fb1415ed) ===
 class Groups:
     OPERATOR = "group:Operator"
     OPERATORS = "group:operators"
@@ -64,12 +64,12 @@ class WorkspaceOutputs:
 
 class WorkspaceFiles:
     pass
-# === END MASLAB SCENARIO CONTEXT ===
+# === END TRULAB SCENARIO CONTEXT ===
 
 import re
 from typing import Any, Literal
 
-from maslab.world_sdk import Actor, WorldError, WorldHandler, action, guard, invariant
+from trulab.world_sdk import Actor, WorldError, WorldHandler, action, guard, invariant
 
 _ALLOC_ID = re.compile(r"^ALLOC-[A-Za-z0-9_-]{1,32}$")
 _RESOURCE_ID = re.compile(r"^RES-[A-Z0-9_-]{1,16}$")

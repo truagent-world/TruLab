@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tru Agent (Context-server) one-click setup, environment check, and Web launch.
+# TruLab one-click setup, environment check, and Web launch.
 #
-#   ./setup.sh                 create .venv, install requirements, verify maslab, run the check
+#   ./setup.sh                 create .venv, install TruLab, verify trulab, run the check
 #   ./setup.sh --check         run the environment check only (no venv mutation)
 #   ./setup.sh --web [port]    run the environment check, then start the Web UI
 #
@@ -20,9 +20,9 @@ PORT=""
 usage() {
     cat <<'EOF'
 用法:
-  ./setup.sh                 创建 .venv、安装 requirements.txt、验证 maslab 并输出环境报告
+  ./setup.sh                 创建 .venv、安装 TruLab 命令行工具并输出环境报告
   ./setup.sh --check         仅运行环境与依赖检查，不修改 .venv
-  ./setup.sh --web [port]    先检查环境，再启动 TruAgent Web 前端（默认端口 8766）
+  ./setup.sh --web [port]    先检查环境，再启动 TruLab Web 前端（默认端口 8766）
 
 环境变量:
   PYTHON=/path/to/python3    指定用于创建虚拟环境的解释器（默认 python3）
@@ -109,9 +109,13 @@ if [ "$MODE" = "setup" ]; then
     if [ -x "$VENV_DIR/bin/python" ]; then
         run_python="$VENV_DIR/bin/python"
         if "$run_python" -m pip --version >/dev/null 2>&1; then
-            echo "安装 Python 依赖：requirements.txt"
-            if ! "$run_python" -m pip install --quiet --no-input --no-cache-dir --disable-pip-version-check -r requirements.txt; then
-                echo "提示：pip 安装未完成；内核无第三方依赖，继续检查环境。" >&2
+            echo "安装 TruLab 命令行工具"
+            pip_install=("$run_python" -m pip install --quiet --no-input --disable-pip-version-check)
+            # Editable pyproject.toml installs require pip 21.3 or later.
+            if "${pip_install[@]}" 'pip>=21.3' && "${pip_install[@]}" -r requirements.txt -e .; then
+                echo "执行 source .venv/bin/activate 后可使用 trulab --help"
+            else
+                echo "提示：安装未完成。仍可在仓库根目录运行 python3 -m trulab --help。" >&2
             fi
         else
             echo "提示：虚拟环境缺少 pip，跳过依赖安装（内核零第三方依赖）。" >&2
@@ -120,10 +124,10 @@ if [ "$MODE" = "setup" ]; then
         echo "提示：未找到可用的虚拟环境解释器，使用 $PYTHON。" >&2
     fi
 
-    if ! "$run_python" -c 'import maslab' 2>/dev/null; then
-        die "无法导入 maslab。请确认在仓库根目录运行本脚本。"
+    if ! "$run_python" -c 'import trulab' 2>/dev/null; then
+        die "无法导入 trulab。请确认在仓库根目录运行本脚本。"
     fi
-    echo "maslab 可导入：$("$run_python" -c 'import maslab; print(maslab.__file__)')"
+    echo "TruLab 可导入：$("$run_python" -c 'import trulab; print(trulab.__file__)')"
     echo ""
 fi
 
@@ -135,8 +139,8 @@ if [ "$MODE" = "web" ]; then
         die "核心前置条件未满足，已停止启动 Web 前端。"
     fi
     echo ""
-    echo "启动 TruAgent Web 前端：http://localhost:${PORT:-8766}/"
-    exec "$run_python" -m maslab.web --port "${PORT:-8766}"
+    echo "启动 TruLab Web 前端：http://localhost:${PORT:-8766}/"
+    exec "$run_python" -m trulab.web --port "${PORT:-8766}"
 fi
 
 exec "$run_python" tools/check_env.py

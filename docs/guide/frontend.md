@@ -6,7 +6,7 @@
 
 | 入口 | 实际内容 | 容易产生的误解 |
 |---|---|---|
-| [首页](../../frontend/TruAgent.html) | 从通用问题进入案例，继续下滑可切换三个环境的示例轨迹 | 首页 Case 是问题和示例，保存的 Case 仍在 Quick Start 目录 |
+| [首页](../../frontend/TruLab.html) | 从通用问题进入案例，继续下滑可切换三个环境的示例轨迹 | 首页 Case 是问题和示例，保存的 Case 仍在 Quick Start 目录 |
 | [场景目录](../../frontend/builder/app.mjs) | 从 `GET /api/scenarios` 读取场景。卡片显示 Case 数，点击整张卡片才展开行与 Open Scenario 按钮 | 用户很难预判点击会展开内容。当前随附五个包均没有保存的 Case |
 | [编辑器](../../frontend/quick-start.html) | Scenario、Agents、World、Tasks、Run 共五步。保存位于最后一步的 Final configuration | 只想保存变体的人可能以为必须先启动实验 |
 | [运行记录](../../frontend/builder/run.mjs) | Run 页按当前场景引用或全部 Run 筛选，提供 Chat、Trace 与下载 | 父场景和子 Case 是不同引用，查看父场景不会自动汇总所有子 Case |
@@ -24,7 +24,7 @@
 
 ## 首页阅读顺序
 
-首屏说明 TruAgent 提供怎样的环境。顶部导航依次链接 Exploration 和 Trace。右侧的书本图标打开 [User Guide](../../frontend/user-guide.html)，播放图标进入 [Quick Start](../../frontend/quick-start.html)。鼠标悬停或键盘聚焦时显示入口名称。
+首屏说明 TruLab 提供怎样的环境。顶部导航依次链接 Exploration 和 Trace。右侧的书本图标打开 [User Guide](../../frontend/user-guide.html)，播放图标进入 [Quick Start](../../frontend/quick-start.html)。鼠标悬停或键盘聚焦时显示入口名称。
 
 1. **Exploration** 放在首屏下方。第一组讨论系统设计与优化，包括团队规模、[协作方式](../../frontend/case.html?id=coordination)和分工。第二组讨论能力与可靠性，关注正确性、稳定性和适应性。第三组讨论风险与韧性，包括意外后果、相互干扰、故障恢复和单个 Agent 下线后的连续运行。首页的问题应适用于不同场景。具体情节、操作和评估指标放在独立案例页，点击 Exploration 返回问题列表。
 2. **Trace** 默认展示 Open Library 的并发编辑。可切换到 Retail Operations 查看重复退货请求，或选择 Scientific Research 查看独立复核。点击执行可展开工具，点击消息可看交接。三条轨迹均为内置合成示例，和案例的实验结果分开维护。

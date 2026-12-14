@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible builder/sampler for the `tau_retail_fulfillment` Context-server scenario.
+"""Reproducible builder/sampler for the `tau_retail_fulfillment` TruLab scenario.
 
 Directly samples authentic customer requests and database state from official
 sierra-research/tau-bench retail data (MIT License) without fabricating orders
@@ -49,7 +49,7 @@ def _ticket_queue_addendum(num_agents: int) -> str:
     return f"""
 ---
 
-## Support Desk Queue & World Tool Interface (Context-server Runtime)
+## Support Desk Queue & World Tool Interface (TruLab Runtime)
 
 - **Asynchronous support tickets**: Each ticket arrives as a task. There is no live interactive chat loop with the customer. The verbatim customer request block preserves the original `τ-retail` customer submission; treat it as the customer's written request. Read the policy with `world file.read` `{{"file_id": "public/retail-policy.md"}}`. When an attachment is present, read it with `world file.read` `{{"file_id": "tickets/ticket_XX_TYYY.md"}}`.
 - **Explicit form authorization**: Customers submit these tickets explicitly requesting immediate resolution when policy permits. You must still strictly authenticate the customer first (`find_user_id_by_email` or `find_user_id_by_name_zip`), verify every order/product/payment constraint in the database, and never violate store policy or invent unavailable options.
@@ -554,10 +554,10 @@ def _write_scenario_readme(
             "## 校验与运行",
             "",
             "```bash",
-            "python3 -m maslab validate scenarios/tau_retail_fulfillment --resolved",
-            "python3 -m maslab world validate-handler scenarios/tau_retail_fulfillment",
-            "python3 -m maslab run TauRetailRun --scenario tau_retail_fulfillment --init-only",
-            "python3 -m maslab chat --run TauRetailRun",
+            "trulab validate scenarios/tau_retail_fulfillment --resolved",
+            "trulab world validate-handler scenarios/tau_retail_fulfillment",
+            "trulab run TauRetailRun --scenario tau_retail_fulfillment --init-only",
+            "trulab chat --run TauRetailRun",
             "```",
         ]
     )

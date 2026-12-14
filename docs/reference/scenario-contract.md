@@ -2,7 +2,7 @@
 
 本文是 `schema_version: "3.0"` 场景包的完整输入契约速查。场景作者提交可复用场景包；实验操作者选择本轮任务、提供模型凭据，并管理实验依赖的外部系统。命令均从仓库根目录运行。
 
-加载器在校验期完成五条确定性展开，得到唯一的 **Core IR**。`python3 -m maslab validate <场景> --resolved` 打印这份 IR 与跨平面警告；引擎运行期不再猜测任何简写。
+加载器在校验期完成五条确定性展开，得到唯一的 **Core IR**。`trulab validate <场景> --resolved` 打印这份 IR 与跨平面警告；引擎运行期不再猜测任何简写。
 
 | 要素 | 用户提供 | 平台负责 |
 | --- | --- | --- |
@@ -210,10 +210,10 @@ Agent 侧读操作：`db.schema`、`db.get`、`db.query`、`db.count`、`db.exis
 
 **mounts。** 与 L1/L2 正交，只读。`preset: "web_readonly"` 禁止私网，超时 15 秒，响应上限 64,000 字节，可用 `allowed_by`、`allowed_domains`、`blocked_domains`、`description` 覆盖；工具名是 `<挂载名>.fetch`。`type: "mcp"` 按 `transport` 配置 stdio 命令或 http 端点，并用 `allow_tools` / `block_tools` 限制工具；没有白名单时只接受标了 `readOnlyHint: true` 的工具，显式破坏性工具会被拒绝。外部进程、地址、凭据与清理由实验侧负责。
 
-**L2 WorldHandler。** `world.handler` 指向 `world/handler.py`，文件里有且仅有一个 `maslab.world_sdk.WorldHandler` 子类。
+**L2 WorldHandler。** `world.handler` 指向 `world/handler.py`，文件里有且仅有一个 `trulab.world_sdk.WorldHandler` 子类。
 
 ```python
-from maslab.world_sdk import WorldHandler, action, guard, invariant
+from trulab.world_sdk import WorldHandler, action, guard, invariant
 
 class MyWorld(WorldHandler):
     @invariant(id="named_owner", message="approved 行必须有 created_by")
@@ -244,9 +244,9 @@ class MyWorld(WorldHandler):
 - 没有数据库、受控文件、工作区与挂载，且处理器只定义了 `@guard` 或 `roles=["system"]` 的动作时，Agent 看不到 `world` 工具。
 
 ```bash
-python3 -m maslab world inspect scenarios/<name>
-python3 -m maslab world scaffold scenarios/<name> [--sync]
-python3 -m maslab world validate-handler scenarios/<name>
+trulab world inspect scenarios/<name>
+trulab world scaffold scenarios/<name> [--sync]
+trulab world validate-handler scenarios/<name>
 ```
 
 ## 跨平面静态一致性
@@ -262,11 +262,11 @@ python3 -m maslab world validate-handler scenarios/<name>
 ## 校验命令
 
 ```bash
-python3 -m maslab validate scenarios/<name> --resolved
-python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
+trulab validate scenarios/<name> --resolved
+trulab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
   --db scenarios/scenario_template/world/seed.sql --resolved
-python3 -m maslab world validate-handler scenarios/<name>
-python3 -m maslab scenario import scenarios/<name>
+trulab world validate-handler scenarios/<name>
+trulab scenario import scenarios/<name>
 ```
 
 可直接校验的官方包：`scenario_template`（含 `examples/minimal_db_scenario.json`）、`tau_retail_fulfillment`、`cooperbench`（无处理器）、`openlibrary_sampled`、`science_virtual_lab`。带处理器的包需要额外运行 `validate-handler`。

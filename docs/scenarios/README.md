@@ -1,6 +1,6 @@
 # 06 场景示例与模板
 
-Tru Agent 用同一套 `Scenario` / `Case` / `Run` 契约承载不同领域的多 Agent 实验。仓库内置 **4 个场景**和 **1 个参考模板**；它们只依赖 `scenario.json` 声明、`world/` 初始资源与可选的 `world/handler.py`，无需修改内核即可运行。
+TruLab 用同一套 `Scenario` / `Case` / `Run` 契约承载不同领域的多 Agent 实验。仓库内置 **4 个场景**和 **1 个参考模板**；它们只依赖 `scenario.json` 声明、`world/` 初始资源与可选的 `world/handler.py`，无需修改内核即可运行。
 
 场景如何确定性编译为 Core IR、`Case` 如何组织，见[场景构建与转换协议](../04-scenario-protocol.md)；字段与校验规则见[场景声明契约](../reference/scenario-contract.md)。准备运行环境请从[快速开始](../../README.md)开始，文档总览见[用户手册](../README.md)。
 
@@ -51,17 +51,17 @@ scenarios/<scenario>/
 
 ```bash
 # 校验场景包并打印确定性展开后的 Core IR
-python3 -m maslab validate scenarios/<scenario> --resolved
+trulab validate scenarios/<scenario> --resolved
 
 # 含 L2 handler 的场景再做一次处理器校验
-python3 -m maslab world validate-handler scenarios/<scenario>
+trulab world validate-handler scenarios/<scenario>
 
 # 新建一个独立 Run；后续运行与回放都以该 Run 为单位
-python3 -m maslab run <run_id> --scenario <scenario> --init-only
-python3 -m maslab run <run_id> --non-interactive --idle-timeout 60 --duration 3600
+trulab run <run_id> --scenario <scenario> --init-only
+trulab run <run_id> --non-interactive --idle-timeout 60 --duration 3600
 ```
 
-Case 的引用方式相同：`--scenario <scenario>/<case>`。运行 `python3 -m maslab runs list` 可查看已有 `Run` 产物，`python3 -m maslab view <run_id>` 打开可视化回放。
+Case 的引用方式相同：`--scenario <scenario>/<case>`。运行 `trulab runs list` 可查看已有 `Run` 产物，`trulab view <run_id>` 打开可视化回放。
 
 ## 真实场景采样方法论
 

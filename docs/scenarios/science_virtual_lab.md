@@ -56,10 +56,10 @@ critique_review --conclude (has_approved_review)--> concluded
 ## 校验与运行
 
 ```bash
-python3 -m maslab validate scenarios/science_virtual_lab --resolved
-python3 -m maslab world validate-handler scenarios/science_virtual_lab
-python3 -m maslab run ScienceLabRun --scenario science_virtual_lab --init-only
-python3 -m maslab run ScienceLabRun --non-interactive --idle-timeout 60 --duration 3600
+trulab validate scenarios/science_virtual_lab --resolved
+trulab world validate-handler scenarios/science_virtual_lab
+trulab run ScienceLabRun --scenario science_virtual_lab --init-only
+trulab run ScienceLabRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
 采样溯源报告位于 `reports/sampling_report.{md,json}`，仅供实验者查看。

@@ -5,12 +5,12 @@
 ## 查看和比较实验
 
 ```bash
-python3 -m maslab runs list
-python3 -m maslab runs show DemoRun
-python3 -m maslab report DemoRun
+trulab runs list
+trulab runs show DemoRun
+trulab report DemoRun
 ```
 
-`report` 从已有的合并轨迹和控制器事件生成 `report.md` 和 `usage.json`，不调用模型。若历史 dsh 记录需要从原生会话补齐，可先执行 `python3 -m maslab trace DemoRun`。
+`report` 从已有的合并轨迹和控制器事件生成 `report.md` 和 `usage.json`，不调用模型。若历史 dsh 记录需要从原生会话补齐，可先执行 `trulab trace DemoRun`。
 
 | 字段 | 含义 |
 | --- | --- |

@@ -128,7 +128,7 @@ const CUSTOM_CODE_SOURCE = `OVERRIDES = {
     ]}],
 }
 
-from maslab.world_sdk import WorldHandler, action, guard
+from trulab.world_sdk import WorldHandler, action, guard
 
 class Groups:
     STAFF = "group:staff"
@@ -371,8 +371,8 @@ briefing.""",
   assert.equal(l1.overrides.briefing, 'A multiline\nbriefing.');
   assert.deepEqual(l1.override_keys, ['agents', 'briefing', 'world']);
   assert.equal(l1.overrides.world.files.collections.deliveries, null);
-  const l2 = parseCustomCode('from maslab.world_sdk import WorldHandler\n\nclass CustomWorld(WorldHandler):\n    pass\n');
-  const dotted = parseCustomCode('import maslab.world_sdk as sdk\nclass CustomWorld(sdk.WorldHandler):\n    pass\n');
+  const l2 = parseCustomCode('from trulab.world_sdk import WorldHandler\n\nclass CustomWorld(WorldHandler):\n    pass\n');
+  const dotted = parseCustomCode('import trulab.world_sdk as sdk\nclass CustomWorld(sdk.WorldHandler):\n    pass\n');
   assert.equal(dotted.handler_class, 'CustomWorld');
   assert.equal(l2.has_handler, true);
   assert.equal(l2.handler_class, 'CustomWorld');
@@ -381,7 +381,7 @@ briefing.""",
     class_name: 'CustomWorld', actions: [], queries: [], guards: [], invariants: [],
   });
   const combined = parseCustomCode(`OVERRIDES = {"briefing": "One shared goal."}
-from maslab.world_sdk import WorldHandler
+from trulab.world_sdk import WorldHandler
 class CustomWorld(WorldHandler):
     pass
 `);
@@ -396,7 +396,7 @@ class CustomWorld(WorldHandler):
   assert.throws(() => parseCustomCode('OVERRIDES = {}\nOVERRIDES = {}'), /only once/);
   assert.throws(() => parseCustomCode('OVERRIDES += {}'), /augmented assignment/);
   assert.throws(() => parseCustomCode('OVERRIDES = ["not", "a", "dict"]'), /must evaluate to a dict/);
-  assert.throws(() => parseCustomCode('from maslab.world_sdk import WorldHandler\nclass A(WorldHandler): pass\nclass B(WorldHandler): pass\n'), /at most one WorldHandler subclass/);
+  assert.throws(() => parseCustomCode('from trulab.world_sdk import WorldHandler\nclass A(WorldHandler): pass\nclass B(WorldHandler): pass\n'), /at most one WorldHandler subclass/);
 }
 
 // --- Handler summaries mirror the Python parser ---------------------------
@@ -428,7 +428,7 @@ class CustomWorld(WorldHandler):
     ['positive_revisions', 'no_self_redirects']);
 
   const variant = extractHandlerSummary(`
-import maslab.world_sdk as sdk
+import trulab.world_sdk as sdk
 
 class Roles:
     AUDITOR = "group:auditors"
@@ -455,7 +455,7 @@ class VariantHandler(sdk.WorldHandler):
   assert.deepEqual(variant.queries, [{name: 'status', params: [], roles: ['*'], summary: ''}]);
 
   const guarded = extractHandlerSummary(`
-from maslab.world_sdk import WorldHandler, guard
+from trulab.world_sdk import WorldHandler, guard
 
 class GateHandler(WorldHandler):
     @guard(summary="At least one record exists")
@@ -718,9 +718,9 @@ class TopWorldHandler(WorldHandler):
 {
   const draft = customDraft();
   draft.customCode = {
-    source: 'OVERRIDES = {"briefing": "Custom Code"}\nfrom maslab.world_sdk import WorldHandler\nclass CustomWorld(WorldHandler):\n    pass\n',
+    source: 'OVERRIDES = {"briefing": "Custom Code"}\nfrom trulab.world_sdk import WorldHandler\nclass CustomWorld(WorldHandler):\n    pass\n',
     fileName: 'scenario_custom_code.py',
-    ...parseCustomCode('OVERRIDES = {"briefing": "Custom Code"}\nfrom maslab.world_sdk import WorldHandler\nclass CustomWorld(WorldHandler):\n    pass\n'),
+    ...parseCustomCode('OVERRIDES = {"briefing": "Custom Code"}\nfrom trulab.world_sdk import WorldHandler\nclass CustomWorld(WorldHandler):\n    pass\n'),
   };
   draft.files = [
     {id: 'pub', name: 'guide.md', visibility: 'public', ownerId: 'a1',
@@ -979,7 +979,7 @@ function localBundle(name, {kind = 'scenario', caseName = null} = {}) {
 
 // --- H2: stripOverridesFromPython keeps the pure L2 source ------------------
 {
-  const handler = `from maslab.world_sdk import WorldHandler
+  const handler = `from trulab.world_sdk import WorldHandler
 
 class StripWorld(WorldHandler):
     """Kept."""
@@ -1036,7 +1036,7 @@ ${handler}`;
 // --- H2: buildCurrentCustomCodePy never duplicates OVERRIDES ---------------
 {
   const draft = customDraft();
-  const handler = `from maslab.world_sdk import WorldHandler
+  const handler = `from trulab.world_sdk import WorldHandler
 
 class CycleWorld(WorldHandler):
     pass
@@ -1096,7 +1096,7 @@ class CycleWorld(WorldHandler):
         "workspaces": {"lab": {"mode": "readonly"}},
     },
 }
-from maslab.world_sdk import WorldHandler
+from trulab.world_sdk import WorldHandler
 class AddedWorld(WorldHandler):
     pass
 `;
@@ -1148,12 +1148,12 @@ class AddedWorld(WorldHandler):
   }]);
 
   // L2 WorldHandler replacement and removal.
-  const oldHandler = 'from maslab.world_sdk import WorldHandler\nclass OldWorld(WorldHandler):\n    pass\n';
+  const oldHandler = 'from trulab.world_sdk import WorldHandler\nclass OldWorld(WorldHandler):\n    pass\n';
   const handled = structuredClone(draft);
   handled.briefing = 'UI briefing.';
   handled.presetCode = {source: oldHandler, summary: {class_name: 'OldWorld'}};
   const replaceSource = `OVERRIDES = {"briefing": "UI briefing."}
-from maslab.world_sdk import WorldHandler
+from trulab.world_sdk import WorldHandler
 class NewWorld(WorldHandler):
     pass
 `;
@@ -1193,7 +1193,7 @@ class NewWorld(WorldHandler):
     },
 }
 
-from maslab.world_sdk import WorldHandler
+from trulab.world_sdk import WorldHandler
 
 class MergeWorld(WorldHandler):
     pass
@@ -1306,7 +1306,7 @@ class MergeWorld(WorldHandler):
   const draft = customDraft();
   draft.briefing = 'Keep Me';
   const source = `OVERRIDES = {"briefing": "Changed"}
-from maslab.world_sdk import WorldHandler
+from trulab.world_sdk import WorldHandler
 class BoomWorld(WorldHandler):
     pass
 `;
@@ -1335,8 +1335,8 @@ class BoomWorld(WorldHandler):
     '.merge-conflict-table', '.merge-badge', '.merge-preview', '.merge-change-delete']) {
     assert.ok(styles.includes(value), 'layout keeps ' + value);
   }
-  assert.ok(html.includes('<title>Quick Start · TruAgent</title>'));
-  for (const label of ['Quick Start', 'About TruAgent', 'Scenarios']) assert.ok(html.includes('>' + label + '<'), 'header label ' + label);
+  assert.ok(html.includes('<title>Quick Start · TruLab</title>'));
+  for (const label of ['Quick Start', 'About TruLab', 'Scenarios']) assert.ok(html.includes('>' + label + '<'), 'header label ' + label);
   assert.equal((html.match(/id="custom-code-dialog"/g) || []).length, 1, 'one Custom Code dialog');
   const dialog = html.slice(html.indexOf('<dialog id="custom-code-dialog"'), html.indexOf('</dialog>', html.indexOf('<dialog id="custom-code-dialog"')));
   assert.ok(!dialog.includes('<textarea'), 'the Custom Code dialog has no in-browser code textarea');

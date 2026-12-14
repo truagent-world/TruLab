@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# === MASLAB SCENARIO CONTEXT (auto-generated; context_hash=3bc6554e57eb) ===
+# === TRULAB SCENARIO CONTEXT (auto-generated; context_hash=3bc6554e57eb) ===
 class Groups:
     CONTRIBUTORS = "group:contributors"
     DATA_ENG = "group:data_eng"
@@ -101,14 +101,14 @@ class WorkspaceOutputs:
 
 class WorkspaceFiles:
     PUBLIC_CATALOGING_GUIDELINES_MD = "public/cataloging-guidelines.md"
-# === END MASLAB SCENARIO CONTEXT ===
+# === END TRULAB SCENARIO CONTEXT ===
 
 import json
 import re
 import unicodedata
 from typing import Any
 
-from maslab.world_sdk import Actor, WorldError, WorldHandler, action, invariant, query
+from trulab.world_sdk import Actor, WorldError, WorldHandler, action, invariant, query
 
 AUTHOR_KEY_RE = re.compile(r"^/authors/OL\d+A$")
 WORK_KEY_RE = re.compile(r"^/works/OL\d+W$")

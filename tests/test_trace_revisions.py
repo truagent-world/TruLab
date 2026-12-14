@@ -4,11 +4,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
-from maslab.engine.controller import RunController
-from maslab.observability.observer import Observer
-from maslab.protocol.errors import WorldError
-from maslab.scenario.loader import load_ir
-from maslab.world.gateway import WorldGateway, stage_world
+from trulab.engine.controller import RunController
+from trulab.observability.observer import Observer
+from trulab.protocol.errors import WorldError
+from trulab.scenario.loader import load_ir
+from trulab.world.gateway import WorldGateway, stage_world
 
 
 class RevisionTests(unittest.TestCase):

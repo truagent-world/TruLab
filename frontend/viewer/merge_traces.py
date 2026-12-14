@@ -118,7 +118,7 @@ def merge(controller,native_sessions):
             events.append(native_event)
             stats['native_events']+=1
     events.sort(key=lambda e:(stamp(e.get('occurred_at') or e['observed_at']),0 if e.get('source')=='controller' else 1,e.get('source_seq') or 0))
-    return {'schema_version':'maslab-events-v3','channel_model':'flat','channels':channel_catalog(events),'label':'controller-dsh-merged','events':events,
+    return {'schema_version':'trulab-events-v3','channel_model':'flat','channels':channel_catalog(events),'label':'controller-dsh-merged','events':events,
         'merge_stats':stats,'warnings':[
             'dsh 通过控制器返回的精确 session_id 加唯一调用时间区间归属，不使用最近时间猜测。',
             '已有适配器观察时间予以保留；离线补充事件的 observed_at 是导出时间，未知来源时钟不补造。',

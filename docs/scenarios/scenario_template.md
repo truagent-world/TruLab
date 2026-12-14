@@ -62,14 +62,14 @@ claimed / in_review --release--> open
 ## 校验与运行
 
 ```bash
-python3 -m maslab validate scenarios/scenario_template --resolved
-python3 -m maslab world validate-handler scenarios/scenario_template
-python3 -m maslab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
+trulab validate scenarios/scenario_template --resolved
+trulab world validate-handler scenarios/scenario_template
+trulab validate scenarios/scenario_template/examples/minimal_db_scenario.json \
   --db scenarios/scenario_template/world/seed.sql --resolved
-python3 -m maslab run TemplateRun --scenario scenario_template --init-only
-python3 -m maslab run TemplateRun --non-interactive --idle-timeout 60 --duration 3600
+trulab run TemplateRun --scenario scenario_template --init-only
+trulab run TemplateRun --non-interactive --idle-timeout 60 --duration 3600
 ```
 
-运行后可用 `python3 -m maslab view TemplateRun` 查看状态流转、世界调用与门禁结果。
+运行后可用 `trulab view TemplateRun` 查看状态流转、世界调用与门禁结果。
 
 返回[场景总览](README.md) · 了解[场景构建与转换协议](../04-scenario-protocol.md) 与[场景声明契约](../reference/scenario-contract.md)。

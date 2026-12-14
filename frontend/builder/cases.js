@@ -144,7 +144,7 @@ if (!Object.hasOwn(cases, id)) {
   get('case-missing').hidden = false;
 } else {
   const example = cases[id];
-  document.title = example.title + ' · TruAgent';
+  document.title = example.title + ' · TruLab';
   get('scenario-name').textContent = example.scenario;
   get('case-title').textContent = example.title;
   get('case-story').textContent = example.story;

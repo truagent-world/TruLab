@@ -186,7 +186,7 @@ function renderCatalog() {
     cards = `<button type="button" class="catalog-card catalog-library" data-action="open-library"><span class="catalog-art" aria-hidden="true">▤</span><span class="catalog-card-top"><strong>Open Library</strong><span aria-hidden="true">↗</span></span><span class="catalog-description">A packaged five-role librarian example with a live SQLite catalog, a trusted WorldHandler, managed files and timed community events.</span></button>`;
     fallbackNote = '<p class="hint catalog-offline">The scenario catalog service is unavailable, so the packaged Open Library example is shown. Start the local backend to browse, save and run every Scenario and Case.</p>';
   }
-  $('#panel').innerHTML = `<div class="section-head"><div><p class="eyebrow">TruAgent Quick Start</p><h1>Choose a scenario</h1><p>Open a local Scenario or one of its saved Cases, or create a new scenario from three primitives: agents, a world and tasks.</p></div></div>
+  $('#panel').innerHTML = `<div class="section-head"><div><p class="eyebrow">TruLab Quick Start</p><h1>Choose a scenario</h1><p>Open a local Scenario or one of its saved Cases, or create a new scenario from three primitives: agents, a world and tasks.</p></div></div>
   <label class="field catalog-search"><span>Search scenarios and cases</span><input id="catalog-search" type="search" data-catalog-search autocomplete="off" placeholder="Search by title, description or case name" value="${esc(catalogQuery)}"></label>
   <div class="scenario-catalog">${cards}</div>
   ${fallbackNote}
@@ -238,7 +238,7 @@ async function readJson(response) {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error('The scenario service returned no JSON. Start the backend with python3 -m maslab.web and open this page from it.');
+    throw new Error('The scenario service returned no JSON. Start the backend with python3 -m trulab.web and open this page from it.');
   }
   if (!response.ok) throw new Error(data.error || 'The request failed.');
   return data;

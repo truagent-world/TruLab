@@ -2,7 +2,7 @@
   "schema_version": "3.0",
   "id": "scenario_template",
   "version": "1.0.0",
-  "title": "Context-server 两层世界参考场景模板 (scenario_template)",
+  "title": "TruLab 两层世界参考场景模板 (scenario_template)",
   "description": "标准两层参考场景：L1 无代码 SQLite（db.get / db.query）与受控文件（file.read / file.create / file.append / file.write），L2 WorldHandler（reserve_resource / decide_allocation / system_restock），以及 task_templates、world guard、world / at 事件。",
   "license": "CC0-1.0",
   "config": {

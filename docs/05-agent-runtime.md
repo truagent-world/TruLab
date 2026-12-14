@@ -14,7 +14,7 @@ Agent Runtime 是平台唯一允许“可替换”的部件。平台负责环境
 
 ### Web 快速选择
 
-启动 `python3 -m maslab.web --port 8766`，在 Quick Start 的 Run 步骤中：
+启动 `python3 -m trulab.web --port 8766`，在 Quick Start 的 Run 步骤中：
 
 1. 选择 harness：**Pi** 或 **dsh**。
 2. 选择模型：Pi 支持 DeepSeek、Kimi、Google Gemini、OpenAI，模型名称由服务端维护的下拉菜单提供，切换服务商时自动选择默认模型；dsh 沿用 headless profile，仅使用 DeepSeek。
@@ -31,7 +31,7 @@ npm install -g @earendil-works/pi-coding-agent@1.8.0
 Pi 需要 Node >= 22.19，且隔离用户必须能够访问 `pi` 与 Node。隔离环境首次配置运行：
 
 ```bash
-python3 -m maslab.web --setup --port 8766
+python3 -m trulab.web --setup --port 8766
 ```
 
 该命令安装与仓库一致的隔离 helper，并把本机管理员密码保存在 `state/admin-password`（mode 0600），不会发送给模型。之后普通用户只需填写模型 Key。
@@ -69,12 +69,12 @@ python3 -m maslab.web --setup --port 8766
 
 ```bash
 # 在启动进程的环境中设置 MAINTAINER_API_KEY，不要写进 JSON
-python3 -m maslab run RuntimeDemo --scenario openlibrary_sampled \
+trulab run RuntimeDemo --scenario openlibrary_sampled \
   --agent-runtimes /path/to/mixed.json --init-only
-python3 -m maslab chat --run RuntimeDemo
+trulab chat --run RuntimeDemo
 
 # Web 服务使用同一份绑定，页面展示绑定并隐藏选择器
-python3 -m maslab.web --port 8766 --agent-runtimes /path/to/mixed.json
+python3 -m trulab.web --port 8766 --agent-runtimes /path/to/mixed.json
 ```
 
 绑定由启动平台的操作者控制，网页不能提交任意命令或环境变量。仅接受以 `_API_KEY` 结尾的凭据变量，不提供任意环境变量透传。
@@ -99,7 +99,7 @@ python3 -m maslab.web --port 8766 --agent-runtimes /path/to/mixed.json
 
 ```json
 {
-  "protocol": "truagent-runtime-v1",
+  "protocol": "trulab-runtime-v1",
   "type": "turn",
   "agent_id": "...",
   "session_id": null,
@@ -130,7 +130,7 @@ command 可按请求输出 `usage` 事件，也可在最终 `result` 中附带�
 
 ### 鉴权凭据隔离
 
-密钥永远不写入 Runtime 绑定、不进入 argv、不落盘到场景包。平台通过受保护的临时密钥文件，经隔离 helper 注入子进程，并在轨迹中注册脱敏。`command` 型 Agent 若不需要模型密钥，可以不配置 `credential_env`；若需要，默认注入变量名为 `TRUAGENT_API_KEY`。
+密钥永远不写入 Runtime 绑定、不进入 argv、不落盘到场景包。平台通过受保护的临时密钥文件，经隔离 helper 注入子进程，并在轨迹中注册脱敏。`command` 型 Agent 若不需要模型密钥，可以不配置 `credential_env`；若需要，默认注入变量名为 `TRULAB_API_KEY`。
 
 ### 轨迹边界
 
