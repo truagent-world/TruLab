@@ -200,6 +200,60 @@ class WebTests(unittest.TestCase):
 if __name__ == '__main__': unittest.main()
 
 class WorkerTests(unittest.TestCase):
+    def test_web_run_ends_on_selected_tasks_even_with_active_chat(self):
+        import io
+        from threading import Event
+        from unittest.mock import MagicMock
+        from maslab.engine.repl import _loop
+        from maslab.web_worker import wait_for_tasks
+        session = MagicMock()
+        session.agents = []
+        session.prepare_admin.return_value = None
+        session.is_quiescent.return_value = False
+        session.registry.read.return_value = {
+            'tasks': {'original': {'phase': 'terminal'}, 'followup': {'phase': 'unassigned'}},
+            'operations': {'create:agent': {'kind': 'create_task', 'requester_agent_id': 'a1', 'id': 'followup'}},
+        }
+        status = MagicMock()
+        stop = Event()
+        with patch('maslab.engine.repl.threading.Thread'), patch('maslab.engine.repl.threading.Event', return_value=stop), \
+             patch.object(stop, 'wait', side_effect=AssertionError('Already complete')):
+            _loop(session, stdout=io.StringIO(), duration=600, non_interactive=True,
+                  headless_wait=lambda signal, limit: wait_for_tasks(session, signal, limit, status))
+        status.assert_called_once_with('finalizing', selected_tasks={'done': 1, 'total': 1})
+        session.is_quiescent.assert_not_called()
+        session._halt_agents.assert_called_once()
+        self.assertFalse(session.auto_run)
+
+    def test_web_waits_for_future_tasks_but_not_optional_notices(self):
+        from maslab.web_worker import scenario_progress
+        state = {'tasks': {}, 'config': {'events': [
+            {'id': 'later', 'trigger': {'type': 'at', 'seconds': 90}, 'actions': [{'type': 'task_create'}]},
+            {'id': 'notice', 'trigger': {'type': 'at', 'seconds': 120}, 'actions': [{'type': 'agent_wake'}]},
+        ]}}
+        self.assertEqual(scenario_progress(state), ({'done': 0, 'total': 1}, False))
+        state['tasks']['first'] = {'phase': 'terminal'}
+        self.assertEqual(scenario_progress(state), ({'done': 1, 'total': 2}, False))
+        state['schedule'] = {'fired': {'later': {'count': 1}}}
+        state['tasks']['second'] = {'phase': 'active'}
+        self.assertFalse(scenario_progress(state)[1])
+        state['tasks']['second']['phase'] = 'terminal'
+        self.assertEqual(scenario_progress(state), ({'done': 2, 'total': 2}, True))
+        state['config']['events'][1]['blocking'] = True
+        self.assertFalse(scenario_progress(state)[1])
+
+    def test_web_time_limit_caps_unfinished_work(self):
+        from unittest.mock import MagicMock
+        from maslab.web_worker import wait_for_tasks
+        session, stop, status = MagicMock(), MagicMock(), MagicMock()
+        stop.is_set.return_value = False
+        session.registry.read.return_value = {'tasks': {'t': {'phase': 'active'}}}
+        with patch('maslab.web_worker.time.monotonic', side_effect=[0, 0, 59.875, 60]):
+            wait_for_tasks(session, stop, 60, status)
+        self.assertEqual(stop.wait.call_args.args, (0.125,))
+        stop.set.assert_called_once()
+        status.assert_called_with('finalizing', selected_tasks={'done': 0, 'total': 1})
+
     def run_worker(self, phase, loop_error=None):
         import io
         from unittest.mock import MagicMock
@@ -228,6 +282,16 @@ class WorkerTests(unittest.TestCase):
     def test_cancellation_cleans_up(self):
         self.assertEqual(self.run_worker('active',KeyboardInterrupt())['status'],'cancelled')
 
+    def test_stop_stays_cancelled_when_loop_consumes_interrupt(self):
+        import signal
+        def interrupted(*args, **kwargs):
+            # The headless REPL handles KeyboardInterrupt and returns normally.
+            try:
+                signal.signal.call_args.args[1](signal.SIGTERM, None)
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(self.run_worker('active', interrupted)['status'], 'cancelled')
+
     def test_provider_exception_does_not_expose_key(self):
         result=self.run_worker('active',RuntimeError('provider rejected sk-test-only-not-real'))
         self.assertEqual(result['status'],'failed')
@@ -249,6 +313,21 @@ class RuntimeSelectionTests(unittest.TestCase):
                         {'harness':'dsh','provider':'google'}, {'harness':'dsh','model':'other'},
                         {'harness':'pi','provider':'unknown'}, {'harness':'pi','provider':'moonshotai-cn','model':'gpt-4.1'}, {'harness':'pi','model':'typo'}, {'harness':'pi','model':'--api-key=secret'}):
             with self.assertRaises(ValueError): catalog.bindings(invalid)
+
+    def test_dsh_choices_reach_the_headless_profile(self):
+        from maslab.runtime import catalog
+        from maslab.runtime.router import RuntimeRouter
+        from maslab.runtime.harness import render_cordis_patch
+        choices = next(h for h in catalog.options()['harnesses'] if h['id'] == 'dsh')
+        for model in choices['models']:
+            router = RuntimeRouter(catalog.bindings({'harness': 'dsh', 'model': model}))
+            adapter = router.adapter('a')
+            config = render_cordis_patch(['example'], adapter.default_model)
+            self.assertIn('disabled: true', config)
+            self.assertIn('provider: deepseek-official', config)
+            self.assertIn('model: ' + model, config)
+        with self.assertRaises(ValueError):
+            render_cordis_patch([], 'bad-model')
 
     def test_every_dropdown_model_can_be_submitted(self):
         from maslab.runtime import catalog
@@ -314,7 +393,7 @@ class RuntimeSelectionTests(unittest.TestCase):
             for path in (job/'runtimes.json',job/'model.json',job/'status.json'):
                 self.assertNotIn(key,path.read_text())
             self.assertEqual(payload['api_key'],key)
-            self.assertEqual(payload['model']['model'],'gemini-2.5-flash')
+            self.assertEqual(payload['model']['model'], web.catalog.PROVIDERS['google']['model'])
 
     def test_worker_injects_browser_key_into_pi_without_saving(self):
         import io
@@ -1176,6 +1255,31 @@ def _web_scenario_manifest(scenario_id='demo'):
 
 
 class ScenarioCatalogAndArtifactApiTests(WebApiTests):
+    def test_chat_sidebar_distinguishes_tasks_and_activity_from_channels(self):
+        from maslab.observability.run_artifacts import _chat_html
+        page = _chat_html(dict(channels=[dict(id='general'), dict(id='__run__')],
+                               task_channels=[dict(id='task:k1', task_title='Check edition')]))
+        self.assertIn('href="./trace.html">Trace</a>', page)
+        self.assertIn('class="side-scroll"', page)
+        self.assertIn('Channels <span class="side-count">1</span>', page)
+        self.assertIn('Tasks <span class="side-count">1</span>', page)
+        self.assertIn('Discussion opens when the task starts.', page)
+        self.assertNotIn('Unassigned · 0 msg', page)
+
+    def test_chat_role_labels_preserve_sender_ids(self):
+        from maslab.observability.run_artifacts import _chat_html
+        message = dict(kind='message', sender_type='agent', sender_name='LIT', sender_id='a1', content='<test>')
+        payload = dict(scenario='openlibrary_sampled/demo', agents=[dict(id='a1', name='LIT')],
+                       channels=[dict(id='general', messages=[message])])
+        page = _chat_html(payload)
+        self.assertIn('data-sender="a1"', page)
+        self.assertIn('title="LIT">Librarian</span>', page)
+        self.assertIn('class="avatar agent-icon"', page)
+        self.assertIn('&lt;test&gt;', page)
+        self.assertEqual(message['sender_name'], 'LIT')
+        payload['scenario'] = 'other'
+        self.assertIn('title="LIT">LIT</span>', _chat_html(payload))
+
     """C1 Web APIs for the Scenario catalog and per-Run artifacts."""
 
     def setUp(self):
@@ -1495,6 +1599,7 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         self.assertIn('general', page)
         self.assertIn('Write the report', page)
         self.assertIn('Hello from the run.', page)
+        self.assertIn('href="/quick-start.html#run/OLSampledRun4">Back</a>', page)
 
         response = self.request('GET', '/runs/OLSampledRun4/trace.html')
         self.assertEqual(response['status'], 200)
@@ -1502,6 +1607,7 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         trace_page = response['body'].decode()
         self.assertIn('data-trace-url="/runs/OLSampledRun4/trace.json"', trace_page)
         self.assertIn('/viewer/app.js', trace_page)
+        self.assertIn('id="run-back"', trace_page)
         self.assertNotIn('./trace-viewer/', trace_page)
 
         self.assertEqual(self.request('GET', '/viewer/app.js')['status'], 200)

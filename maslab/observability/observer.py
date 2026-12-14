@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import threading
 from uuid import uuid4
+from maslab.runtime.environment import session_admin
 from maslab.observability.event_trace import EventTrace
 from maslab.observability.resources import resource_manifest, observe_dsh_event, resource_kind_for
 from maslab.observability.export import export_snapshot, collect_native
@@ -66,6 +67,7 @@ def observed_reply(method):
 class Observer:
     def __init__(self,registry, *, start_worker=True, secrets=()):
         self.registry=registry;self.directory=registry.directory
+        self.runtime_dir = None
         path=self.directory/'trace/controller.events.jsonl'
         if path.exists():
             from maslab.observability.trace import Trace
@@ -408,7 +410,7 @@ class Observer:
             if not self._requested.wait(5):continue
             self._requested.clear()
             try:
-                output,self._native=export_snapshot(self.directory,sudo_read=bool(os.environ.get('SUDO_ASKPASS')),cached_native=self._native)
+                output,self._native=export_snapshot(self.directory,runtime_dir=self.runtime_dir,sudo_read=session_admin() or bool(os.environ.get('SUDO_ASKPASS')),cached_native=self._native)
                 if output['auto_merge']['state']=='partial':
                     self._stopped.wait(5);self._requested.set()
             except Exception as exc:
@@ -422,5 +424,5 @@ class Observer:
         # Do not race a still-running private-log collector; it will publish its own snapshot.
         try:
             # Final controller snapshot is immediate; a busy worker refreshes the source again before publishing.
-            export_snapshot(self.directory,cached_native=self._native,collector=(lambda *a,**k:self._native) if self._worker and self._worker.is_alive() else collect_native,sudo_read=bool(os.environ.get('SUDO_ASKPASS')))
+            export_snapshot(self.directory,runtime_dir=self.runtime_dir,cached_native=self._native,collector=(lambda *a,**k:self._native) if self._worker and self._worker.is_alive() else collect_native,sudo_read=session_admin() or bool(os.environ.get('SUDO_ASKPASS')))
         except Exception:pass

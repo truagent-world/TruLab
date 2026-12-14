@@ -32,7 +32,7 @@
 }
 #guide-links a:focus-visible { outline-offset:-2px }
 .guide-body { color:#424448; font-size:17px; line-height:1.65; overflow-wrap:anywhere }
-.guide-body section { scroll-margin-top:24px }
+.guide-body :is(section, h3[id]) { scroll-margin-top:24px }
 .guide-body section + section {
   margin-top:48px; padding-top:38px; border-top:1px solid var(--line);
 }
@@ -82,7 +82,7 @@
   .guide-index button:not([hidden])[aria-expanded=false] + #guide-links { display:none }
   #guide-links { padding-bottom:14px }
   .guide-body { font-size:16px; padding-top:26px }
-  .guide-body section { scroll-margin-top:68px }
+  .guide-body :is(section, h3[id]) { scroll-margin-top:68px }
   .guide-body .guide-lead { font-size:17px }
 }
 @media(max-width:540px) {

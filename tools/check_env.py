@@ -240,15 +240,15 @@ def _check_sandbox() -> Tuple[str, str, str]:
         return OK, detail, ""
     parts = [
         "隔离 helper %s" % ("就绪" if helper_ready else "未安装"),
-        "%s %s" % (HELPER_PASSWORD, "已保存" if password_ready else "缺失"),
+        "本机未保存管理员密码" if not password_ready else "已保存管理员密码",
     ]
     if helper_error:
         parts.append("检测异常：%s" % helper_error)
     return (
         INFO,
         "；".join(parts),
-        "隔离 OS 沙盒执行需要该授权。启动 Web 时加 `--setup`（"
-        "`python3 -m maslab.web --setup --port 8766`）安装 helper 并保存本机管理员密码；"
+        "Web 临时授权只在启动服务的终端有效，请在 Run 页面查看 Environment。"
+        "如需启动服务，请用 Python 3.11+ 执行 `python3 -m maslab.web --session-admin --port 8766`。"
         "仅做预览、校验与静态管理时可跳过。",
     )
 

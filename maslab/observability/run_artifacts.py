@@ -32,7 +32,7 @@ SCENARIO_REF_RE = re.compile(
 TERMINAL_STATUSES = frozenset(
     {"done", "completed", "closed", "cancelled", "canceled", "failed", "resolved", "terminal"}
 )
-ACTIVE_STATUSES = frozenset({"queued", "initializing", "running", "stopping"})
+ACTIVE_STATUSES = frozenset({"queued", "initializing", "running", "finalizing", "stopping"})
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 VIEWER_ASSETS = ("styles.css", "trace-model.js", "app.js")
 VIEWER_DIR_NAME = "trace-viewer"
@@ -1173,14 +1173,30 @@ def _embed_payload(payload: dict[str, Any]) -> str:
 
 
 _CSS = """
-:root{--ink:#15202b;--muted:#617184;--line:#dbe3ec;--paper:#f7f9fc;--sidebar:#14212e;--sidebar-soft:#1c2d3f;--accent:#2f6fed;--accent-soft:#e8f0ff;--notice:#f2f5f9;--world:#eef6f2;--ok:#18794e;--warn:#a15c07;--bad:#b42318}
+:root{--ink:#15202b;--muted:#617184;--line:#dbe3ec;--paper:#faf9f6;--sidebar:#14212e;--sidebar-soft:#1c2d3f;--accent:#256351;--accent-soft:#e9efeb;--notice:#f2f5f9;--world:#eef6f2;--ok:#18794e;--warn:#a15c07;--bad:#b42318}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--paper);font-size:14px;line-height:1.5}
 a{color:inherit;text-decoration:none}
 .app{display:flex;min-height:100vh}
-.sidebar{width:288px;min-width:288px;background:var(--sidebar);color:#dce7f1;padding:20px 14px 28px;display:flex;flex-direction:column;gap:20px}
-.run-head{padding:2px 6px 0}
+.sidebar{width:288px;min-width:288px;background:var(--sidebar);color:#dce7f1;display:flex;flex-direction:column}
+.run-head{padding:20px 18px 16px;border-bottom:1px solid #293d50}
+.run-back{display:inline-block;margin-bottom:12px;color:#dce7f1;font-size:16px;font-weight:600}
+.run-back:hover,.run-back:focus-visible{color:white;text-decoration:underline}
+.run-head .trace-link + .trace-link{margin-left:8px}
+.side-scroll{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#58738d var(--sidebar);padding:16px 10px 24px 14px;display:grid;gap:20px;align-content:start}
+.side-scroll::-webkit-scrollbar{width:8px}
+.side-scroll::-webkit-scrollbar-thumb{background:#58738d;border:2px solid var(--sidebar);border-radius:8px}
+.side-scroll:focus-visible{outline:2px solid #8fa6bc;outline-offset:-2px}
+@media(min-width:761px){
+  .app{height:100vh;height:100dvh;min-height:0}
+  .workspace{overflow-y:auto;overscroll-behavior-y:contain}
+  .side-scroll{flex:1}
+}
+@media(min-width:761px) and (max-height:380px){
+  .sidebar{overflow-y:auto;overscroll-behavior:contain}
+  .side-scroll{flex:none;overflow:visible}
+}
 .run-id-label{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8fa6bc}
 .run-id{margin:2px 0 10px;font-size:18px;line-height:1.25;word-break:break-all;color:#fff;font-weight:650}
 .run-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1194,7 +1210,7 @@ a{color:inherit;text-decoration:none}
 .status-cancelled,.status-stopping{background:#eceff3;color:#4c5d70}
 .trace-link{margin-top:12px;display:inline-flex;align-items:center;gap:6px;background:var(--sidebar-soft);border:1px solid #2d4359;color:#cfe1f4;border-radius:8px;padding:6px 10px;font-size:12px}
 .trace-link:hover{background:#243a50}
-.side-block{display:flex;flex-direction:column;gap:6px}
+.side-block{min-width:0;display:flex;flex-direction:column;gap:6px}
 .side-block h2{margin:0;padding:0 6px;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8fa6bc;display:flex;justify-content:space-between;align-items:center}
 .side-count{font-size:10px;color:#6f88a0}
 .side-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
@@ -1213,7 +1229,7 @@ a{color:inherit;text-decoration:none}
 .agent-row{display:flex;align-items:center;gap:8px;padding:4px 7px;border-radius:6px}
 .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:hsl(var(--hue,210) 55% 82%);color:hsl(var(--hue,210) 45% 25%);font-size:11px;font-weight:700;flex:none}
 .agent-row .avatar,.avatar-sm{width:24px;height:24px}
-.agent-name{font-size:12.5px;color:#dce7f1}
+.agent-name{overflow-wrap:anywhere;font-size:12.5px;color:#dce7f1}
 .agent-groups{font-size:10.5px;color:#8fa6bc;margin-left:auto;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{padding:2px 7px;margin:0;font-size:11.5px;color:#7e94a9}
 .workspace{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--paper)}
@@ -1236,16 +1252,24 @@ select{border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:
 .chip{display:inline-flex;align-items:center;gap:5px;background:#f2f6fb;border:1px solid #e1e9f2;border-radius:999px;padding:2px 8px 2px 4px;font-size:11.5px;color:#3d5167}
 .chip .avatar{width:17px;height:17px;font-size:8.5px}
 .message-list{list-style:none;margin:0;padding:18px 20px 0;display:flex;flex-direction:column;gap:2px}
-.message{display:flex;gap:10px;padding:8px 8px;border-radius:8px}
-.message:hover{background:#fff}
+.message{display:flex;align-items:flex-start;gap:12px;padding:8px}
 .message[hidden],.notice[hidden]{display:none!important}
-.message .avatar{width:34px;height:34px}
-.message-main{min-width:0;flex:1}
-.message-head{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
-.sender{font-weight:650;color:#17283b;font-size:13.5px}
-.handle{font-size:11.5px;color:#8496a8}
-.message-head time,.notice time{font-size:10.5px;color:#96a6b6;white-space:nowrap}
-.message-body{margin-top:2px;color:#25384d;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px}
+.message .avatar{width:40px;height:40px;background:#e8e9e6;color:#555b58}
+.agent-icon,.message .agent-icon{border-radius:34%;background:hsl(var(--hue) 34% 90%);color:hsl(var(--hue) 32% 31%)}
+.agent-icon svg{width:72%;height:72%;overflow:visible}
+.message-main{min-width:0;max-width:min(82%,780px)}
+.message-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 2px 5px}
+.sender{font-weight:650;color:#232825;font-size:14px;overflow-wrap:anywhere}
+.message-head time,.notice time{font-size:11px;color:#67716d;white-space:nowrap}
+.message-body{padding:10px 15px;color:#262a28;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.56;background:#fff;border:1px solid #e5e6e1;border-radius:4px 16px 16px 16px}
+@media (prefers-reduced-motion:no-preference){
+  .channel-panel:not([hidden]) .message-list{animation:arrive .24s ease-out}
+  .message .agent-icon{transition:transform .2s}
+  .message:hover .agent-icon{transform:translateY(-2px) rotate(-5deg)}
+  .message:hover .eyes{transform-origin:center;animation:blink .42s ease}
+  @keyframes blink{0%,100%{transform:scaleY(1)}45%,55%{transform:scaleY(.08)}}
+  @keyframes arrive{from{opacity:0;transform:translateY(5px)}}
+}
 .message-body code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#eef2f7;border:1px solid #e0e7ef;border-radius:4px;padding:0 4px}
 .message-body .code-block{margin:8px 0;padding:10px 12px;background:#15212e;color:#e7eef6;border-radius:8px;overflow:auto;white-space:pre;font-size:12px;line-height:1.5}
 .message-body .code-block code{background:none;border:0;padding:0;color:inherit;font-size:12px}
@@ -1255,11 +1279,12 @@ select{border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:
 .notice .notice-text{flex:1;min-width:0;overflow-wrap:anywhere}
 .notice time{margin-left:auto}
 .empty-state{margin:36px 20px;padding:22px;border:1px dashed #cfdae6;border-radius:10px;text-align:center;color:var(--muted)}
-@media (max-width:760px){.app{flex-direction:column}.sidebar{width:100%;min-width:0;flex-direction:row;flex-wrap:wrap;gap:12px}.side-block{min-width:150px;flex:1}.workspace-topbar{position:static}}
+@media (max-width:760px){.app{flex-direction:column}.sidebar{width:100%;min-width:0}.side-scroll{max-height:42vh;max-height:42dvh;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.workspace-topbar{position:static}.message-list{padding:10px 6px}.message-main{max-width:calc(100% - 52px)}.channel-title h2{overflow-wrap:anywhere}.check{max-width:100%}.check select{min-width:0}.run-head{width:100%}}
 """
 
 _CHAT_JS = r"""
 (function () {
+  if (location.protocol === 'file:') document.querySelector('.run-back').remove();
   var dataElement = document.getElementById('chat-data');
   if (!dataElement) { return; }
   var payload;
@@ -1286,6 +1311,7 @@ _CHAT_JS = r"""
     });
     if (updateHash && history.replaceState) {
       history.replaceState(null, '', '#' + target.id);
+      document.querySelector('.workspace').scrollTop = 0;
     }
     applyFilters();
   }
@@ -1293,7 +1319,7 @@ _CHAT_JS = r"""
     link.addEventListener('click', function (event) {
       event.preventDefault();
       activate(link.getAttribute('data-channel-target'), true);
-      if (search) { search.focus(); }
+      if (window.matchMedia('(max-width:760px)').matches) { document.querySelector('.workspace').scrollIntoView(); }
     });
   });
 
@@ -1309,7 +1335,7 @@ _CHAT_JS = r"""
         if (show && who && kind === 'message' && item.getAttribute('data-sender') !== who) { show = false; }
         if (show && query && (item.getAttribute('data-search') || '').indexOf(query) === -1) { show = false; }
         item.hidden = !show;
-        if (show && kind === 'message') { visible += 1; }
+        if (!panel.hidden && show && kind === 'message') { visible += 1; }
       });
     });
     if (resultCount) {
@@ -1339,17 +1365,47 @@ def _panel_slug(value: str) -> str:
     return slug or "channel"
 
 
-def _render_message_item(item: dict[str, Any]) -> str:
-    searchable = html.escape(_clean_text(item.get("content"))[:4000], quote=True).lower()
+_LIBRARY_ROLES = {
+    "Contributor": "Catalog Editor", "LIT": "Librarian", "SuperLib": "Lead Librarian",
+    "ImportOp": "Import Analyst", "Maintainer": "Data Engineer",
+}
+
+
+def _chat_name(scenario: str, name: str) -> str:
+    if str(scenario).split("/")[0] == "openlibrary_sampled":
+        return _LIBRARY_ROLES.get(name, name)
+    return name
+
+
+def _agent_icon(name: str) -> str:
+    """Keep each agent recognizable across channels and messages."""
+    hue = _avatar_hue(name)
+    smile = ("M9 15 Q12 18 15 15", "M10 15 Q12 17 14 15", "M9 15 Q12 16 15 14")[hue % 3]
+    return (
+        f'<span class="avatar agent-icon" style="--hue:{hue}" aria-hidden="true">'
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6">'
+        '<rect x="3" y="5" width="18" height="15" rx="6"/>'
+        '<path d="M12 5V2M1 11v3M23 11v3"/>'
+        '<path class="eyes" d="M9 10v2M15 10v2" stroke-width="2.2"/>'
+        f'<path d="{smile}"/></svg></span>'
+    )
+
+
+def _render_message_item(item: dict[str, Any], scenario: str = "") -> str:
+    name = str(item.get("sender_name") or "Agent")
+    agent = item.get("sender_type") == "agent"
+    label = _chat_name(scenario, name) if agent else name
+    avatar = _agent_icon(label) if agent else f'<span class="avatar" aria-hidden="true">{_esc(_initials(name))}</span>'
+    content = _clean_text(item.get("content"))[:4000]
+    searchable = _esc(f"{name} {label} {content}".lower())
     return (
         '<li class="message" data-kind="message" '
         f'data-sender="{_esc(item.get("sender_id") or "")}" '
         f'data-search="{searchable}">'
-        f'<span class="avatar" style="--hue:{int(item.get("hue") or 210)}">{_esc(item.get("initials") or "?")}</span>'
+        f'{avatar}'
         '<div class="message-main">'
         '<div class="message-head">'
-        f'<span class="sender">{_esc(item.get("sender_name") or "Agent")}</span>'
-        f'<span class="handle">@{_esc(item.get("handle") or "agent")}</span>'
+        f'<span class="sender" title="{_esc(name)}">{_esc(label)}</span>'
         f'<time datetime="{_esc(item.get("timestamp") or "")}">{_esc(_display_time(item.get("timestamp")))}</time>'
         "</div>"
         f'<div class="message-body">{_render_body(item.get("content"))}</div>'
@@ -1376,16 +1432,23 @@ def _channel_panel(
     *,
     active: bool,
     is_task: bool,
+    scenario: str = "",
 ) -> str:
     channel_id = str(channel.get("id") or "")
     name = channel.get("name") or channel_id
-    kind = "task" if is_task else "collab"
+    pending = is_task and channel_id.startswith("task:")
+    activity = channel_id == "__run__"
+    kind = "task" if is_task else "log" if activity else "collab"
+    if is_task:
+        name = channel.get("task_title") or name
+    elif activity:
+        name = "Run activity"
     members = channel.get("member_details") or []
     chips = "".join(
-        f'<span class="chip"><span class="avatar" style="--hue:{int(member.get("hue") or 210)}">'
-        f'{_esc(member.get("initials") or "?")}</span>{_esc(member.get("name") or "")}</span>'
+        f'<span class="chip">{_agent_icon(label)}{_esc(label)}</span>'
         for member in members
         if isinstance(member, dict)
+        for label in [_chat_name(scenario, member.get("name") or "Agent")]
     )
     task_meta = ""
     if is_task:
@@ -1395,7 +1458,8 @@ def _channel_panel(
             '<div class="task-meta">'
             f'<code>{_esc(channel.get("task_id") or "")}</code>'
             f'<span class="pill status-{_panel_slug(str(status)).lower()}">{_esc(status)}</span>'
-            + (f"<span>Assignee: {_esc(assignee)}</span>" if assignee else "")
+            + (f"<span>Assignee: {_esc(_chat_name(scenario, assignee))}</span>" if assignee else "")
+            + ("<span>Discussion opens when the task starts.</span>" if pending else "")
             + "</div>"
         )
     elif isinstance(channel.get("bound_task"), dict):
@@ -1406,15 +1470,15 @@ def _channel_panel(
             f'<code>{_esc(bound.get("id") or "")}</code>'
             f'<span>{_esc(bound.get("title") or "")}</span>'
             f'<span class="pill status-{_panel_slug(str(status)).lower()}">{_esc(status)}</span>'
-            + (f"<span>Assignee: {_esc(bound.get('assignee'))}</span>" if bound.get("assignee") else "")
+            + (f"<span>Assignee: {_esc(_chat_name(scenario, bound.get('assignee')))}</span>" if bound.get("assignee") else "")
             + "</div>"
         )
     items = channel.get("messages") or []
     rendered = "".join(
-        _render_message_item(item) if item.get("kind") == "message" else _render_notice_item(item)
+        _render_message_item(item, scenario) if item.get("kind") == "message" else _render_notice_item(item)
         for item in items
     )
-    if not rendered:
+    if not rendered and not pending:
         rendered = '<li class="notice" data-kind="system" data-search=""><span class="notice-icon" aria-hidden="true">⚙</span><span class="notice-text">No messages recorded in this channel.</span></li>'
     classes = "channel-panel"
     hidden = "" if active else " hidden"
@@ -1445,7 +1509,11 @@ def _chat_html(payload: dict[str, Any]) -> str:
     agents = payload.get("agents") or []
 
     channel_links = []
+    activity_link = ""
     for index, channel in enumerate(channels):
+        if channel.get("id") == "__run__":
+            activity_link = '<a class="trace-link" href="#panel-__run__" data-channel-target="__run__">Run activity</a>'
+            continue
         channel_links.append(
             f'<li><a class="side-link{" active" if index == 0 else ""}" '
             f'href="#panel-{_panel_slug(str(channel.get("id") or ""))}" '
@@ -1457,6 +1525,7 @@ def _chat_html(payload: dict[str, Any]) -> str:
     task_links = []
     for channel in task_channels:
         task_status = str(channel.get("task_status") or "unknown")
+        count = "" if str(channel.get("id")).startswith("task:") else f' · {int(channel.get("message_count") or 0)} msg'
         task_links.append(
             f'<li><a class="task-link" '
             f'href="#panel-{_panel_slug(str(channel.get("id") or ""))}" '
@@ -1464,32 +1533,31 @@ def _chat_html(payload: dict[str, Any]) -> str:
             f'<span class="task-id">{_esc(str(channel.get("task_id") or "")[:14])}</span>'
             f'<span class="pill status-{_panel_slug(task_status).lower()}">{_esc(task_status)}</span>'
             f'<span class="task-title">{_esc(channel.get("task_title") or channel.get("name"))}</span>'
-            f'<span class="assignee">{_esc(channel.get("assignee") or "Unassigned")} · '
-            f'{int(channel.get("message_count") or 0)} msg</span></a></li>'
+            f'<span class="assignee">{_esc(_chat_name(scenario, channel.get("assignee") or "Unassigned"))}{count}</span></a></li>'
         )
     agent_rows = "".join(
         '<li class="agent-row">'
-        f'<span class="avatar" style="--hue:{int(agent.get("hue") or 210)}">{_esc(agent.get("initials") or "?")}</span>'
-        f'<span class="agent-name">{_esc(agent.get("name") or "")}</span>'
+        f'{_agent_icon(label)}<span class="agent-name">{_esc(label)}</span>'
         f'<span class="agent-groups">{_esc(" · ".join(agent.get("groups") or []) or "No group")}</span>'
         "</li>"
         for agent in agents
         if isinstance(agent, dict)
+        for label in [_chat_name(scenario, agent.get("name") or "Agent")]
     )
 
     panels = []
     for index, channel in enumerate(channels):
-        panels.append(_channel_panel(channel, active=index == 0, is_task=False))
+        panels.append(_channel_panel(channel, active=index == 0, is_task=False, scenario=scenario))
     for channel in task_channels:
-        panels.append(_channel_panel(channel, active=False, is_task=True))
+        panels.append(_channel_panel(channel, active=False, is_task=True, scenario=scenario))
 
     agent_options = "".join(
-        f'<option value="{_esc(agent.get("id") or "")}">{_esc(agent.get("name") or "")}</option>'
+        f'<option value="{_esc(agent.get("id") or "")}">{_esc(_chat_name(scenario, agent.get("name") or ""))}</option>'
         for agent in agents
         if isinstance(agent, dict)
     )
     empty_channels = '<p class="empty">No collaboration channels recorded.</p>'
-    empty_tasks = '<p class="empty">No task channels recorded.</p>'
+    empty_tasks = '<p class="empty">No tasks recorded.</p>'
     empty_agents = '<p class="empty">No agents recorded.</p>'
     sidebar_channels = "".join(channel_links) or empty_channels
     sidebar_tasks = "".join(task_links) or empty_tasks
@@ -1499,25 +1567,29 @@ def _chat_html(payload: dict[str, Any]) -> str:
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{_esc(run_id)} · Run Workspace</title>"
+        f"<title>{_esc(run_id)} · Chat</title>"
         f"<style>{_CSS}</style></head><body>"
         '<div class="app">'
         '<aside class="sidebar">'
         '<div class="run-head">'
+        f'<a class="run-back" aria-label="Back to Run" href="/quick-start.html#run/{quote(str(run_id), safe="")}">Back</a>'
         '<div class="run-id-label">Run ID</div>'
         f'<h1 class="run-id">{_esc(run_id)}</h1>'
         '<div class="run-meta">'
         f'<span class="badge badge-scenario" title="Scenario">{_esc(scenario)}</span>'
         f'<span class="pill status-{_panel_slug(str(status)).lower()}">{_esc(status)}</span>'
         "</div>"
-        '<a class="trace-link" href="./trace.html">Trace Viewer →</a>'
+        '<a class="trace-link" href="./trace.html">Trace</a>'
+        f'{activity_link}'
         "</div>"
-        f'<section class="side-block"><h2>Channels <span class="side-count">{int(summary.get("channels") or 0)}</span></h2>'
+        '<nav class="side-scroll" aria-label="Channels, tasks and agents" tabindex="0">'
+        f'<section class="side-block"><h2>Channels <span class="side-count">{len(channel_links)}</span></h2>'
         f'<ul class="side-list">{sidebar_channels}</ul></section>'
-        f'<section class="side-block"><h2>Task Channels <span class="side-count">{int(summary.get("task_channels") or 0)}</span></h2>'
+        f'<section class="side-block"><h2>Tasks <span class="side-count">{len(task_links)}</span></h2>'
         f'<ul class="side-list">{sidebar_tasks}</ul></section>'
         f'<section class="side-block"><h2>Agents <span class="side-count">{int(summary.get("agents") or 0)}</span></h2>'
         f'<ul class="side-list">{sidebar_agents}</ul></section>'
+        "</nav>"
         "</aside>"
         '<main class="workspace">'
         '<div class="workspace-topbar">'
@@ -1536,7 +1608,7 @@ def _chat_html(payload: dict[str, Any]) -> str:
 
 
 def generate_chat_html(run_dir: Path) -> Path:
-    """Write a self-contained Raft-style workspace view for one Run."""
+    """Write the standalone Chat page for one run."""
     run_dir = Path(run_dir)
     if not _regular_file(run_dir / "state.json") and _event_source(run_dir) is None:
         raise FileNotFoundError(f"No Run state or events were found in {run_dir}")
@@ -1547,7 +1619,7 @@ def generate_chat_html(run_dir: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Trace viewer
+# Trace
 # ---------------------------------------------------------------------------
 def _default_viewer_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "frontend" / "viewer"
@@ -1555,7 +1627,7 @@ def _default_viewer_dir() -> Path:
 
 def _copy_viewer_assets(viewer_dir: Path, destination: Path) -> None:
     if destination.is_symlink():
-        raise ValueError("The Trace viewer asset directory must not be a symbolic link.")
+        raise ValueError("The Trace asset directory must not be a symbolic link.")
     destination.mkdir(parents=True, exist_ok=True)
     for name in VIEWER_ASSETS:
         source = viewer_dir / name
@@ -1601,12 +1673,12 @@ def _trace_page(template: str, run_dir: Path) -> str:
 
 
 def generate_trace_html(run_dir: Path, *, viewer_dir: Path | None = None) -> Path:
-    """Write the standalone Trace Viewer page for one Run."""
+    """Write the standalone Trace page for one Run."""
     run_dir = Path(run_dir)
     viewer = Path(viewer_dir) if viewer_dir is not None else _default_viewer_dir()
     index = viewer / "index.html"
     if not _regular_file(index):
-        raise FileNotFoundError(f"Trace viewer template not found: {index}")
+        raise FileNotFoundError(f"Trace template not found: {index}")
     template = index.read_text(encoding="utf-8")
     output = _artifacts_dir(run_dir) / "trace.html"
     _copy_viewer_assets(viewer, output.parent / VIEWER_DIR_NAME)
@@ -1646,7 +1718,7 @@ def ensure_run_html_artifacts(
     if _regular_file(state) or source is not None:
         # The controller log is the incremental source; using it for the cache
         # signature avoids re-reading a large merged snapshot on every export.
-        signature_paths = [state]
+        signature_paths = [state, run_dir.parent.parent / "state" / "web-runs" / run_dir.name / "status.json"]
         if _regular_file(controller):
             signature_paths.append(controller)
         elif source is not None:
@@ -1749,7 +1821,7 @@ def inspect_run_bundle(
         agents.append({"id": agent_id, "name": agent.get("name") or agent_id, "groups": groups})
     agents.sort(key=lambda agent: str(agent.get("name")).lower())
 
-    task_summary = _task_summary_from_state(state)
+    task_summary = web_status.get("selected_tasks") or _task_summary_from_state(state)
     status_value = web_status.get("status")
     if not isinstance(status_value, str) or not status_value:
         total = task_summary["total"]

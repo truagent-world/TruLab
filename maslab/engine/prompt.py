@@ -155,6 +155,12 @@ def _tools_path(controller) -> Path:
     return Path(__file__).resolve().parents[1] / "runtime" / "tools.py"
 
 
+def _socket_path(controller):
+    env = getattr(controller, "env", None)
+    root = env.data_root if isinstance(env, RunEnvironment) else controller.registry.directory
+    return shlex.quote(str(root / "tools.sock"))
+
+
 def _raft_member_ids(controller, cid, state):
     try:
         rows = controller.client.agent_members(cid)
@@ -345,7 +351,7 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
     mounted = [str(path) for path in readonly]
     sandbox = str(getattr(run, "cwd", "") or "")
     tools_path = _tools_path(controller)
-    sock = shlex.quote(str(controller.registry.directory / "tools.sock"))
+    sock = _socket_path(controller)
     tool = f"/usr/bin/python3 {shlex.quote(str(tools_path))} {sock}"
     adhoc = ((state.get("config") or {}).get("adhoc_channels") or "off")
     briefing = (state.get("config") or {}).get("briefing") or ""
@@ -441,7 +447,7 @@ def build_claim_prompt(controller, aid, state, *, opened, fsm):
     limit = fsm.max_claims_per_turn
     cap = f"{limit} 个" if limit is not None else "不限"
     tools_path = _tools_path(controller)
-    sock = shlex.quote(str(controller.registry.directory / "tools.sock"))
+    sock = _socket_path(controller)
     tool = f"/usr/bin/python3 {shlex.quote(str(tools_path))} {sock}"
     lines = []
     for task in opened:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -85,7 +86,10 @@ def _loop(
     duration: float | None = None,
     idle_timeout: float | None = None,
     non_interactive: bool = False,
+    headless_wait: Callable[[threading.Event, float], None] | None = None,
 ) -> None:
+    if headless_wait is not None and (duration is None or idle_timeout is not None):
+        raise ValueError("A custom wait requires a duration and replaces the idle timeout.")
     if duration is not None and duration <= 0:
         raise ValueError("duration 必须大于 0")
     if idle_timeout is not None and idle_timeout <= 0:
@@ -121,7 +125,9 @@ def _loop(
     try:
         if headless:
             try:
-                if idle_timeout is None:
+                if headless_wait is not None:
+                    headless_wait(stop, duration)
+                elif idle_timeout is None:
                     stop.wait(timeout=duration)
                 else:
                     start_ts = time.monotonic()

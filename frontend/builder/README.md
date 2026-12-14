@@ -9,14 +9,12 @@ The builder is a five-step English flow: `Scenario -> Agents -> World -> Tasks -
 1. **Scenario**: pick a Scenario or one of its nested Cases from the catalog, or choose `Create Custom Scenario`, then name it and write the shared briefing.
 2. **Agents**: define the actors, their optional roles, groups and initial enabled state.
 3. **World**: configure the optional SQLite database, managed files, workspaces and read-only mounts.
-4. **Tasks**: write tasks, assignment rules, acceptance criteria and optional delivery files; tune channels and timed events under Advanced.
+4. **Tasks**: select tasks for this run and edit the task cards. Use Channels, Events and Rules to configure collaboration and delivery.
 5. **Run**: choose harness, provider and model, check the environment, then start the run, save the Scenario or Case, or download the package.
 
-The **Basic path uses three primitives**: agents, a world and tasks. Every optional capability (Groups, Database Rules, Dynamic File Collections, Git Branch, External Mounts, Collaboration Channels, Timed Events) lives in a collapsed `Advanced Settings` panel, so the common path stays short without hiding functionality. Opening a panel changes nothing until a field is edited.
+**Choose a scenario** shows Open Library, Retail Operations and Scientific Research in homepage order, followed by locally saved scenarios. Quick Start filters the response from `GET /api/scenarios` for both the catalog and the case parent selector. Search by display name, ID, title or description. Matching cases expand their parent rows automatically. Hover over a scenario or focus it with the keyboard to reveal Open. Select the row to open it directly. Select the case count to browse saved cases. The Run step also counts scheduled tasks. If the catalog is unavailable, the bundled Open Library example stays available for preview.
 
-**The catalog is dynamic.** `GET /api/scenarios` lists every local Scenario (the built-in examples and every user-saved Scenario) together with its nested Cases. Clicking a Scenario card expands an accordion Cases panel: `Open Scenario` loads the parent package, and each Case row loads `GET /api/scenarios/<scenario>/cases/<case>` and enters Case editing mode (`Case · <scenario>/<case>` in the header and session note). A Scenario with no Cases shows `No cases yet. Open this scenario and save as a case from the Run step.` Search filters Scenarios by name, title and description, and also by nested Case name and title. When the catalog service is unreachable (static hosting or a non-JSON 404), the UI falls back to the single packaged Open Library card so static preview still works.
-
-**Open Library is the only bundled example scenario.** It ships five librarian roles, a live SQLite catalog, managed files, a trusted L2 WorldHandler and timed events. Its World step uses the exact same editable `Database`, `Files`, `Workspaces` and `Mounts` controls as every other Scenario, including per-file visibility, read/write/append permissions and collections. It is also the only Scenario that shows the `Example Tasks` gallery; custom scenarios and Cases never show a task-template gallery. Every other scenario starts empty from `Create Custom Scenario`; there is no placeholder catalog and no second preset path.
+**Open Library is the only example bundled for offline preview.** It ships five librarian roles, a live SQLite catalog, managed files, a trusted L2 WorldHandler and timed events. Its World step uses the exact same editable `Database`, `Files`, `Workspaces` and `Mounts` controls as every other Scenario, including per-file visibility, read/write/append permissions and collections. Choose `Create Custom Scenario` to start with an empty draft.
 
 The loader (`draftFromBundle` in `bundle.mjs`) maps ANY local Scenario or Case bundle into the same editable draft and records provenance on `draft.origin` (`{kind, scenario, case}`) and `draft.scenarioRef` (`<scenario>` or `<scenario>/<case>`). It preserves the untouched package assets (`world/` seeds, SQLite database, `events/` payloads, `world/handler.py`) when saving or running. Scenario-declared rules the five-step UI does not expose stay read-only and round-trip unchanged: a trusted `world/handler.py`, task machine states and transitions, task templates, `template` + `params` tasks, world-triggered or multi-action events, row policies and collection formats.
 
@@ -32,13 +30,12 @@ The Run step has a `Save` button next to `Preview scenario.json` and `Download P
 - Effective content that duplicates an existing Scenario, the parent Scenario or a sibling Case does **not** block saving. The response carries `warnings` (`DUPLICATE_SCENARIO_CONTENT`, `DUPLICATE_PARENT_CONTENT`, `DUPLICATE_CASE_CONTENT`) and the Run page shows `Saved <ref> (Warning: ...)` prominently.
 - On success the draft origin and `scenarioRef` move to the saved target, the cached catalog is refreshed, and the per-Scenario Run Artifact list is refreshed.
 
-## Run Artifacts
+## Run History
 
-The Run page keeps a clean **Saved Runs & Artifacts** manager instead of an inline activity wall:
+During a run, use the status bar to track progress, open **Chat** or **Trace**, or stop the run early. After the run, open **Run History**.
 
-- A **Live Run Status Bar** appears only while the active run is `queued`, `initializing` or `running`. It shows the status, `run_id`, model, `done / total tasks`, `Stop Run`, and direct links to `Raft Chat (.html) ↗` and `Trace Viewer (.html) ↗`.
-- **Saved Runs & Artifacts** filters by `Current Scenario / Case` (the default when the draft has a scenario reference) or `All Runs`, and has a `Refresh` button. Each card shows the `run_id`, status badge, scenario badge, `done / total tasks`, formatted bundle size (KB/MB) and timestamp.
-- Every card links to `/runs/<id>/chat.html` (Raft-style HTML chat) and `/runs/<id>/trace.html` (standalone Trace Viewer HTML), and lists downloadable bundle files (`files/...`, `report.md`, `trace/merged.json`, `events.jsonl`, `state.json`) under `Other Artifacts (<count>)` with sizes.
+- **Current** shows full cards for the active scenario or case. Select **Chat** to follow discussions and **Trace** to inspect actions. Select the token or file count for a usage breakdown or downloads.
+- **All Runs** lists run IDs and update times across scenarios, newest first. Select a row to view the same details in place.
 - `Delete Run` confirms first, then calls `DELETE /api/runs/<id>` with `X-Quickstart-Request: 1` and refreshes the list. It deletes the whole bundle (`runs/<id>` and `state/web-runs/<id>`) and is disabled while the worker is active.
 - `POST /api/runs` now sends `scenario_ref` so every run is associated with its Scenario or `<scenario>/<case>` Case and can be filtered later.
 
@@ -54,9 +51,9 @@ There is exactly one optional `.py` file per scenario, covering both layers:
 - **L2** is one optional `WorldHandler` subclass using the `maslab.world_sdk` decorators (`@action`, `@query`, `@guard`, `@invariant`). It is packed as `world/handler.py`, referenced by `config.world.handler`, and runs only when the server is started with `--allow-custom-handler`.
 - **Precedence is absolute**: Custom Code values always win over UI selections on conflict. `world` and `task_templates` merge recursively; a nested `None` deletes a UI-generated entry; list/atomic sections are replaced as a whole.
 
-Only the settings the editable controls cannot express remain in a single collapsed `Defined in Code` panel at the bottom of the World and Tasks steps: non-UI database table keys (`insert_by`, `update_by`, `delete_by`, `row_policy`, `columns`), non-UI file/collection keys, `world.settings`, a custom `task_machine`, `task_templates`, template/tagged tasks and non-UI events — plus the clean structured `WorldHandler` summary (`class_name`, `actions`, `queries`, `guards`, `invariants`). The panel is JSON only (`<pre class="code-json">`), never Python source, and it is not rendered when a step has no residual rules. The `Custom Code` button in the top-right bar shows a wrench icon whenever the scenario or Case contains Custom Code: a `WorldHandler`, non-UI `Defined in Code` rules, an uploaded Custom Code `.py` file or event payloads. Pure-UI drafts, including Open Library before any Custom Code is attached, show no wrench.
+The World step shows additional database and workspace settings under **Defined in Code**. In Tasks, open **Rules** to inspect the task machine, templates and event rules. Use **Code** at the top of any step to edit the Python configuration.
 
-Without `--allow-custom-handler`, a package whose Custom Code declares an L2 handler is rejected with `CUSTOM_HANDLER_DISABLED`. `/api/health` reports the current `capabilities.custom_handler` value so the UI can warn before submission. `capabilities.custom_scenarios` and `capabilities.custom_code` are always true.
+Without `--allow-custom-handler`, a package whose Custom Code declares an L2 handler is rejected with `CUSTOM_HANDLER_DISABLED`. `/api/health` reports the current `capabilities.custom_handler` value so Quick Start can disable Start until the server supports the package. A failed environment check also disables Start. Follow the Troubleshooting link to the User Guide and use Environment to retry. `capabilities.custom_scenarios` and `capabilities.custom_code` are always true.
 
 ## Files
 

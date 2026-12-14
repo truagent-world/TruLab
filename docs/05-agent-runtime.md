@@ -17,7 +17,7 @@ Agent Runtime 是平台唯一允许“可替换”的部件。平台负责环境
 启动 `python3 -m maslab.web --port 8766`，在 Quick Start 的 Run 步骤中：
 
 1. 选择 harness：**Pi** 或 **dsh**。
-2. 选择模型：Pi 支持 DeepSeek、Kimi、Google Gemini、OpenAI，模型名称由服务端维护的下拉菜单提供，切换服务商时自动选择默认模型；dsh 沿用 headless profile，仅使用 DeepSeek。
+2. 选择模型：Pi 支持 DeepSeek、Kimi、Google Gemini、OpenAI，模型名称由服务端维护的下拉菜单提供，切换服务商时自动选择默认模型；dsh 支持 DeepSeek 的 `deepseek-flash` 和 `deepseek-v4-pro`，所选模型只写入本次实验的 headless profile。已有环境需要更新 sandbox helper 才能接收 `--dsh-model` 参数。
 3. 填入所选服务商的 API Key，检查环境后启动。
 
 本次运行的所有 Agent 共用所选 harness、模型与 Key，各自保留独立会话。切换服务商会清空已填 Key，避免把凭据发送到错误的服务商。历史记录会保存该次运行的 harness 与模型。平台仅接入内置服务商的官方 API，自定义 API 地址不开放。
@@ -28,13 +28,15 @@ Pi 由本机操作者安装并固定版本：
 npm install -g @earendil-works/pi-coding-agent@1.8.0
 ```
 
-Pi 需要 Node >= 22.19，且隔离用户必须能够访问 `pi` 与 Node。隔离环境首次配置运行：
+Pi 需要 Node >= 22.19，且隔离用户必须能够访问 `pi` 与 Node。使用 Python 3.11+ 时，在项目根目录开启临时授权会话。
 
 ```bash
-python3 -m maslab.web --setup --port 8766
+python3 -m maslab.web --session-admin --port 8766
 ```
 
-该命令安装与仓库一致的隔离 helper，并把本机管理员密码保存在 `state/admin-password`（mode 0600），不会发送给模型。之后普通用户只需填写模型 Key。
+按终端提示完成 sudo 验证。程序会安装或更新沙箱工具，管理员密码不会写入文件。保持终端开启，进入 [Open Library 运行页](http://localhost:8766/quick-start.html#open-library/run)，填写模型 API Key，检查通过后点击 Start。授权过期时回到同一终端按回车续期，Ctrl+C 结束服务与授权。
+
+旧版 `--setup` 会把管理员密码明文保存到 `state/admin-password`。临时会话不读取该文件。
 
 ### CLI 按角色绑定
 

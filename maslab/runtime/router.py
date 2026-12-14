@@ -10,6 +10,7 @@ from pathlib import Path
 
 from maslab.runtime.adapters import ProcessRuntime
 from maslab.runtime.harness import DshHarness
+from maslab.runtime.catalog import DSH_MODELS
 from maslab.runtime.interface import AgentRuntime
 
 
@@ -37,8 +38,11 @@ def validate_config(value):
             for field in ('provider', 'model', 'key_env'):
                 if not isinstance(item.get(field), str) or not item[field].strip():
                     raise ValueError('Pi 需要 provider、model 和 key_env')
-        if kind == 'dsh' and any(k in item for k in ('command', 'provider', 'model', 'key_env')):
-            raise ValueError('dsh 使用现有 headless profile；不接受模型或启动命令覆盖')
+        if kind == 'dsh':
+            if any(k in item for k in ('command', 'provider', 'key_env')):
+                raise ValueError('dsh uses the installed DeepSeek runtime.')
+            if 'model' in item and item['model'] not in DSH_MODELS:
+                raise ValueError('Unsupported dsh model.')
         for field in ('credential_env', 'key_env'):
             if field in item and (not isinstance(item[field], str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*_API_KEY', item[field])):
                 raise ValueError(field + ' 必须是以 _API_KEY 结尾的环境变量名')
@@ -93,7 +97,7 @@ class RuntimeRouter:
         with self._lock:
             if aid not in self.adapters:
                 spec = self.spec(aid)
-                self.adapters[aid] = DshHarness(timeout=spec.get('timeout', self.timeout), runtime=self.runtime) if spec['kind'] == 'dsh' else ProcessRuntime({**({'timeout': self.timeout} if self.timeout is not None else {}), **spec})
+                self.adapters[aid] = DshHarness(timeout=spec.get('timeout', self.timeout), runtime=self.runtime, default_model=spec.get('model')) if spec['kind'] == 'dsh' else ProcessRuntime({**({'timeout': self.timeout} if self.timeout is not None else {}), **spec})
                 if self._stopped:
                     self.adapters[aid].cancel_all()
             return self.adapters[aid]

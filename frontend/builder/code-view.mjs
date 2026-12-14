@@ -49,7 +49,11 @@ export function renderCodePanel(draft, step, uploads = new Map()) {
   const badge = edited
     ? '<span class="code-badge from-code">From Code</span>'
     : '<span class="code-badge preset">Preset</span>';
-  return `<details class="code-defined-panel"><summary><span class="code-defined-heading">Defined in Code · JSON (${esc(label)})</span><span class="code-badges">${badge}</span></summary><div class="code-defined-body"><p class="code-defined-help">Settings not expressible via UI controls. Download the current .py file in Custom Code to edit them locally.</p><pre class="code-json">${esc(JSON.stringify(payload, null, 2))}</pre></div></details>`;
+  if (step === 3) {
+    return `<div class="block-head"><h3>Defined in Code · JSON (${esc(label)})</h3>${badge}</div>
+      <pre class="code-json">${esc(JSON.stringify(payload, null, 2))}</pre>`;
+  }
+  return `<details class="code-defined-panel"><summary><span class="code-defined-heading">Defined in Code · JSON (${esc(label)})</span><span class="code-badges">${badge}</span></summary><div class="code-defined-body"><p class="code-defined-help">To edit these rules, select Code and download the Python file.</p><pre class="code-json">${esc(JSON.stringify(payload, null, 2))}</pre></div></details>`;
 }
 
 // Kept for callers that only need the structured handler summary.

@@ -16,7 +16,8 @@ import threading
 import time
 from pathlib import Path
 
-from maslab.runtime.environment import AgentRun, kill_privileged
+from maslab.runtime.environment import AgentRun, kill_privileged, session_admin
+from maslab.runtime.catalog import DSH_MODELS
 from maslab.protocol.models import HarnessResult
 from maslab.protocol.runtime_config import DEFAULT_DISABLED_PLUGINS, RuntimeConfig
 
@@ -26,7 +27,7 @@ DSH_BIN = (
 PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
-def render_cordis_patch(disabled_plugins: tuple[str, ...] | list[str]) -> str:
+def render_cordis_patch(disabled_plugins: tuple[str, ...] | list[str], model: str | None = None) -> str:
     """Render a Cordis profile patch disabling specified dsh plugins."""
     lines = ["# Managed by maslab: disable external web access and built-in dsh subagent tools."]
     for plugin_id in disabled_plugins:
@@ -34,14 +35,18 @@ def render_cordis_patch(disabled_plugins: tuple[str, ...] | list[str]) -> str:
             raise ValueError(f"invalid dsh plugin id: {plugin_id!r}")
         lines.append(f"- id: {plugin_id}")
         lines.append("  disabled: true")
+    if model:
+        if model not in DSH_MODELS:
+            raise ValueError("Unsupported dsh model.")
+        lines.extend(["- id: agent-default-model", "  config:", "    provider: deepseek-official", f"    model: {model}"])
     return "\n".join(lines) + "\n"
 
 
-def write_cordis_patch(dsh_home: Path, disabled_plugins: tuple[str, ...] | list[str]) -> Path | None:
+def write_cordis_patch(dsh_home: Path, disabled_plugins: tuple[str, ...] | list[str], model: str | None = None) -> Path | None:
     """Write profiles/headless/cordis.patch.yml inside a non-privileged dsh_home."""
-    if not disabled_plugins:
+    if not disabled_plugins and not model:
         return None
-    content = render_cordis_patch(disabled_plugins)
+    content = render_cordis_patch(disabled_plugins, model)
     profiles = dsh_home / "profiles"
     headless = profiles / "headless"
     patch = headless / "cordis.patch.yml"
@@ -80,7 +85,9 @@ class DshHarness:
         *,
         disabled_plugins: tuple[str, ...] | None = None,
         runtime: RuntimeConfig | None = None,
+        default_model: str | None = None,
     ) -> None:
+        self.default_model = default_model
         self.binary = binary or (DSH_BIN if os.path.isfile(DSH_BIN) else "dsh")
         if timeout is None and runtime is not None:
             timeout = runtime.harness_timeout_seconds
@@ -123,8 +130,9 @@ class DshHarness:
         event_sink=None,
     ) -> HarnessResult:
         _require_executable(self.binary, "DeepSeek harness (dsh)")
-        if model:
-            raise HarnessError("dsh headless 没有模型参数，模型使用这个 harness profile 里的默认模型")
+        model = model or self.default_model
+        if model and model not in DSH_MODELS:
+            raise HarnessError("Unsupported dsh model.")
         api_key = self.api_keys.get(agent_id)
         if run is None:
             workspace.mkdir(parents=True, exist_ok=True)
@@ -140,7 +148,7 @@ class DshHarness:
             home = (dsh_home if dsh_home is not None else workspace / ".dsh").resolve()
             workspace = workspace.resolve()
             home.mkdir(parents=True, exist_ok=True)
-            write_cordis_patch(home, self.disabled_plugins)
+            write_cordis_patch(home, self.disabled_plugins, model)
             extra_env = {"DSH_HOME": str(home)}
             full = command
             expose_key = True
@@ -169,6 +177,8 @@ class DshHarness:
             askpass = os.environ.get("SUDO_ASKPASS")
             extra_env = {"SUDO_ASKPASS": askpass} if askpass else None
             launch_kwargs = {"disabled_plugins": self.disabled_plugins} if self.disabled_plugins else {}
+            if model:
+                launch_kwargs["dsh_model"] = model
             full = run.launch(
                 command,
                 key_file,
@@ -484,7 +494,8 @@ def _run(
                 cwd=workspace,
                 env=env,
                 text=True,
-                start_new_session=True,
+                # Preserve the terminal sudo ticket while keeping group cancellation.
+                **({"process_group": 0} if session_admin() else {"start_new_session": True}),
             )
         except OSError as exc:
             raise HarnessUnavailable(str(exc)) from exc

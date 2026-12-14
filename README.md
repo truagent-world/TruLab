@@ -1,6 +1,8 @@
-# Tru Agent（Context-server）
+# TruAgent
 
-**Tru Agent**（仓库名 `Context-server`，CLI 包名 `maslab`）是 Agentic AI 技术栈中的**环境层（The Environment Layer for the Agentic AI Stack）**。它把真实生产协作建模为可声明、可隔离、可复现的实验世界，让多个 Agent 在贴近真实业务逻辑的环境中协作、竞争与决策，并把全过程沉淀为可审计、可回放的运行轨迹。
+TruAgent 是一个多智能体实验环境平台。你可以给多个 Agent 分配任务，让它们在同一个环境中协作，再通过对话和操作记录核对结果。
+
+[第一次运行实验](docs/guide/GUIDELINE.md) · [查看示例](docs/guide/openlibrary.md)
 
 > **完整用户手册**：[docs/README.md](docs/README.md) — [01 设计理念](docs/01-design-philosophy.md) · [02 整体架构](docs/02-overall-architecture.md) · [03 内核设计](docs/03-kernel-design.md) · [04 场景构建与转换协议](docs/04-scenario-protocol.md) · [05 Agent Runtime 接入](docs/05-agent-runtime.md) · [06 场景示例与模板](docs/scenarios/README.md)
 
@@ -11,7 +13,7 @@
 **前置条件**
 
 - **Python 3.9+**：内核是纯标准库实现，零第三方 Python 包依赖（含内置 `sqlite3`）。
-- **实时实验另需**：本地 Raft 协作服务、Agent Runtime（`dsh` / `Pi` 或自定义 Agent）、`git` 与 `zstd`，以及创建隔离账号所需的本地管理员权限。仅做 Web 预览、场景校验与静态管理时不需要这些实时依赖。
+- **实时实验另需**：本地 Raft 协作服务、Git、Agent Runtime（Pi、dsh 或自定义 Agent）和创建隔离账号所需的本地管理员权限。dsh 还需要 `zstd`。临时授权模式需要 Python 3.11+。
 
 ```bash
 ./setup.sh                  # 创建 .venv、校验依赖并输出就绪报告
@@ -30,7 +32,8 @@ pnpm install
 ### 2. Web 前端模式（TruAgent）
 
 ```bash
-python3 -m maslab.web --port 8766          # 也可运行 ./setup.sh --web
+python3 -m maslab.web --session-admin --port 8766  # 临时授权，保持终端开启，不保存管理员密码
+python3 -m maslab.web --port 8766          # 仅预览时可用，也可运行 ./setup.sh --web
 python3 -m maslab.web --port 8766 --allow-custom-handler   # 运行自带 L2 WorldHandler 的自定义场景时追加
 ```
 
@@ -39,11 +42,11 @@ python3 -m maslab.web --port 8766 --allow-custom-handler   # 运行自带 L2 Wor
 
 在 Web UI 中你可以：
 
-- 浏览全部本地 Scenario 及其嵌套 Case，按 `<scenario>/<case>` 打开编辑。
+- 选择 Open Library、Retail Operations、Scientific Research 或本地保存的场景和 Case。
 - 以三原语为核心可视化配置场景，并按需展开 Groups、Database Rules、Git Branch、External Mounts、Channels、Timed Events 等高级设置。
 - 下载、本地编辑并上传单一 `Custom Code`（`.py`）文件，用 L1 规则与 L2 `WorldHandler` 扩展场景。
 - 将当前草稿保存为 Scenario 或 Case。
-- 直接发起运行，并在 Run 页打开独立的 `Raft Chat (.html)` 与 `Trace Viewer (.html)`，或管理、删除整个 Run 产物包。
+- 在 **Run** 页启动实验。打开 **Chat** 查看任务讨论，打开 **Trace** 查看消息交接和读写记录。运行结束后，可在 **Run History** 查看结果或下载文件。
 
 接口、Custom Code 端点与安全边界详见 [frontend/builder/API.md](frontend/builder/API.md)。
 

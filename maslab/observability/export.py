@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from maslab.runtime.environment import session_admin
 from maslab.observability.format import load
 from maslab.observability.merge import attempts, merge, TYPES, redact
 
@@ -51,7 +52,7 @@ def _matches_session(path, root, required):
 def collect_native(controller, root, *, sudo_read=False):
     required={a['session_id'] for a in attempts(controller['events'])}
     if not required:return {}
-    root=Path(root).resolve();prefix=['sudo','-A'] if sudo_read else []
+    root=Path(root).resolve();prefix=['/usr/bin/sudo', '-n' if session_admin() else '-A'] if sudo_read else []
     paths=subprocess.check_output(prefix+['/usr/bin/find',str(root),'-name','session.v4.jsonl.zstd','-type','f'],text=True,timeout=30).splitlines()
     native={};zstd=_zstd_bin()
     for name in paths:
@@ -68,7 +69,7 @@ def collect_native(controller, root, *, sudo_read=False):
     return native
 
 
-def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cached_native=None):
+def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cached_native=None, runtime_dir=None):
     directory=Path(directory);source=directory/'trace/controller.events.jsonl'
     controller=load(source)
     native=dict(cached_native or {});error=None
@@ -77,7 +78,7 @@ def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cac
         for sid,records in json.loads(native_path.read_text()).items():
             native.setdefault(sid,records)
     try:
-        native.update(collector(controller,sandbox_root(directory),sudo_read=sudo_read))
+        native.update(collector(controller,sandbox_root(runtime_dir or directory),sudo_read=sudo_read))
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         error=type(exc).__name__+': '+str(exc)
     # The source may have advanced during private-log decompression.

@@ -3,7 +3,46 @@ from __future__ import annotations
 import json
 import signal
 import sys
+import time
 from pathlib import Path
+
+
+def scenario_progress(state):
+    """Count scenario work, including future deliveries, separate from agent follow-ups."""
+    from maslab.workflow.events import has_pending_blocking_events
+    delegated = {op['id'] for op in state.get('operations', {}).values()
+                 if op.get('kind') == 'create_task' and op.get('requester_agent_id') and op.get('id')}
+    tasks = [task for tid, task in state.get('tasks', {}).items() if tid not in delegated]
+    done = sum(task.get('phase') == 'terminal' for task in tasks)
+    fired = state.get('schedule', {}).get('fired', {})
+    pending = 0
+    for event in state.get('config', {}).get('events', []):
+        if event['trigger']['type'] != 'at' or fired.get(event['id'], {}).get('count'):
+            continue
+        # Event actions can commit before the scheduler records the firing.
+        offset = state.get('operations', {}).get(f"event:{event['id']}:1", {}).get('completed_steps', 0)
+        pending += sum(a['type'] == 'task_create' for a in event['actions'][offset:])
+    total = len(tasks) + pending
+    complete = total > 0 and done == total and not has_pending_blocking_events(state)
+    return {'done': done, 'total': total}, complete
+
+
+def wait_for_tasks(session, stop, duration, status):
+    """Use the web time limit as a ceiling, independent of chat activity."""
+    deadline = time.monotonic() + duration
+    previous = None
+    while not stop.is_set():
+        progress, complete = scenario_progress(session.registry.read())
+        remaining = deadline - time.monotonic()
+        if complete or remaining <= 0:
+            session.auto_run = False
+            stop.set()
+            status('finalizing', selected_tasks=progress)
+            return
+        if progress != previous:
+            status('running', selected_tasks=progress)
+            previous = progress
+        stop.wait(min(0.25, remaining))
 
 
 def main():
@@ -37,7 +76,13 @@ def main():
         temporary.write_text(json.dumps(payload, ensure_ascii=False))
         temporary.replace(target)
 
+    staged = False
+    cancelled = False
     def stop(*_):
+        nonlocal cancelled
+        if cancelled:
+            return
+        cancelled = True
         raise KeyboardInterrupt()
 
     signal.signal(signal.SIGTERM, stop)
@@ -52,6 +97,11 @@ def main():
         harness = for_run(run, request.get('runtimes'))
         session = RunController(connect(), harness, run, create=True, read_secret=no_prompt)
         stage = "Preparing the sandbox environment"
+        from maslab.runtime.environment import RunEnvironment
+        if sys.platform == 'darwin' and isinstance(session.env, RunEnvironment):
+            session.env.stage_web_sandbox()
+            staged = True
+            session.observer.runtime_dir = session.env.data_root
         note = session.prepare_admin()
         if note:
             raise RuntimeError(note)
@@ -74,13 +124,14 @@ def main():
                 session.harness.set_api_key(aid, key)
         stage = 'Running the agents'
         status('running')
-        _loop(session, non_interactive=True, duration=request['duration'], idle_timeout=30)
+        _loop(session, non_interactive=True, duration=request['duration'],
+              headless_wait=lambda stop, duration: wait_for_tasks(session, stop, duration, status))
         session._halt_agents()
-        from maslab.workflow.events import has_pending_blocking_events
-        state = session.registry.read()
-        tasks = list(state.get('tasks', {}).values())
-        complete = bool(tasks) and not has_pending_blocking_events(state) and all(t.get('phase') == 'terminal' for t in tasks)
-        status('completed' if complete else 'incomplete', message='' if complete else 'Scheduling ended with unfinished tasks.')
+        if cancelled:
+            raise KeyboardInterrupt()
+        progress, complete = scenario_progress(session.registry.read())
+        status('completed' if complete else 'incomplete', selected_tasks=progress,
+               message='' if complete else 'The time limit was reached before all scheduled work finished.')
     except KeyboardInterrupt:
         status('cancelled', message='Run stopped.')
     except Exception as exc:
@@ -91,6 +142,8 @@ def main():
     finally:
         if session:
             session._halt_agents()
+        if staged:
+            session.env.archive_web_sandbox(run)
         if (run / 'trace/controller.events.jsonl').exists():
             try:
                 from maslab.observability.export import export_snapshot
