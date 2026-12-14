@@ -1575,9 +1575,7 @@ function decodeEscape(source, index) {
   return {text: '\\' + next, next: index + 2};
 }
 
-// Clear the attached Custom Code and its event payloads.  The hydrated UI
-// values stay editable; only the edited marker resets so the top-right wrench
-// disappears.
+// Clear the Python attachment and event files. Keep the merged form values.
 export function clearCustomCode(draft) {
   if (!draft || typeof draft !== 'object') throw new Error('A draft is required.');
   draft.customCode = null;

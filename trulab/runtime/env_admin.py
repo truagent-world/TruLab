@@ -9,8 +9,8 @@ saved on first install. It never opens a shell.
 
 Account commands stay on POSIX names. macOS uses sysadminctl and
 dseditgroup; Linux uses useradd, groupadd, usermod, and gpasswd.
-Paths have to stay inside the lab user's home, not a platform-specific
-prefix.
+Controller paths stay in the lab user's home. On macOS only the live
+sandbox tree can also use an owner-checked direct child of /Users/Shared.
 
 Each agent gets one OS account, one private group, and one sandbox under
 env_root/sandboxes. Readonly workspaces live under env_root/workspaces_ro
@@ -115,11 +115,22 @@ def _dispatch(command: str, argv: list[str]) -> None:
         raise AdminError("未知子命令")
 
 
+def _runtime_root(path: Path, lab: pwd.struct_passwd) -> Path:
+    """Permit only the operator's private web runtime directory outside home."""
+    if (sys.platform == "darwin" and path.parent == Path("/Users/Shared")
+            and re.fullmatch(rf"\.trulab-{lab.pw_uid}-[a-z0-9_]{{8,32}}", path.name)):
+        info = path.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != lab.pw_uid
+                or stat.S_IMODE(info.st_mode) != 0o711 or path.resolve() != path):
+            raise AdminError("Invalid web sandbox directory")
+        return path
+    return _contained(path, Path(lab.pw_dir))
+
+
 def ensure_agent(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
-    home = Path(lab.pw_dir)
-    env_root = _contained(args.env_root, home)
-    data_root = _contained(args.data_root, home)
+    env_root = _runtime_root(args.env_root, lab)
+    data_root = _runtime_root(args.data_root, lab)
     if env_root not in (data_root / "env", data_root):
         raise AdminError("环境目录不在数据目录里")
     name = _segment(args.agent_name)
@@ -131,7 +142,7 @@ def ensure_agent(args: argparse.Namespace) -> None:
 def stage_workspace_ro(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
     home = Path(lab.pw_dir)
-    env_root = _contained(args.env_root, home)
+    env_root = _runtime_root(args.env_root, lab)
     ws_id = _segment(args.ws_id)
     src = _contained(args.src, home) if args.src is not None else None
     with _State(args.state, lab) as state:
@@ -142,7 +153,7 @@ def stage_workspace_ro(args: argparse.Namespace) -> None:
 def stage_workspace_shared(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
     home = Path(lab.pw_dir)
-    env_root = _contained(args.env_root, home)
+    env_root = _runtime_root(args.env_root, lab)
     ws_id = _segment(args.ws_id)
     src = _contained(args.src, home) if args.src is not None else None
     with _State(args.state, lab) as state:
@@ -153,7 +164,7 @@ def stage_workspace_shared(args: argparse.Namespace) -> None:
 def stage_workspace_copy(args: argparse.Namespace) -> None:
     lab = _lab(args.lab_user)
     home = Path(lab.pw_dir)
-    env_root = _contained(args.env_root, home)
+    env_root = _runtime_root(args.env_root, lab)
     ws_id = _segment(args.ws_id)
     agent_name = _segment(args.agent_name)
     src = _contained(args.src, home) if args.src is not None else None
@@ -173,18 +184,17 @@ def stage_workspace_copy(args: argparse.Namespace) -> None:
 def run_dsh(args: argparse.Namespace) -> None:
     user = _require_agent_user(args.user)
     lab = pwd.getpwuid(args.lab_uid)
-    lab_home = Path(lab.pw_dir)
-    data_root = _contained(args.data_root, lab_home)
-    env_root = _contained(args.env_root, lab_home)
+    data_root = _runtime_root(args.data_root, lab)
+    env_root = _runtime_root(args.env_root, lab)
     if env_root not in (data_root / "env", data_root):
         raise AdminError("环境目录不在数据目录里")
-    sandbox = _leaf(env_root / "sandboxes", args.home, lab_home)
+    sandbox = _leaf(env_root / "sandboxes", args.home, env_root)
     if sandbox.is_symlink():
         raise AdminError("沙盒不能是符号链接")
-    cwd = _under(env_root, _existing_dir(args.cwd, lab_home))
+    cwd = _existing_dir(args.cwd, env_root)
     if cwd != sandbox:
         raise AdminError("工作目录必须是 Agent 沙盒")
-    tmpdir = _existing_dir(args.tmpdir, lab_home)
+    tmpdir = _existing_dir(args.tmpdir, env_root)
     dsh_home = _under(sandbox / "sessions", Path(args.dsh_home))
     if tmpdir != sandbox / "tmp" or dsh_home.parent != (sandbox / "sessions").resolve():
         raise AdminError("Run 会话路径不正确")
@@ -233,8 +243,9 @@ def run_dsh(args: argparse.Namespace) -> None:
     finally:
         os.umask(previous)
     _apply_private(dsh_home, lab, user.pw_name, sandbox_gid)
-    if disable_plugins and runtime_kind == 'dsh':
-        _write_headless_patch(dsh_home, user, disable_plugins)
+    dsh_model = getattr(args, "dsh_model", None)
+    if (disable_plugins or dsh_model) and runtime_kind == 'dsh':
+        _write_headless_patch(dsh_home, user, disable_plugins, dsh_model)
     lang = args.lang if args.lang and LANG_NAME.fullmatch(args.lang) else "en_US.UTF-8"
     os.initgroups(user.pw_name, user.pw_gid)
     os.setgid(user.pw_gid)
@@ -470,6 +481,7 @@ def _run_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--lang", default="")
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--env-root", type=Path, required=True)
+    parser.add_argument("--dsh-model", choices=("deepseek-flash", "deepseek-v4-pro"))
     parser.add_argument("--disable-plugin", dest="disable_plugins", action="append", default=[])
     parser.add_argument("command", nargs=argparse.REMAINDER)
     return parser.parse_args(argv)
@@ -1024,7 +1036,7 @@ def _remove_member(user_name: str, group: str) -> None:
     )
 
 
-def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugins: list[str]) -> Path:
+def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugins: list[str], model: str | None = None) -> Path:
     profiles = dsh_home / "profiles"
     headless = profiles / "headless"
     patch = headless / "cordis.patch.yml"
@@ -1041,6 +1053,11 @@ def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugi
             raise AdminError("不支持的 dsh 插件名")
         lines.append("- id: %s" % plugin_id)
         lines.append("  disabled: true")
+    if model:
+        # This standalone helper runs independently of the installed trulab package.
+        if model not in ("deepseek-flash", "deepseek-v4-pro"):
+            raise AdminError("Unsupported dsh model.")
+        lines.extend(["- id: agent-default-model", "  config:", "    provider: deepseek-official", f"    model: {model}"])
     content = "\n".join(lines) + "\n"
     temporary = headless / (".cordis.patch.%s.tmp" % os.getpid())
     if temporary.is_symlink():

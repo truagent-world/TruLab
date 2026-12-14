@@ -13,6 +13,7 @@ from trulab.protocol.agent_interface import TOOL_USAGE
 from trulab.protocol.policy import ContextPolicy, discussion_block
 from trulab.protocol.task_machine import TaskStateMachine
 from trulab.protocol.tool_protocol import ACTIONS
+from trulab.runtime.environment import RunEnvironment
 from trulab.runtime.tools import parse_invocation
 
 
@@ -51,12 +52,20 @@ class AgentPromptTests(unittest.TestCase):
         return build_turn_prompt(self.ctrl, "a", {"id": "c"}, self.state, task=task, run=self.run,
                                  fresh=[], held_pending=pending, fsm=self.fsm)[0]
 
-    def example(self, prompt):
+    def example(self, prompt, *, socket_root=None):
         api = prompt.split("【接口协议】")[1]
         command = next(line for line in api.splitlines() if line.startswith("/usr/bin/python3 "))
         socket, payload = parse_invocation(shlex.split(command)[2:])
-        self.assertEqual(socket, str(self.ctrl.registry.directory / "tools.sock"))
+        self.assertEqual(socket, str((socket_root or self.ctrl.registry.directory) / "tools.sock"))
         return payload
+
+    def test_web_sandbox_socket_for_both_turns(self):
+        live_root = Path("/Users/Shared/staged Run").resolve()
+        self.ctrl.env = RunEnvironment(live_root, Path("/data/state"))
+        task = {"id": "t", "title": "Survey", "status": "open"}
+        claim = build_claim_prompt(self.ctrl, "a", self.state, opened=[task], fsm=self.fsm)
+        for prompt in (self.turn(), claim):
+            self.example(prompt, socket_root=live_root)
 
     def test_advertised_signatures_parse_as_real_cli_invocations(self):
         self.assertEqual(set(TOOL_USAGE), set(ACTIONS))

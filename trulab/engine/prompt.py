@@ -196,7 +196,9 @@ def _header(controller, agent, actor, config, facts, *, peers=(), **surface):
             authored.append(f"成员 {peer['name']} 的角色\n{peer['role']}")
     if authored:
         sections.append("\n".join(["【场景提供】", *authored]))
-    socket = (controller.registry.directory / "tools.sock").absolute()
+    env = getattr(controller, "env", None)
+    root = env.data_root if isinstance(env, RunEnvironment) else controller.registry.directory
+    socket = (root / "tools.sock").absolute()
     tool = shlex.join(["/usr/bin/python3", str(_tools_path(controller)), str(socket)])
     sections.append("\n".join(["【接口协议】", *interface_lines(tool, **surface)]))
     return "\n\n".join(sections) + "\n"

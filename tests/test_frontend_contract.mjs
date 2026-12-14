@@ -4,7 +4,7 @@ import {openLibraryDraft, draftFromBundle, hydrateDraft, commitCustomCodeMerge} 
 import {
   emptyDraft, uid, validate, serialize, buildManifest, buildPackageBytes, zipBytes, unzipEntries,
   showTaskGallery, presetManifestEligible, saveTargetModes, caseParent, allAgents, noAgents,
-  pruneCustomCodeResidual,
+  pruneCustomCodeResidual, quickStartCatalog, selectTask, taskCards,
 } from '../frontend/builder/model.mjs';
 import {
   applyCustomCodeOverrides, buildCurrentCustomCodePy, clearCustomCode, extractHandlerSummary, parseCustomCode, renderCustomCodeTemplate,
@@ -12,6 +12,7 @@ import {
 } from '../frontend/builder/custom-code.mjs';
 import {renderCodePanel, definedInCodeForStep} from '../frontend/builder/code-view.mjs';
 import {residualOverrides, hasNonDefaultCustomCode} from '../frontend/builder/residual.mjs';
+import {displayAgentName} from '../frontend/builder/agent-labels.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
@@ -159,6 +160,14 @@ for (const file of bundled.files) {
   assert.equal(presetManifestEligible(draft), true);
   assert.equal(showTaskGallery(draft), true);
   assert.equal(showTaskGallery(customDraft()), false);
+  assert.deepEqual(draft.agents.map(agent => displayAgentName(draft.scenarioRef, agent.name)),
+    ['Catalog Editor', 'Librarian', 'Lead Librarian', 'Import Analyst', 'Data Engineer']);
+  assert.equal(displayAgentName('openlibrary_sampled/baseline', 'LIT'), 'Librarian');
+  assert.equal(displayAgentName('other', 'LIT'), 'LIT');
+  assert.equal(draft.libraryTasks.length, 6);
+  for (const task of draft.libraryTasks) {
+    assert.ok(task.title.length <= 48 && !/\[|#|\/authors\/|[\u4e00-\u9fff]/.test(task.title), task.title);
+  }
   const result = serialize(draft, files);
   assert.equal(result.schema_version, '3.0');
   assert.ok(!('outputs' in result) && !('groups' in result.config));
@@ -167,12 +176,29 @@ for (const file of bundled.files) {
   assert.deepEqual(result.config.channels, manifest.config.channels);
   assert.deepEqual(result.config.task_machine, {...manifest.config.task_machine, max_claims_per_turn: 1});
   assert.deepEqual(result.config.tasks, manifest.config.tasks.map((task, index) => ({...task, ref: 'initial-' + index})));
-  assert.deepEqual(result.config.events, manifest.config.events.map(event => ({...event,
+  assert.deepEqual(result.config.events, manifest.config.events.map(event => ({...event, blocking: true,
     actions: event.actions.map((action, index) => action.type === 'task_create' ? {...action, ref: event.id + '-' + index} : action)})));
   assert.ok(!JSON.stringify(result).includes('world list_changes'));
   const timedTask = draft.tasks.pop();
   const edited = serialize(draft, files);
   assert.ok(!edited.config.events.flatMap(event => event.actions).some(action => action.title === timedTask.title));
+  assert.equal(edited.config.events.length, 3);
+  draft.tasks[0].title = 'My edited task';
+  for (const task of draft.libraryTasks) selectTask(draft, task.id, false);
+  assert.ok(validate(draft, files).some(error => error.message === 'Select at least one task.'));
+  for (const task of draft.libraryTasks) {
+    selectTask(draft, task.id, true);
+    assert.deepEqual(validate(draft, files), []);
+    const {tasks, events} = buildManifest(draft, files).config;
+    assert.deepEqual([...tasks, ...events.flatMap(event => event.actions.filter(a => a.type === 'task_create'))].map(t => t.ref), [task.id]);
+    assert.equal(events.length, task.id.startsWith('initial-') ? 0 : 1);
+    assert.ok(events.every(event => event.blocking && event.actions.some(a => a.type === 'world_call')));
+    selectTask(draft, task.id, false);
+  }
+  for (const index of [4, 0, 2]) selectTask(draft, draft.libraryTasks[index].id, true);
+  assert.equal(taskCards(draft).length, 6);
+  assert.equal(draft.tasks[0].title, 'My edited task');
+  assert.equal(buildManifest(draft, files).config.events.length, 2);
 }
 
 // --- Custom scenario, assignment, delivery --------------------------------
@@ -541,7 +567,7 @@ class TopWorldHandler(WorldHandler):
   assert.ok(worldPanel.includes('Defined in Code · JSON (OpenLibraryWorldHandler)'));
   assert.ok(worldPanel.includes('code-json'));
   assert.ok(worldPanel.includes('Preset'));
-  assert.ok(worldPanel.includes('Settings not expressible via UI controls.'));
+  assert.ok(worldPanel.includes('To edit these rules, select Code and download the Python file.'));
   assert.ok(!worldPanel.includes('View Python source'), 'no Python source viewer anywhere');
   assert.ok(!worldPanel.includes('class OpenLibraryWorldHandler'));
   assert.ok(!worldPanel.includes('data-edit') && !worldPanel.includes('data-delete'));
@@ -646,7 +672,7 @@ class TopWorldHandler(WorldHandler):
   assert.equal(reparsed.has_handler, false);
   assert.equal((generated.match(/^OVERRIDES\s*=/gm) || []).length, 1);
 
-  // Clear resets the edited flag and removes the wrench state.
+  // Clear resets the edited flag.
   clearCustomCode(edited);
   assert.equal(edited.customCode, null);
   assert.equal(edited.customCodeEdited, false);
@@ -898,14 +924,14 @@ function localBundle(name, {kind = 'scenario', caseName = null} = {}) {
   assert.ok(entries.get('scenario.json').length > 0, 'the saved package can be read back');
 }
 
-// --- H1: editable Open Library World + a meaningful Custom Code wrench -----
+// --- H1: editable Open Library World + Custom Code detection -----
 {
   assert.equal(hasNonDefaultCustomCode(emptyDraft()), false, 'a fresh blank draft has no Custom Code');
   assert.equal(hasNonDefaultCustomCode(customDraft()), false, 'a pure-UI custom draft has no Custom Code');
 
   const cooper = loadBundle('cooperbench').draft;
   assert.equal(hasNonDefaultCustomCode(cooper), false,
-    'a pure-UI scenario keeps the clean Custom Code button even with descriptive residual metadata');
+    'descriptive residual metadata alone is not Custom Code');
 
   const library = loadBundle('openlibrary_sampled').draft;
   assert.equal(hasNonDefaultCustomCode(library), true,
@@ -924,17 +950,17 @@ function localBundle(name, {kind = 'scenario', caseName = null} = {}) {
     handler_summary: null,
   };
   uploaded.customCodeEdited = true;
-  assert.equal(hasNonDefaultCustomCode(uploaded), true, 'an uploaded Custom Code .py shows the wrench');
+  assert.equal(hasNonDefaultCustomCode(uploaded), true, 'an uploaded Custom Code .py counts as Custom Code');
   clearCustomCode(uploaded);
-  assert.equal(hasNonDefaultCustomCode(uploaded), false, 'Clear resets the wrench');
+  assert.equal(hasNonDefaultCustomCode(uploaded), false, 'Clear removes the attached code');
 
   const payloadOnly = customDraft();
   payloadOnly.eventPayloads = [{name: 'seed.jsonl', file: new MemoryFile('seed.jsonl', '{}\n')}];
-  assert.equal(hasNonDefaultCustomCode(payloadOnly), true, 'event payload files show the wrench');
+  assert.equal(hasNonDefaultCustomCode(payloadOnly), true, 'event payload files count as Custom Code');
 
   const rulesOnly = customDraft();
   rulesOnly.baseManifest = {config: {world: {settings: {locale: 'en'}}}};
-  assert.equal(hasNonDefaultCustomCode(rulesOnly), true, 'non-UI Defined in Code rules show the wrench');
+  assert.equal(hasNonDefaultCustomCode(rulesOnly), true, 'non-UI Defined in Code rules count as Custom Code');
 
   const descriptionOnly = customDraft();
   descriptionOnly.baseManifest = {config: {world: {workspaces: {notes: {description: 'Reference tree'}}}}};
@@ -1331,25 +1357,22 @@ class BoomWorld(WorldHandler):
   const styles = read('frontend/builder/styles.css') + read('frontend/builder/refined.css');
   for (const value of ['min(1440px, 96vw)', '36px 32px 72px', 'min(46rem, 94vw)', 'min(48rem, 94vw)', '.advanced-panel',
     '.code-defined-panel', '.code-badge.from-code', '.code-badge.preset', '.code-json',
-    '.custom-code-btn', '.custom-code-btn.is-edited', '.wrench-icon',
+    '.custom-code-btn', '#code-tip', '.custom-code-btn:is(:hover,:focus-visible) + #code-tip',
     '.merge-conflict-table', '.merge-badge', '.merge-preview', '.merge-change-delete']) {
     assert.ok(styles.includes(value), 'layout keeps ' + value);
   }
   assert.ok(html.includes('<title>Quick Start · TruLab</title>'));
-  for (const label of ['Quick Start', 'About TruLab', 'Scenarios']) assert.ok(html.includes('>' + label + '<'), 'header label ' + label);
+  for (const label of ['Quick Start', 'User Guide', 'Scenarios']) assert.ok(html.includes('>' + label + '<'), 'header label ' + label);
   assert.equal((html.match(/id="custom-code-dialog"/g) || []).length, 1, 'one Custom Code dialog');
   const dialog = html.slice(html.indexOf('<dialog id="custom-code-dialog"'), html.indexOf('</dialog>', html.indexOf('<dialog id="custom-code-dialog"')));
   assert.ok(!dialog.includes('<textarea'), 'the Custom Code dialog has no in-browser code textarea');
-  for (const label of ['Download Current .py', 'Upload .py File', 'Event Payload Files (events/)',
-    'scenario_custom_code.py',
-    'Download Current .py</button>',
-    'Upload confirms conflicts before merging into the UI',
-    'subsequent UI edits apply normally',
-    'scenario.json is the single source of truth',
-    'clean L2 body'])
+  for (const label of ['Download Current .py</button>', 'Upload .py File', 'Event files (optional)',
+    'scenario_custom_code.py', 'aria-describedby="custom-code-intro"',
+    'Use Python to define rules and behaviors beyond the visual editor.',
+    'review the changes before applying them', 'edit those settings in the form afterward',
+    'scenario.json', 'world/handler.py', '--allow-custom-handler', 'additional rules as JSON'])
     assert.ok(dialog.includes(label), 'Custom Code UI includes ' + label);
-  assert.ok(dialog.includes('wrench icon') && dialog.includes('never Python source'),
-    'Custom Code UI documents the wrench indicator and JSON-only panel');
+  assert.match(styles, /\.custom-code-btn\s*\{[^}]*background:\s*#fbf1de/);
 
   // The VS Code-style conflict confirmation dialog is wide, explicit and has
   // exactly the two required actions.
@@ -1389,8 +1412,8 @@ class BoomWorld(WorldHandler):
   assert.ok(app.includes("const labels = ['Scenario', 'Agents', 'World', 'Tasks', 'Run'];"));
   for (const label of ['Scenario', 'Agents', 'World', 'Tasks', 'Run', 'Open Library', 'Create Custom Scenario',
     'Custom Code', 'Example Tasks', 'renderCodePanel(draft, step, uploads)',
-    'custom-code-btn is-edited', 'wrench-icon', 'Custom Code is active for this scenario', 'Custom Code (modified)',
-    'hasNonDefaultCustomCode(draft)', 'draft.customCodeEdited = true', 'clearCustomCode(draft)', 'clearCustomCode',
+    'aria-controls="custom-code-dialog"', 'aria-describedby="code-tip"', 'role="tooltip"',
+    'Customize your scenario with Python.', 'draft.customCodeEdited = true', 'clearCustomCode(draft)', 'clearCustomCode',
     'buildCurrentCustomCodePy(draft, uploads)', "scenario_custom_code.py",
     'let draftRevision = 0;', 'let uploadRequestId = 0;', 'let customCodeBusy = false;', 'let pendingCustomCodeMerge = null;',
     'detectCustomCodeConflicts(draft, uploads, parsed, source)',
@@ -1439,14 +1462,10 @@ class BoomWorld(WorldHandler):
   assert.ok(residualModule.includes('export function nonUiTaskConfig'));
   assert.ok(residualModule.includes('export function hasNonDefaultCustomCode'));
   const pageHelp = read('frontend/builder/page-help.mjs');
-  assert.ok(pageHelp.includes('The wrench icon appears whenever this scenario or Case contains Custom Code'),
-    'field help explains the exact wrench meaning');
-  assert.ok(pageHelp.includes('Upload confirms conflicts before merging into the UI'),
-    'field help explains the VS Code-style merge and conflict confirmation flow');
-  assert.ok(pageHelp.includes('subsequent UI edits apply normally'),
-    'field help explains that later UI edits apply normally');
-  assert.ok(pageHelp.includes('saved packages store one merged config'),
-    'field help explains the single merged config');
+  assert.match(pageHelp, /Select Code to customize your scenario with Python/);
+  assert.match(pageHelp, /review conflicts before applying changes/);
+  assert.match(pageHelp, /keep editing the merged settings in the form/);
+  assert.match(pageHelp, /saves them in scenario\.json/);
   const customCodeModule = read('frontend/builder/custom-code.mjs');
   assert.ok(customCodeModule.includes('export function buildCurrentCustomCodePy(draft, uploads'));
   assert.ok(customCodeModule.includes('export function applyResidualOverrides'));
@@ -1459,10 +1478,12 @@ class BoomWorld(WorldHandler):
   assert.ok(app.includes("/api/custom-code/template"), 'app downloads the Custom Code template');
   assert.ok(app.includes("scenario_custom_code.py"), 'the download is scenario_custom_code.py');
   assert.ok(app.includes("data.capabilities.custom_code"), 'app checks the custom_code capability');
-  assert.ok(app.includes('custom-code-btn'), 'the page button shows Custom Code with the wrench state');
+  assert.match(app, /class="custom-code-btn"[^>]*>[\s\S]*?<\/svg>\s*Code\s*<\/button>/);
+  assert.match(app, /<svg class="wrench-icon"/);
+  assert.doesNotMatch(app, /custom-code-btn is-edited|Custom Code \(modified\)/);
   for (const name of [...sources]) {
     const text = read('frontend/builder/' + name);
-    assert.ok(!/Retail|Warehouse|Administration/.test(text), name + ' keeps placeholder scenarios');
+    assert.ok(!/Retail(?! Operations)|Warehouse|Administration/.test(text), name + ' keeps placeholder scenarios');
   }
   assert.ok(!/Retail|Warehouse|Administration/.test(app), 'no placeholder scenario cards remain');
   assert.ok(app.includes('showTaskGallery(draft)'), 'the task gallery is preset-only');
@@ -1497,12 +1518,27 @@ class BoomWorld(WorldHandler):
   assert.ok(dialog.includes('Scenario Name') && dialog.includes('id="save-scenario-name"'), 'scenario name input');
 
   // Dynamic catalog with expandable nested Cases.
+  const saved = {name: 'my_project', cases: [{name: 'baseline'}]};
+  const builtins = ['cooperbench', 'openlibrary_sampled', 'scenario_template', 'science_virtual_lab', 'tau_retail_fulfillment'];
+  const rows = quickStartCatalog([saved, ...builtins.map(name => ({name}))]);
+  const home = Array.from(read('frontend/TruLab.html').matchAll(/<button [^>]*data-example="[^"]+"[^>]*>([^<]+)<\/button>/g), m => m[1]);
+  assert.deepEqual(home, ['Open Library', 'Retail Operations', 'Scientific Research']);
+  assert.deepEqual(rows.map(item => item.displayName || item.name), [...home, saved.name]);
+  assert.deepEqual(rows.at(-1), saved);
+  assert.deepEqual(quickStartCatalog([]), []);
   for (const value of ['/api/scenarios', 'catalogScenarios', 'data-catalog-search', 'cases-panel',
-    'data-action="toggle-scenario"', 'data-action="open-scenario"', 'data-action="open-case"',
-    'Open Scenario', 'No cases yet. Open this scenario and save as a case from the Run step.',
+    'data-action="toggle-cases"', 'data-action="open-scenario"', 'data-action="open-case"',
+    '>Open</span>', 'Choose a scenario', 'Search scenarios and cases',
     'catalog-case-count', 'refreshCatalog']) {
     assert.ok(app.includes(value), 'catalog UI includes ' + value);
   }
+
+  assert.match(app, /class="catalog-main" data-action="open-scenario"/);
+  assert.doesNotMatch(app, /toggle-scenario|Open Scenario/);
+  assert.match(html, /<nav class="header-label" aria-label="Breadcrumb">[\s\S]*?id="scenario-path" aria-current="page"/);
+  assert.doesNotMatch(app, /origin-chip/);
+  assert.doesNotMatch(app, /class="(?:page-lede|catalog-description|catalog-slug)"/);
+  assert.ok(html.includes('href="TruLab.html#home"') && html.includes('href="user-guide.html"'));
 
   // Save flow: validate, package, POST, 409 shown inline, warnings shown, and a
   // Case locks the parent Scenario and the save target.
@@ -1518,9 +1554,14 @@ class BoomWorld(WorldHandler):
   assert.deepEqual(saveTargetModes({origin: {kind: 'scenario', scenario: 'demo', case: null}}), ['scenario', 'case']);
   assert.deepEqual(saveTargetModes(emptyDraft()), ['scenario', 'case']);
 
+  const directory = app.slice(app.indexOf('function agentsPage('), app.indexOf('function worldPage('));
+  assert.match(directory, /class="agent-profile" data-edit="agents"/);
+  assert.match(directory, /data-agent-page="groups"/);
+  assert.doesNotMatch(directory, /<details/);
+
   // Per-Scenario Run Artifact Manager replaces the inline activity wall.
-  for (const value of ['Raft Chat (.html)', 'Trace Viewer (.html)', 'Delete Run', 'data-delete-run',
-    '/chat.html', '/trace.html', 'Other Artifacts', 'Current Scenario / Case', 'All Runs',
+  for (const value of ['>Chat</a>', '>Trace</a>', 'Delete Run', 'data-delete-run',
+    '/chat.html', '/trace.html', 'class="run-files"', '>Current</button>', 'data-run-details', 'All Runs',
     'scenario_ref:', 'runs-refresh', "method: method || 'POST'", "api('/api/runs/' + encodeURIComponent(runId), null, 'DELETE')",
     'data-run-filter="scenario"', 'data-run-filter="all"', 'Boolean(run.worker_active)', 'formatSize']) {
     assert.ok(run.includes(value), 'Run Artifact Manager includes ' + value);
@@ -1539,7 +1580,44 @@ class BoomWorld(WorldHandler):
 }
 
 {
-  const {renderUsage} = await import('../frontend/builder/run.mjs');
+  const {renderUsage, runPanel, runEntry} = await import('../frontend/builder/run.mjs');
+  const panel = runPanel();
+  const saved = {run_id:'example', scenario:'openlibrary_sampled', updated_at:'2026-01-01T12:00:00Z',
+    status:'completed', files:[{name:'usage.json',url:'/usage.json'}]};
+  const compact = runEntry(saved, true);
+  const quiet = runEntry({...saved, status: 'incomplete', exit_reason: 'converged'}, false);
+  assert.match(quiet, /Incomplete/);
+  assert.match(quiet, /Converged/);
+  const limited = runEntry({...saved, exit_reason: 'duration_limit'}, false);
+  assert.match(limited, /Time limit reached/);
+  assert.doesNotMatch(limited, /Converged/);
+  assert.match(compact, /aria-expanded="false".*<strong class="run-id">example<\/strong><time/);
+  assert.doesNotMatch(compact, /run-card-actions|run-files|run-meter|openlibrary_sampled|Delete Run/);
+  for (const card of [runEntry(saved, false), runEntry(saved, true, true)]) {
+    assert.match(card, />Chat<\/a>/);
+    assert.match(card, />Trace<\/a>/);
+    assert.match(card, />1 file<\/strong>/);
+    assert.equal(card.match(/class="run-id"/g).length, 1);
+    assert.equal(card.match(/class="run-time"/g).length, 1);
+  }
+  const steps = panel.match(/<li class="run-step">[\s\S]*?<\/li>/g);
+  assert.equal(steps.length, 3);
+  assert.match(steps[0], /id="configure-state"[^>]*>configure<[\s\S]*id="model-key"[\s\S]*id="run-duration"/);
+  assert.match(steps[1], /data-run-action="health"[\s\S]*id="environment-issues"/);
+  assert.match(steps[2], /data-run-action="start" disabled/);
+  assert.match(steps[2], /Start\s*<\/button>/);
+  assert.ok(panel.includes('Run History') && panel.includes('id="environment-issues" role="status" hidden'));
+  assert.match(panel, /data-run-action="health".*aria-describedby="environment-issues"/);
+  assert.doesNotMatch(panel, /environment-alert|environment-dialog|data-run-action="issues"/);
+  assert.match(panel, /<select id="harness"[^>]*>\s*<option value="pi">Pi<\/option>\s*<option value="dsh">dsh<\/option>/);
+  assert.ok(panel.includes('id="model-key"'));
+  assert.match(panel, /<option value="custom">Custom<\/option>/);
+  assert.match(panel, /id="custom-minutes" type="number" min="1" max="60" step="1" required disabled/);
+  assert.match(panel, /data-run-action="runs-refresh" aria-label="Refresh run history" aria-controls="run-list"/);
+  assert.doesNotMatch(panel, /Saved Runs &amp; Artifacts|review-grid/);
+  assert.match(panel, /data-run-action="start" disabled/, 'wait for environment checks before starting');
+  assert.match(panel, /href="user-guide.html#troubleshooting"/);
+  assert.doesNotMatch(panel, /harness-hint|workspace-note|Start a run above/);
   const usage = {records: 2, metered: 1, total_tokens: 1200, input_tokens: 800, output_tokens: 100,
     cache_read_tokens: 250, cache_write_tokens: 50, partial: true, by_agent: {a: {}}, by_model: {'vendor/<model>': {}}};
   const html = renderUsage({usage, agents: [{id: 'a', name: '<Alice>'}]});
@@ -1549,6 +1627,9 @@ class BoomWorld(WorldHandler):
   assert.ok(html.includes('vendor/&lt;model&gt;'));
   assert.doesNotMatch(html, /<model>|Billed|USD|cost|Priced/i);
   assert.match(renderUsage({usage}, true), /Cache read <b>250/);
+  assert.match(renderUsage({usage: {partial: true, total_tokens: null}}), /Token usage unavailable/);
+  assert.match(renderUsage({usage: {total_tokens: 0}}), /0 tokens/);
+  assert.doesNotMatch(renderUsage({usage: {input_tokens: 5, partial: true}}, true), /—|Cache read/);
 }
 
 // Python also consumes this exact frontend payload through the current scenario loader.

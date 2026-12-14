@@ -1,8 +1,8 @@
 // Pure scenario model for the TruLab Quick Start builder.
 //
 // The builder follows one path: a single scenario package with
-// schema_version "3.0".  Open Library is the only packaged example; every
-// other scenario is user-created.  World resources use the current v3
+// schema_version "3.0".  Open Library also works offline.
+// World resources use the current v3
 // vocabulary only: world.database, world.files (file.* tools),
 // world.workspaces (readonly | shared | isolated | git), world.mounts.
 
@@ -19,6 +19,23 @@ export const ADHOC_MODES = ['off', 'shared_peers', 'any'];
 export const WORKSPACE_MODES = ['readonly', 'shared', 'isolated', 'git'];
 export const WAKE_MODES = ['all', 'mention_only', 'none'];
 export const EVENT_TYPES = ['task_create', 'task_update', 'agent_wake', 'agent_suspend'];
+
+// Match the homepage examples, then keep locally saved scenarios accessible.
+const examples = new Map([
+  ['openlibrary_sampled', 'Open Library'],
+  ['tau_retail_fulfillment', 'Retail Operations'],
+  ['science_virtual_lab', 'Scientific Research'],
+]);
+const otherBuiltins = new Set(['cooperbench', 'scenario_template']);
+
+export function quickStartCatalog(scenarios) {
+  const byName = new Map(scenarios.map(item => [item.name, item]));
+  const rows = [];
+  for (const [name, displayName] of examples) {
+    if (byName.has(name)) rows.push({...byName.get(name), displayName});
+  }
+  return rows.concat(scenarios.filter(item => !examples.has(item.name) && !otherBuiltins.has(item.name)));
+}
 
 export const allAgents = () => ({all: true, names: []});
 export const noAgents = () => ({all: false, names: []});
@@ -108,15 +125,33 @@ export function selectionLabel(selection, allLabel = 'All agents') {
   return values.includes('*') ? allLabel : values.join(', ');
 }
 
-export function taskAssignmentLabel(draft, task) {
-  if (draft.agents.length === 1) return draft.agents[0].name;
-  if (task.assignment === 'direct') return agentName(draft, task.assigneeId) || 'Choose an assignee';
+export function taskAssignmentLabel(draft, task, label = name => name) {
+  if (draft.agents.length === 1) return label(draft.agents[0].name);
+  if (task.assignment === 'direct') return label(agentName(draft, task.assigneeId)) || 'Choose an assignee';
   if (task.allAgents !== false) return 'All agents';
-  return (task.agentIds || []).map(id => agentName(draft, id)).filter(Boolean).join(', ') || 'All agents';
+  return (task.agentIds || []).map(id => agentName(draft, id)).filter(Boolean).map(label).join(', ') || 'All agents';
 }
 
 export function showTaskGallery(draft) {
   return Boolean(draft.preset);
+}
+
+// Keep unchecked cards and their edits in the editor only. The run, preview
+// and package serializers all use draft.tasks as the active list.
+export function taskCards(draft) {
+  const cards = new Map();
+  for (const task of [...draft.libraryTasks, ...(draft.galleryTasks || []), ...draft.tasks]) {
+    cards.set(task.id, task);
+  }
+  return [...cards.values()];
+}
+
+export function selectTask(draft, id, selected) {
+  const active = new Set(draft.tasks.map(task => task.id));
+  if (selected) active.add(id);
+  else active.delete(id);
+  draft.galleryTasks = taskCards(draft);
+  draft.tasks = draft.galleryTasks.filter(task => active.has(task.id));
 }
 
 // The preset runtime path accepts only role/task/channel membership changes.
@@ -355,7 +390,7 @@ export function validate(draft, uploads = new Map()) {
     }
   }
   if (!draft.tasks.length && !(draft.codeTasks || []).length && !draft.events.some(event => event.type === 'task_create')) {
-    add(3, 'Add at least one task or a Create Task event.', 'tasks');
+    add(3, draft.preset ? 'Select at least one task.' : 'Add at least one task or a Create Task event.', 'tasks');
   }
   return errors;
 }
@@ -687,6 +722,14 @@ function serializePreset(draft, uploads) {
       const selected = draft.tasks.find(task => task.id === id);
       return selected ? [{type: 'task_create', ...serializeTask(draft, selected)}] : [];
     });
+    // Each Open Library task arrives with its own report or data import.
+    // Skip that delivery too when none of the event's tasks are selected.
+    if (event.actions?.some(a => a.type === 'task_create')) {
+      if (!actions.some(a => a.type === 'task_create')) return [];
+      // The controller otherwise exits after 30 idle seconds, before a
+      // selection containing only timed tasks can even start.
+      return [{...structuredClone(event), actions, blocking: true}];
+    }
     return actions.length ? [{...structuredClone(event), actions}] : [];
   });
   config.tasks = draft.tasks.filter(task => !scheduled.has(task.id)).map(task => serializeTask(draft, task));

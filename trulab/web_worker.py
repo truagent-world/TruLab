@@ -38,7 +38,13 @@ def main():
         temporary.write_text(json.dumps(payload, ensure_ascii=False))
         temporary.replace(target)
 
+    staged = False
+    cancelled = False
     def stop(*_):
+        nonlocal cancelled
+        if cancelled:
+            return
+        cancelled = True
         raise KeyboardInterrupt()
 
     signal.signal(signal.SIGTERM, stop)
@@ -53,6 +59,11 @@ def main():
         harness = for_run(run, request.get('runtimes'))
         session = RunController(connect(), harness, run, create=True, read_secret=no_prompt)
         stage = "Preparing the sandbox environment"
+        from trulab.runtime.environment import RunEnvironment
+        if sys.platform == 'darwin' and isinstance(session.env, RunEnvironment):
+            session.env.stage_web_sandbox()
+            staged = True
+            session.observer.runtime_dir = session.env.data_root
         note = session.prepare_admin()
         if note:
             raise RuntimeError(note)
@@ -76,25 +87,30 @@ def main():
         stage = 'Running the agents'
         status('running')
         reason = _loop(session, non_interactive=True, duration=request['duration'], idle_timeout=30)
-        if reason == 'manual_stop':
-            status('cancelled', message='Run stopped.')
-            return
+        if cancelled or reason == 'manual_stop':
+            raise KeyboardInterrupt()
+        from trulab.observability.run_artifacts import selected_task_summary
         from trulab.workflow.events import has_pending_blocking_events
         state = session.registry.read()
-        tasks = list(state.get('tasks', {}).values())
-        complete = bool(tasks) and not has_pending_blocking_events(state) and all(t.get('phase') == 'terminal' for t in tasks)
-        status('completed' if complete else 'incomplete', message='' if complete else 'Scheduling ended with unfinished tasks.')
+        progress = selected_task_summary(state)
+        complete = (progress['total'] > 0 and progress['done'] == progress['total']
+                    and not has_pending_blocking_events(state))
+        status('finalizing', selected_tasks=progress, exit_reason=reason)
     except KeyboardInterrupt:
         reason = 'manual_stop'
-        status('cancelled', message='Run stopped.')
+        status('cancelled', exit_reason=reason, message='Run stopped.')
+        return
     except Exception as exc:
         # Do not expose arbitrary exception strings containing provider credentials.
         from trulab.engine.lifecycle import WorkspaceCompatibilityError
         detail = str(exc) if isinstance(exc, WorkspaceCompatibilityError) else f'{stage} failed ({type(exc).__name__}).'
-        status('failed', stage=stage, message=detail + (' No model call was made.' if stage != 'Running the agents' else ' Check the execution trace.'))
+        status('failed', exit_reason='error', stage=stage, message=detail + (' No model call was made.' if stage != 'Running the agents' else ' Check the execution trace.'))
+        return
     finally:
         if session:
             session._halt_agents(reason)
+        if staged:
+            session.env.archive_web_sandbox(run)
         if (run / 'trace/controller.events.jsonl').exists():
             try:
                 from trulab.observability.export import export_snapshot
@@ -102,6 +118,7 @@ def main():
             except Exception:
                 pass
         key = ''
+    status('completed' if complete else 'incomplete', selected_tasks=progress, exit_reason=reason)
 
 
 if __name__ == '__main__':

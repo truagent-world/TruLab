@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import threading
 from uuid import uuid4
+from trulab.runtime.environment import session_admin
 from trulab.observability.event_trace import EventTrace
 from trulab.observability.resources import resource_manifest, observe_dsh_event, resource_kind_for
 from trulab.observability.export import export_snapshot
@@ -68,6 +69,7 @@ def observed_reply(method):
 class Observer:
     def __init__(self,registry, *, start_worker=True, secrets=()):
         self.registry=registry;self.directory=registry.directory
+        self.runtime_dir = None
         path=self.directory/'trace/controller.events.jsonl'
         if path.exists():
             from trulab.observability.trace import Trace
@@ -433,7 +435,7 @@ class Observer:
             if self._stopped.is_set():break
             self._requested.clear()
             try:
-                output,self._native=export_snapshot(self.directory,sudo_read=bool(os.environ.get('SUDO_ASKPASS')),cached_native=self._native)
+                output,self._native=export_snapshot(self.directory,runtime_dir=self.runtime_dir,sudo_read=session_admin() or bool(os.environ.get('SUDO_ASKPASS')),cached_native=self._native)
                 if output['auto_merge']['state']=='partial':
                     self._stopped.wait(5);self._requested.set()
             except Exception as exc:
@@ -446,7 +448,8 @@ class Observer:
         # A snapshot started before the final turn cannot publish over its usage.
         if self._worker:self._worker.join()
         try:
-            export_snapshot(self.directory,cached_native=self._native,sudo_read=bool(os.environ.get('SUDO_ASKPASS')))
+            export_snapshot(self.directory, runtime_dir=self.runtime_dir, cached_native=self._native,
+                            sudo_read=session_admin() or bool(os.environ.get('SUDO_ASKPASS')))
         except Exception as exc:
             from trulab.observability.export import atomic_json
             atomic_json(self.directory/'trace/status.json',{'state':'error','error_type':type(exc).__name__,'error':str(exc)})

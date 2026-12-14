@@ -284,7 +284,7 @@ class RunController:
                 self.env.ensure_agent(aid)
             self.reconcile_members()
             if self.socket is None:
-                self.socket = TaskServer(self.registry.directory / "tools.sock", self.identify, self.tool_dispatch)
+                self.socket = TaskServer(self.env.data_root / "tools.sock", self.identify, self.tool_dispatch)
             return ""
         except (OSError, EnvError, RaftError, RegistryError) as exc:
             return str(exc)

@@ -1,6 +1,6 @@
 # Token 统计口径
 
-每次导出 Trace 时，平台都会更新 `runs/<id>/usage.json`。在 **Quick Start → Run** 中，运行条显示最新快照。展开已保存 Run 的 Token 行可查看明细，在 **Other Artifacts** 中可下载 JSON。批跑结果中每个 Run 的 `usage` 包含同样的统计。
+每次导出 Trace 时，平台都会更新 `runs/<id>/usage.json`。在 **Quick Start → Run** 中，运行条显示最新快照。展开已保存 Run 的 Token 行可查看明细，点击文件数量可下载 JSON。批跑结果中每个 Run 的 `usage` 包含同样的统计。
 
 ## 查看和比较实验
 

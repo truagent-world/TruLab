@@ -45,6 +45,7 @@
         <a href="#trace">Check the result</a>
         <h2><a href="#scenarios">Experiments</a></h2>
         <a href="#scenarios">Choose a scenario</a>
+        <a href="#custom-code">Custom Code</a>
         <a href="#cases">Compare cases</a>
         <a href="#usage">Token usage</a>
         <h2><a href="#setup">Setup &amp; help</a></h2>
@@ -61,7 +62,7 @@
           <dt><a href="TruLab.html#traces">Try the example</a></dt>
           <dd>In the Open Library sample trace, select the red marker at <strong>37s</strong> on the Librarian row. Compare it with the green marker at <strong>51s</strong>. This simulation needs no API key.</dd>
           <dt><a href="#first-run">Run it yourself</a></dt>
-          <dd>Use the preset team and catalog. You’ll need a model API key and a working <a href="#setup">runtime</a>.</dd>
+          <dd><a href="quick-start.html#open-library/run">Open the run settings</a> and enter your model API key. Hosting TruLab yourself? See <a href="#setup">Environment setup</a>.</dd>
           <dt><a href="#usage">Check usage</a></dt>
           <dd>See how many tokens each agent used.</dd>
         </dl>
@@ -69,23 +70,24 @@
       <section id="first-run">
         <h2>Your first run</h2>
         <ol>
-          <li>Open <a href="quick-start.html">Quick Start</a>. Expand <code>openlibrary_sampled</code> and select <strong>Open Scenario</strong>.</li>
-          <li>Go straight to <strong>Run</strong>. The scenario already includes five agents, the catalog and the tasks.</li>
-          <li>Under <strong>Harness</strong>, choose the runtime installed on your host (dsh or Pi). Choose a <strong>Model provider</strong> and a model if prompted. Leave <strong>Run duration</strong> at 10 minutes.</li>
-          <li>On the Run page, select <a href="#setup">Check Environment</a>. If a check fails, see <a href="#troubleshooting">Troubleshooting</a>.</li>
-          <li>Enter your provider’s API key and select <strong>Start Run</strong>.</li>
+          <li><a href="quick-start.html#open-library/run">Open Library → Run</a> loads five agents and all six tasks. To focus on the two edits, open <strong>Tasks</strong>, keep <strong>Resolve a duplicate book entry</strong> and <strong>Investigate books dated 2098</strong> selected, and uncheck the rest. Select <strong>Review and Run</strong>.</li>
+          <li>Under <strong>Configure</strong>, Quick Start selects Pi by default. Choose a provider and model, then enter your API key. For DeepSeek, you can also switch to dsh. The default time limit is 10 minutes. Select <strong>Custom</strong> to set a limit of 1 to 60 minutes.</li>
+          <li>Quick Start checks your environment automatically. If the button turns red, fix the <a href="#troubleshooting">issues listed in step 2</a> and select <strong>Environment</strong> again.</li>
+          <li>When the check turns green, select <strong>Start</strong>. Open <strong>Chat</strong> or <strong>Trace</strong> from the status bar to follow the run.</li>
         </ol>
-        <p>The status bar shows the run ID, task progress and token usage. Keep the ID so you can find this run later.</p>
+        <p>The task count includes scheduled tasks. When it reaches 100%, agents can still discuss results or work on follow-ups. Quick Start waits for 30 continuous seconds with no active agents, ready work, pending retries or blocking events. The time limit still applies.</p>
+        <p>In <strong>Run History</strong>, <strong>Converged</strong> and <strong>Time limit reached</strong> explain why the run ended. <strong>Completed</strong> and <strong>Incomplete</strong> describe the selected work. A run can converge with unfinished tasks if no agent has another turn to take.</p>
       </section>
       <section id="trace">
         <h2>Check the result</h2>
-        <p>Find your run under <strong>Run → Saved Runs &amp; Artifacts</strong>. The reader’s report about <em>Conspiracy of Bones</em> is scheduled for 90 seconds into the run.</p>
+        <p>After the run, go to <strong>Run → Run History</strong>. <strong>Current</strong> shows the full results for this scenario or case.</p>
+        <p>Did the corrected year survive the move? Follow the report about <em>Conspiracy of Bones</em> from the first message to the final edit.</p>
         <dl>
-          <dt>Raft Chat</dt><dd>Who picked up the report? Look for the handoff from the contributor to the librarian.</dd>
-          <dt>Trace Viewer</dt><dd>Follow the edits to <code>OL40459144M</code>. If the catalog rejected a move, did the librarian read the latest version and try again?</dd>
-          <dt>Other Artifacts</dt><dd>Download the event log and saved files. Check the final year and where the old link leads.</dd>
+          <dt>Chat</dt><dd>Under <strong>Tasks</strong>, open <strong>Resolve a duplicate book entry</strong> to see who took the report. Check <strong>Channels</strong> for the handoff between the Catalog Editor and the Librarian.</dd>
+          <dt>Trace</dt><dd>In <strong>Metro map</strong>, select a blue diamond to read a message or a green bar to inspect an execution. If the Librarian’s move was rejected, select the red minus to see why. Look for a fresh read (open circle) followed by a write (solid circle).</dd>
+          <dt>Files</dt><dd>Select the file count on the run card to download the records. Check the publication year for <code>OL40459144M</code> and follow the old link.</dd>
         </dl>
-        <p class="guide-note">The fix worked if the edition still shows <strong>2020</strong> and both links reach the same book. A rejected edit can be part of a successful run. If the report <a href="#troubleshooting">never arrived</a>, this run didn’t test the fix.</p>
+        <p class="guide-note">The fix worked if the edition still shows <strong>2020</strong> and both links reach the same book.</p>
       </section>
       <section id="scenarios">
         <h2>Choose a scenario</h2>
@@ -98,32 +100,43 @@
         <details>
           <summary>Set up your own scenario</summary>
           <p>Select <strong>Create Custom Scenario</strong>. Describe the work in <strong>Scenario</strong>, assign roles in <strong>Agents</strong>, add resources and permissions in <strong>World</strong>, then define the work in <strong>Tasks</strong>.</p>
-          <p>Check <strong>Run → Final configuration → Preview scenario.json</strong>. Values in <strong>Custom Code</strong> override matching form fields.</p>
+          <p>Review your settings under <strong>Run → Final configuration → Preview scenario.json</strong>. For rules you can’t set in the editor, see <a href="#custom-code">Custom Code</a>.</p>
         </details>
+      </section>
+      <section id="custom-code">
+        <h2>Custom Code</h2>
+        <p>You can run the built-in scenarios without writing Python. Use <strong>Code</strong> to add rules the visual editor doesn’t cover.</p>
+        <p>For example, Open Library uses Python to block a redirect while book editions still point to the old record.</p>
+        <ol>
+          <li>Open a scenario in <a href="quick-start.html">Quick Start</a>. At the top right of any step, select <strong>Code</strong> (the orange wrench).</li>
+          <li>Select <strong>Download Current .py</strong> and edit <code>scenario_custom_code.py</code> locally.</li>
+          <li>Select <strong>Upload .py File</strong>. If your changes conflict with existing settings, review them and choose <strong>Apply &amp; Merge</strong> or <strong>Cancel</strong>.</li>
+        </ol>
+        <p>Check the merged settings under <strong>Run → Final configuration → Preview scenario.json</strong>. If your file defines a <code>WorldHandler</code>, the server must <a href="#custom-handler">allow custom handlers</a> to run it.</p>
       </section>
       <section id="cases">
         <h2>Compare cases</h2>
         <p>Does checking the latest version before a move reduce conflicts? Save two versions of the Open Library setup as separate cases.</p>
         <ol>
           <li>Under <strong>Run → Final configuration</strong>, choose <strong>Save → Save as Case</strong>. Select the parent scenario and name the case <code>baseline</code>.</li>
-          <li>Reopen <code>baseline</code>. In <strong>Agents</strong>, add one instruction for the librarian (LIT).</li>
+          <li>Reopen <code>baseline</code>. In <strong>Agents</strong>, add one instruction for the Librarian.</li>
         </ol>
         <blockquote>Read the latest edition record just before moving it.</blockquote>
         <ol start="3">
           <li>Save as <code>read_before_move</code>. Reusing the original name will update the baseline.</li>
-          <li>Run each case several times with the same model, starting data, schedule and time limit. Choose <strong>All Runs</strong> to see both sets.</li>
+          <li>Run each case several times with the same model, starting data, schedule and time limit. In <strong>All Runs</strong>, select a row by run ID or time to review its results.</li>
         </ol>
         <p>Count how often both edits survived. Compare retries and <a href="#usage">token usage</a> across the two cases.</p>
       </section>
       <section id="usage">
         <h2>Token usage</h2>
         <p>TruLab tracks token usage for each run. The status bar shows the latest count while the agents work.</p>
-        <p>Under <strong>Run → Saved Runs &amp; Artifacts</strong>, expand a run’s token total to see usage by <strong>Agent</strong>, <strong>Model</strong> or <strong>Task</strong>. Each view breaks down the same total.</p>
+        <p>Under <strong>Run → Run History</strong>, expand a run’s token total to see usage by <strong>Agent</strong>, <strong>Model</strong> or <strong>Task</strong>. Each view breaks down the same total.</p>
         <p>The total includes uncached input, cache reads, cache writes and output.</p>
-        <p class="guide-note">If you see <strong>Partial data</strong>, check <strong>Coverage</strong>. For example, 8/10 means eight of ten records include token counts. A dash means the count is unknown.</p>
+        <p class="guide-note"><strong>Token usage unavailable</strong> means the run has no recorded counts. For <strong>Partial data</strong>, check <strong>Coverage</strong>. For example, 8/10 means eight of ten records include token counts. A dash in the table means the count is unknown.</p>
         <details>
           <summary>Download usage data or generate an offline report</summary>
-          <p>Download <code>usage.json</code> under <strong>Other Artifacts</strong>. It includes <code>by_agent</code>, <code>by_model</code> and <code>by_task</code>. Work without a task ID appears under <strong>No linked task</strong>.</p>
+          <p>Select the file count to download <code>usage.json</code>. It includes <code>by_agent</code>, <code>by_model</code> and <code>by_task</code>. Work without a task ID appears under <strong>No linked task</strong>.</p>
           <p>To rebuild <code>report.md</code> and <code>usage.json</code> from saved data, replace <code>DemoRun</code> with your run ID. These commands make no model calls.</p>
           <pre><code>trulab runs list
 trulab runs show DemoRun
@@ -132,28 +145,47 @@ trulab report DemoRun</code></pre>
       </section>
       <section id="setup">
         <h2>Environment setup</h2>
-        <p>In <a href="quick-start.html">Quick Start</a>, open a scenario and select <strong>Run → Check Environment</strong>. If all checks pass, you’re ready for <a href="#first-run">your first run</a>.</p>
-        <h3>Local setup</h3>
-        <p>To host TruLab yourself, use Python 3.9 or later and run these commands from the repository root.</p>
+        <p>Open <a href="quick-start.html#open-library/run">Open Library → Run</a>. If <strong>Environment</strong> is green, skip the terminal. Enter your model API key and select <strong>Start</strong>.</p>
+        <h3>What you need on a Mac</h3>
+        <dl>
+          <dt>TruLab</dt><dd>Python 3.11+ and a local administrator account for the temporary sandbox session below. Python 3.9+ is enough to preview the site.</dd>
+          <dt>Raft</dt><dd>Git, Node.js 24, pnpm and the Raft source in <code>~/code/raft-source</code>. Raft handles agent messages and shared work.</dd>
+          <dt>Harness</dt><dd>Choose one. Pi works with DeepSeek, Kimi, Gemini and OpenAI. For dsh, install DeepSeek Harness and <code>zstd</code>.</dd>
+        </dl>
+        <h3>First time on this Mac</h3>
+        <p>Install the TruLab CLI from the project folder. Activate the virtual environment again when you open a new terminal.</p>
         <pre><code>./setup.sh
 source .venv/bin/activate
-trulab --help
-python3 -m trulab.web --port 8766</code></pre>
-        <p>Open <a href="http://localhost:8766/">localhost:8766</a>. You can browse examples and save cases without a model key.</p>
-        <h3>Before you start a live run</h3>
-        <p>The host needs Raft, an agent runtime, Git, zstd and sandbox access. Check these in a second terminal from the repository root.</p>
-        <pre><code>python3 tools/check_env.py --strict</code></pre>
+trulab --help</code></pre>
+        <p>For Pi, install the version used by TruLab. The sandbox accounts need access to both <code>node</code> and <code>pi</code>.</p>
+        <pre><code>npm install -g @earendil-works/pi-coding-agent@1.8.0
+pi --version</code></pre>
+        <p>From the TruLab project folder, start Raft if it’s offline. Run <code>pnpm install</code> only on first setup or after dependencies change.</p>
+        <pre><code>cd ~/code/raft-source
+pnpm install
+./raftdev start trulab
+./raftdev ports trulab
+cd -</code></pre>
+        <h3>Start a session</h3>
+        <p>From the TruLab project folder, run this command once per session.</p>
+        <pre><code>python3 -m trulab.web --session-admin --port 8766</code></pre>
+        <p>Enter your Mac password at the terminal prompt. The characters stay hidden. This installs or updates the sandbox helper without saving your password. Keep the terminal open and <a href="http://localhost:8766/quick-start.html#open-library/run">open the local run settings</a>. Enter your model API key in the browser.</p>
+        <p>Press <strong>Ctrl+C</strong> in the terminal to stop the server and end the grant.</p>
       </section>
       <section id="troubleshooting">
         <h2>Troubleshooting</h2>
-        <h3>Sandbox helper or Local admin grant is missing</h3>
-        <p>Ask the host administrator to review the sandbox setup. The current setup can store a local administrator password in plaintext. You can still <a href="TruLab.html#traces">try the sample trace</a> without granting access.</p>
-        <h3>The server reports CUSTOM_HANDLER_DISABLED</h3>
+        <h3>Local admin grant or Sandbox helper</h3>
+        <p>In the Quick Start terminal, press <strong>Return</strong> to renew access. Enter your Mac password if prompted. When you see <strong>Sandbox ready</strong>, return to the browser. If you closed the terminal, <a href="#setup">start a new session</a>.</p>
+        <h3>Raft config, service or login</h3>
+        <p>Run <code>./raftdev ports trulab</code> in <code>~/code/raft-source</code>. Check that the service is on port <strong>13051</strong> and that <code>.dev-env-trulab.json</code> exists in that folder. If Raft is offline, run <code>./raftdev start trulab</code>.</p>
+        <h3>Pi or dsh</h3>
+        <p>Check <code>pi --version</code> or <code>dsh --version</code> in the terminal you use to start TruLab. For dsh, also check <code>zstd --version</code>. After installing a missing tool, restart the web server.</p>
+        <h3 id="custom-handler">The server reports CUSTOM_HANDLER_DISABLED</h3>
         <p>The package includes Python code that runs on the host. For a trusted package, the server operator can restart the web app with <code>--allow-custom-handler</code>.</p>
-        <h3>The reader’s report never arrived</h3>
-        <p>Check the run’s end time in the event log. An idle run can end before the 90-second mark. To test the report straight away, schedule it at the start in both cases.</p>
+        <h3>A task never arrived</h3>
+        <p>Check the selected tasks and the time limit. Open Library delivers the duplicate report at 90 seconds and the publication year investigation at 135 seconds. Allow time for the agents to act on both.</p>
         <h3>I can’t find a saved run</h3>
-        <p>Switch from <strong>Current Scenario / Case</strong> to <strong>All Runs</strong> and select <strong>Refresh</strong>. Each case has its own run history.</p>
+        <p>Open <strong>Run History → All Runs</strong>. The list shows the ID and last update time of each run, newest first. Select a row to see its details. If a recent run is missing, refresh the list next to <strong>Run History</strong>.</p>
       </section>
     </article>
   </main>

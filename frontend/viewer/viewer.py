@@ -206,7 +206,7 @@ def main(argv=None):
             return current
         return cached[0]
     server = ThreadingHTTPServer(('127.0.0.1',args.port),partial(Handler,trace=trace,provider=provider if args.reload_input else None))
-    print(f'Trace viewer: http://127.0.0.1:{args.port}',flush=True)
+    print(f'Trace: http://127.0.0.1:{args.port}',flush=True)
     print(f'{len(trace["events"])} events · local only · Ctrl+C to stop',flush=True)
     try:
         server.serve_forever()

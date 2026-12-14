@@ -31,7 +31,7 @@ Quick Start 固定为五个英文步骤：`Scenario -> Agents -> World -> Tasks 
 3. L1 `OVERRIDES` 使用 `ast.literal_eval` 读取，永不执行代码，并按 key 合并进 `scenario.json`。纯 L1 文件只留下合并后的 `scenario.json`，不会把未引用的 `world/handler.py` 打进 ZIP。
 4. L2 `WorldHandler` 子类会打包为 `world/handler.py`，并在 `scenario.json` 写入 `config.world.handler = "world/handler.py"`。它只在服务以 `--allow-custom-handler` 启动时才会通过校验并执行；否则 `POST /api/runs` 返回 400 与固定的 `CUSTOM_HANDLER_DISABLED` 错误。
 5. Custom Code 永远覆盖 UI 选择：`world` 与 `task_templates` 递归合并，嵌套 `None` 删除 UI 生成的条目，其余 section（`agents`、`channels`、`tasks`、`events` 等）整体替换。不存在旧版 handler 或第二套自定义代码路径的兼容回退。
-6. 所有 UI 可表达的 L1 字段都会在打开 Scenario/Case 或上传 Custom Code 时直接水合进可编辑控件（briefing、agents、数据库表权限与锁、files/collections、workspaces、mounts、channels、普通 tasks、定时事件）。只有控件无法表达的规则会留在 World 与 Tasks 步骤底部折叠的 `Defined in Code` 面板中：表级 `insert_by` / `update_by` / `delete_by` / `row_policy` / `columns`、文件/集合扩展键、`world.settings`、自定义 `task_machine` / `task_templates` / 模板或带 tag 的 tasks / 非 UI events，以及结构化的 `WorldHandler` 摘要（`class_name`、`actions`、`queries`、`guards`、`invariants`）。面板只渲染格式化 JSON（`<pre class="code-json">`），绝不显示 Python 源码；某一步没有非 UI 规则时不渲染面板。Custom Code 按钮在被编辑后显示扳手图标。
+6. 所有 UI 可表达的 L1 字段都会在打开 Scenario/Case 或上传 Custom Code 时直接水合进可编辑控件（briefing、agents、数据库表权限与锁、files/collections、workspaces、mounts、channels、普通 tasks、定时事件）。只有控件无法表达的规则会留在 World 与 Tasks 步骤底部折叠的 `Defined in Code` 面板中：表级 `insert_by` / `update_by` / `delete_by` / `row_policy` / `columns`、文件/集合扩展键、`world.settings`、自定义 `task_machine` / `task_templates` / 模板或带 tag 的 tasks / 非 UI events，以及结构化的 `WorldHandler` 摘要（`class_name`、`actions`、`queries`、`guards`、`invariants`）。面板只渲染格式化 JSON（`<pre class="code-json">`），绝不显示 Python 源码；某一步没有非 UI 规则时不渲染面板。点击任一步骤右上角的 Code 按钮即可打开 Custom Code 对话框。
 
 ## 与当前后端保持一致
 
@@ -60,8 +60,8 @@ Open Library 的既有运行路径仍由服务端安装的 world 与 task_machin
 - Run 列表与详情的 `usage` 返回最新用量快照，尚未生成时可能为空。字段与下载文件 `usage.json` 一致，见 [Token 统计口径](../../docs/guide/usage.md)。
 - `POST /api/runs/:id/stop`：请求 worker 停止并清理运行进程。
 - `DELETE /api/runs/:id`：删除整个 Run bundle（`runs/<id>` 与 `state/web-runs/<id>`），需要 `X-Quickstart-Request: 1`；worker 仍活动时返回 409。`GET /api/runs/:id/artifacts` 返回可下载文件索引（`artifacts/chat.html`、`artifacts/trace.html`、`files/...`、`report.md`、`usage.json`、`trace/merged.json`、`events.jsonl`、`state.json`）；`GET /api/runs/:id/artifact?path=...` 下载单个文件。
-- `GET /runs/:id/chat.html`：Raft 风格的独立 HTML 会话页（频道、消息、任务活动），首次访问时按 `state.json` 与事件日志生成。
-- `GET /runs/:id/trace.html`：独立 Trace Viewer HTML 页；`GET /runs/:id/trace.json` 提供同一 Trace 的 JSON。
+- `GET /runs/:id/chat.html`：独立的 Chat 页面（频道、消息、任务活动），首次访问时按 `state.json` 与事件日志生成。
+- `GET /runs/:id/trace.html`：独立 Trace HTML 页；`GET /runs/:id/trace.json` 提供同一 Trace 的 JSON。
 - `/runs/:id/view/`：嵌入统一 viewer；支持新窗口和 JSON 下载。
 
 ## Scenario 与 Case Web API
@@ -94,7 +94,11 @@ Key 在请求体传入，通过 stdin 交给 worker，不放入命令行、local
 
 ## 运行与 Trace
 
-worker 使用现有 `RunController`、`initialize` 和调度循环。任务全部进入 terminal 才显示 completed；到达时限或静默退出但仍有未完成任务时显示 incomplete。结束后调用现有 `export_snapshot` 合并 Trace。原生日志权限不足时，现有导出器会标注 partial，查看器保留这些警告。网页提供任务状态、Agent 筛选、事件选择及 JSON 详情；完整交互图使用统一 viewer，没有模拟模型内部激活图。交付下载使用当前 Run 的受控文件索引（`files/<file_id>`，文本与二进制统一）并兼容历史 output 目录，排除符号链接，单文件上限 20 MiB。
+Web worker 与 CLI 共用 `RunController.is_quiescent` 和调度循环，网页使用 `idle_timeout=30`。任务进度 `selected_tasks` 包含计划投递的场景任务，排除 Agent 临时创建的后续任务。进度只用于展示及汇总，达到 100% 后调度仍可继续。
+
+`exit_reason` 记录 `converged`、`duration_limit`、`manual_stop` 或 `error`。自然收敛和达到时限时，若所选任务非空且全部进入终态、没有待触发的阻塞事件，`status` 为 `completed`，其余为 `incomplete`。手动停止和异常分别为 `cancelled` 与 `failed`。
+
+结束后调用现有 `export_snapshot` 合并 Trace。原生日志权限不足时，现有导出器会标注 partial，查看器保留这些警告。网页提供任务状态、Agent 筛选、事件选择及 JSON 详情。完整交互图使用统一 viewer。交付下载使用当前 Run 的受控文件索引（`files/<file_id>`，文本与二进制统一）并兼容历史 output 目录，排除符号链接，单文件上限 20 MiB。
 
 ## 环境准备
 

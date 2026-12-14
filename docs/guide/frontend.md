@@ -7,10 +7,10 @@
 | 入口 | 实际内容 | 容易产生的误解 |
 |---|---|---|
 | [首页](../../frontend/TruLab.html) | 从通用问题进入案例，继续下滑可切换三个环境的示例轨迹 | 首页 Case 是问题和示例，保存的 Case 仍在 Quick Start 目录 |
-| [场景目录](../../frontend/builder/app.mjs) | 从 `GET /api/scenarios` 读取场景。卡片显示 Case 数，点击整张卡片才展开行与 Open Scenario 按钮 | 用户很难预判点击会展开内容。当前随附五个包均没有保存的 Case |
+| [场景目录](../../frontend/builder/app.mjs) | 从 `GET /api/scenarios` 读取场景。悬停时显示 Open，点击场景行直接进入 | 有已保存的 Case 时，点击旁边的数量查看列表 |
 | [编辑器](../../frontend/quick-start.html) | Scenario、Agents、World、Tasks、Run 共五步。保存位于最后一步的 Final configuration | 只想保存变体的人可能以为必须先启动实验 |
-| [运行记录](../../frontend/builder/run.mjs) | Run 页按当前场景引用或全部 Run 筛选，提供 Chat、Trace 与下载 | 父场景和子 Case 是不同引用，查看父场景不会自动汇总所有子 Case |
-| [轨迹查看器](../../frontend/viewer/README.md) | 详细时间轴、地铁图、执行时长 | 首页仅嵌入详细时间轴。共同文件路径不能证明读取了某次写入 |
+| [运行记录](../../frontend/builder/run.mjs) | Current 展示当前场景或 Case 的完整卡片，All Runs 按 ID 和更新时间列出所有运行 | 父场景和子 Case 是不同引用，查看父场景不会自动汇总所有子 Case |
+| [轨迹查看器](../../frontend/viewer/README.md) | Metro map 按耗时展示执行与消息交接，Detailed timeline 可展开步骤 | 首页展示的是内置示例，实际运行记录从 Run History 打开 |
 
 ## 建议把“看一个例子”和“编辑实验”分开
 

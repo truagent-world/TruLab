@@ -526,6 +526,34 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         self.assertIn('OPENAI_API_KEY', command)
         self.assertEqual(command[-2:], ['--', 'pi'])
 
+    @patch.dict(os.environ, TRULAB_SESSION_ADMIN='1')
+    def test_session_admin_never_reads_or_writes_password(self):
+        from trulab.runtime import environment as env
+        sandbox = env.RunEnvironment(self.root / 'run', self.root / 'state')
+        with patch.object(env, '_helper_current', return_value=True), \
+             patch.object(env, 'SUDOERS', self.root / 'no-rule'), \
+             patch.object(env, '_load_password', side_effect=AssertionError), \
+             patch('subprocess.run', return_value=Mock(returncode=0, stdout='')) as call:
+            sandbox.ensure_admin()
+            self.assertEqual(call.call_args.args[0], ['/usr/bin/sudo', '-n', '-N', '-v'])
+            sandbox._sudo('probe')
+            self.assertEqual(call.call_args.args[0], ['/usr/bin/sudo', '-n', '/usr/bin/python3', str(env.HELPER), 'probe'])
+        self.assertFalse(sandbox.password_path.exists())
+        self.assertFalse(sandbox.askpass_path.exists())
+
+    @patch.dict(os.environ, TRULAB_SESSION_ADMIN='1')
+    def test_expired_session_does_not_fall_back_to_saved_grant(self):
+        from trulab.runtime import environment as env
+        sandbox = env.RunEnvironment(self.root / 'run', self.root / 'state')
+        with patch.object(env, '_helper_current', return_value=True), \
+             patch.object(env, 'SUDOERS', self.root / 'no-rule'), \
+             patch.object(env, '_load_password', side_effect=AssertionError), \
+             patch('subprocess.run', return_value=Mock(returncode=1)):
+            with self.assertRaises(env.EnvError):
+                sandbox.ensure_admin()
+        with patch('subprocess.run', side_effect=subprocess.TimeoutExpired('sudo', 2)):
+            self.assertFalse(env.admin_ready(self.root))
+
     def test_custom_events_cannot_impersonate_environment(self):
         trace = EventTrace(self.root/'events.jsonl')
         trace.register_secret('private-value')

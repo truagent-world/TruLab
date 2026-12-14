@@ -375,9 +375,7 @@ export function hasResidualContent(residual) {
   return isPlainObject(residual) && Object.keys(residual).length > 0;
 }
 
-// A description is documentation, not an override: a loaded Scenario that only
-// carries descriptive residual metadata (for example a workspace description)
-// is still a pure-UI draft and must not light up the Custom Code wrench.
+// Descriptive metadata alone does not count as custom code.
 function hasNonDescriptiveContent(value) {
   if (!isPlainObject(value)) return false;
   for (const [key, child] of Object.entries(value)) {
@@ -393,12 +391,7 @@ function hasNonDescriptiveContent(value) {
   return false;
 }
 
-// The single definition of "this scenario carries Custom Code", shared by the
-// top-right wrench indicator and the help copy.  It is true when ANY non-UI
-// Custom Code exists: an uploaded .py file, event payloads, a WorldHandler, or
-// residual non-UI OVERRIDES / Defined in Code rules.  A fresh blank draft, a
-// pure-UI scenario such as cooperbench, and a draft after Clear all return
-// false, so the wrench only marks a real deviation from the blank default.
+// Include built-in handlers and rules even when no file was uploaded.
 export function hasNonDefaultCustomCode(draft) {
   if (!draft || typeof draft !== 'object') return false;
   if (draft.customCodeEdited === true || Boolean(draft.customCode)) return true;

@@ -29,6 +29,44 @@ class EnvError(RuntimeError):
     pass
 
 
+def session_admin() -> bool:
+    return os.environ.get("TRULAB_SESSION_ADMIN") == "1"
+
+
+def admin_ready(state_dir: Path) -> bool:
+    if not session_admin():
+        return (state_dir / "admin-password").is_file()
+    # A browser health check must never prompt or extend the terminal grant.
+    try:
+        return subprocess.run(
+            ["/usr/bin/sudo", "-n", "-N", "-v"], stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=2,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def authorize_session() -> None:
+    """Only sudo, running on the operator's terminal, handles authentication."""
+    if SUDOERS.exists():
+        raise EnvError("Review the legacy trulab sudoers rule before using session mode.")
+    subprocess.run(["/usr/bin/sudo", "-v"], check=True)
+    if not _helper_current():
+        install = ["/usr/bin/sudo", "-n", "/usr/bin/install", "-o", "root", "-g", "0"]
+        subprocess.run([*install, "-d", "-m", "755", str(HELPER.parent)], check=True)
+        for src, dst, mode in ((PROTOCOL_SOURCE, PROTOCOL_HELPER, "644"),
+                               (TOOLS_SOURCE, TOOLS_HELPER, "755"),
+                               (HELPER_SOURCE, HELPER, "755")):
+            subprocess.run([*install, "-m", mode, str(src), str(dst)], check=True)
+    if not _helper_current():
+        raise EnvError("The installed sandbox files do not match the project.")
+
+
+def _helper_command() -> list[str]:
+    flags = ["-n"] if session_admin() else ["-A", "-k", "-p", ""]
+    return ["/usr/bin/sudo", *flags, "/usr/bin/python3", str(HELPER)]
+
+
 @dataclass(frozen=True)
 class AgentRun:
     user: str
@@ -49,6 +87,7 @@ class AgentRun:
         lang: str,
         *,
         disabled_plugins: tuple[str, ...] = (),
+        dsh_model: str | None = None,
         runtime_kind: str = 'dsh',
         key_env: str = 'DEEPSEEK_API_KEY',
     ) -> list[str]:
@@ -56,13 +95,7 @@ class AgentRun:
         for plugin_id in disabled_plugins:
             plugin_flags.extend(["--disable-plugin", plugin_id])
         return [
-            "/usr/bin/sudo",
-            "-A",
-            "-k",
-            "-p",
-            "",
-            "/usr/bin/python3",
-            str(HELPER),
+            *_helper_command(),
             "run",
             "--user",
             self.user,
@@ -88,6 +121,7 @@ class AgentRun:
             "--env-root",
             str(self.env_root),
             *plugin_flags,
+            *(["--dsh-model", dsh_model] if dsh_model else []),
             "--",
             *command,
         ]
@@ -109,6 +143,23 @@ class RunEnvironment:
         self._admin_failed = False
         self._blocked = False
         self._lock = threading.RLock()
+
+    def stage_web_sandbox(self) -> None:
+        """Keep live agent paths independent of private macOS home directories."""
+        root = Path(tempfile.mkdtemp(prefix=f".trulab-{os.getuid()}-", dir="/Users/Shared"))
+        root.chmod(0o711)
+        self.data_root = self.env_root = root
+
+    def archive_web_sandbox(self, directory: Path) -> None:
+        # Stop traversal before returning the private trees to the run archive.
+        root = self.data_root
+        root.chmod(0o700)
+        for name in ("sandboxes", "workspaces_ro", "workspaces_shared"):
+            source = root / name
+            if source.exists():
+                source.rename(directory / name)
+        root.rmdir()
+        self.data_root = self.env_root = directory.resolve()
 
     def sandbox_root(self, agent_id: str) -> Path:
         return self.data_root / "sandboxes" / segment_name(agent_id)
@@ -260,6 +311,11 @@ class RunEnvironment:
     def _ensure_admin(self, force: bool) -> None:
         if self._admin_ready:
             return
+        if session_admin():
+            if not _helper_current() or SUDOERS.exists() or not admin_ready(self.password_path.parent):
+                raise EnvError("Renew sandbox access in the Quick Start terminal.")
+            self._admin_ready = self._helper_ready = True
+            return
         saved = _load_password(self.password_path)
         if saved and not _password_accepted(saved):
             _clear_password(self.password_path)
@@ -316,7 +372,7 @@ class RunEnvironment:
 
     def _sudo_output(self, *args: str) -> str:
         self._ensure_admin(force=False)
-        completed = _sudo_askpass([str(HELPER), *args], self.askpass_path)
+        completed = _run_helper(args, self.askpass_path)
         if completed.returncode != 0:
             detail = _safe_detail(completed.stderr or completed.stdout)
             raise EnvError(detail or "环境权限设置失败")
@@ -396,9 +452,9 @@ def _user_name() -> str:
 
 def kill_privileged(pid: int) -> None:
     askpass = os.environ.get("SUDO_ASKPASS")
-    if not askpass:
+    if not askpass and not session_admin():
         raise OSError("管理员密码还没有设置")
-    completed = _sudo_askpass([str(HELPER), "kill", "--pid", str(pid)], Path(askpass))
+    completed = _run_helper(("kill", "--pid", str(pid)), Path(askpass) if askpass else None)
     if completed.returncode != 0:
         detail = _safe_detail(completed.stderr or completed.stdout)
         raise OSError(detail or "停不掉这个 Agent 的进程")
@@ -443,11 +499,12 @@ def _password_accepted(password: str) -> bool:
     return completed.returncode == 0
 
 
-def _sudo_askpass(helper_args: list[str], askpass: Path) -> subprocess.CompletedProcess[str]:
+def _run_helper(args: tuple[str, ...], askpass: Path | None) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env["SUDO_ASKPASS"] = str(askpass)
+    if askpass and not session_admin():
+        env["SUDO_ASKPASS"] = str(askpass)
     return subprocess.run(
-        ["/usr/bin/sudo", "-A", "-k", "-p", "", "/usr/bin/python3", *helper_args],
+        [*_helper_command(), *args],
         capture_output=True,
         text=True,
         env=env,

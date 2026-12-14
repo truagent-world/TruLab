@@ -34,6 +34,7 @@ from trulab.observability.run_artifacts import (
     validate_run_id,
 )
 from trulab.runtime import catalog
+from trulab.runtime.environment import admin_ready, authorize_session, EnvError, session_admin
 from trulab.scenario import (
     list_catalog,
     load_manifest,
@@ -364,7 +365,7 @@ def readiness(runtime=None):
     checks += [
         ('Raft config', ENV_PATH.is_file()),
         ('Sandbox helper', _helper_current() and not SUDOERS.exists()),
-        ('Local admin grant', (ROOT / 'state/admin-password').is_file()),
+        ('Local admin grant', admin_ready(ROOT / 'state')),
     ]
     try:
         with socket.create_connection(('127.0.0.1', 13051), timeout=0.5):
@@ -678,7 +679,7 @@ def _start_worker(job, rid, config, chosen, key, duration):
     (job / 'status.json').write_text(json.dumps(status))
     process = subprocess.Popen([sys.executable, '-m', 'trulab.web_worker'], cwd=ROOT,
                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               text=True, start_new_session=True)
+                               text=True, start_new_session=not session_admin())
     PROCESSES[rid] = process
     process.stdin.write(json.dumps({'job': str(job), 'api_key': key, 'duration': duration,
                                    'runtimes': str(job / 'runtimes.json'), 'model': chosen,
@@ -785,7 +786,7 @@ def snapshot(rid):
     job_status = _job_status(rid)
     status = dict(job_status)
     process = PROCESSES.get(rid)
-    active = status.get('status') in ('queued', 'initializing', 'running')
+    active = status.get('status') in ('queued', 'initializing', 'running', 'finalizing')
     if active and (process is None or process.poll() is not None):
         status.update(status='failed', message='The run process exited or the server restarted.')
     try:
@@ -842,6 +843,8 @@ def snapshot(rid):
         'size_bytes': info.get('size_bytes', 0),
         'files': info.get('files') or [],
     }
+    if result['status'] == 'running':
+        result['selected_tasks'] = result['task_summary']
     return redact(result)
 
 
@@ -1174,15 +1177,43 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({'error': 'The run could not be created; check the scenario config and the run environment.'}, 422)
 
 
+def serve_with_terminal(server):
+    # Keep the UI available while the operator authenticates or renews access.
+    os.environ['TRULAB_SESSION_ADMIN'] = '1'
+    os.environ.pop('SUDO_ASKPASS', None)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        print('TruLab uses sudo to install the sandbox helper and run isolated agents. '
+              'Your password is not saved. Keep this terminal open.', flush=True)
+        while True:
+            try:
+                authorize_session()
+                print('Sandbox ready. Select Environment in Quick Start.', flush=True)
+            except (EnvError, subprocess.CalledProcessError) as exc:
+                print(f'Sandbox unavailable. {exc}', flush=True)
+            input('Press Return to renew access, or Ctrl+C to stop Quick Start.\n')
+    except EOFError:
+        pass
+    finally:
+        server.shutdown()
+        thread.join()
+        subprocess.run(['/usr/bin/sudo', '-k'])
+
+
 def main():
     global RUNTIME_CONFIG, ALLOW_CUSTOM_HANDLER
     parser = argparse.ArgumentParser(prog="trulab-web", description="Start the TruLab web interface")
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--agent-runtimes', type=Path, help='Operator-provided Agent runtime bindings for this machine')
-    parser.add_argument('--setup', action='store_true', help='Configure the sandbox helper and local admin grant, then start the web server')
+    auth = parser.add_mutually_exclusive_group()
+    auth.add_argument('--setup', action='store_true', help='Install the sandbox helper and save the local admin password on disk')
+    auth.add_argument('--session-admin', action='store_true', help='Use terminal sudo without saving the password (Python 3.11+)')
     parser.add_argument('--allow-custom-handler', action='store_true',
                         help='Allow scenarios to execute their own world/handler.py (disabled by default)')
     args = parser.parse_args()
+    if args.session_admin and (not sys.stdin.isatty() or sys.version_info < (3, 11)):
+        parser.error('--session-admin needs an interactive terminal and Python 3.11 or later.')
     ALLOW_CUSTOM_HANDLER = bool(args.allow_custom_handler)
     if args.agent_runtimes:
         from trulab.runtime.router import load_config
@@ -1195,7 +1226,11 @@ def main():
         print('Sandbox environment configured.', flush=True)
     server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
     print(f'TruLab Quick Start: http://localhost:{args.port}/quick-start.html', flush=True)
-    try: server.serve_forever()
+    try:
+        if args.session_admin:
+            serve_with_terminal(server)
+        else:
+            server.serve_forever()
     except KeyboardInterrupt: pass
     finally:
         server.server_close()

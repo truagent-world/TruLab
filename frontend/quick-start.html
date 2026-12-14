@@ -4,39 +4,50 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Quick Start · TruLab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" type="image/svg+xml">
 <link rel="stylesheet" href="builder/styles.css">
 <link rel="stylesheet" href="builder/refined.css">
 </head>
 <body>
-<header><a class="brand" href="TruLab.html"><b>✳</b> TruLab</a><span class="header-label">Quick Start</span><a class="about-link" href="TruLab.html">About TruLab</a><button class="text-button" data-action="catalog">Scenarios</button></header>
+<header>
+  <a href="TruLab.html#home" class="brand" aria-label="TruLab home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruLab</a>
+  <nav class="header-label" aria-label="Breadcrumb">
+    <button type="button" data-action="catalog" disabled>Quick Start</button>
+    <span id="scenario-path" aria-current="page" hidden></span>
+  </nav>
+  <button class="text-button" data-action="catalog" hidden>Scenarios</button>
+  <a href="user-guide.html">User Guide</a>
+</header>
 <main>
 <nav id="steps" aria-label="Scenario configuration steps"></nav>
-<div class="layout"><div><section class="surface" id="panel" aria-live="polite"></section><div class="footer"><span id="session-note"></span><div id="navigation"></div></div></div></div>
+<div class="layout"><div><section class="surface" id="panel" aria-live="polite"></section><div class="footer"><div id="navigation"></div></div></div></div>
 </main>
 
 <dialog id="editor" class="drawer" aria-labelledby="editor-title">
   <div class="dialog-head"><div><h2 id="editor-title"></h2></div><button data-close aria-label="Close editor">✕</button></div>
-  <form id="editor-form"><div id="editor-error" class="error-list" role="alert" hidden></div><div id="editor-body"></div><div class="dialog-footer"><button type="button" data-close>Cancel</button><button class="primary" type="submit">Save</button></div></form>
+  <form id="editor-form"><div id="editor-error" class="error-list" role="alert" hidden></div><div id="editor-body"></div><div class="dialog-footer"><button type="button" id="remove-task" class="danger" data-delete="tasks" hidden>Remove</button><button type="button" data-close>Cancel</button><button class="primary" type="submit">Save</button></div></form>
 </dialog>
 
 <dialog id="page-help" aria-labelledby="help-title">
   <div class="dialog-head"><h2 id="help-title"></h2><button data-close aria-label="Close help">✕</button></div>
-  <p class="hint">What each field means and how every option behaves at run time.</p>
   <dl id="help-options"></dl>
 </dialog>
 
-<dialog id="custom-code-dialog" class="custom-code" aria-labelledby="custom-code-title">
+<dialog id="custom-code-dialog" class="custom-code" aria-labelledby="custom-code-title" aria-describedby="custom-code-intro">
   <div class="dialog-head"><h2 id="custom-code-title">Custom Code</h2><button data-close aria-label="Close Custom Code">✕</button></div>
-  <p class="precedence-banner">Upload confirms conflicts before merging into the UI. Applying a file hydrates every UI-expressible setting, and subsequent UI edits apply normally; saved packages store one merged config (scenario.json is the single source of truth).</p>
+  <p id="custom-code-intro">Use Python to define rules and behaviors beyond the visual editor.</p>
+  <details class="code-help"><summary>How merging works</summary>
+    <p>If the file conflicts with your settings, you can review the changes before applying them. You can still edit those settings in the form afterward.</p>
+    <p>TruLab saves the merged settings in <code>scenario.json</code>. You can inspect additional rules as JSON under World and Tasks.</p>
+    <p>A custom <code>WorldHandler</code> is saved in <code>world/handler.py</code>. It runs only if the server starts with <code>--allow-custom-handler</code>.</p>
+  </details>
   <ol class="custom-code-steps">
     <li>
-      <h3>Download Current .py</h3>
-      <p class="hint">Downloads the scenario exactly as it is configured now: the current non-UI OVERRIDES dict plus the full existing WorldHandler source when one is active. The file saves as scenario_custom_code.py and is ready for further editing.</p>
+      <h3>Download and edit <code>scenario_custom_code.py</code></h3>
       <button type="button" class="primary" data-action="custom-code-download-current">Download Current .py</button>
     </li>
     <li>
-      <h3>Edit locally, then upload the .py file</h3>
-      <p class="hint">Edit the file in your own editor, then upload it here. The builder detects field-level conflicts first and shows them for confirmation before any change. Applying the file hydrates every UI-expressible L1 setting into the editable controls, keeps only the non-UI rules, and detects one WorldHandler subclass. No browser code editor is used.</p>
+      <h3>Upload your changes</h3>
       <div class="custom-code-upload">
         <label class="upload-button">Upload .py File<input id="custom-code-file" type="file" accept=".py,text/x-python"></label>
         <button type="button" data-action="custom-code-clear">Clear</button>
@@ -44,15 +55,13 @@
       <p id="custom-code-error" class="custom-code-error" role="alert" hidden></p>
       <dl id="custom-code-status" class="custom-code-status"></dl>
     </li>
-    <li>
-      <h3>Event Payload Files (events/)</h3>
-      <p class="hint">Add files referenced by payload_src inside OVERRIDES["events"]. They are packed into the scenario's events/ directory.</p>
+    <li id="event-files" hidden>
+      <h3>Event files (optional)</h3>
+      <p class="hint">Add files referenced by <code>payload_src</code>.</p>
       <label class="upload-button">Add Payload Files<input id="custom-code-payloads" type="file" multiple></label>
       <ul id="custom-code-payload-list" class="payload-list"></ul>
     </li>
   </ol>
-  <p class="hint">L1 OVERRIDES are merged directly into scenario.json. When a WorldHandler subclass is defined, the file is packaged as world/handler.py with a clean L2 body and runs only when the server is started with --allow-custom-handler. The packaged Python file never repeats UI-expressible OVERRIDES, so later UI edits are never reverted.</p>
-  <p class="hint">Code-defined rules appear as clean JSON in a collapsed Defined in Code panel at the bottom of the World and Tasks steps. The panel shows only settings the UI controls cannot express, never Python source. The Custom Code button shows a wrench icon whenever this scenario or Case contains Custom Code: a WorldHandler, non-UI Defined in Code rules, an uploaded .py file or event payloads. A pure-UI draft shows no wrench.</p>
   <div class="dialog-footer"><button type="button" data-close>Done</button></div>
 </dialog>
 
@@ -80,21 +89,18 @@
       <legend>Save as</legend>
       <label class="check"><input type="radio" name="save-mode" value="scenario" checked> Save as Scenario</label>
       <label class="check"><input type="radio" name="save-mode" value="case"> Save as Case</label>
-      <p class="hint">A Scenario is a standalone package. A Case is a complete package stored under a parent Scenario.</p>
     </fieldset>
-    <p id="save-case-lock" class="hint" hidden>This draft was opened from a Case, so it saves only as a Case under its parent Scenario. Enter a new Case Name to save a copy, or keep the current name to update it.</p>
+    <p id="save-case-lock" class="hint" hidden>Keep the name to update this case or enter a new name to save a copy.</p>
     <label class="field" id="save-scenario-field"><span>Scenario Name<b class="required">*</b></span><input id="save-scenario-name" autocomplete="off" spellcheck="false" placeholder="for example: release-review"><span class="hint">1-40 lowercase letters, digits, underscores or hyphens. It must start with a letter.</span></label>
-    <label class="field" id="save-parent-field" hidden><span>Parent Scenario<b class="required">*</b></span><select id="save-parent"></select><span class="hint">The Case is stored at scenarios/&lt;parent&gt;/cases/&lt;case&gt;.</span></label>
+    <label class="field" id="save-parent-field" hidden><span>Parent Scenario<b class="required">*</b></span><select id="save-parent"></select></label>
     <p id="save-parent-locked" class="hint" hidden>Parent Scenario: <strong id="save-parent-label"></strong></p>
     <label class="field" id="save-case-field" hidden><span>Case Name<b class="required">*</b></span><input id="save-case-name" autocomplete="off" spellcheck="false" placeholder="for example: baseline-copy"><span class="hint">1-40 lowercase letters, digits, underscores or hyphens. It must start with a letter.</span></label>
-    <p class="hint">Name collisions are reported as a 409 conflict and are never overwritten silently. Saving effective content that already exists is allowed and returns a duplicate-content warning.</p>
     <div class="dialog-footer"><button type="button" data-close>Cancel</button><button class="primary" type="submit" id="save-submit">Save Scenario</button></div>
   </form>
 </dialog>
 
 <dialog id="json-dialog" aria-labelledby="json-title">
   <div class="dialog-head"><h2 id="json-title">Final scenario.json</h2><button data-close aria-label="Close JSON preview">✕</button></div>
-  <p class="muted">This is the merged config after UI edits and Custom Code overrides.</p>
   <pre id="json-code"></pre>
   <button data-action="download-json">Download scenario.json</button>
 </dialog>

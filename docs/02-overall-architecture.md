@@ -8,7 +8,7 @@ TruLab 把一次实验拆成四个彼此解耦的支柱：**前端交互层**负
 
 ### 1. 前端交互层（`frontend/`）
 
-由 **TruLab 首页**、**五步 Quick Start 场景构建器**与 **Trace Viewer** 组成，承担四类职责：
+由 **TruLab 首页**、**五步 Quick Start 场景构建器**与 **Trace** 组成，承担四类职责：
 
 - **声明式建模**：以 `Scenario -> Agents -> World -> Tasks -> Run` 五个步骤组织场景，把三原语放在默认路径上，把复杂能力收进按需展开的高级设置。
 - **可视化编辑**：以表单方式编辑角色、受控资源、任务流与事件，并实时反映为可校验的 `scenario.json`。

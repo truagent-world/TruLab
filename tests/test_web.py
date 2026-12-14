@@ -200,6 +200,53 @@ class WebTests(unittest.TestCase):
 if __name__ == '__main__': unittest.main()
 
 class WorkerTests(unittest.TestCase):
+    def run_with_clock(self, phase, quiescent):
+        """Run the Web worker through the CLI loop without waiting 60 real seconds."""
+        import io
+        from threading import Event
+        from trulab.engine.repl import _loop
+        now = 100.0
+
+        def wait(timeout):
+            nonlocal now
+            now += timeout
+            return False
+
+        def run(session, **kwargs):
+            session.agents = []
+            session._last_activity_at = 0
+            session.is_quiescent.side_effect = quiescent
+            stop = Event()
+            with patch('trulab.engine.repl.threading.Thread'), \
+                 patch('trulab.engine.repl.threading.Event', return_value=stop), \
+                 patch.object(stop, 'wait', side_effect=wait), \
+                 patch('trulab.engine.repl.time.monotonic', side_effect=lambda: now):
+                reason = _loop(session, stdout=io.StringIO(), **kwargs)
+            session._halt_agents.assert_called_once_with(reason)
+            return reason
+
+        result = self.run_worker(phase, run)
+        return result, now - 100
+
+    def test_web_uses_continuous_idle_window_even_after_all_tasks_finish(self):
+        # Activity at 15s resets the idle window. The next quiet sample is at 16s.
+        result, elapsed = self.run_with_clock('terminal', lambda now: now != 115)
+        self.assertEqual(elapsed, 46)
+        self.assertEqual(result['exit_reason'], 'converged')
+        self.assertEqual(result['status'], 'completed')
+
+    def test_web_activity_can_reach_time_limit_at_full_progress(self):
+        result, elapsed = self.run_with_clock('terminal', lambda now: False)
+        self.assertEqual(elapsed, 60)
+        self.assertEqual(result['exit_reason'], 'duration_limit')
+        self.assertEqual(result['selected_tasks'], {'done': 1, 'total': 1})
+
+    def test_web_can_converge_with_unfinished_tasks(self):
+        result, elapsed = self.run_with_clock('active', lambda now: True)
+        self.assertEqual(elapsed, 31)
+        self.assertEqual(result['exit_reason'], 'converged')
+        self.assertEqual(result['status'], 'incomplete')
+
     def run_worker(self, phase, loop_error=None):
         import io
         from unittest.mock import MagicMock
@@ -211,7 +258,7 @@ class WorkerTests(unittest.TestCase):
             session.registry.read.return_value={'agents':{'a1':{'name':'ImportOp'}},'tasks':{'t1':{'phase':phase}}}
             session.api_keys={}
             payload={'job':str(job),'api_key':'sk-test-only-not-real','duration':60}
-            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('trulab.engine.repl.connect'),patch('trulab.engine.controller.RunController',return_value=session),patch('trulab.scenario.initialize'),patch('trulab.engine.repl._loop',side_effect=loop_error):
+            with patch('sys.stdin',io.StringIO(json.dumps(payload)+'\n')),patch('signal.signal'),patch('trulab.engine.repl.connect'),patch('trulab.engine.controller.RunController',return_value=session),patch('trulab.scenario.initialize'),patch('trulab.engine.repl._loop',side_effect=loop_error,return_value='converged'):
                 main()
             status=json.loads((job/'status.json').read_text())
             self.assertNotIn(payload['api_key'],(job/'status.json').read_text())
@@ -227,7 +274,19 @@ class WorkerTests(unittest.TestCase):
 
     def test_cancellation_cleans_up(self):
         self.assertEqual(self.run_worker('active',KeyboardInterrupt())['status'],'cancelled')
-        self.assertEqual(self.run_worker('active',lambda *args, **kwargs: 'manual_stop')['status'],'cancelled')
+        stopped = self.run_worker('active', lambda *args, **kwargs: 'manual_stop')
+        self.assertEqual(stopped['status'], 'cancelled')
+        self.assertEqual(stopped['exit_reason'], 'manual_stop')
+
+    def test_stop_stays_cancelled_when_loop_consumes_interrupt(self):
+        import signal
+        def interrupted(*args, **kwargs):
+            # The headless REPL handles KeyboardInterrupt and returns normally.
+            try:
+                signal.signal.call_args.args[1](signal.SIGTERM, None)
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(self.run_worker('active', interrupted)['status'], 'cancelled')
 
     def test_provider_exception_does_not_expose_key(self):
         result=self.run_worker('active',RuntimeError('provider rejected sk-test-only-not-real'))
@@ -250,6 +309,21 @@ class RuntimeSelectionTests(unittest.TestCase):
                         {'harness':'dsh','provider':'google'}, {'harness':'dsh','model':'other'},
                         {'harness':'pi','provider':'unknown'}, {'harness':'pi','provider':'moonshotai-cn','model':'gpt-4.1'}, {'harness':'pi','model':'typo'}, {'harness':'pi','model':'--api-key=secret'}):
             with self.assertRaises(ValueError): catalog.bindings(invalid)
+
+    def test_dsh_choices_reach_the_headless_profile(self):
+        from trulab.runtime import catalog
+        from trulab.runtime.router import RuntimeRouter
+        from trulab.runtime.harness import render_cordis_patch
+        choices = next(h for h in catalog.options()['harnesses'] if h['id'] == 'dsh')
+        for model in choices['models']:
+            router = RuntimeRouter(catalog.bindings({'harness': 'dsh', 'model': model}))
+            adapter = router.adapter('a')
+            config = render_cordis_patch(['example'], adapter.default_model)
+            self.assertIn('disabled: true', config)
+            self.assertIn('provider: deepseek-official', config)
+            self.assertIn('model: ' + model, config)
+        with self.assertRaises(ValueError):
+            render_cordis_patch([], 'bad-model')
 
     def test_every_dropdown_model_can_be_submitted(self):
         from trulab.runtime import catalog
@@ -315,7 +389,7 @@ class RuntimeSelectionTests(unittest.TestCase):
             for path in (job/'runtimes.json',job/'model.json',job/'status.json'):
                 self.assertNotIn(key,path.read_text())
             self.assertEqual(payload['api_key'],key)
-            self.assertEqual(payload['model']['model'],'gemini-2.5-flash')
+            self.assertEqual(payload['model']['model'], web.catalog.PROVIDERS['google']['model'])
 
     def test_worker_injects_browser_key_into_pi_without_saving(self):
         import io
@@ -1177,6 +1251,31 @@ def _web_scenario_manifest(scenario_id='demo'):
 
 
 class ScenarioCatalogAndArtifactApiTests(WebApiTests):
+    def test_chat_sidebar_distinguishes_tasks_and_activity_from_channels(self):
+        from trulab.observability.run_artifacts import _chat_html
+        page = _chat_html(dict(channels=[dict(id='general'), dict(id='__run__')],
+                               task_channels=[dict(id='task:k1', task_title='Check edition')]))
+        self.assertIn('href="./trace.html">Trace</a>', page)
+        self.assertIn('class="side-scroll"', page)
+        self.assertIn('Channels <span class="side-count">1</span>', page)
+        self.assertIn('Tasks <span class="side-count">1</span>', page)
+        self.assertIn('Discussion opens when the task starts.', page)
+        self.assertNotIn('Unassigned · 0 msg', page)
+
+    def test_chat_role_labels_preserve_sender_ids(self):
+        from trulab.observability.run_artifacts import _chat_html
+        message = dict(kind='message', sender_type='agent', sender_name='LIT', sender_id='a1', content='<test>')
+        payload = dict(scenario='openlibrary_sampled/demo', agents=[dict(id='a1', name='LIT')],
+                       channels=[dict(id='general', messages=[message])])
+        page = _chat_html(payload)
+        self.assertIn('data-sender="a1"', page)
+        self.assertIn('title="LIT">Librarian</span>', page)
+        self.assertIn('class="avatar agent-icon"', page)
+        self.assertIn('&lt;test&gt;', page)
+        self.assertEqual(message['sender_name'], 'LIT')
+        payload['scenario'] = 'other'
+        self.assertIn('title="LIT">LIT</span>', _chat_html(payload))
+
     """C1 Web APIs for the Scenario catalog and per-Run artifacts."""
 
     def setUp(self):
@@ -1463,6 +1562,27 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         url = '/api/runs/OLSampledRun4/artifact?path=usage.json'
         self.assertEqual(json.loads(self.request('GET', url)['body']), usage)
 
+    def test_live_progress_counts_scheduled_tasks_without_stopping_the_worker(self):
+        from unittest.mock import Mock
+        run = self.write_run(status='running')
+        state = json.loads((run / 'state.json').read_text())
+        state['tasks']['extra'] = {'phase': 'active'}
+        state['operations'] = {'create:agent': {'kind': 'create_task', 'requester_agent_id': 'a1', 'id': 'extra'}}
+        state['config'] = {'events': [
+            {'id': 'later', 'trigger': {'type': 'at', 'seconds': 90}, 'actions': [{'type': 'task_create'}]},
+            {'id': 'notice', 'trigger': {'type': 'at', 'seconds': 120}, 'actions': [{'type': 'agent_wake'}]},
+        ]}
+        with patch.dict(web.PROCESSES, {run.name: Mock(poll=Mock(return_value=None))}):
+            for delivered in (False, True):
+                if delivered:
+                    state['schedule'] = {'fired': {'later': {'count': 1}}}
+                    state['tasks']['scheduled'] = {'phase': 'terminal'}
+                (run / 'state.json').write_text(json.dumps(state))
+                snapshot = json.loads(self.request('GET', '/api/runs/' + run.name)['body'])
+                self.assertEqual(snapshot['status'], 'running')
+                self.assertEqual(snapshot['selected_tasks'], {'done': 2 if delivered else 1, 'total': 2})
+                self.assertEqual(snapshot['selected_tasks'], snapshot['task_summary'])
+
     def test_run_artifact_views_and_whole_bundle_delete(self):
         run = self.write_run()
 
@@ -1496,6 +1616,7 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         self.assertIn('general', page)
         self.assertIn('Write the report', page)
         self.assertIn('Hello from the run.', page)
+        self.assertIn('href="/quick-start.html#run/OLSampledRun4">Back</a>', page)
 
         response = self.request('GET', '/runs/OLSampledRun4/trace.html')
         self.assertEqual(response['status'], 200)
@@ -1503,6 +1624,7 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         trace_page = response['body'].decode()
         self.assertIn('data-trace-url="/runs/OLSampledRun4/trace.json"', trace_page)
         self.assertIn('/viewer/app.js', trace_page)
+        self.assertIn('id="run-back"', trace_page)
         self.assertNotIn('./trace-viewer/', trace_page)
 
         self.assertEqual(self.request('GET', '/viewer/app.js')['status'], 200)

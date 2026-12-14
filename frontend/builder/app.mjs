@@ -1,13 +1,13 @@
+import {displayAgentName} from './agent-labels.mjs';
 import {pageHelp} from './page-help.mjs';
 import {runPanel, mountRun} from './run.mjs';
 import {draftFromBundle, commitCustomCodeMerge} from './bundle.mjs';
 import {buildCurrentCustomCodePy, clearCustomCode, renderCustomCodeTemplate, parseCustomCode, detectCustomCodeConflicts} from './custom-code.mjs';
-import {hasNonDefaultCustomCode} from './residual.mjs';
 import {renderCodePanel} from './code-view.mjs';
 import {
   uid, emptyDraft, validate, buildManifest, buildPackageBytes, bytesToBase64, unzipEntries,
   allAgents, noAgents, selectors, eventTasks, isAgentEvent, agentName, taskAssignmentLabel,
-  showTaskGallery, presetManifestEligible, saveTargetModes, caseParent, pruneCustomCodeResidual,
+  showTaskGallery, taskCards, selectTask, presetManifestEligible, saveTargetModes, caseParent, pruneCustomCodeResidual, quickStartCatalog,
 } from './model.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -36,6 +36,7 @@ let backendLive = null;
 let catalogScenarios = null;
 let catalogQuery = '';
 let expandedScenario = null;
+const collapsedMatches = new Set();
 let saveNotice = '';
 let saveWarnings = [];
 let saving = false;
@@ -84,12 +85,18 @@ const slugFromTitle = value => {
   const slug = String(value || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, '').slice(0, 40);
   return slug || 'scenario';
 };
-const originLabel = (value = draft) => {
-  if (value.origin?.kind === 'case') return `Case · ${value.origin.scenario}/${value.origin.case}`;
-  if (value.origin?.kind === 'scenario') return `Scenario · ${value.origin.scenario}`;
-  return value.preset ? 'Open Library example' : 'Custom scenario';
-};
-const draftHasHandler = () => Boolean(draft.customCode?.has_handler
+function renderScenarioPath() {
+  const path = $('#scenario-path');
+  const origin = draft.origin;
+  const parent = origin && catalogScenarios?.find(item => item.name === origin.scenario);
+  const name = parent ? catalogName(parent) : draft.preset ? 'Open Library' : origin?.scenario || draft.title.trim() || 'Custom scenario';
+  const label = origin?.kind === 'case' ? `${name} / ${origin.case}` : name;
+  path.hidden = catalog;
+  path.textContent = path.title = catalog ? '' : label;
+  $('.header-label button').disabled = catalog;
+  $('header > [data-action="catalog"]').hidden = catalog;
+}
+const draftHasHandler = () => !presetManifestEligible(draft) && Boolean(draft.customCode?.has_handler
   || (!draft.customCode && draft.baseManifest?.config?.world?.handler));
 
 // Editing any world control on a loaded Scenario/Case means the run can no
@@ -101,7 +108,6 @@ function markWorldCustomized(kind) {
 
 const action = (name, label, cls = '') => `<button type="button" data-action="${name}" class="${cls}">${label}</button>`;
 const editButtons = (kind, id, extra = '') => `<div class="card-actions"><button type="button" data-edit="${kind}" data-id="${esc(id)}">Edit</button>${extra}<button type="button" class="danger" data-delete="${kind}" data-id="${esc(id)}">Remove</button></div>`;
-const groupNamesFor = agent => (agent.groups || []).map(id => draft.groups.find(group => group.id === id)?.name).filter(Boolean);
 
 function toast(text) {
   if ($('#editor')?.open) {
@@ -124,7 +130,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const footer = `<div class="footer"><span id="session-note"></span><div id="navigation"></div></div>`;
+const footer = `<div class="footer"><div id="navigation"></div></div>`;
 
 // ---------------------------------------------------------------------------
 // Render
@@ -132,21 +138,22 @@ const footer = `<div class="footer"><span id="session-note"></span><div id="navi
 
 function render() {
   $('#steps').hidden = catalog;
+  renderScenarioPath();
+  $('#panel').classList.toggle('catalog-view', catalog);
   const oldFooter = $('.footer');
   if (!oldFooter) $('.layout > div').insertAdjacentHTML('beforeend', footer);
   const footerNode = $('.footer');
-  footerNode.hidden = catalog;
+  footerNode.hidden = catalog || step === 4;
   if (catalog) {
     renderCatalog();
     return;
   }
   $('#steps').innerHTML = labels.map((label, index) => `<button type="button" data-step="${index}" ${index === step ? 'aria-current="step"' : ''}><span class="step-number">0${index + 1}</span><span class="step-label">${label}</span></button>`).join('');
-  $('#panel').innerHTML = renderPageTools() + [scenePage, agentsPage, worldPage, tasksPage, reviewPage][step]() + renderCodePanel(draft, step, uploads);
-  $('#navigation').innerHTML = navigation();
-  const origin = originLabel();
-  $('#session-note').textContent = draft.title
-    ? `${origin} · ${draft.agents.length} agents · ${draft.tasks.length} tasks${(draft.codeTasks || []).length ? ` · ${draft.codeTasks.length} scenario-defined` : ''}${draft.customCode ? ' · Custom Code attached' : ''}`
-    : origin;
+  const code = renderCodePanel(draft, step, uploads);
+  const content = step === 3 ? tasksPage(code) : [scenePage, agentsPage, worldPage, null, reviewPage][step]() + code;
+  $('#panel').innerHTML = `<div class="section-head step-heading"><h1>${labels[step]}</h1>${renderPageTools()}</div>`
+    + content;
+  $('#navigation').innerHTML = footerNode.hidden ? '' : navigation();
   if (step === 4) {
     const errors = validate(draft, uploads);
     runApi = mountRun(runPayload, draftHasHandler, () => draft.scenarioRef);
@@ -156,61 +163,69 @@ function render() {
   }
 }
 
-const WRENCH_ICON = '<svg class="wrench-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
-
 function renderPageTools() {
-  // The wrench means "this scenario contains Custom Code": an uploaded .py, a
-  // WorldHandler, non-UI OVERRIDES or event payloads.  Pure-UI scenarios keep
-  // the clean button even when they carry descriptive residual metadata.
-  const customCodeActive = hasNonDefaultCustomCode(draft);
-  const button = customCodeActive
-    ? `<button type="button" class="custom-code-btn is-edited" data-action="custom-code" title="Custom Code is active for this scenario" aria-label="Custom Code (modified)">${WRENCH_ICON}<span>Custom Code</span></button>`
-    : '<button type="button" class="custom-code-btn" data-action="custom-code">Custom Code</button>';
-  return `<div class="page-tools"><span class="origin-chip ${draft.origin?.kind === 'case' ? 'case' : ''}">${esc(originLabel())}</span>${button}<button type="button" class="help-trigger" data-action="help" aria-label="${esc(labels[step])} field help" aria-haspopup="dialog">?</button></div>`;
+  return `<div class="page-tools">
+    <div class="code-entry">
+      <button type="button" class="custom-code-btn" data-action="custom-code" aria-haspopup="dialog" aria-controls="custom-code-dialog" aria-describedby="code-tip">
+        <svg class="wrench-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+        </svg>
+        Code
+      </button>
+      <span id="code-tip" role="tooltip">Customize your scenario with Python.</span>
+    </div>
+    <button type="button" class="help-trigger" data-action="help" aria-label="${esc(labels[step])} field help" aria-haspopup="dialog">?</button>
+  </div>`;
 }
 
-function renderCatalog() {
+const catalogName = scenario => scenario.displayName || scenario.title || scenario.name;
+
+function catalogResults() {
   const query = catalogQuery.trim().toLowerCase();
   const matches = values => !query || values.some(value => String(value || '').toLowerCase().includes(query));
   const caseMatches = entry => matches([entry.name, entry.title, entry.description]);
-  let cards = '';
-  let fallbackNote = '';
-  if (Array.isArray(catalogScenarios)) {
-    const visible = catalogScenarios.filter(scenario => matches([scenario.name, scenario.title, scenario.description])
-      || (scenario.cases || []).some(caseMatches));
-    cards = visible.map(scenarioCard).join('');
-    if (!visible.length) {
-      cards = `<div class="empty">No Scenario or Case matches “${esc(catalogQuery)}”.</div>`;
+  const cards = [];
+  for (const scenario of catalogScenarios) {
+    const caseHit = Boolean(query) && (scenario.cases || []).some(caseMatches);
+    if (caseHit || matches([catalogName(scenario), scenario.name, scenario.title, scenario.description])) {
+      cards.push(scenarioCard(scenario, caseHit));
     }
-  } else {
-    cards = `<button type="button" class="catalog-card catalog-library" data-action="open-library"><span class="catalog-art" aria-hidden="true">▤</span><span class="catalog-card-top"><strong>Open Library</strong><span aria-hidden="true">↗</span></span><span class="catalog-description">A packaged five-role librarian example with a live SQLite catalog, a trusted WorldHandler, managed files and timed community events.</span></button>`;
-    fallbackNote = '<p class="hint catalog-offline">The scenario catalog service is unavailable, so the packaged Open Library example is shown. Start the local backend to browse, save and run every Scenario and Case.</p>';
   }
-  $('#panel').innerHTML = `<div class="section-head"><div><p class="eyebrow">TruLab Quick Start</p><h1>Choose a scenario</h1><p>Open a local Scenario or one of its saved Cases, or create a new scenario from three primitives: agents, a world and tasks.</p></div></div>
-  <label class="field catalog-search"><span>Search scenarios and cases</span><input id="catalog-search" type="search" data-catalog-search autocomplete="off" placeholder="Search by title, description or case name" value="${esc(catalogQuery)}"></label>
-  <div class="scenario-catalog">${cards}</div>
-  ${fallbackNote}
-  <div class="create-scenario"><div><span class="create-symbol" aria-hidden="true">＋</span><p>Need a different environment?<strong>Create Custom Scenario</strong></p></div><button type="button" class="primary" data-action="blank">Create Custom Scenario</button></div>
+  return cards.join('') || `<div class="empty">No matches for “${esc(catalogQuery)}”.</div>`;
+}
+
+function renderCatalog() {
+  $('#panel').innerHTML = `<div class="section-head catalog-heading">
+    <h1>Choose a scenario</h1>
+    <button type="button" class="primary" data-action="blank">Create Custom Scenario</button>
+  </div>
+  ${catalogScenarios ? `<input id="catalog-search" type="search" data-catalog-search autocomplete="off" aria-label="Search scenarios and cases" placeholder="Search scenarios and cases" value="${esc(catalogQuery)}">` : ''}
+  <div class="scenario-catalog">${catalogScenarios ? catalogResults() : `
+    <button type="button" class="catalog-main" data-action="open-library"><strong>Open Library</strong>${openCue}</button>
+    <p class="catalog-offline" role="status">Offline preview. Start the local server to save or run scenarios.</p>`}</div>
   ${draft.title ? `<button type="button" class="text-button resume" data-action="resume">Resume ${esc(draft.title)}</button>` : ''}`;
 }
 
-function scenarioCard(scenario) {
+const openCue = '<span class="catalog-open" aria-hidden="true">Open</span>';
+
+function scenarioCard(scenario, caseHit) {
   const cases = Array.isArray(scenario.cases) ? scenario.cases : [];
-  const query = catalogQuery.trim().toLowerCase();
-  const caseHit = query && cases.some(entry => [entry.name, entry.title, entry.description]
-    .some(value => String(value || '').toLowerCase().includes(query)));
-  const expanded = expandedScenario === scenario.name || Boolean(caseHit);
-  const caseRows = cases.map(entry => `<li><button type="button" class="case-row" data-action="open-case" data-scenario="${esc(scenario.name)}" data-case="${esc(entry.name)}"><span class="case-name"><strong>${esc(entry.title || entry.name)}</strong><small>${esc(entry.name)}</small></span><span class="case-meta">${Number(entry.agents_count) || 0} agents · ${Number(entry.tasks_count) || 0} tasks</span></button></li>`).join('');
-  return `<article class="catalog-card scenario-card ${expanded ? 'expanded' : ''}">
-    <button type="button" class="catalog-main" data-action="toggle-scenario" data-scenario="${esc(scenario.name)}" aria-expanded="${expanded}">
-      <span class="catalog-card-top"><strong>${esc(scenario.title || scenario.name)}</strong><span class="catalog-slug">${esc(scenario.name)}</span></span>
-      <span class="catalog-description">${esc(scenario.description || '')}</span>
-      <span class="catalog-meta"><span>${Number(scenario.agents_count) || 0} agents</span><span>${Number(scenario.tasks_count) || 0} tasks</span><span class="catalog-case-count">${cases.length} ${cases.length === 1 ? 'case' : 'cases'}</span>${scenario.has_handler ? '<span class="catalog-flag">trusted handler</span>' : ''}</span>
-    </button>
-    ${expanded ? `<div class="cases-panel">
-      <div class="cases-head"><div><h3>Cases</h3><p class="hint">A Case is a complete scenario package stored under this parent Scenario.</p></div><button type="button" class="primary" data-action="open-scenario" data-scenario="${esc(scenario.name)}">Open Scenario</button></div>
-      ${cases.length ? `<ul class="case-list">${caseRows}</ul>` : '<p class="empty">No cases yet. Open this scenario and save as a case from the Run step.</p>'}
-    </div>` : ''}
+  const expanded = expandedScenario === scenario.name || (caseHit && !collapsedMatches.has(scenario.name));
+  const name = esc(scenario.name);
+  const count = (n, label) => `${Number(n) || 0} ${label}${Number(n) === 1 ? '' : 's'}`;
+  const caseRows = cases.map(entry => `<li><button type="button" class="case-row" data-action="open-case" data-scenario="${name}" data-case="${esc(entry.name)}">
+    <strong>${esc(entry.title || entry.name)}</strong>${entry.title && entry.title !== entry.name ? `<span>${esc(entry.name)}</span>` : ''}
+  </button></li>`).join('');
+  return `<article class="scenario-card">
+    <div class="catalog-row">
+      <button type="button" class="catalog-main" data-action="open-scenario" data-scenario="${name}">
+        <strong>${esc(catalogName(scenario))}</strong>
+        <span class="catalog-counts">${count(scenario.agents_count, 'agent')} · ${count(scenario.tasks_count, 'initial task')}</span>
+        ${openCue}
+      </button>
+      ${cases.length ? `<button type="button" class="catalog-case-count" data-action="toggle-cases" data-scenario="${name}" aria-expanded="${expanded}">${count(cases.length, 'case')}</button>` : ''}
+    </div>
+    ${cases.length && expanded ? `<div class="cases-panel"><ul class="case-list" aria-label="Cases">${caseRows}</ul></div>` : ''}
   </article>`;
 }
 
@@ -221,7 +236,7 @@ async function refreshCatalog() {
     if (!response.ok || !type.includes('json')) throw new Error('offline');
     const data = await response.json();
     if (!data || !Array.isArray(data.scenarios)) throw new Error('offline');
-    catalogScenarios = data.scenarios;
+    catalogScenarios = quickStartCatalog(data.scenarios);
   } catch {
     catalogScenarios = null;
   }
@@ -253,7 +268,7 @@ async function fetchBundleAssets(base, paths) {
   return new Map(entries);
 }
 
-function applyBundle(bundle, assets) {
+function applyBundle(bundle, assets, initialStep = 0) {
   const nextUploads = new Map();
   draft = draftFromBundle(bundle, assets, nextUploads);
   uploads = nextUploads;
@@ -261,13 +276,14 @@ function applyBundle(bundle, assets) {
   saveNotice = '';
   saveWarnings = [];
   catalog = false;
-  step = 0;
+  step = initialStep;
   resetCustomCodeState();
   bumpDraftRevision();
   render();
+  window.scrollTo(0, 0);
 }
 
-async function openScenario(scenarioName, button, caseName = null) {
+async function openScenario(scenarioName, button, caseName = null, initialStep = 0) {
   if (draft.title && !confirm('Opening a Scenario or Case replaces the current draft. Continue?')) return;
   if (button) button.disabled = true;
   try {
@@ -277,8 +293,8 @@ async function openScenario(scenarioName, button, caseName = null) {
     const bundle = await readJson(await fetch(base));
     if (!bundle || !bundle.manifest) throw new Error('The Scenario or Case bundle is empty.');
     const assets = await fetchBundleAssets(base, Array.isArray(bundle.files) ? bundle.files : []);
-    applyBundle(bundle, assets);
-    expandedScenario = scenarioName;
+    applyBundle(bundle, assets, initialStep);
+    expandedScenario = caseName ? scenarioName : null;
   } catch (error) {
     toast(error.message);
   } finally {
@@ -325,10 +341,10 @@ function showSaveError(message) {
 function populateSaveParents() {
   const select = $('#save-parent');
   if (!select) return;
-  const names = Array.isArray(catalogScenarios) ? catalogScenarios.map(scenario => scenario.name) : [];
+  const names = new Map((catalogScenarios || []).map(item => [item.name, item.displayName || item.name]));
   const current = draft.origin?.kind === 'scenario' ? draft.origin.scenario : '';
-  if (current && !names.includes(current)) names.unshift(current);
-  select.innerHTML = '<option value="">Choose a parent Scenario</option>' + names.map(name => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('');
+  if (current && !names.has(current)) names.set(current, current);
+  select.innerHTML = '<option value="">Choose a parent Scenario</option>' + Array.from(names, ([name, label]) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(label)}</option>`).join('');
 }
 
 function setSaveMode(mode) {
@@ -391,6 +407,7 @@ function adoptSavedManifest(manifest, handlerSummary, assets) {
   draft.baseManifest = structuredClone(manifest);
   draft.tasks = rebuilt.tasks;
   draft.libraryTasks = rebuilt.libraryTasks;
+  delete draft.galleryTasks;
   draft.sourceTasks = rebuilt.sourceTasks;
   draft.codeTasks = rebuilt.codeTasks;
   draft.events = rebuilt.events;
@@ -523,10 +540,7 @@ async function saveScenarioOrCase(event) {
 
 function navigation() {
   const back = step === 0 ? action('catalog', 'Back to Scenarios') : action('back', 'Back to ' + labels[step - 1]);
-  const next = step < 4
-    ? action('next', stepActions[step][0], 'primary')
-    : action('check', 'Re-check');
-  return back + next;
+  return back + action('next', stepActions[step][0], 'primary');
 }
 
 // ---------------------------------------------------------------------------
@@ -534,30 +548,86 @@ function navigation() {
 // ---------------------------------------------------------------------------
 
 function scenePage() {
-  return `<div class="section-head"><div><h1>Scenario</h1><p class="page-lede">Name the scenario and write the shared briefing every agent reads before acting.</p></div></div>
-  <label class="field"><span>Scenario Title<b class="required">*</b></span><input data-root="title" value="${esc(draft.title)}" autocomplete="off" placeholder="For example: Release Review Board"></label>
-  <label class="field"><span>Shared Briefing<b class="required">*</b></span><textarea data-root="briefing" class="briefing" placeholder="State the common goal, the evidence rules, the working norms and the finish line.">${esc(draft.briefing)}</textarea><span class="hint">Required. Every agent receives this text; it is also the scenario description.</span></label>`;
+  return `<label class="field"><span>Scenario Title<b class="required">*</b></span><input data-root="title" value="${esc(draft.title)}" autocomplete="off" placeholder="For example: Release Review Board"></label>
+  <label class="field"><span>Shared Briefing<b class="required">*</b></span><textarea data-root="briefing" class="briefing" placeholder="State the common goal, the evidence rules, the working norms and the finish line.">${esc(draft.briefing)}</textarea></label>`;
 }
 
 // ---------------------------------------------------------------------------
 // Step 2: Agents
 // ---------------------------------------------------------------------------
 
-function agentsPage() {
+const agentLabel = name => displayAgentName(draft.origin?.scenario, name);
+
+// Keep the full scenario instructions in the editor and in the runtime payload.
+const roleSummaries = new Map([
+  ['openlibrary_sampled', new Map([
+    ['Contributor', 'Reviews reader reports and corrects catalog entries.'],
+    ['LIT', 'Checks for duplicate records and proposes merges.'],
+    ['SuperLib', 'Reviews proposals, merges records and redirects old links.'],
+    ['ImportOp', 'Investigates import errors and fixes affected editions.'],
+    ['Maintainer', 'Traces data errors to their source and checks validation rules.'],
+  ])],
+  ['tau_retail_fulfillment', new Map([
+    ['Support', 'Handles customer requests under the store’s policies.'],
+  ])],
+  ['science_virtual_lab', new Map([
+    ['PI', 'Coordinates the team and approves proposed studies.'],
+    ['Critic', 'Reviews the evidence and checks whether results can be reproduced.'],
+    ['DomainScientist', 'Explores the data and proposes hypotheses.'],
+    ['DataAnalyst', 'Runs statistical analyses and records the results.'],
+    ['CompEngineer', 'Builds models and checks predictions on held-out data.'],
+  ])],
+]);
+
+function rolePreview(agent) {
+  const source = draft.preset || draft.baseManifest;
+  const original = source?.config?.agents?.find(item => item.name === agent.name);
+  if (draft.origin?.kind === 'scenario' && original && original.role === agent.role) {
+    const summary = roleSummaries.get(draft.origin.scenario)?.get(agent.name);
+    if (summary) return summary;
+  }
+  return agent.role || '';
+}
+
+function agentsPage(groupsOnly = Boolean($('#group-directory'))) {
+  if (groupsOnly) {
+    const locked = new Set((draft.preset?.config?.agents || []).flatMap(agent => agent.groups || []));
+    const rows = draft.groups.map(group => {
+      const members = draft.agents.filter(agent => agent.groups.includes(group.id)).map(agent => agentLabel(agent.name));
+      return `<div class="space-row">
+        <div><strong>${esc(group.name)}</strong><p>${esc(members.join(', ') || 'No members')}</p></div>
+        ${locked.has(group.name) ? '' : editButtons('groups', group.id)}
+      </div>`;
+    }).join('');
+    return `<section id="group-directory">
+      <div class="block-head"><button type="button" data-agent-page="agents">← Agents</button><button type="button" data-edit="groups">+ Add Group</button></div>
+      <h2>Groups</h2>
+      <p class="hint">Groups control access to files, channels and tasks. Edit an agent to change its groups.</p>
+      ${rows || '<div class="empty">No groups yet.</div>'}
+    </section>`;
+  }
   const rows = draft.agents.map(agent => {
-    const groups = groupNamesFor(agent);
-    const meta = [agent.enabled === false ? 'Waits for an event to enable' : '', Number(agent.poolCount) > 1 ? `Pool of ${agent.poolCount}` : ''].filter(Boolean).join(' · ');
-    return `<div class="space-row"><div><strong>${esc(agent.name)}</strong>${agent.role ? `<p>${esc(agent.role)}</p>` : ''}${groups.length ? `<div class="chips">${groups.map(name => `<span class="chip">${esc(name)}</span>`).join('')}</div>` : ''}${meta ? `<small class="muted small">${esc(meta)}</small>` : ''}</div>${draft.preset ? `<div class="card-actions"><button type="button" data-edit="agents" data-id="${agent.id}">Edit</button></div>` : editButtons('agents', agent.id)}</div>`;
+    const name = agentLabel(agent.name);
+    const initials = name.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[ _-]+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+    const meta = [agent.enabled === false ? 'Waiting for an event' : '', Number(agent.poolCount) > 1 ? `Pool of ${agent.poolCount}` : ''].filter(Boolean).join(' · ');
+    return `<div class="agent-row">
+      <button type="button" class="agent-profile" data-edit="agents" data-id="${esc(agent.id)}" aria-label="Edit ${esc(name)}" aria-haspopup="dialog">
+        <span class="agent-initials" aria-hidden="true">${esc(initials)}</span>
+        <strong>${esc(name)}</strong>
+        <span class="agent-description"><span>${esc(rolePreview(agent))}</span>${meta ? `<small>${esc(meta)}</small>` : ''}</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 5 4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1z"/>
+        </svg>
+      </button>
+      ${draft.preset ? '' : `<button type="button" class="text-button danger" data-delete="agents" data-id="${esc(agent.id)}" aria-label="Remove ${esc(name)}">Remove</button>`}
+    </div>`;
   }).join('');
-  const presetGroups = new Set((draft.preset?.config?.agents || []).flatMap(agent => agent.groups || []));
-  const groups = draft.groups.map(group => `<div class="space-row"><strong>${esc(group.name)}</strong><div class="card-actions"><button type="button" data-edit="groups" data-id="${group.id}">Edit</button>${draft.preset && presetGroups.has(group.name) ? '' : `<button type="button" class="danger" data-delete="groups" data-id="${group.id}">Remove</button>`}</div></div>`).join('');
-  return `<div class="section-head"><div><h1>Agents</h1><p class="page-lede">Agents are the actors that receive turns. Give each one a name and an optional role, then use groups for shared permissions.</p></div></div>
-  <div class="block"><div class="block-head"><div><h3>Agents <span class="muted small">${draft.agents.length}</span></h3><p class="hint">Name is required; Role is optional.</p></div>${draft.preset ? '<span class="muted small">The packaged example keeps its agent identities.</span>' : `<button type="button" data-edit="agents">+ Add Agent</button>`}</div>${rows || '<div class="empty">No agents yet. Add the first agent.</div>'}</div>
-  <details class="advanced-panel"><summary>Advanced Settings · Groups</summary>
-    <p class="hint">Groups are permission labels shared by channel access, file access and task eligibility. They never run anything on their own.</p>
-    <div class="block-head"><h3>Groups <span class="muted small">${draft.groups.length}</span></h3><button type="button" data-edit="groups">+ Add Group</button></div>
-    ${groups || '<div class="empty">No groups yet. Add one only if several agents share permissions.</div>'}
-  </details>`;
+  return `<section id="agent-directory">
+    <div class="agent-list">${rows || '<div class="empty">No agents yet.</div>'}</div>
+    <div class="agent-tools">${draft.preset ? '' : '<button type="button" data-edit="agents">+ Add Agent</button>'}
+      <button type="button" class="text-button" data-agent-page="groups">Manage groups →</button>
+    </div>
+  </section>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -565,8 +635,7 @@ function agentsPage() {
 // ---------------------------------------------------------------------------
 
 function worldPage() {
-  return `<div class="section-head"><div><h1>World</h1><p class="page-lede">Describe what agents can read, change and run. Database, managed files, workspaces and mounts are all optional.</p></div></div>
-  ${databaseSection()}
+  return `${databaseSection()}
   ${filesSection()}
   ${workspacesSection()}
   ${mountsSection()}`;
@@ -574,7 +643,7 @@ function worldPage() {
 
 function databaseSection() {
   const database = uploads.get('database');
-  const rows = draft.database.tables.map(table => `<div class="space-row"><div><strong>${esc(table.name)}</strong><p>Read: ${esc(selectors(table.read).join(', '))} · Write: ${esc(selectors(table.write).join(', '))} · ${table.concurrency === 'optimistic' ? 'Optimistic locking on ' + esc(table.versionColumn || 'version') : 'No lock'}</p></div>${editButtons('tables', table.id)}</div>`).join('');
+  const rows = draft.database.tables.map(table => `<div class="space-row"><div><strong>${esc(table.name)}</strong><p>Read: ${esc(selectors(table.read).map(agentLabel).join(', '))} · Write: ${esc(selectors(table.write).map(agentLabel).join(', '))} · ${table.concurrency === 'optimistic' ? 'Optimistic locking on ' + esc(table.versionColumn || 'version') : 'No lock'}</p></div>${editButtons('tables', table.id)}</div>`).join('');
   const optimistic = draft.database.concurrency === 'optimistic';
   // The packaged example always keeps a bundled database, so replacing it offers
   // a one-click reset right next to Replace Database instead of Remove.
@@ -584,15 +653,15 @@ function databaseSection() {
   const removeDatabase = !draft.preset && database
     ? '<button type="button" data-action="remove-database">Remove</button>'
     : '';
-  return `<section class="world-section"><div class="block-head"><div><h2>Database</h2><p class="hint">Optional SQLite (.sqlite/.db) or SQL seed. The loader introspects every user table from the defaults below; table names are never mandatory.</p></div><div class="inline-actions"><label class="upload-button">${database ? 'Replace Database' : 'Upload .sqlite / .db / .sql'}<input data-upload="database" type="file" accept=".sqlite,.sqlite3,.db,.sql"></label>${resetDatabase}${removeDatabase}</div></div>
-    ${database ? `<div class="data-source"><div><strong>${esc(database.name)}</strong><span class="muted small">Packed as ${esc(draft.database.sourcePath || ('world/' + (/\.sql$/i.test(database.name) ? 'seed.sql' : 'data.sqlite')))}</span></div><span class="ready">${draft.databaseReplaced ? 'Replacement selected' : 'Ready'}</span></div>` : '<div class="empty">No database. Agents can still use files, workspaces and mounts.</div>'}
+  return `<section class="world-section"><div class="block-head"><div><h2>Database</h2></div><div class="inline-actions"><label class="upload-button">${database ? 'Replace Database' : 'Upload .sqlite / .db / .sql'}<input data-upload="database" type="file" accept=".sqlite,.sqlite3,.db,.sql"></label>${resetDatabase}${removeDatabase}</div></div>
+    ${database ? `<div class="data-source"><div><strong>${esc(database.name)}</strong><span class="muted small">Packed as ${esc(draft.database.sourcePath || ('world/' + (/\.sql$/i.test(database.name) ? 'seed.sql' : 'data.sqlite')))}</span></div><span class="ready">${draft.databaseReplaced ? 'Replacement selected' : 'Ready'}</span></div>` : '<div class="empty">No database.</div>'}
     <details class="advanced-panel"><summary>Advanced Settings · Database Rules</summary>
       ${inlineSelector('database', 'defaults', 'defaultsRead', 'Default Read Access', draft.database.defaultsRead)}
       <div class="world-grid">
         <label class="field"><span>Default Concurrency</span><select data-database-field="concurrency"><option value="none" ${!optimistic ? 'selected' : ''}>No lock (allow overwrites and log signals)</option><option value="optimistic" ${optimistic ? 'selected' : ''}>Optimistic locking</option></select></label>
         ${optimistic ? `<label class="field"><span>Default Version Column</span><input data-database-field="versionColumn" value="${esc(draft.database.versionColumn)}" placeholder="version"><span class="hint">A writable, non-primary integer column on every table that uses optimistic locking.</span></label>` : ''}
       </div>
-      <div class="block-head"><div><h3>Table Overrides <span class="muted small">${draft.database.tables.length}</span></h3><p class="hint">Explicit read/write permissions and locking for named tables.</p></div><button type="button" data-edit="tables">+ Add Table Rule</button></div>
+      <div class="block-head"><div><h3>Table Overrides <span class="muted small">${draft.database.tables.length}</span></h3></div><button type="button" data-edit="tables">+ Add Table Rule</button></div>
       ${rows || '<p class="muted small">No table overrides. Defaults apply to every discovered table.</p>'}
       <label class="field" style="margin-top:16px"><span>World Description</span><textarea data-root="worldDescription" placeholder="Domain context shown to agents.">${esc(draft.worldDescription)}</textarea></label>
       <label class="field"><span>Schema Notes</span><textarea data-root="schemaNotes" placeholder="Columns, nullability, invariants and other schema notes.">${esc(draft.schemaNotes)}</textarea></label>
@@ -609,7 +678,7 @@ function filesSection() {
       <div class="world-card-head"><div><strong>${esc(file.name)}</strong><small>${esc(upload?.name || file.name)} · ${privateFile ? 'Private' : 'Public'}</small></div><div class="inline-actions"><button type="button" data-action="remove-file" data-id="${file.id}">Remove</button></div></div>
       <div class="world-grid" style="margin-top:12px">
         <label class="field"><span>Visibility</span><select data-file-field="visibility" data-id="${file.id}"><option value="public" ${!privateFile ? 'selected' : ''}>Public (all agents read-only)</option><option value="private" ${privateFile ? 'selected' : ''}>Private (selected agents read-only)</option></select></label>
-        ${privateFile ? `<label class="field"><span>Owner</span><select data-file-field="ownerId" data-id="${file.id}"><option value="">Choose an owner</option>${draft.agents.map(agent => `<option value="${agent.id}" ${file.ownerId === agent.id ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>` : ''}
+        ${privateFile ? `<label class="field"><span>Owner</span><select data-file-field="ownerId" data-id="${file.id}"><option value="">Choose an owner</option>${draft.agents.map(agent => `<option value="${agent.id}" ${file.ownerId === agent.id ? 'selected' : ''}>${esc(agentLabel(agent.name))}</option>`).join('')}</select></label>` : ''}
       </div>
       ${privateFile ? inlineSelector('files', file.id, 'readBy', 'Readers', file.readBy) : ''}
       <details class="advanced-panel"><summary>Advanced Settings</summary>
@@ -622,12 +691,11 @@ function filesSection() {
       </details>
     </div>`;
   }).join('');
-  return `<section class="world-section"><div class="block-head"><div><h2>Files</h2><p class="hint">Managed documents and artifacts exposed through world file.* tools.</p></div><label class="upload-button">+ Add File<input data-upload="file" type="file" multiple></label></div>
-    ${cards || '<div class="empty">No managed files. Add a reference document, handbook or working artifact.</div>'}
+  return `<section class="world-section"><div class="block-head"><div><h2>Files</h2></div><label class="upload-button">+ Add File<input data-upload="file" type="file" multiple></label></div>
+    ${cards || '<div class="empty">No files yet.</div>'}
     <details class="advanced-panel"><summary>Advanced Settings · Dynamic File Collections</summary>
-      <p class="hint">A collection is a writable directory policy: files share a prefix, readers, creators, writers, allowed extensions and locking.</p>
       <div class="block-head"><h3>Collections <span class="muted small">${draft.fileCollections.length}</span></h3><button type="button" data-edit="fileCollections">+ Add Collection</button></div>
-      ${draft.fileCollections.map(collection => `<div class="space-row"><div><strong>${esc(collection.id)}</strong><p>Prefix ${esc(collection.prefix)} · read ${esc(selectors(collection.read).join(', '))} · create ${esc(selectors(collection.create).join(', ')) || 'none'} · write ${esc(selectors(collection.write).join(', ')) || 'none'}</p></div>${editButtons('fileCollections', collection.id)}</div>`).join('') || '<p class="muted small">No dynamic collections.</p>'}
+      ${draft.fileCollections.map(collection => `<div class="space-row"><div><strong>${esc(collection.id)}</strong><p>Prefix ${esc(collection.prefix)} · read ${esc(selectors(collection.read).map(agentLabel).join(', '))} · create ${esc(selectors(collection.create).map(agentLabel).join(', ')) || 'none'} · write ${esc(selectors(collection.write).map(agentLabel).join(', ')) || 'none'}</p></div>${editButtons('fileCollections', collection.id)}</div>`).join('') || '<p class="muted small">No dynamic collections.</p>'}
     </details>
   </section>`;
 }
@@ -643,15 +711,14 @@ function workspacesSection() {
     ${workspace.seeds.length ? `<ul class="payload-list">${workspace.seeds.map(seed => `<li><span>${esc(seed.path)}</span><button type="button" data-remove-seed="${workspace.id}" data-path="${esc(seed.path)}">Remove</button></li>`).join('')}</ul>` : '<p class="hint">Empty directory: agents start with no files.</p>'}
     <details class="advanced-panel"><summary>Advanced Settings</summary><label class="field"><span>Git Branch</span><input data-workspace-field="branch" data-id="${workspace.id}" value="${esc(workspace.branch || 'main')}" placeholder="main"><span class="hint">Used only by Git Branch & Merge workspaces.</span></label></details>
   </div>`).join('');
-  return `<section class="world-section"><div class="block-head"><div><h2>Workspaces</h2><p class="hint">Local executable directory trees for agents that need to run commands and edit files.</p></div><button type="button" data-edit="workspaces">+ Add Workspace</button></div>
-    ${cards || '<div class="empty">No workspaces. Add one when agents must run code or edit a directory tree.</div>'}
+  return `<section class="world-section"><div class="block-head"><div><h2>Workspaces</h2></div><button type="button" data-edit="workspaces">+ Add Workspace</button></div>
+    ${cards || '<div class="empty">No workspaces.</div>'}
   </section>`;
 }
 
 function mountsSection() {
-  const rows = draft.mounts.map(mount => `<div class="space-row"><div><strong>${esc(mount.name)}</strong><p>${mount.type === 'web' ? 'Web Read-only' : `Read-only MCP · ${esc(mount.transport)}`} · ${esc(selectors(mount.access).join(', '))}${mount.allowedDomains ? ' · ' + esc(mount.allowedDomains) : ''}${mount.allowTools ? ' · tools: ' + esc(mount.allowTools) : ''}</p></div>${editButtons('mounts', mount.id)}</div>`).join('');
+  const rows = draft.mounts.map(mount => `<div class="space-row"><div><strong>${esc(mount.name)}</strong><p>${mount.type === 'web' ? 'Web Read-only' : `Read-only MCP · ${esc(mount.transport)}`} · ${esc(selectors(mount.access).map(agentLabel).join(', '))}${mount.allowedDomains ? ' · ' + esc(mount.allowedDomains) : ''}${mount.allowTools ? ' · tools: ' + esc(mount.allowTools) : ''}</p></div>${editButtons('mounts', mount.id)}</div>`).join('');
   return `<section class="world-section"><details class="advanced-panel"><summary>Advanced Settings · External Mounts</summary>
-    <p class="hint">Read-only remote resources. Web mounts scope HTTP GET by domain; MCP mounts expose only the listed tools.</p>
     <div class="block-head"><h3>Mounts <span class="muted small">${draft.mounts.length}</span></h3><button type="button" data-edit="mounts">+ Add Mount</button></div>
     ${rows || '<p class="muted small">No external mounts.</p>'}
   </details></section>`;
@@ -661,30 +728,69 @@ function mountsSection() {
 // Step 4: Tasks
 // ---------------------------------------------------------------------------
 
-function tasksPage() {
-  const gallery = showTaskGallery(draft) ? `<div class="task-section"><div class="section-head"><div><h2>Example Tasks</h2><p class="hint">These tasks ship with the Open Library example. Select one to add it to this run.</p></div></div><div class="task-gallery">${draft.libraryTasks.map(task => { const selected = draft.tasks.some(item => item.id === task.id); return `<button type="button" class="task-tile ${selected ? 'selected' : ''}" data-edit="tasks" data-id="${esc(task.id)}"><span class="task-category">${esc(task.label)}</span><strong>${esc(task.title)}</strong><small>${esc(taskAssignmentLabel(draft, task))}</small><span class="task-state">${selected ? '✓ Selected for this run' : 'View details'}</span></button>`; }).join('')}</div></div>` : '';
-  const rows = draft.tasks.map(task => `<div class="space-row"><div><strong>${esc(task.title)}</strong><p>${esc(taskAssignmentLabel(draft, task))}${task.collectFile ? ` · Delivery ${esc(task.deliveryName)}` : ''}${task.acceptance?.trim() ? ' · Acceptance criteria set' : ''}</p></div>${editButtons('tasks', task.id)}</div>`).join('');
-  return `<div class="section-head"><div><h1>Tasks</h1><p class="page-lede">Define the work, who may claim it, and how delivery is checked.</p></div></div>
-  ${gallery}
-  <div class="block"><div class="block-head"><div><h3>Tasks <span class="muted small">${draft.tasks.length}</span></h3><p class="hint">Title and Instruction are required. Template tasks and non-UI events are shown as JSON in Defined in Code.</p></div><button type="button" data-edit="tasks">+ Add Task</button></div>${rows || '<div class="empty">No tasks yet. Add the first task.</div>'}</div>
-  <details class="advanced-panel"><summary>Advanced Settings · Collaboration Channels</summary>
+function taskGallery() {
+  const active = new Set(draft.tasks.map(task => task.id));
+  return `<div class="task-gallery">${taskCards(draft).map(task => {
+    const selected = active.has(task.id);
+    return `<div class="task-tile ${selected ? 'selected' : ''}">
+      <button type="button" class="task-edit" data-edit="tasks" data-id="${esc(task.id)}" aria-label="Edit ${esc(task.title)}">
+        <span class="task-category">${esc(task.label || 'Initial task')}</span>
+        <strong>${esc(task.title)}</strong>
+        <small>${esc(taskAssignmentLabel(draft, task, agentLabel))}</small>
+      </button>
+      <label class="task-state"><input type="checkbox" data-select-task="${esc(task.id)}" aria-label="Include ${esc(task.title)} in run" ${selected ? 'checked' : ''}>
+        <span>${selected ? 'Selected' : 'Select'}</span>
+      </label>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function selectTaskView(view) {
+  const bar = $('.task-switch');
+  if (!bar) return;
+  bar.querySelectorAll('button').forEach((button, index) => {
+    const active = button.dataset.taskView === view;
+    button.setAttribute('aria-pressed', String(active));
+    if (active) bar.style.setProperty('--active', index);
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
+  });
+  $('#add-task').hidden = view !== 'tasks';
+}
+
+function tasksPage(code) {
+  const views = ['Tasks', 'Channels', 'Events'];
+  if (code) views.push('Code');
+  const prior = $('.task-switch [aria-pressed="true"]')?.dataset.taskView;
+  const index = Math.max(0, views.findIndex(name => name.toLowerCase() === prior));
+  const useCards = showTaskGallery(draft);
+  const rows = useCards ? taskGallery() : draft.tasks.map(task => `<div class="space-row"><div><strong>${esc(task.title)}</strong><p>${esc(taskAssignmentLabel(draft, task, agentLabel))}${task.collectFile ? ` · Delivery ${esc(task.deliveryName)}` : ''}${task.acceptance?.trim() ? ' · Acceptance criteria set' : ''}</p></div>${editButtons('tasks', task.id)}</div>`).join('');
+  return `<div class="task-toolbar">
+    <div class="task-switch" role="group" aria-label="Task settings" style="--count:${views.length};--active:${index}">
+      ${views.map((name, i) => `<button type="button" data-task-view="${name.toLowerCase()}" aria-controls="view-${name.toLowerCase()}" aria-pressed="${i === index}">${name === 'Code' ? 'Rules' : name}</button>`).join('')}
+    </div>
+    <button type="button" id="add-task" data-edit="tasks" ${index ? 'hidden' : ''}>+ Add Task</button>
+  </div>
+  <section id="view-tasks" class="task-view" aria-label="${useCards ? 'Example Tasks' : 'Tasks'}" ${index === 0 ? '' : 'hidden'}>
+    ${rows || '<div class="empty">No tasks yet.</div>'}
+  </section>
+  <section id="view-channels" class="task-view" aria-label="Collaboration channels" ${index === 1 ? '' : 'hidden'}>
     <label class="check"><input type="checkbox" data-root="defaultChannel" ${draft.defaultChannel ? 'checked' : ''}> Default #general Channel</label>
-    <p class="hint">Checked by default. The loader adds #general for multi-agent scenarios unless a declared channel already covers every agent. Unchecked emits default_channel: false.</p>
-    <label class="field" style="margin-top:14px"><span>Ad-hoc Channels</span><select data-root="adhocChannels">${Object.entries(adhocLabels).map(([value, label]) => `<option value="${value}" ${draft.adhocChannels === value ? 'selected' : ''}>${label}</option>`).join('')}</select><span class="hint">off: no temporary channels. shared_peers: only agents who already share a declared channel. any: any two agents.</span></label>
+    <label class="field" style="margin-top:14px"><span>Ad-hoc Channels</span><select data-root="adhocChannels">${Object.entries(adhocLabels).map(([value, label]) => `<option value="${value}" ${draft.adhocChannels === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     <div class="block-head"><h3>Custom Channels <span class="muted small">${draft.channels.length}</span></h3>${draft.preset ? '' : '<button type="button" data-edit="channels">+ Add Channel</button>'}</div>
-    ${draft.channels.map(channel => `<div class="space-row"><div><strong>#${esc(channel.name)}</strong><p>${esc(selectors(channel.access).join(', '))} · ${esc(wakeLabels[channel.wakeMode] || channel.wakeMode)}</p></div>${draft.preset ? `<div class="card-actions"><button type="button" data-edit="channels" data-id="${channel.id}">Edit</button></div>` : editButtons('channels', channel.id)}</div>`).join('') || '<p class="muted small">No custom channels. Default #general applies when enabled.</p>'}
-  </details>
-  <details class="advanced-panel"><summary>Advanced Settings · Timed Events & Queue</summary>
+    ${draft.channels.map(channel => `<div class="space-row"><div><strong>#${esc(channel.name)}</strong><p>${esc(selectors(channel.access).map(agentLabel).join(', '))} · ${esc(wakeLabels[channel.wakeMode] || channel.wakeMode)}</p></div>${draft.preset ? `<div class="card-actions"><button type="button" data-edit="channels" data-id="${channel.id}">Edit</button></div>` : editButtons('channels', channel.id)}</div>`).join('') || '<p class="muted small">No custom channels. Default #general applies when enabled.</p>'}
+  </section>
+  <section id="view-events" class="task-view" aria-label="Timed events and queue" ${index === 2 ? '' : 'hidden'}>
     <label class="field"><span>Max Claims per Turn</span><input type="number" min="1" step="1" data-root="maxClaims" value="${esc(draft.maxClaims)}"></label>
     <div class="block-head"><h3>Timed Events <span class="muted small">${draft.events.length}</span></h3><button type="button" data-edit="events">+ Add Event</button></div>
     ${draft.events.map(event => `<div class="space-row"><div><strong>T + ${esc(event.seconds)}s · ${esc(eventTitle(event))}</strong></div>${editButtons('events', event.id)}</div>`).join('') || '<p class="muted small">No timed events.</p>'}
-  </details>`;
+  </section>
+  ${code ? `<section id="view-code" class="task-view" aria-label="Defined in code" ${index === 3 ? '' : 'hidden'}>${code}</section>` : ''}`;
 }
 
 function eventTitle(event) {
   if (event.type === 'task_create') return `Create task · ${event.title || 'Untitled'}`;
   if (event.type === 'task_update') return `Update task · ${eventTasks(draft).find(task => task.id === event.taskId)?.title || 'Choose a task'}`;
-  const name = agentName(draft, event.agentId);
+  const name = agentLabel(agentName(draft, event.agentId));
   return `${event.type === 'agent_wake' ? 'Wake agent' : 'Suspend agent'} · ${name || 'Choose an agent'}`;
 }
 
@@ -694,22 +800,13 @@ function eventTitle(event) {
 
 function reviewPage() {
   const errors = validate(draft, uploads);
-  const packageRun = !presetManifestEligible(draft);
-  const counts = [
-    [draft.groups.length, 'Groups'], [draft.agents.length, 'Agents'], [draft.channels.length, 'Channels'],
-    [draft.files.length + draft.fileCollections.length, 'Files'], [draft.workspaces.length, 'Workspaces'], [draft.tasks.length + (draft.codeTasks || []).length, 'Tasks'],
-  ];
-  return `<div class="section-head"><div><h1>Run</h1><p class="page-lede">Review the final merged scenario, check the environment and start the run.</p></div></div>
-  <div class="review-grid">${counts.map(([value, label]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>
-  <p class="hint">${packageRun ? 'This run submits a complete scenario package with scenario.json and all referenced world and event files.' : 'This run submits the installed Open Library manifest with your role, task and channel edits; the trusted world is copied by the server.'}</p>
-  ${draft.customCode ? `<p class="notice">Custom Code attached: L1 keys ${draft.customCode.override_keys.length ? esc(draft.customCode.override_keys.join(', ')) : 'none'} · L2 ${draft.customCode.has_handler ? esc(draft.customCode.handler_class) + ' (requires --allow-custom-handler)' : 'none'}.</p>` : ''}
-  ${saveNotice ? `<p class="notice ${saveWarnings.length ? 'warning' : 'success'}" id="save-notice" role="status">${esc(saveNotice)}</p>` : ''}
-  ${errors.length ? `<div class="error-list"><strong>${errors.length} item${errors.length === 1 ? '' : 's'} need attention</strong>${errors.map((error, index) => `<button type="button" data-error="${index}">${esc(error.message)} · Fix</button>`).join('')}</div>` : '<p class="check-result">✓ Form checks passed. Environment readiness is checked below.</p>'}
+  return `${saveNotice ? `<p class="notice ${saveWarnings.length ? 'warning' : 'success'}" id="save-notice" role="status">${esc(saveNotice)}</p>` : ''}
+  ${errors.length ? `<div class="error-list"><strong>${errors.length} item${errors.length === 1 ? '' : 's'} need attention</strong>${errors.map((error, index) => `<button type="button" data-error="${index}">${esc(error.message)} · Fix</button>`).join('')}</div>` : ''}
   ${runPanel()}
-  <section class="block"><h3>Final configuration</h3><p class="hint">Every action uses the final merged config, including every Custom Code override. Save stores the Scenario or Case in the local catalog and refreshes the catalog and the Run Artifacts list.</p><div class="export-actions"><button type="button" class="primary" data-action="save">Save</button><button type="button" data-action="preview">Preview scenario.json</button><button type="button" data-action="export">Download Package (.zip)</button></div></section>`;
+  <section class="block"><h3>Final configuration</h3><div class="export-actions"><button type="button" data-action="save">Save</button><button type="button" data-action="preview">Preview scenario.json</button><button type="button" data-action="export">Download Package (.zip)</button></div></section>`;
 }
 
-async function runPayload() {
+async function runPayload(durationSeconds) {
   // Never build a package while the async Custom Code parse or the conflict
   // confirmation is still pending.
   if (!guardCustomCodeSync()) return null;
@@ -719,6 +816,14 @@ async function runPayload() {
     return null;
   }
   const manifest = buildManifest(draft, uploads);
+  if (draft.preset && !manifest.config.tasks.length) {
+    const starts = manifest.config.events.filter(event => event.actions.some(a => a.type === 'task_create'))
+      .map(event => event.trigger.seconds);
+    if (starts.length && Math.min(...starts) >= durationSeconds) {
+      toast(`The first task starts at ${Math.min(...starts)}s. Choose a longer run duration.`);
+      return null;
+    }
+  }
   if (presetManifestEligible(draft)) {
     let database = null;
     if (uploads.has('database') && draft.databaseReplaced) {
@@ -744,9 +849,16 @@ function renderCustomCodeDialog({keepError = false} = {}) {
   const hatch = draft.customCode;
   const busyRow = customCodeBusy ? '<dt>Status</dt><dd>Parsing the uploaded file…</dd>' : '';
   const pendingRow = pendingCustomCodeMerge ? '<dt>Status</dt><dd>Waiting for conflict confirmation.</dd>' : '';
-  $('#custom-code-status').innerHTML = hatch
-    ? `${busyRow}${pendingRow}<dt>File</dt><dd>${esc(hatch.fileName || 'world/handler.py')}</dd><dt>L1 Override Keys</dt><dd>${hatch.override_keys.length ? esc(hatch.override_keys.join(', ')) : 'None'}</dd><dt>L2 WorldHandler</dt><dd>${hatch.has_handler ? `${esc(hatch.handler_class)} (runs only with --allow-custom-handler)` : 'None'}</dd>`
-    : `${busyRow}${pendingRow}<dt>File</dt><dd>None attached. UI configuration is used.</dd><dt>L1 Override Keys</dt><dd>None</dd><dt>L2 WorldHandler</dt><dd>None</dd>`;
+  const status = $('#custom-code-status');
+  status.innerHTML = busyRow + pendingRow;
+  if (hatch) {
+    status.innerHTML += `<dt>File</dt><dd>${esc(hatch.fileName || 'world/handler.py')}</dd>`;
+    if (hatch.override_keys.length) status.innerHTML += `<dt>Settings</dt><dd>${esc(hatch.override_keys.join(', '))}</dd>`;
+    if (hatch.has_handler) status.innerHTML += `<dt>World handler</dt><dd>${esc(hatch.handler_class)} (requires --allow-custom-handler)</dd>`;
+  }
+  status.hidden = !status.childElementCount;
+  $('[data-action="custom-code-clear"]').hidden = !hatch && !draft.eventPayloads.length;
+  $('#event-files').hidden = !hatch && !draft.eventPayloads.length;
   $('#custom-code-payload-list').innerHTML = draft.eventPayloads.map(payload => `<li><span>events/${esc(payload.name)} · ${esc(payload.sizeLabel || '')}</span><button type="button" data-remove-payload="${esc(payload.name)}">Remove</button></li>`).join('');
 }
 
@@ -967,7 +1079,7 @@ function openEditor(kind, id) {
   if (id) {
     item = structuredClone(listFor(draft, kind).find(candidate => candidate.id === id));
     if (!item && kind === 'tasks') {
-      item = structuredClone((draft.libraryTasks || []).find(candidate => candidate.id === id));
+      item = structuredClone(taskCards(draft).find(candidate => candidate.id === id));
       isNew = Boolean(item);
     }
   }
@@ -976,9 +1088,14 @@ function openEditor(kind, id) {
     isNew = true;
   }
   editing = {kind, item, isNew};
-  $('#editor-title').textContent = `${isNew ? 'Add' : 'Edit'} ${kindLabels[kind]}`;
+  const title = kind === 'agents' && agentLabel(item.name) !== item.name ? agentLabel(item.name) : kindLabels[kind];
+  $('#editor-title').textContent = `${isNew ? 'Add' : 'Edit'} ${title}`;
   $('#editor-body').innerHTML = editorBody();
   $('#editor-form button[type="submit"]').textContent = kind === 'tasks' && isNew && draft.preset ? 'Add to Run' : 'Save';
+  const remove = $('#remove-task');
+  remove.hidden = kind !== 'tasks' || isNew || !showTaskGallery(draft);
+  remove.dataset.id = item.id;
+  remove.textContent = draft.libraryTasks?.some(task => task.id === item.id) ? 'Remove from run' : 'Remove';
   $('#editor').showModal();
 }
 
@@ -991,13 +1108,13 @@ function editorBody() {
   }
   if (kind === 'agents') {
     const preset = Boolean(draft.preset);
-    return `<div class="field-row">${field('name', 'Name', item.name, {required: true, readonly: preset, hint: 'Unique across agents, groups and pools.'})}${field('role', 'Role', item.role, {optional: true, hint: 'What this agent is responsible for.'})}</div>
-      <details class="advanced-panel" open><summary>Advanced Settings</summary>
+    return `${field('name', agentLabel(item.name) !== item.name ? 'Agent ID' : 'Name', item.name, {required: true, readonly: preset})}
+      ${field('role', 'Role', item.role, {area: true, optional: true})}
+      <div class="agent-settings">
         <label class="check"><input type="checkbox" name="enabled" ${item.enabled !== false ? 'checked' : ''}> Enabled at Start</label>
-        <p class="hint">Unchecked agents start suspended and wait for a wake event or world action.</p>
-        <label class="field" style="margin-top:14px"><span>Pool Count</span><input type="number" name="poolCount" min="1" max="50" step="1" value="${esc(item.poolCount || 1)}"><span class="hint">1-50. Above 1 expands to Name_1 ... Name_n and creates an implicit group Name.</span></label>
-        ${selectionEditor('groups', 'Groups', draft.groups, item.groups || [], {optional: true, hint: 'Permission labels shared by channels, files and tasks.'})}
-      </details>`;
+        <label>Pool Count <input type="number" name="poolCount" min="1" max="50" step="1" value="${esc(item.poolCount || 1)}"></label>
+      </div>
+      ${selectionEditor('groups', 'Groups', draft.groups, item.groups || [], {optional: true, hint: 'Groups control access to files, channels and tasks.'})}`;
   }
   if (kind === 'tasks') return taskFields(item, 'task');
   if (kind === 'channels') {
@@ -1008,7 +1125,7 @@ function editorBody() {
   if (kind === 'events') {
     const eventFields = item.type === 'task_create' ? taskFields(item, 'event')
       : item.type === 'task_update' ? `<label class="field"><span>Target Task<b class="required">*</b></span><select name="taskId">${eventTasks(draft).map(task => `<option value="${task.id}" ${item.taskId === task.id ? 'selected' : ''}>${esc(task.title || 'Untitled task')}</option>`).join('')}</select></label>${field('body', 'Update Body', item.body, {required: true, area: true, hint: 'Sent to the task channel when the timer fires.'})}`
-      : `<label class="field"><span>Target Agent<b class="required">*</b></span><select name="agentId">${draft.agents.map(agent => `<option value="${agent.id}" ${item.agentId === agent.id ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>`;
+      : `<label class="field"><span>Target Agent<b class="required">*</b></span><select name="agentId">${draft.agents.map(agent => `<option value="${agent.id}" ${item.agentId === agent.id ? 'selected' : ''}>${esc(agentLabel(agent.name))}</option>`).join('')}</select></label>`;
     return `<div class="field-row"><label class="field"><span>Trigger at (seconds)<b class="required">*</b></span><input type="number" name="seconds" min="0" step="1" value="${esc(item.seconds)}"></label><label class="field"><span>Action<b class="required">*</b></span><select name="type">${['task_create', 'task_update', 'agent_wake', 'agent_suspend'].map(value => `<option value="${value}" ${item.type === value ? 'selected' : ''}>${({task_create: 'Create Task', task_update: 'Update Task', agent_wake: 'Wake Agent', agent_suspend: 'Suspend Agent'})[value]}</option>`).join('')}</select></label></div><div id="event-fields">${eventFields}</div>`;
   }
   if (kind === 'fileCollections') {
@@ -1046,7 +1163,7 @@ function taskFields(item, prefix) {
   const direct = item.assignment === 'direct';
   const all = item.allAgents !== false;
   return `${field('title', 'Title', item.title, {required: true})}${field('instruction', 'Instruction', item.instruction, {required: true, area: true})}
-    ${many ? `<label class="field"><span>Assignment</span><select name="${prefix}Assignment" data-assignment><option value="eligible" ${!direct ? 'selected' : ''}>Eligible Pool</option><option value="direct" ${direct ? 'selected' : ''}>Direct Assignee</option></select></label>${direct ? `<label class="field"><span>Direct Assignee<b class="required">*</b></span><select name="assigneeId">${draft.agents.map(agent => `<option value="${agent.id}" ${item.assigneeId === agent.id ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>` : `<fieldset class="selector"><legend>Eligible Pool</legend><label class="check"><input type="checkbox" name="allAgents" ${all ? 'checked' : ''}> All agents</label><div class="checks">${draft.agents.map(agent => `<label class="check"><input type="checkbox" name="agentIds" value="${agent.id}" ${!all && (item.agentIds || []).includes(agent.id) ? 'checked' : ''}>${esc(agent.name)}</label>`).join('')}</div></fieldset>`}` : `<p class="hint">Single agent: this task is assigned directly to ${esc(draft.agents[0]?.name || 'the only agent')}.</p>`}
+    ${many ? `<label class="field"><span>Assignment</span><select name="${prefix}Assignment" data-assignment><option value="eligible" ${!direct ? 'selected' : ''}>Eligible Pool</option><option value="direct" ${direct ? 'selected' : ''}>Direct Assignee</option></select></label>${direct ? `<label class="field"><span>Direct Assignee<b class="required">*</b></span><select name="assigneeId">${draft.agents.map(agent => `<option value="${agent.id}" ${item.assigneeId === agent.id ? 'selected' : ''}>${esc(agentLabel(agent.name))}</option>`).join('')}</select></label>` : `<fieldset class="selector"><legend>Eligible Pool</legend><label class="check"><input type="checkbox" name="allAgents" ${all ? 'checked' : ''}> All agents</label><div class="checks">${draft.agents.map(agent => `<label class="check"><input type="checkbox" name="agentIds" value="${agent.id}" ${!all && (item.agentIds || []).includes(agent.id) ? 'checked' : ''}>${esc(agentLabel(agent.name))}</label>`).join('')}</div></fieldset>`}` : `<p class="hint">Single agent: this task is assigned directly to ${esc(agentLabel(draft.agents[0]?.name) || 'the only agent')}.</p>`}
     ${field('acceptance', 'Acceptance Criteria', item.acceptance, {optional: true, area: true, hint: 'Appended to the instruction; states what reviewers check.'})}
     <label class="check"><input type="checkbox" name="collectFile" data-collect-file ${item.collectFile ? 'checked' : ''}> Collect Delivery File</label>
     <div id="delivery-fields" ${item.collectFile ? '' : 'hidden'}>${field('deliveryName', 'Delivery Filename', item.deliveryName || 'delivery.md', {hint: 'Agents upload this name into the shared deliveries/ collection.'})}</div>`;
@@ -1079,7 +1196,7 @@ function editorSelector(prefix, label, selection, options = {}) {
 function selectorOptions(name, selected) {
   const options = [
     ...draft.groups.map(group => `<label class="check"><input type="checkbox" name="${name}" value="${esc(group.name)}" ${selected.includes(group.name) ? 'checked' : ''}>Group · ${esc(group.name)}</label>`),
-    ...draft.agents.map(agent => `<label class="check"><input type="checkbox" name="${name}" value="${esc(agent.name)}" ${selected.includes(agent.name) ? 'checked' : ''}>${esc(agent.name)}</label>`),
+    ...draft.agents.map(agent => `<label class="check"><input type="checkbox" name="${name}" value="${esc(agent.name)}" ${selected.includes(agent.name) ? 'checked' : ''}>${esc(agentLabel(agent.name))}</label>`),
   ];
   return options.join('') || '<p class="hint">Add an agent first.</p>';
 }
@@ -1093,7 +1210,7 @@ function inlineSelector(kind, id, fieldName, label, selection, options = {}) {
 function inlineOptions(selected) {
   const options = [
     ...draft.groups.map(group => `<label class="check"><input type="checkbox" data-sel-value="${esc(group.name)}" ${selected.includes(group.name) ? 'checked' : ''}>Group · ${esc(group.name)}</label>`),
-    ...draft.agents.map(agent => `<label class="check"><input type="checkbox" data-sel-value="${esc(agent.name)}" ${selected.includes(agent.name) ? 'checked' : ''}>${esc(agent.name)}</label>`),
+    ...draft.agents.map(agent => `<label class="check"><input type="checkbox" data-sel-value="${esc(agent.name)}" ${selected.includes(agent.name) ? 'checked' : ''}>${esc(agentLabel(agent.name))}</label>`),
   ];
   return options.join('') || '<p class="hint">Add an agent first.</p>';
 }
@@ -1307,6 +1424,7 @@ function updateRoot(target) {
   const key = target.dataset.root;
   if (!key) return false;
   draft[key] = target.type === 'checkbox' ? target.checked : target.type === 'number' ? Number(target.value) : target.value;
+  if (key === 'title' && !draft.origin) renderScenarioPath();
   bumpDraftRevision();
   return true;
 }
@@ -1322,13 +1440,9 @@ function totalUploadBytes() {
 
 document.addEventListener('input', event => {
   if (event.target.id === 'catalog-search') {
+    collapsedMatches.clear();
     catalogQuery = event.target.value;
-    renderCatalog();
-    const input = $('#catalog-search');
-    if (input) {
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    }
+    $('.scenario-catalog').innerHTML = catalogResults();
     return;
   }
   if (event.target.dataset.root) {
@@ -1342,6 +1456,19 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const target = event.target;
 
+  if (target.dataset.selectTask) {
+    const id = target.dataset.selectTask;
+    if (!target.checked && referencesFor('tasks', id).length) {
+      target.checked = true;
+      toast('An event updates this task. Change the event first.');
+      return;
+    }
+    selectTask(draft, id, target.checked);
+    bumpDraftRevision();
+    target.closest('.task-tile').classList.toggle('selected', target.checked);
+    target.nextElementSibling.textContent = target.checked ? 'Selected' : 'Select';
+    return;
+  }
   if (target.name === 'save-mode') { setSaveMode(target.value); return; }
   if (target.id === 'custom-code-file') { await handleCustomCodeUpload(target.files[0]); return; }
   if (target.id === 'custom-code-payloads') {
@@ -1530,6 +1657,16 @@ document.addEventListener('click', async event => {
     button.closest('dialog').close();
     return;
   }
+  if (button.dataset.agentPage) {
+    const directory = button.closest('#agent-directory, #group-directory');
+    directory.outerHTML = agentsPage(button.dataset.agentPage === 'groups');
+    $('[data-agent-page]').focus({preventScroll: true});
+    return;
+  }
+  if (button.dataset.taskView) {
+    selectTaskView(button.dataset.taskView);
+    return;
+  }
   if (button.dataset.step !== undefined) {
     step = Number(button.dataset.step);
     render();
@@ -1566,6 +1703,8 @@ document.addEventListener('click', async event => {
     render();
     const target = document.querySelector(`[data-root="${issue.target}"]`) || document.getElementById(issue.target);
     if (target) {
+      const view = target.closest('.task-view');
+      if (view) selectTaskView(view.id.slice('view-'.length));
       const details = target.closest('details');
       if (details) details.open = true;
       target.scrollIntoView({block: 'center'});
@@ -1610,10 +1749,14 @@ document.addEventListener('click', async event => {
     }
     if (act === 'merge-apply') applyPendingCustomCodeMerge();
     if (act === 'catalog') { catalog = true; render(); window.scrollTo({top: 0, behavior: 'smooth'}); }
-    if (act === 'resume') { catalog = false; render(); }
-    if (act === 'toggle-scenario') {
-      expandedScenario = expandedScenario === button.dataset.scenario ? null : button.dataset.scenario;
+    if (act === 'resume') { catalog = false; render(); window.scrollTo(0, 0); }
+    if (act === 'toggle-cases') {
+      const closing = button.getAttribute('aria-expanded') === 'true';
+      if (closing) collapsedMatches.add(button.dataset.scenario);
+      else collapsedMatches.delete(button.dataset.scenario);
+      expandedScenario = closing ? null : button.dataset.scenario;
       renderCatalog();
+      $(`[data-action="toggle-cases"][data-scenario="${CSS.escape(button.dataset.scenario)}"]`)?.focus({preventScroll: true});
     }
     if (act === 'open-scenario') await openScenario(button.dataset.scenario, button);
     if (act === 'open-case') await openScenario(button.dataset.scenario, button, button.dataset.case);
@@ -1631,10 +1774,10 @@ document.addEventListener('click', async event => {
       resetCustomCodeState();
       bumpDraftRevision();
       render();
+      window.scrollTo(0, 0);
     }
     if (act === 'back') { step = Math.max(0, step - 1); render(); window.scrollTo({top: 0, behavior: 'smooth'}); }
     if (act === 'next') { step = Math.min(4, step + 1); render(); window.scrollTo({top: 0, behavior: 'smooth'}); }
-    if (act === 'check') { render(); toast(validate(draft, uploads).length ? 'Fix the items marked above.' : 'Form checks passed. Environment readiness is checked below.'); }
     if (act === 'preview') {
       if (!guardCustomCodeSync()) return;
       const manifest = buildManifest(draft, uploads);
@@ -1732,6 +1875,8 @@ function removeItem(kind, id) {
     toast(`Still referenced by: ${references.join(', ')}. Change those entries first.`);
     return;
   }
+  if (kind === 'tasks' && $('#editor').open) $('#editor').close();
+  if (kind === 'tasks' && draft.galleryTasks) draft.galleryTasks = draft.galleryTasks.filter(task => task.id !== id);
   assignList(draft, kind, listFor(draft, kind).filter(candidate => candidate.id !== id));
   if (WORLD_KINDS.has(kind)) markWorldCustomized(kind);
   // Deleting a table rule, file collection, file, workspace or mount also
@@ -1797,8 +1942,34 @@ if (mergeConfirmDialog) {
   mergeConfirmDialog.addEventListener('cancel', () => { pendingCustomCodeMerge = null; });
 }
 
+window.addEventListener('focus', () => {
+  if (!catalog && step === 4) runApi?.recheck();
+});
 render();
-refreshCatalog().then(() => {
-  if (catalog) renderCatalog();
+refreshCatalog().then(async scenarios => {
+  if (!catalog) return;
+  renderCatalog();
+  const runId = location.hash.match(/^#run\/([A-Za-z0-9_-]{1,64})$/)?.[1];
+  if (runId) {
+    try {
+      const run = await readJson(await fetch('/api/runs/' + runId));
+      if (!catalog) return;
+      const [name, caseName] = (run.scenario || '').split('/');
+      const scenario = scenarios?.find(entry => entry.name === name);
+      if (!scenario || (caseName && !scenario.cases?.some(entry => entry.name === caseName))) {
+        toast('This run’s scenario is no longer available in Quick Start.');
+        return;
+      }
+      await openScenario(name, null, caseName, 4);
+      if (run.worker_active) runApi?.watch(runId);
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+  // Guide links open a preset for review. Only Start can submit a run.
+  if (location.hash === '#open-library/run' && scenarios?.some(s => s.name === 'openlibrary_sampled')) {
+    openScenario('openlibrary_sampled', null, null, 4);
+  }
 });
 detectBackend();

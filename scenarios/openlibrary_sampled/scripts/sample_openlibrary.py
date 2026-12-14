@@ -1012,7 +1012,7 @@ trulab chat --run {scenario_id[:20]}Run
         "schema_version": "3.0",
         "id": scenario_id,
         "version": "2.0.0",
-        "title": f"Open Library 真实配套采样场景 ({scenario_id})",
+        "title": "Open Library" if scenario_id == "openlibrary_sampled" else f"Open Library ({scenario_id})",
         "description": "由 scripts/sample_openlibrary.py 从真实 Open Library API 与 GitHub Issues 配套采样生成的混合（问题+正常背景）多 Agent 协作场景。",
         "license": "Open Library data: CC0 1.0 Public Domain. GitHub issue excerpts: internetarchive/openlibrary (AGPL-3.0 / public discussion).",
         "config": config,
