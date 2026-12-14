@@ -474,7 +474,7 @@ def _run(
         env.update(extra_env)
     with harness._proc_lock if harness is not None else nullcontext():
         if harness is not None and harness._stop:
-            raise HarnessStopped("harness stopped", reason="cancelled")
+            raise HarnessStopped("harness stopped", reason="cancelled_before_start")
         try:
             proc = subprocess.Popen(
                 command,

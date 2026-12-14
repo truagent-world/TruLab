@@ -18,7 +18,7 @@ from maslab.protocol.runtime_config import RuntimeConfig
 from maslab.raft.client import RaftClient, RaftError, urllib_transport
 from maslab.runtime.environment import EnvError
 from maslab.runtime.secrets import CredentialError, normalize_api_key
-from maslab.workflow.events import format_events, persist_clock
+from maslab.workflow.events import format_events, persist_clock, tick_events
 
 
 ENV_PATH = Path.home() / "code/raft-source/.dev-env-maslab.json"
@@ -95,6 +95,7 @@ def _loop(
     headless = duration is not None or idle_timeout is not None or non_interactive
     interactive = not headless and stdin is None and sys.stdin.isatty()
     stop = threading.Event()
+    clock = None
     if interactive or headless:
         if interactive:
             writer.write(HELP)
@@ -117,6 +118,11 @@ def _loop(
         if admin_note:
             writer.write(admin_note + "\n")
         writer.flush()
+        events = session.registry.read().get("config", {}).get("events") or []
+        if events:
+            deadlines = [float(e["trigger"]["seconds"]) for e in events if e["trigger"]["type"] == "at"]
+            clock = threading.Thread(target=_watch_events, args=(session, stop, deadlines), daemon=True)
+            clock.start()
         threading.Thread(target=_watch, args=(session, writer, stop, interactive), daemon=True).start()
     try:
         if headless:
@@ -196,7 +202,31 @@ def _loop(
                 writer.flush()
     finally:
         stop.set()
+        if clock:
+            clock.join()
         session._halt_agents()
+
+
+def _watch_events(session, stop, deadlines):
+    """Keep a single event executor independent of slow Raft message scans."""
+    interval = session.runtime.poll_interval_seconds
+    last_error = ""
+    while not stop.is_set():
+        delay = interval
+        try:
+            if tick_events(session):
+                session._last_activity_at = time.monotonic()
+            tick = session._schedule_last_tick
+            if tick is not None:
+                elapsed = session._schedule_elapsed
+                remaining = min((t - elapsed for t in deadlines if t > elapsed), default=interval)
+                delay = max(0, tick + min(interval, remaining) - time.monotonic())
+            last_error = ""
+        except Exception as exc:
+            if str(exc) != last_error:
+                last_error = str(exc)
+                session._note(last_error)
+        stop.wait(delay)
 
 
 def _watch(session, writer, stop: threading.Event, show_prompt: bool = True) -> None:

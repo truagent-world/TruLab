@@ -63,8 +63,7 @@ def collect_native(controller, root, *, sudo_read=False):
         raw=subprocess.check_output(prefix+[zstd,'-dcq',str(path)],stderr=subprocess.DEVNULL,timeout=30)
         records=[json.loads(line) for line in raw.splitlines() if line.strip()]
         native.setdefault(session_id,[]).extend(redact(e) for e in records if isinstance(e,dict) and e.get('type') in TYPES)
-    missing=required-set(native)
-    if missing:raise RuntimeError('Mapped native sessions not yet readable: '+', '.join(sorted(missing)))
+    # export_snapshot marks missing sessions as partial after merging the readable ones.
     return native
 
 

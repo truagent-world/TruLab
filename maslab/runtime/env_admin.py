@@ -21,6 +21,7 @@ no access to these trees.
 """
 
 import argparse
+import fcntl
 import hashlib
 import grp
 import json
@@ -49,7 +50,7 @@ PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # maslab stays 0755/0644. Agents execute runtime/tools.py by that known path.
 # Locking the package to 0700 makes the helper unreachable after every ensure_agent.
 SENSITIVE_REPO_DIRS = ("scenarios", "docs", "state", "tests", "tools", "trace_viewer")
-CONTROLLER_PRIVATE = ("world", ".events", "state.json")
+CONTROLLER_PRIVATE = ("world", ".events", "state.json", "artifacts")
 SANDBOX_CHILDREN = ("workspaces", "tmp", "sessions")
 COMMANDS = (
     "ensure-agent",
@@ -534,16 +535,19 @@ def _ensure_agent_account(state: "_State", name: str, lab: pwd.struct_passwd) ->
     digest = hashlib.sha256((namespace + name).encode("utf-8")).hexdigest()
     user_name = "maslaba%s" % digest[:8]
     group_name = "maslabp%s" % digest[:8]
-    gid = _group_id(group_name)
-    if gid is None:
-        gid = _free_id(state)
-        _create_group(group_name, gid, "maslab agent %s" % name)
-    uid = _user_id(user_name)
-    if uid is None:
-        uid = _free_id(state)
-        _create_user(user_name, uid, gid, "/var/empty", _agent_comment(name))
-    elif pwd.getpwnam(user_name).pw_gid != gid:
-        _set_primary_group(user_name, gid)
+    # UID/GID allocation is host-wide. The state lock only covers one Run.
+    with open("/var/run/maslab-accounts.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        gid = _group_id(group_name)
+        if gid is None:
+            gid = _free_id(state)
+            _create_group(group_name, gid, "maslab agent %s" % name)
+        uid = _user_id(user_name)
+        if uid is None:
+            uid = _free_id(state)
+            _create_user(user_name, uid, gid, "/var/empty", _agent_comment(name))
+        elif pwd.getpwnam(user_name).pw_gid != gid:
+            _set_primary_group(user_name, gid)
     _add_member(user_name, group_name)
     record = {"user": user_name, "uid": uid, "group": group_name, "gid": gid, "name": name}
     agents[name] = record
@@ -1500,8 +1504,6 @@ class _State:
         self.lock_fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
         os.chown(lock_path, self.lab.pw_uid, self.lab.pw_gid)
         os.chmod(lock_path, 0o600)
-        import fcntl
-
         fcntl.flock(self.lock_fd, fcntl.LOCK_EX)
         if self.path.is_file():
             try:

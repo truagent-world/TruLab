@@ -113,9 +113,10 @@ def _artifacts_dir(run_dir: Path) -> Path:
     directory = Path(run_dir) / "artifacts"
     if directory.is_symlink():
         raise ValueError("The Run artifacts directory must not be a symbolic link.")
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if _is_symlink_chain(directory):
         raise ValueError("The Run artifacts directory escapes the Run bundle.")
+    directory.chmod(0o700)
     return directory
 
 

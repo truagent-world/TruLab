@@ -38,7 +38,7 @@ from maslab.runtime.router import RuntimeRouter, for_run
 from maslab.runtime.key_store import load_keys, save_keys
 from maslab.runtime.registry import RunRegistry
 from maslab.runtime.tools import TaskServer
-from maslab.workflow.events import has_pending_blocking_events, persist_clock, tick_events
+from maslab.workflow.events import has_pending_blocking_events, persist_clock
 from maslab.workflow.tasks import Tasks
 from maslab.world.gateway import WorldGateway
 from maslab.world.l1.workspaces import diff_shared_snapshots, snapshot_shared_workspace
@@ -847,8 +847,6 @@ class RunController:
             if getattr(self, "observer", None) and time.monotonic() - getattr(self, "_trace_polled_at", 0) > 2:
                 self.observer.scan_messages(self.client, self._targets())
                 self._trace_polled_at = time.monotonic()
-            if tick_events(self):
-                self._last_activity_at = time.monotonic()
             self._spawn_thinkers()
             self._poll_count = getattr(self, "_poll_count", 0) + 1
         return ""
@@ -1232,6 +1230,30 @@ class RunController:
                     pass
         return audited
 
+    def _model_turn(self, aid, prompt_text, resume_id, run, key, runtime_kind, *, target=None, manifest=None, task=None):
+        observer = getattr(self, "observer", None)
+        cid = target["id"] if target is not None else CLAIM_TARGET_ID
+        if getattr(self, "trace", None):
+            self.trace.append({
+                "op": "model_start",
+                "agent_id": aid,
+                "target_id": cid,
+                "resume": bool(resume_id),
+                "claim_check": target is None,
+            })
+        try:
+            if observer:
+                with observer.attempt(aid, target, prompt_text, resume_id, run, manifest, task, runtime_kind=runtime_kind) as (sink, observed):
+                    options = {"event_sink": sink} if getattr(self.harness, "supports_events", False) else {}
+                    result = self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id, **options)
+                    observed[0] = result
+                    return result
+            return self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id)
+        except Exception as exc:
+            if getattr(self, "trace", None):
+                self.trace.append({"op": "model_failed", "agent_id": aid, "target_id": cid, "error_type": type(exc).__name__})
+            raise
+
     @observed_reply
     def reply_once(self, aid, target):
         cid = target["id"]
@@ -1302,27 +1324,8 @@ class RunController:
         key = self.env.write_key(credential) if credential else None
 
         def turn(prompt_text, resume_id):
-            if getattr(self, "trace", None):
-                self.trace.append({
-                    "op": "model_start",
-                    "agent_id": aid,
-                    "target_id": cid,
-                    "resume": bool(resume_id),
-                    "claim_check": False,
-                })
-            try:
-                if observer:
-                    manifest = full_manifest if prompt_text == full else fresh_manifest
-                    with observer.attempt(aid, target, prompt_text, resume_id, run, manifest, task, runtime_kind=runtime_kind) as (sink, observed):
-                        options = {"event_sink": sink} if getattr(self.harness, "supports_events", False) else {}
-                        result = self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id, **options)
-                        observed[0] = result
-                        return result
-                return self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id)
-            except Exception as exc:
-                if getattr(self, "trace", None):
-                    self.trace.append({"op": "model_failed", "agent_id": aid, "target_id": cid, "error_type": type(exc).__name__})
-                raise
+            return self._model_turn(aid, prompt_text, resume_id, run, key, runtime_kind, target=target,
+                                    manifest=full_manifest if prompt_text == full else fresh_manifest, task=task)
 
         try:
             with self.lock:
@@ -1370,6 +1373,7 @@ class RunController:
             if key:
                 key.unlink(missing_ok=True)
 
+    @observed_reply
     def claim_once(self, aid):
         state = self.registry.read()
         rev, recheck_rev, opened = self._claim_queue_check(aid, state)
@@ -1391,25 +1395,7 @@ class RunController:
             self.__dict__.setdefault("_active_claim_turns", {})[aid] = slot
 
         def turn(prompt_text, resume_id):
-            if getattr(self, "trace", None):
-                self.trace.append({
-                    "op": "model_start",
-                    "agent_id": aid,
-                    "target_id": CLAIM_TARGET_ID,
-                    "resume": bool(resume_id),
-                    "claim_check": True,
-                })
-            try:
-                return self.harness.turn(aid, prompt_text, run.cwd, run=run, key_file=key, session_id=resume_id)
-            except Exception as exc:
-                if getattr(self, "trace", None):
-                    self.trace.append({
-                        "op": "model_failed",
-                        "agent_id": aid,
-                        "target_id": CLAIM_TARGET_ID,
-                        "error_type": type(exc).__name__,
-                    })
-                raise
+            return self._model_turn(aid, prompt_text, resume_id, run, key, runtime_kind, manifest={})
 
         try:
             try:

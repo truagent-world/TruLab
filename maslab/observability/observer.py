@@ -13,7 +13,7 @@ import threading
 from uuid import uuid4
 from maslab.observability.event_trace import EventTrace
 from maslab.observability.resources import resource_manifest, observe_dsh_event, resource_kind_for
-from maslab.observability.export import export_snapshot, collect_native
+from maslab.observability.export import export_snapshot
 
 CURRENT=ContextVar('trace_invocation',default=None)
 
@@ -40,18 +40,20 @@ def turn_workspace_roots(sandbox_root=None, readonly_roots=()):
 
 def observed_reply(method):
     @wraps(method)
-    def wrapped(self, aid, target, *args, **kwargs):
+    def wrapped(self, aid, *args, **kwargs):
         observer=getattr(self,'observer',None)
-        if observer is None:return method(self,aid,target,*args,**kwargs)
-        observer.observe_target(target)
-        fields=observer.channel_scope(target['id'], target)
-        scope={'agent_id':aid,'channel_id':target['id'],'invocation_id':str(uuid4()),
+        if observer is None:return method(self,aid,*args,**kwargs)
+        target = args[0] if args else kwargs.get('target')
+        if target is not None:
+            observer.observe_target(target)
+        fields=observer.channel_scope(target['id'] if target else None, target)
+        scope={'agent_id':aid,'channel_id':fields['channel_id'],'invocation_id':str(uuid4()),
                'platform_task_id':fields['platform_task_id'],
                'channel_name':fields['channel_name'],'channel_kind':fields['channel_kind'],
                'target_id':fields['target_id'],
                'started':False,'outcome':'skipped'}
         token=CURRENT.set(scope)
-        try:return method(self,aid,target,*args,**kwargs)
+        try:return method(self,aid,*args,**kwargs)
         except BaseException as exc:
             scope['outcome']='publication_failed' if scope['outcome']=='publication_failed' else ('cancelled' if isinstance(exc,(KeyboardInterrupt,SystemExit)) or type(exc).__name__=='HarnessStopped' else getattr(exc,'reason','failed'))
             raise
@@ -107,6 +109,9 @@ class Observer:
 
     def channel_scope(self, channel_id, target=None):
         """Flat Channel scope: kind is task or collab, and the bound task id when one exists."""
+        if channel_id is None:  # Claim turns have no channel or assigned task.
+            return dict(channel_id=None, channel_name=None, channel_kind=None,
+                        platform_task_id=None, target_id=None)
         state=self.registry.read()
         channels=state.get('channels') or {}
         tasks=state.get('tasks') or {}
@@ -248,7 +253,7 @@ class Observer:
         scope=CURRENT.get()
         if scope is None:raise RuntimeError('Trace attempt requires an invocation scope')
         self.snapshot()
-        fields=self.channel_scope(target['id'], target)
+        fields=self.channel_scope(scope['channel_id'], target)
         if task and task.get('id'):
             fields['platform_task_id']=task['id']
         scope['platform_task_id']=fields['platform_task_id']
@@ -260,7 +265,7 @@ class Observer:
             self.trace.emit('agent.state_changed',**self.meta(),data={'from':None,'to':'running'})
         attempt_id=str(uuid4());state=self.registry.read();agent=state['agents'][aid]
         readonly=tuple(getattr(run,'add_dirs',()) or ())
-        prepared=self.observe_turn_prepared(aid,target['id'],sandbox_root=getattr(run,'cwd',None),workspace_roots=readonly,session_id=session_id,platform_task_id=fields['platform_task_id'])
+        prepared=self.observe_turn_prepared(aid,scope['channel_id'],sandbox_root=getattr(run,'cwd',None),workspace_roots=readonly,session_id=session_id,platform_task_id=fields['platform_task_id'])
         self.trace.emit('context.prepared',**self.meta(),session_id=session_id,data={
             'agent_name':agent['name'],**_scope_data(fields),
             'attempt_id':attempt_id,
@@ -292,8 +297,9 @@ class Observer:
             scope['outcome']='result_saved'
         except BaseException as exc:
             outcome='cancelled' if isinstance(exc,(KeyboardInterrupt,SystemExit)) or type(exc).__name__=='HarnessStopped' else getattr(exc,'reason','failed')
-            self.trace.emit('harness.ended',**self.meta(),session_id=getattr(exc,'session_id',None) or session_id,
+            self.trace.emit('harness.ended',**self.meta(),session_id=getattr(exc,'session_id',None) or native_session[0],
                 data={'attempt_id':attempt_id,'outcome':outcome,'error_type':type(exc).__name__,
+                      'reason':getattr(exc,'reason',None),
                       'exit_code':getattr(exc,'returncode',None),'stream_complete':getattr(exc,'stream_complete',None)})
             raise
 
@@ -406,6 +412,7 @@ class Observer:
     def _export_loop(self):
         while not self._stopped.is_set():
             if not self._requested.wait(5):continue
+            if self._stopped.is_set():break
             self._requested.clear()
             try:
                 output,self._native=export_snapshot(self.directory,sudo_read=bool(os.environ.get('SUDO_ASKPASS')),cached_native=self._native)
@@ -418,9 +425,10 @@ class Observer:
 
     def close(self,reason='controller_exit'):
         self.snapshot();self.trace.close(reason);self._stopped.set();self._requested.set()
-        if self._worker:self._worker.join(timeout=2)
-        # Do not race a still-running private-log collector; it will publish its own snapshot.
+        # A snapshot started before the final turn cannot publish over its usage.
+        if self._worker:self._worker.join()
         try:
-            # Final controller snapshot is immediate; a busy worker refreshes the source again before publishing.
-            export_snapshot(self.directory,cached_native=self._native,collector=(lambda *a,**k:self._native) if self._worker and self._worker.is_alive() else collect_native,sudo_read=bool(os.environ.get('SUDO_ASKPASS')))
-        except Exception:pass
+            export_snapshot(self.directory,cached_native=self._native,sudo_read=bool(os.environ.get('SUDO_ASKPASS')))
+        except Exception as exc:
+            from maslab.observability.export import atomic_json
+            atomic_json(self.directory/'trace/status.json',{'state':'error','error_type':type(exc).__name__,'error':str(exc)})

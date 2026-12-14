@@ -49,6 +49,8 @@ def _records(events):
                    event.get('attempt_id') or data.get('attempt_id'))
         if kind == 'harness.started':
             starts[attempt] = event
+        if kind == 'harness.ended' and data.get('reason') == 'cancelled_before_start':
+            starts.pop(attempt, None)  # The process was never launched.
         if kind == 'runtime.event' and event.get('source') == 'command':
             data = _dict(data.get('event'))
             if data.get('type') == 'result':

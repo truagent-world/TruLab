@@ -83,6 +83,39 @@ class TaskUpdateTests(unittest.TestCase):
         self.assertEqual(len({call.kwargs["random_id"] for call in updates}), 3)
         self.assertEqual(self.registry.read()["pending_task_updates"], {})
 
+    def test_long_transition_note_reaches_channel_and_trace(self):
+        self.tasks.trace = Mock()
+        task = self.tasks.create("Review", "Check text", eligible=["*"])
+        note = "复核记录" * 110 + "最终结论"
+        self.tasks.transition(task["id"], "a", "claim", note=note)
+        self.assertEqual(self.tasks.trace.append.call_args.args[0]["note"], note)
+        self.assertTrue(any(note in call.args[1] for call in self.client.post_message.call_args_list))
+
+    def test_timer_runs_during_slow_poll(self):
+        from maslab.engine.repl import _loop
+        import queue
+        self.install([timer("create", 0.1, self.create)])
+        session = self.controller
+        session.runtime = SimpleNamespace(poll_interval_seconds=5)
+        session.agents = []
+        session.prepare_admin = session._halt_agents = lambda: None
+        session._notes = queue.Queue()
+        session._note = session._notes.put
+        blocked, release = threading.Event(), threading.Event()
+        def poll():
+            blocked.set()
+            release.wait(2)
+        session.poll = poll
+        worker = threading.Thread(target=_loop, args=(session,), kwargs=dict(stdout=io.StringIO(), duration=1))
+        worker.start()
+        try:
+            self.assertTrue(blocked.wait(1))
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(self.registry.read()["schedule"]["fired"]["create"]["count"], 1)
+        finally:
+            release.set()
+
     def test_only_explicitly_blocking_events_hold_the_run(self):
         self.install([timer("later", 60, self.create),
                       timer("required", 1, {"type":"agent_wake","agent":"Writer"}, blocking=True)])
@@ -232,6 +265,7 @@ print(json.dumps({'type':'result','status':'completed','text':'done'}))
         adapter = self.adapter("""import json, sys
 turn = json.loads(sys.stdin.readline())
 print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
+                  'usage': {'input_tokens': 13, 'output_tokens': 2},
                   'session_id': turn['session_id'] or 'new-session'}))
 """)
         controller = object.__new__(RunController)
@@ -268,6 +302,22 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller._readonly_workspace_dirs = Mock(return_value=())
         controller._deliver = Mock()
         return controller
+
+    def test_claim_usage_without_synthetic_channel(self):
+        from maslab.observability.observer import Observer
+        controller = self.command_controller()
+        controller.observer = Observer(controller.registry, start_worker=False)
+        with patch('maslab.engine.controller.build_claim_prompt', return_value='check queue'):
+            controller.claim_once('a')
+        controller.observer.close()
+        root = controller.registry.directory
+        usage = json.loads((root / 'usage.json').read_text())
+        self.assertEqual(usage['total_tokens'], 15)
+        self.assertFalse(usage['partial'])
+        events = json.loads((root / 'trace/merged.json').read_text())['events']
+        starts = [e for e in events if e['type'] == 'harness.started']
+        self.assertEqual([e['channel_id'] for e in starts], [None])
+        self.assertEqual(list(controller.registry.read()['channels']), ['c'])
 
     def test_v3_claim_and_channel_turns_with_keyless_command(self):
         from maslab.engine.controller import CLAIM_TARGET_ID

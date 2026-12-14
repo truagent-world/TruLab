@@ -567,8 +567,6 @@ class Tasks:
         if note is not None and not isinstance(note, str):
             raise RegistryError("Task note 必须是字符串")
         note_text = note.strip() if isinstance(note, str) and note.strip() else None
-        if note_text:
-            note_text = note_text[:400]
         publications: list = []
         with self.registry.transaction() as state:
             task = (state.get("tasks") or {}).get(task_id)

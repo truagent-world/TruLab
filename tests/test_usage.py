@@ -80,6 +80,41 @@ class UsageTests(unittest.TestCase):
         export_snapshot(self.root)
         self.assertEqual(json.loads((self.root / 'usage.json').read_text())['total_tokens'], 135)
 
+    def test_missing_session_does_not_discard_readable_usage(self):
+        from unittest.mock import patch
+        from maslab.observability.merge import stamp
+        for sid in ('available', 'missing'):
+            meta = dict(agent_id='a', invocation_id=sid, data={'attempt_id': sid})
+            start = self.trace.emit('harness.started', **meta)
+            if sid == 'available':
+                record = dict(type='assistant/message', seq=1, time=stamp(start['occurred_at']),
+                              data={'usage': {'input': 7, 'output': 3}})
+            self.trace.emit('harness.ended', session_id=sid, **meta)
+        self.trace.close()
+        path = self.root / 'sandboxes/a/sessions/available/session.v4.jsonl.zstd'
+        with patch('maslab.observability.export._zstd_bin', return_value='zstd'), \
+             patch('maslab.observability.export.subprocess.check_output',
+                   side_effect=[str(path), json.dumps(record).encode()]):
+            output, _ = export_snapshot(self.root)
+        usage = json.loads((self.root / 'usage.json').read_text())
+        self.assertEqual(output['auto_merge']['state'], 'partial')
+        self.assertEqual(usage['missing_attempts'], 1)
+        self.assertEqual(usage['total_tokens'], 10)
+
+    def test_only_cancellation_before_launch_excludes_missing_usage(self):
+        start = dict(response('start', attempt_id='t'), type='harness.started')
+        end = dict(response('end', attempt_id='t', reason='cancelled'), type='harness.ended')
+        self.assertEqual(summarize([start, end])['missing_attempts'], 1)
+        end['data']['reason'] = 'cancelled_before_start'
+        self.assertEqual(summarize([start, end])['missing_attempts'], 0)
+
+    def test_artifacts_are_private_on_create_and_reuse(self):
+        from maslab.observability.run_artifacts import _artifacts_dir
+        path = _artifacts_dir(self.root)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+        path.chmod(0o755)
+        self.assertEqual(_artifacts_dir(self.root).stat().st_mode & 0o777, 0o700)
+
     def test_missing_and_invalid_usage_is_unknown(self):
         events = [response(str(i), usage=u) for i, u in enumerate([
             {}, {'input': True, 'output': 1}, {'input': -1, 'output': 5},
