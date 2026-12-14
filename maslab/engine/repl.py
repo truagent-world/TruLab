@@ -85,7 +85,7 @@ def _loop(
     duration: float | None = None,
     idle_timeout: float | None = None,
     non_interactive: bool = False,
-) -> None:
+) -> str:
     if duration is not None and duration <= 0:
         raise ValueError("duration 必须大于 0")
     if idle_timeout is not None and idle_timeout <= 0:
@@ -96,6 +96,7 @@ def _loop(
     interactive = not headless and stdin is None and sys.stdin.isatty()
     stop = threading.Event()
     clock = None
+    reason = "manual_stop"
     if interactive or headless:
         if interactive:
             writer.write(HELP)
@@ -127,6 +128,8 @@ def _loop(
     try:
         if headless:
             try:
+                if duration is not None:
+                    reason = "duration_limit"
                 if idle_timeout is None:
                     stop.wait(timeout=duration)
                 else:
@@ -157,6 +160,7 @@ def _loop(
                         else:
                             idle_since = None
                     if converged:
+                        reason = "converged"
                         try:
                             persist_clock(session)
                         except Exception:
@@ -177,12 +181,13 @@ def _loop(
                             })
                         writer.write(f"实验已自然收敛并安全退出（空闲静默 {idle_timeout:.1f}s，任务统计：{status_counts}）。\n")
             except KeyboardInterrupt:
+                reason = "manual_stop"
                 writer.write("\n")
             events_text = format_events(session)
             if events_text:
                 writer.write(events_text + "\n")
             writer.flush()
-            return
+            return reason
         while True:
             if interactive:
                 writer.write(session.prompt_text())
@@ -200,11 +205,18 @@ def _loop(
             if result:
                 writer.write(result + "\n")
                 writer.flush()
+        return reason
+    except KeyboardInterrupt:
+        reason = "manual_stop"
+        raise
+    except BaseException:
+        reason = "error"
+        raise
     finally:
         stop.set()
         if clock:
             clock.join()
-        session._halt_agents()
+        session._halt_agents(reason)
 
 
 def _watch_events(session, stop, deadlines):

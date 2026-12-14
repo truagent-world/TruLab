@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import getpass
 import queue
 import re
+import sys
 import threading
 import time
 from pathlib import Path
@@ -334,7 +335,8 @@ class RunController:
         with self._agent_locks[aid]:
             if aid in self._interrupted_agents or not self.registry.read()["agents"][aid].get("enabled", True):
                 raise RegistryError("Agent 已暂停")
-        return tool_router.tool_dispatch(self, aid, request)
+        with self.observer.world_scope(aid) if request.get("action") == "world" else nullcontext():
+            return tool_router.tool_dispatch(self, aid, request)
 
     def transition_task(self, task_id, aid, action, *, note=None, from_tool=False):
         return tool_router.transition_task(self, task_id, aid, action, note=note, from_tool=from_tool)
@@ -1462,9 +1464,12 @@ class RunController:
     def prompt_text(self):
         return f"[{self.registry.directory.name}] {self.current or '-'}{' auto' if self.auto_run else ''}> "
 
-    def _halt_agents(self):
+    def _halt_agents(self, reason=None):
         if self.stop_runs.is_set():
             return
+        if reason is None:
+            error = sys.exc_info()[1]
+            reason = "manual_stop" if isinstance(error, KeyboardInterrupt) else "error" if error else "controller_exit"
         self.stop_runs.set()
         self.auto_run = False
         self.harness.cancel_all()
@@ -1485,7 +1490,7 @@ class RunController:
                 finally:
                     self.world = None
             if getattr(self, "observer", None):
-                self.observer.close()
+                self.observer.close(reason)
             self.registry.close()
 
 

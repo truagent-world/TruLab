@@ -227,6 +227,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_cancellation_cleans_up(self):
         self.assertEqual(self.run_worker('active',KeyboardInterrupt())['status'],'cancelled')
+        self.assertEqual(self.run_worker('active',lambda *args, **kwargs: 'manual_stop')['status'],'cancelled')
 
     def test_provider_exception_does_not_expose_key(self):
         result=self.run_worker('active',RuntimeError('provider rejected sk-test-only-not-real'))

@@ -75,6 +75,7 @@ class Observer:
         self.trace=EventTrace(path,experiment_id=self.directory.name)
         for secret in secrets:self.trace.register_secret(secret)
         self._targets={}
+        self._active_turns={}
         self._message_cursor={}
         self._read_errors={}
         self._last={};self._messages=set();self._published=set();self._system_publications=set();self._results={};self._lock=threading.RLock()
@@ -289,6 +290,8 @@ class Observer:
             native_session[0]=extract_dsh_session_id(json.dumps(raw)) or native_session[0]
             observe_dsh_event(self.trace,raw,captured,attempt_id,native_session[0])
         result=[None]
+        with self._lock:
+            self._active_turns[aid] = {**captured, 'started': True}
         try:
             yield reader_sink,result
             value=result[0]
@@ -302,6 +305,21 @@ class Observer:
                       'reason':getattr(exc,'reason',None),
                       'exit_code':getattr(exc,'returncode',None),'stream_complete':getattr(exc,'stream_complete',None)})
             raise
+        finally:
+            with self._lock:
+                self._active_turns.pop(aid, None)
+
+    @contextmanager
+    def world_scope(self, aid):
+        # TaskServer handles requests on separate threads. Capture the Agent's
+        # single active turn at dispatch, without holding a lock during world I/O.
+        with self._lock:
+            scope = self._active_turns.get(aid)
+        token = CURRENT.set(scope)
+        try:
+            yield
+        finally:
+            CURRENT.reset(token)
 
     def saved(self,result_id):
         s=CURRENT.get()

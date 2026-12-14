@@ -250,6 +250,7 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                 if harness.kind_for(aid) == 'dsh':
                     session.bind_key(aid, key)
         if args.init_only:
+            session._halt_agents("initialized")
             print(f"Run {args.id} 已初始化；文件和会话不会在恢复时重置。")
         else:
             _loop(session, duration=args.duration, idle_timeout=args.idle_timeout, non_interactive=args.non_interactive)

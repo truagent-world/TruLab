@@ -98,7 +98,8 @@ class TaskUpdateTests(unittest.TestCase):
         session = self.controller
         session.runtime = SimpleNamespace(poll_interval_seconds=5)
         session.agents = []
-        session.prepare_admin = session._halt_agents = lambda: None
+        session.prepare_admin = lambda: None
+        session._halt_agents = Mock()
         session._notes = queue.Queue()
         session._note = session._notes.put
         blocked, release = threading.Event(), threading.Event()
@@ -112,9 +113,29 @@ class TaskUpdateTests(unittest.TestCase):
             self.assertTrue(blocked.wait(1))
             worker.join(2)
             self.assertFalse(worker.is_alive())
+            session._halt_agents.assert_called_once_with("duration_limit")
             self.assertEqual(self.registry.read()["schedule"]["fired"]["create"]["count"], 1)
         finally:
             release.set()
+
+    def test_loop_exit_reasons(self):
+        from maslab.engine.repl import _loop
+        session = self.controller
+        session.prepare_admin = lambda: None
+        session.agents = []
+        session.is_quiescent = Mock(return_value=True)
+        with patch('maslab.engine.repl._watch', return_value=None):
+            for reason, effect in [('converged', None), ('manual_stop', KeyboardInterrupt)]:
+                session.is_quiescent.side_effect = effect
+                session._halt_agents = Mock()
+                result = _loop(session, stdout=io.StringIO(), idle_timeout=0.05, duration=2)
+                self.assertEqual(result, reason)
+                session._halt_agents.assert_called_once_with(reason)
+            session._halt_agents = Mock()
+            with patch('maslab.engine.repl.format_events', side_effect=RuntimeError('test')):
+                with self.assertRaises(RuntimeError):
+                    _loop(session, stdout=io.StringIO(), duration=0.01)
+            session._halt_agents.assert_called_once_with('error')
 
     def test_only_explicitly_blocking_events_hold_the_run(self):
         self.install([timer("later", 60, self.create),
@@ -302,6 +323,37 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller._readonly_workspace_dirs = Mock(return_value=())
         controller._deliver = Mock()
         return controller
+
+    def test_world_calls_on_tool_thread_use_only_current_agent_turn(self):
+        from maslab.observability.observer import Observer
+        controller = self.command_controller()
+        with controller.registry.transaction() as state:
+            state['channels']['c'].update(kind='task', task_id='T')
+            state['agents']['b'] = {'name': 'Other'}
+        controller.observer = Observer(controller.registry, start_worker=False)
+        controller.world = Mock(has_workspaces=False)
+        controller.world.call.side_effect = [({}, {}), RegistryError('rejected'), ({}, {}), ({}, {})]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            def call(aid):
+                return pool.submit(controller.tool_dispatch, aid, {'action':'world', 'op':'read'}).result()
+            def turn(*args, **kwargs):
+                call('a')
+                with self.assertRaises(RegistryError):
+                    call('a')
+                call('b')
+                return SimpleNamespace(session_id='session', text='NO_REPLY')
+            with patch.object(controller.harness, 'turn', side_effect=turn), \
+                 patch('maslab.engine.controller.build_turn_prompt', return_value=('prompt', lambda rows: ('', {}))):
+                controller.reply_once('a', {'id': 'c'})
+            call('a')
+        controller.observer.close()
+        path = controller.registry.directory / 'trace/controller.events.jsonl'
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        invocation = next(e['invocation_id'] for e in events if e['type']=='harness.started')
+        calls = [e for e in events if e['type']=='resource.service_called']
+        self.assertEqual([e['invocation_id'] for e in calls], [invocation, invocation, None, None])
+        self.assertEqual([e['channel_id'] for e in calls], ['c', 'c', None, None])
+        self.assertEqual([e['platform_task_id'] for e in calls], ['T', 'T', None, None])
 
     def test_claim_usage_without_synthetic_channel(self):
         from maslab.observability.observer import Observer

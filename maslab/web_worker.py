@@ -26,6 +26,7 @@ def main():
             except (OSError, ValueError, AttributeError):
                 scenario_ref = None
     session = None
+    reason = 'error'
     stage = "Creating the experiment workspace"
 
     def status(state, **extra):
@@ -74,14 +75,17 @@ def main():
                 session.harness.set_api_key(aid, key)
         stage = 'Running the agents'
         status('running')
-        _loop(session, non_interactive=True, duration=request['duration'], idle_timeout=30)
-        session._halt_agents()
+        reason = _loop(session, non_interactive=True, duration=request['duration'], idle_timeout=30)
+        if reason == 'manual_stop':
+            status('cancelled', message='Run stopped.')
+            return
         from maslab.workflow.events import has_pending_blocking_events
         state = session.registry.read()
         tasks = list(state.get('tasks', {}).values())
         complete = bool(tasks) and not has_pending_blocking_events(state) and all(t.get('phase') == 'terminal' for t in tasks)
         status('completed' if complete else 'incomplete', message='' if complete else 'Scheduling ended with unfinished tasks.')
     except KeyboardInterrupt:
+        reason = 'manual_stop'
         status('cancelled', message='Run stopped.')
     except Exception as exc:
         # Do not expose arbitrary exception strings containing provider credentials.
@@ -90,7 +94,7 @@ def main():
         status('failed', stage=stage, message=detail + (' No model call was made.' if stage != 'Running the agents' else ' Check the execution trace.'))
     finally:
         if session:
-            session._halt_agents()
+            session._halt_agents(reason)
         if (run / 'trace/controller.events.jsonl').exists():
             try:
                 from maslab.observability.export import export_snapshot
