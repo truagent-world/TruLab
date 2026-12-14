@@ -14,7 +14,7 @@
 | `ImportOp` | `import_ops` + `data_eng` | 排查 `bwb` 等导入批次，先 `dry_run` 预演，再执行 `batch_update` |
 | `Maintainer` | `data_eng` | 排查页面无法打开、数据损坏与 Schema 校验缺陷，沉淀 `schema_fix_proposal` |
 
-六条协作频道：`openlibrary-general`（全员）、`openlibrary-imports`、`openlibrary-dev`、`librarians`、`super_librarians`（`mention_only`）、`data_eng`。每张工单首次进入 active 后自动建立 1:1 Task Channel。
+六条协作频道：`openlibrary-general`（全员）、`openlibrary-imports`、`openlibrary-dev`、`librarians`、`super_librarians`（`mention_only`）、`data_eng`。每张工单首次进入 `active` 时自动建立专属任务频道。
 
 ## 受控世界
 
@@ -36,7 +36,7 @@
 
 `T=0` 的书目底座为 30 Authors · 19 Works · 27 Editions · 8 RecentChanges；其中 6 个关键实体按 `?v=rev-1` 回滚到事件发生前的版本。`T+180s` 通过 `payload_src` 以 JSONL 注入 43 个实体与 12 条变更流，使 `recentchanges` 累计到 20 条。约 65 小时的真实社区事件被压缩到 180 秒内。
 
-任务状态机为四态：
+任务状态机包含四个业务状态，对应三个内核相位。
 
 ```text
 open --claim--> claimed --submit_review--> in_review --complete--> done
@@ -53,7 +53,7 @@ open --claim--> claimed --submit_review--> in_review --complete--> done
 | `T+45s` | Issue `#14666` 空标题防护 | `Maintainer` 复现页面无法打开的边界 → `schema_fix_proposal` |
 | `T+90s` | 社区反馈重复 Work | `Contributor` 修复 → `LIT` / `ImportOp` 改挂 → `SuperLib` 重定向 |
 | `T+135s` | Issue `#14670` 哨兵年份 | `ImportOp` 核查 `2098` → 向 `Contributor` 核对版权页 → `dry_run` + `batch_update` |
-| `T+180s` | 变更流巡检 | 系统注入实体与 `recentchanges` → `LIT` 增量核查 → 全员收敛 |
+| `T+180s` | 变更流巡检 | 系统注入实体与 `recentchanges` → `LIT` 增量核查 → 汇总巡检结果 |
 
 ## 校验与运行
 

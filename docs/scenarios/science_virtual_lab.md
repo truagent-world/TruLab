@@ -14,7 +14,7 @@
 | `DataAnalyst` | `experimentalists` | 在私有 sandbox 编写并执行 EDA、特征选择与统计检验脚本，把成果 `file.upload` 到 `submissions/` |
 | `CompEngineer` | `experimentalists` | 运行建模与推理脚本，提交复现材料，并用 `file.list` / `file.read` / `file.download` 独立复核同事实验 |
 
-三条协作频道：`team-meeting`（全员，`all`）、`lab-bench`（`scientists` + `experimentalists`，`all`）、`review-desk`（`pi` + `critic` + `scientists`，`mention_only`）。课题首次进入 active 后拥有独立 Task Channel。
+三条协作频道：`team-meeting`（全员，`all`）、`lab-bench`（`scientists` + `experimentalists`，`all`）、`review-desk`（`pi` + `critic` + `scientists`，`mention_only`）。课题首次进入 `active` 时自动建立专属任务频道。
 
 ## 受控世界
 
@@ -36,7 +36,7 @@ critique_review / experimenting --escalate_meeting--> team_meeting
 critique_review --conclude (has_approved_review)--> concluded
 ```
 
-1. **组会立项**：认领课题，读取只读数据集与规范，在 Task Channel 汇报观察，调用 `propose_hypothesis` 登记假设与方案。
+1. **组会立项**：领取课题，读取只读数据集与规范，在任务频道汇报观察，调用 `propose_hypothesis` 登记假设与方案。
 2. **PI 放行**：`has_approved_hypothesis` 为真后，PI 执行 `start_experiments`。
 3. **专项执行**：向 `CPU_ANALYTICS` 或 `MODEL_COMPUTE` 预约槽位，编写并真实运行 Python 脚本，把脚本、图表与预测文件 `file.upload` 到 `submissions/`，再 `log_experiment` 登记指标并释放槽位。
 4. **独立复核**：非作者同行调用 `verify_experiment`，满足 `has_verified_experiment` 后才能 `submit_critique`。

@@ -6,9 +6,9 @@
 
 ## 角色与弹性分工
 
-- 默认配置只有一名 `Support`（`count: 1`，Group 为 `support`），不声明任何协作频道；每张工单在自己的 1:1 Task Channel 中闭环。
-- 任务模板 `support_ticket` 通过 `assignee: "Support"` 定向分派，工单到达时已处于 `claimed`，客服无需认领即可处理并 `complete`。
-- 使用 `--num-agents N`（N > 1）时，`Support` 展开为 `Support_1 … Support_N`，任务模板改为 `eligible: ["Support"]`，空闲客服在队列中竞争领单；每轮最多认领 1 单，结案后自动续领下一张积压工单。
+- 默认配置只有一名 `Support`（`count: 1`，Group 为 `support`），不声明协作频道。每张工单都有独立的任务频道。
+- 任务模板 `support_ticket` 通过 `assignee: "Support"` 定向分派，工单到达时已处于 `claimed`，客服无需领取即可处理并 `complete`。
+- 使用 `--num-agents N`（N > 1）时，`Support` 展开为 `Support_1 … Support_N`，任务模板改为 `eligible: ["Support"]`，空闲客服在队列中竞争领取工单；每个领取轮最多领取 1 单，结案后可继续领取积压工单。
 
 ## 受控世界
 
@@ -55,7 +55,7 @@
 政策禁止 → 不改库，说明原因
 超出工具范围 → transfer_to_human_agents
         ↓
-在 Task Channel 回复客户 → file.append 写入 ticket_log → complete
+在任务频道回复客户 → file.append 写入 ticket_log → complete
 ```
 
 ## 校验与运行

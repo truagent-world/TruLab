@@ -72,7 +72,7 @@
   <rect x="42.0" y="502.0" width="322.7" height="122.0" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <rect x="42.0" y="502.0" width="4.0" height="122.0" rx="2" fill="#475569" stroke="#475569" stroke-width="0"/>
   <rect x="305.0" y="511.5" width="47.7" height="20.0" rx="5" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.0"/>
-  <text x="328.8" y="525.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">未认领</text>
+  <text x="328.8" y="525.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="11.0" font-weight="600" fill="#475569" text-anchor="middle">未分配</text>
   <text x="57.0" y="526.5" font-family="'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14.0" font-weight="700" fill="#0f172a" text-anchor="start">open</text>
   <line x1="57.0" y1="536.5" x2="352.7" y2="536.5" stroke="#e2e8f0" stroke-width="1.0"/>
   <text x="57.0" y="556.5" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#334155" text-anchor="start">两项特性开发任务创建</text>

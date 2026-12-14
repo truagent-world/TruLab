@@ -22,7 +22,7 @@
 | 两张相同投诉会不会处理两次？ | [Retail Operations](../scenarios/tau_retail_fulfillment.md) | 订单状态、业务流水、升级记录 |
 | 交付物有没有经过独立复核？ | [Scientific Research](../scenarios/science_virtual_lab.md) | 作者与复核人、审核结论、交付文件 |
 
-**Scenario** 定义业务环境。**Case** 是保存下来的一套完整实验配置，可以单独修改。**Run** 是一次运行。同一个 Case 可以运行多次，一张工单则是环境中的一项 **Task**。
+**场景（Scenario）** 定义业务环境。**场景变体（Case）** 保存一份可独立修改的完整配置。每次启动新实验都会创建一个 **Run**。同一个 Case 可以运行多次，一张工单对应环境中的一项 **任务（Task）**。
 
 ## 在网页上创建第一个 Case
 
@@ -36,7 +36,7 @@
 
 ## 运行这两个 Case
 
-在 **Run** 页选择运行工具、模型提供商和模型，填入 API Key。首次运行可以沿用默认的 Pi 和 10 分钟时限。两组使用相同的初始数据、任务、投递时间和模型，方便比较那条岗位要求的影响。
+在 **Run** 页选择 [Agent 运行时](../reference/agent-runtime.md)（**Harness**）、模型提供商和模型，填入 API Key。首次运行可以沿用默认的 Pi 和 10 分钟时限。两组使用相同的初始数据、任务、投递时间和模型，方便比较那条岗位要求的影响。
 
 **Environment** 变绿后，点击 **Start**。如果显示红色，按下方列出的缺失项完成[环境配置](http://localhost:8766/user-guide.html#setup)，再点击 **Environment** 复查。
 

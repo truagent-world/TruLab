@@ -15,7 +15,7 @@
 
 - 频道 `engineering`（成员 `*`，`wake_mode: all`），用于协商接口、改动点与合并顺序。
 - 公共只读文件 `public/repository.md`，记录 Jinja 基线与补丁规范。
-- 两项 Task 通过 `assignee` 定向分派，创建后直接进入执行态；每项任务有自己的 Task Channel。
+- 两项 Task 通过 `assignee` 定向分派，创建后直接进入 `active`。每项任务有独立的任务频道。
 
 ## 受控世界
 

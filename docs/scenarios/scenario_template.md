@@ -8,7 +8,7 @@
 
 | Agent | 数量 | Group | 职责 |
 | --- | :---: | --- | --- |
-| `Operator` | `count: 2`，展开为 `Operator_1` / `Operator_2` | `operators` | 认领资源分配任务，读取 `guidelines` 与私有 SOP，调用 `reserve_resource` 登记 HOLD，把工作日志写入 `worklogs` 后提审 |
+| `Operator` | `count: 2`，展开为 `Operator_1` / `Operator_2` | `operators` | 领取资源分配任务，读取 `guidelines` 与私有 SOP，调用 `reserve_resource` 登记 HOLD，把工作日志写入 `worklogs` 后提审 |
 | `Reviewer` | 1 | `reviewers` | 使用 `db.query` 核查 HOLD 分配单，调用 `decide_allocation` 裁决，把最终决策写入 `decisions`，并执行 `approve_close` 结案 |
 
 三条声明式协作频道：
@@ -19,7 +19,7 @@
 | `review-desk` | `reviewers` | `mention_only` | 审签讨论与被 `@` 唤醒 |
 | `alerts` | `Reviewer` | `all` | 接收系统提醒与补货通知 |
 
-同质池共享 `world/private/Operator/sop.md`。任务首次进入 active 后自动拥有独立的 Task Channel。
+同质池共享 `world/private/Operator/sop.md`。任务首次进入 `active` 时自动建立专属任务频道。
 
 ## 受控世界
 

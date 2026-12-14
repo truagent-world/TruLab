@@ -4,7 +4,7 @@ Entry: `frontend/quick-start.html`. All builder code and shared assets live in `
 
 ## Configuration flow
 
-The builder is a five-step English flow: `Scenario -> Agents -> World -> Tasks -> Run`.
+Quick Start follows five steps, **Scenario → Agents → World → Tasks → Run**.
 
 1. **Scenario**: pick a Scenario or one of its nested Cases from the catalog, or choose `Create Custom Scenario`, then name it and write the shared briefing.
 2. **Agents**: define the actors, their optional roles, groups and initial enabled state.
@@ -45,11 +45,11 @@ There is exactly one optional `.py` file per scenario, covering both layers:
 
 1. Click `Download Current .py` (or call `GET /api/custom-code/template` for the annotated blank template). The browser rebuilds `scenario_custom_code.py` from the current draft: the complete non-UI `OVERRIDES` dict across all steps plus the full existing `WorldHandler` source when one is active.
 2. Edit the file in a local editor, building directly on top of the current scenario state.
-3. Upload it in the dialog. The browser sends it to `POST /api/custom-code/parse`, which validates the literal `OVERRIDES` dict and reports the override keys, the `WorldHandler` subclass and its structured summary. There is no in-browser code editor. Uploading hydrates every UI-expressible L1 field straight into the editable controls (Custom Code wins on upload); only non-UI rules stay residual.
+3. Upload it in the dialog. The browser sends it to `POST /api/custom-code/parse`, which validates the literal `OVERRIDES` dict and reports the override keys, the `WorldHandler` subclass and its structured summary. There is no in-browser code editor. After the merge, supported L1 fields appear in the editable controls. Subsequent edits update the same configuration.
 
 - **L1** `OVERRIDES` is read with `ast.literal_eval` and merged directly into `scenario.json`. A pure-L1 file therefore produces no `world/handler.py` entry in the ZIP.
 - **L2** is one optional `WorldHandler` subclass using the `trulab.world_sdk` decorators (`@action`, `@query`, `@guard`, `@invariant`). It is packed as `world/handler.py`, referenced by `config.world.handler`, and runs only when the server is started with `--allow-custom-handler`.
-- **Precedence is absolute**: Custom Code values always win over UI selections on conflict. `world` and `task_templates` merge recursively; a nested `None` deletes a UI-generated entry; list/atomic sections are replaced as a whole.
+- **Merge confirmation**. Uploads without conflicts merge immediately. When fields conflict, review the changes and choose **Apply & Merge** to accept the incoming values or **Cancel** to keep the draft unchanged. `world` and `task_templates` merge recursively. A nested `None` deletes an entry. Other sections are replaced as a whole.
 
 The World step shows additional database and workspace settings under **Defined in Code**. In Tasks, open **Rules** to inspect the task machine, templates and event rules. Use **Code** at the top of any step to edit the Python configuration.
 

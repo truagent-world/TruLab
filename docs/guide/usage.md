@@ -1,6 +1,6 @@
 # Token 统计口径
 
-每次导出 Trace 时，平台都会更新 `runs/<id>/usage.json`。在 **Quick Start → Run** 中，运行条显示最新快照。展开已保存 Run 的 Token 行可查看明细，点击文件数量可下载 JSON。批跑结果中每个 Run 的 `usage` 包含同样的统计。
+每次导出 Trace 时，平台都会更新 `runs/<run_id>/usage.json`。在 **Quick Start → Run** 中，运行条显示最新快照。展开已保存 Run 的 Token 行可查看明细，点击文件数量可下载 JSON。批跑结果中每个 Run 的 `usage` 包含同样的统计。
 
 ## 查看和比较实验
 
@@ -30,11 +30,11 @@ trulab report DemoRun
 
 `by_agent`、`by_model`、`by_task` 分别从不同角度统计同一批记录。任务按 `platform_task_id` 归属，未绑定任务的协作开销单列在 `unknown` 下。不同维度不可相加。一次执行可以有多次模型回复。若某次执行没有观察到任何回复或用量记录，只记为一次 `missing_attempts`。
 
-### 自定义 command Runtime
+### 自定义运行时（`command`）
 
 可在最终 result 前每次模型请求输出一条 JSONL 用量记录。请发送增量，避免将会话累计值当作本次消耗。
 
-```json
+```jsonl
 {"type":"usage","provider":"example","model":"my-model","usage":{"input":120,"cacheRead":30,"cacheWrite":0,"output":20}}
 {"type":"result","status":"completed","text":"NO_REPLY"}
 ```
