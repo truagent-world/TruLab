@@ -391,6 +391,16 @@ class WorldHandler:
             state.target_keys.append(target_key)
         return target_key
 
+    def record_revision(self, key: str, revision: int, *, previous: int | None = None) -> None:
+        """Attach explicit version evidence to this call only, without recording content."""
+        state = _current_call()
+        if state is None or state.dry_run or type(revision) is not int:
+            return
+        if previous is None:
+            state.revisions.append({"resource_key": key, "read_rev": revision})
+        elif not state.read_only and type(previous) is int:
+            state.revisions.append({"resource_key": key, "before_rev": previous, "after_rev": revision})
+
     def track_row(self, table: str, key: dict[str, Any]) -> str:
         return self.track(format_target_key(table, key))
 
@@ -624,6 +634,8 @@ class WorldHandler:
                 except (TypeError, ValueError) as exc:
                     raise WorldError("INTERNAL_ERROR", f"操作 {op} 返回了不可 JSON 序列化的结果: {exc}") from exc
                 mutated = spec.kind == "action" and not effective_dry_run
-                return OpResult(data=fitted, mutated=mutated, target_keys=list(state.target_keys))
+                # Failed handlers and rolled-back previews never publish revision evidence.
+                audit = {"revisions": state.revisions} if state.revisions and not effective_dry_run else {}
+                return OpResult(data=fitted, mutated=mutated, target_keys=list(state.target_keys), audit_extra=audit)
         finally:
             _CALL.reset(token)

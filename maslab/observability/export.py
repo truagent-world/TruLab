@@ -100,6 +100,8 @@ def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cac
     if error:output['warnings'].append('原生日志暂不可读；当前含控制器事件和已读取的原生记录，自动重试。'+error)
     atomic_json(native_path,redact(native))
     atomic_json(directory/'trace/merged.json',output)
+    from maslab.observability.usage import save_usage
+    save_usage(directory, output['events'], partial=bool(error or controller['integrity']['truncated_final_record']))
     from datetime import datetime,timezone
     atomic_json(directory/'trace/status.json',{**output['auto_merge'],'updated_at':datetime.now(timezone.utc).isoformat(),'event_count':len(output['events'])})
     try:

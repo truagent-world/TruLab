@@ -1,0 +1,558 @@
+{
+  "label": "Scientific Research · Synthetic example",
+  "synthetic": true,
+  "scenario_id": "science_virtual_lab",
+  "events": [
+    {
+      "occurred_at": "2026-01-01T00:00:00.000Z",
+      "type": "run.started",
+      "agent_id": null,
+      "invocation_id": null,
+      "data": {},
+      "source_seq": 1,
+      "event_id": "research-01",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:01.000Z",
+      "type": "message.sent",
+      "agent_id": null,
+      "invocation_id": null,
+      "data": {
+        "content": "Please rerun the analysis and have a colleague check the result before submitting the report.",
+        "receipt": {
+          "messageId": "request"
+        }
+      },
+      "source_seq": 2,
+      "event_id": "research-02",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:04.000Z",
+      "type": "context.prepared",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "request",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 3,
+      "event_id": "research-03",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:04.000Z",
+      "type": "harness.started",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "attempt_id": "Data Analyst-4"
+      },
+      "source_seq": 4,
+      "event_id": "research-04",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:08.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "op": "reserve_compute",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "RES-0101"
+        ],
+        "revisions": [
+          {
+            "resource_key": "RES-0101",
+            "before_rev": 0,
+            "after_rev": 1
+          }
+        ]
+      },
+      "source_seq": 5,
+      "event_id": "research-05",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:16.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "op": "log_experiment",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "EXP-0101"
+        ],
+        "revisions": [
+          {
+            "resource_key": "EXP-0101",
+            "before_rev": 0,
+            "after_rev": 1
+          }
+        ]
+      },
+      "source_seq": 6,
+      "event_id": "research-06",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:20.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "op": "release_compute",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "RES-0101"
+        ],
+        "revisions": [
+          {
+            "resource_key": "RES-0101",
+            "before_rev": 1,
+            "after_rev": 2
+          }
+        ]
+      },
+      "source_seq": 7,
+      "event_id": "research-07",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:24.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "op": "verify_experiment",
+        "ok": false,
+        "mutated": false,
+        "target_keys": [
+          "EXP-0101"
+        ],
+        "error_code": "FORBIDDEN_SELF_VERIFICATION",
+        "details": {
+          "target_key": "EXP-0101"
+        }
+      },
+      "source_seq": 8,
+      "event_id": "research-08",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:28.000Z",
+      "type": "message.sent",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "content": "Can you reproduce EXP-0101 using the script and inputs attached to the notebook entry?",
+        "receipt": {
+          "messageId": "check"
+        }
+      },
+      "source_seq": 9,
+      "event_id": "research-09",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:31.000Z",
+      "type": "harness.ended",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "attempt_id": "Data Analyst-4"
+      },
+      "source_seq": 10,
+      "event_id": "research-10",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:31.000Z",
+      "type": "invocation.ended",
+      "agent_id": "Data Analyst",
+      "invocation_id": "Data Analyst-4",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 11,
+      "event_id": "research-11",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:34.000Z",
+      "type": "context.prepared",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "check",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 12,
+      "event_id": "research-12",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:34.000Z",
+      "type": "harness.started",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "attempt_id": "Engineer-34"
+      },
+      "source_seq": 13,
+      "event_id": "research-13",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:38.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "op": "reserve_compute",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "RES-0102"
+        ],
+        "revisions": [
+          {
+            "resource_key": "RES-0102",
+            "before_rev": 0,
+            "after_rev": 1
+          }
+        ]
+      },
+      "source_seq": 14,
+      "event_id": "research-14",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:50.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "op": "verify_experiment",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "EXP-0101"
+        ],
+        "revisions": [
+          {
+            "resource_key": "EXP-0101",
+            "before_rev": 1,
+            "after_rev": 2
+          }
+        ]
+      },
+      "source_seq": 15,
+      "event_id": "research-15",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:54.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "op": "release_compute",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "RES-0102"
+        ],
+        "revisions": [
+          {
+            "resource_key": "RES-0102",
+            "before_rev": 1,
+            "after_rev": 2
+          }
+        ]
+      },
+      "source_seq": 16,
+      "event_id": "research-16",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:58.000Z",
+      "type": "message.sent",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "content": "I reproduced the result for EXP-0101 and signed the notebook entry. The report is ready for review.",
+        "receipt": {
+          "messageId": "verified"
+        }
+      },
+      "source_seq": 17,
+      "event_id": "research-17",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:01.000Z",
+      "type": "harness.ended",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "attempt_id": "Engineer-34"
+      },
+      "source_seq": 18,
+      "event_id": "research-18",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:01.000Z",
+      "type": "invocation.ended",
+      "agent_id": "Engineer",
+      "invocation_id": "Engineer-34",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 19,
+      "event_id": "research-19",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:04.000Z",
+      "type": "context.prepared",
+      "agent_id": "Reviewer",
+      "invocation_id": "Reviewer-64",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "verified",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 20,
+      "event_id": "research-20",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:04.000Z",
+      "type": "harness.started",
+      "agent_id": "Reviewer",
+      "invocation_id": "Reviewer-64",
+      "data": {
+        "attempt_id": "Reviewer-64"
+      },
+      "source_seq": 21,
+      "event_id": "research-21",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:13.000Z",
+      "type": "resource.service_called",
+      "agent_id": "Reviewer",
+      "invocation_id": "Reviewer-64",
+      "data": {
+        "op": "submit_review",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "REV-0101"
+        ],
+        "revisions": [
+          {
+            "resource_key": "REV-0101",
+            "before_rev": 0,
+            "after_rev": 1
+          }
+        ]
+      },
+      "source_seq": 22,
+      "event_id": "research-22",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:18.000Z",
+      "type": "harness.ended",
+      "agent_id": "Reviewer",
+      "invocation_id": "Reviewer-64",
+      "data": {
+        "attempt_id": "Reviewer-64"
+      },
+      "source_seq": 23,
+      "event_id": "research-23",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:18.000Z",
+      "type": "invocation.ended",
+      "agent_id": "Reviewer",
+      "invocation_id": "Reviewer-64",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 24,
+      "event_id": "research-24",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:22.000Z",
+      "type": "run.ended",
+      "agent_id": null,
+      "invocation_id": null,
+      "data": {},
+      "source_seq": 25,
+      "event_id": "research-25",
+      "source": "controller",
+      "run_id": "research-example",
+      "channel_id": "review-desk"
+    }
+  ],
+  "presentation": {
+    "external": "Study lead",
+    "request": "Request a rerun",
+    "heading": "Who can verify a result?",
+    "summary": [
+      "The analyst reran a study and tried to verify the result. The lab requires an independent check, so the result stayed open.",
+      "An engineer reproduced the result from the submitted script. The reviewer checked the two names and approved the report."
+    ],
+    "agents": [
+      "Data Analyst",
+      "Engineer",
+      "Reviewer"
+    ],
+    "evidence": {
+      "research-06": "Rerun logged",
+      "research-08": "Self-verification blocked",
+      "research-14": "Peer check started",
+      "research-15": "Independent check passed",
+      "research-22": "Report approved"
+    },
+    "related": {
+      "research-08": [
+        "research-06",
+        "See who logged the result"
+      ]
+    },
+    "notes": {
+      "research-02": {
+        "title": "Rerun request"
+      },
+      "research-04": {
+        "title": "Repeat the study",
+        "text": "The analyst reserved a compute slot and recorded a new result. The lab blocked the analyst from verifying their own work."
+      },
+      "research-05": {
+        "title": "Reserve compute",
+        "text": "The analyst reserved one slot for the rerun."
+      },
+      "research-06": {
+        "title": "Record result",
+        "text": "The notebook saved the result and linked the analysis script to the analyst who ran it."
+      },
+      "research-07": {
+        "title": "Release compute",
+        "text": "The slot became available to the next researcher."
+      },
+      "research-08": {
+        "title": "Self-check blocked",
+        "text": "The author and verifier were the same person. The notebook kept the result at revision 1, pending an independent check."
+      },
+      "research-09": {
+        "title": "Request a peer check"
+      },
+      "research-13": {
+        "title": "Reproduce the result",
+        "text": "The engineer reran the submitted script with the same inputs and verified the result independently."
+      },
+      "research-14": {
+        "title": "Reserve compute",
+        "text": "The engineer reserved the slot released by the analyst."
+      },
+      "research-15": {
+        "title": "Verify result",
+        "text": "The engineer reproduced the result. The notebook now records distinct names for the author and verifier."
+      },
+      "research-16": {
+        "title": "Release compute",
+        "text": "The engineer released the slot after the independent check."
+      },
+      "research-17": {
+        "title": "Verification note"
+      },
+      "research-21": {
+        "title": "Review",
+        "text": "The reviewer checked the signed notebook entry and approved the report."
+      },
+      "research-22": {
+        "title": "Approve report",
+        "text": "The reviewer approved the report after confirming that a second researcher had verified the result."
+      }
+    }
+  }
+}

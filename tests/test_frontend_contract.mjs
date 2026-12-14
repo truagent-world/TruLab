@@ -1538,6 +1538,19 @@ class BoomWorld(WorldHandler):
   assert.ok(app.includes('mountRun(runPayload, draftHasHandler, () => draft.scenarioRef)'));
 }
 
+{
+  const {renderUsage} = await import('../frontend/builder/run.mjs');
+  const usage = {records: 2, metered: 1, total_tokens: 1200, input_tokens: 800, output_tokens: 100,
+    cache_read_tokens: 250, cache_write_tokens: 50, partial: true, by_agent: {a: {}}, by_model: {'vendor/<model>': {}}};
+  const html = renderUsage({usage, agents: [{id: 'a', name: '<Alice>'}]});
+  assert.match(html, /1,200 tokens/);
+  assert.match(html, /Partial data/);
+  assert.match(html, /&lt;Alice&gt;/);
+  assert.ok(html.includes('vendor/&lt;model&gt;'));
+  assert.doesNotMatch(html, /<model>|Billed|USD|cost|Priced/i);
+  assert.match(renderUsage({usage}, true), /Cache read <b>250/);
+}
+
 // Python also consumes this exact frontend payload through the current scenario loader.
 if (process.argv.includes('--emit')) {
   const files = new Map([['database', new MemoryFile('openlibrary.sqlite', 'SQLite format 3\0')]]);

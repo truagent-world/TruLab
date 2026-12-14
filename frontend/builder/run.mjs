@@ -173,6 +173,36 @@ function scenarioRef(getScenarioRef) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+const count = n => Number.isSafeInteger(n) ? n.toLocaleString('en-US') : '—';
+
+export function renderUsage(run, live = false) {
+  const u = run.usage;
+  if (!u) return '<div class="run-meter muted">Token usage unavailable</div>';
+  const headline = `<strong>${count(u.total_tokens)} tokens</strong>
+    <span>Uncached input <b>${count(u.input_tokens)}</b></span>
+    <span>Cache read <b>${count(u.cache_read_tokens)}</b></span>
+    <span>Cache write <b>${count(u.cache_write_tokens)}</b></span>
+    <span>Output <b>${count(u.output_tokens)}</b></span>
+    ${u.partial ? '<span class="meter-warning">Partial data</span>' : ''}`;
+  if (live) return `<div class="run-meter">${headline}</div>`;
+  const agents = new Map((Array.isArray(run.agents) ? run.agents : []).map(a => [a.id, a.name]));
+  const row = (name, item) => `<tr><th scope="row">${esc(name)}</th>
+    <td>${count(item.metered)} / ${count(item.records)}</td>
+    <td>${count(item.input_tokens)}</td><td>${count(item.cache_read_tokens)}</td>
+    <td>${count(item.cache_write_tokens)}</td><td>${count(item.output_tokens)}</td>
+    <td>${count(item.total_tokens)}</td></tr>`;
+  return `<details class="usage-details"><summary><span class="run-meter">${headline}</span></summary>
+    <p class="hint">Token counts available for ${count(u.metered)} of ${count(u.records)} records.
+    Attempts without a response: ${count(u.missing_attempts)}.</p>
+    <div class="usage-scroll"><table><thead><tr><th>Breakdown</th><th>Coverage</th><th>Uncached input</th><th>Cache read</th>
+    <th>Cache write</th><th>Output</th><th>Total tokens</th></tr></thead>
+    <tbody>${row('Run', u)}
+    ${Object.entries(u.by_agent || {}).map(([id, item]) => row('Agent · ' + (agents.get(id) || id), item)).join('')}
+    ${Object.entries(u.by_model || {}).map(([id, item]) => row('Model · ' + id, item)).join('')}
+    ${Object.entries(u.by_task || {}).map(([id, item]) => row(id === 'unknown' ? 'No linked task' : 'Task · ' + id, item)).join('')}
+    </tbody></table></div></details>`;
+}
+
 function renderLiveBar() {
   const host = document.querySelector('#live-run');
   if (!host) return;
@@ -191,6 +221,7 @@ function renderLiveBar() {
     ${model ? `<span class="live-run-model">${esc(model)}</span>` : ''}
     <span class="live-run-tasks">${running.done} / ${running.total} tasks</span>
   </div>
+  ${renderUsage(last, true)}
   ${last.message ? `<p class="notice">${esc(last.message)}</p>` : ''}
   <div class="live-run-actions">
     ${last.worker_active ? '<button type="button" data-run-action="stop">Stop Run</button>' : ''}
@@ -206,6 +237,7 @@ function runCard(run) {
   const deleteDisabled = Boolean(run.worker_active) || deletePending === run.run_id;
   return `<article class="run-card">
     <div class="run-card-head"><strong class="run-id">${esc(run.run_id)}</strong><span class="status-badge status-${esc(run.status)}">${esc(stateLabels[run.status] || run.status)}</span>${run.scenario ? `<span class="chip run-scenario">${esc(run.scenario)}</span>` : ''}<span class="run-tasks">${running.done} / ${running.total} tasks</span><span class="run-size">${esc(formatSize(run.size_bytes))}</span><time class="run-time" datetime="${esc(run.updated_at || '')}">${esc(formatWhen(run.updated_at))}</time></div>
+    ${renderUsage(run)}
     <div class="run-card-actions">
       <a class="run-link" href="/runs/${esc(run.run_id)}/chat.html" target="_blank" rel="noopener">Raft Chat (.html) ↗</a>
       <a class="run-link" href="/runs/${esc(run.run_id)}/trace.html" target="_blank" rel="noopener">Trace Viewer (.html) ↗</a>

@@ -231,6 +231,7 @@ class RunController:
         if observer and hasattr(observer, "service_resource_call"):
             observer.service_resource_call(
                 aid, op, ok=True, mutated=mutated, target_keys=target_keys,
+                **({"revisions": audit["revisions"]} if audit.get("revisions") else {}),
                 **({"concurrency_signals": signals} if signals else {}),
             )
         return result

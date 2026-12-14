@@ -144,13 +144,13 @@ function render(o){
   const statuses=(i.statuses||[]).map(s=>s.label),failed=isCall?(i.tools||[]).filter(t=>t.error).length:0;
   const warning=failed||i.error||i.statuses?.some(s=>s.tone==='warning'||s.tone==='error');
   const parts=String(i.label||'Record').split(' · '),kinds={model:'Model',file_read:'Read',file_list:'Search',file_write:'Write',file_delete:'Delete',execute:'Command',message_send:'Message',agent_delegate:'Delegate',wait:'Wait'};
-  const title=i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0];
-  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+' tools':parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
-  const status=i.message?((i.message.consumers?.length||0)+' recipients'):failed?failed+' failures':i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
+  const title=i.cardTitle||(i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0]);
+  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+(i.tools?.length===1?' tool':' tools'):parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
+  const status=i.message?((i.message.consumers?.length||0)+(i.message.consumers?.length===1?' recipient':' recipients')):failed?failed+(failed===1?' failure':' failures'):i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
   const g=el('g',{'class':'record-node overview-node','data-event-id':i.e.event_id||'','aria-pressed':'false'});
   g.append(el('rect',{x:cx,y:cy,width:w,height:h,rx:6,fill:failed||i.error?'#fff0ee':warning?'#fff8e9':i.message?'#edf8f3':'white',stroke:failed||i.error?'#c5716b':warning?'#c79740':'#c9c4bb','stroke-width':1.2}));
   for(const [line,text]of [title,middle,status].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line===0?'overview-title':'overview-label',fill:line===2&&warning?'#a04a35':'#37352f'},lines(text,w-6,1)[0]||''));
-  const objects=(i.tools||[]).map(t=>t.label).join('；');
+  const objects=(i.tools||[]).map(t=>t.label).join(', ');
   const full=[name,title,i.message?String(i.preview||TraceModel.preview(i.message.body)).slice(0,180):isCall?objects.slice(0,180):i.label,statuses.join(' / '),'T+'+((i.start-origin)/1000).toFixed(3)+'s'].filter(Boolean).join(' · ');
   const mark=el('g',{'class':'selection-marker','aria-hidden':'true'});mark.append(el('circle',{cx:cx+w-3,cy:cy+3,r:8,fill:'#17685d'}),el('text',{x:cx+w-3,y:cy+7,'text-anchor':'middle',fill:'white'},'✓'));g.append(mark,el('title',{},full));activate(g,full,()=>onSelect(i));nodes.append(g);
   const anchor={start:{x:cx,y:cy+h/2},end:{x:cx+w,y:cy+h/2},node:g,label:name+' · '+title,rect:{x:cx,y:cy,width:w,height:h}};cardAnchors.set(i,anchor);
@@ -187,14 +187,14 @@ function render(o){
    for(const failure of failureChains(call.tools||[])){
     const from=cardAnchors.get(failure.item),to=cardAnchors.get(failure.successful);if(!from||!to||from===to)continue;const a=from.end,b=to.start;
     const path=el('path',{d:'M '+a.x+' '+a.y+' C '+(a.x+25)+' '+a.y+', '+(b.x-25)+' '+b.y+', '+b.x+' '+b.y,fill:'none',stroke:'#b97770','stroke-width':1.5,'stroke-dasharray':'5 4'});
-    path.append(el('title',{},'失败后的首次成功工具调用；不代表原问题已修复'));paths.append(path);
+    path.append(el('title',{},'First successful tool call after the failure'));paths.append(path);
    }
   }
   const detached=group.filter(i=>['action','model'].includes(i.track)&&!calls.some(c=>inv(c)===inv(i)));
   if(detached.length){const p=pack(detached,main.length?y:top);for(const at of p.placed)card(at,calls,name);y=p.bottom;}
   const background=el('rect',{x:0,y:top,width:left,height:y-top,fill:'white',stroke:'#eeeae4'}),heading=el('g');labels.append(background,heading,...stepLabels);
   const laneColor=['#4778d8','#a665df','#25a5d9','#52b98e','#d959a0','#e18a45','#6969ce'][index%7];
-  heading.append(el('rect',{x:4,y:top+13,width:3,height:45,rx:1.5,fill:laneColor}),el('text',{x:16,y:top+27,fill:'#273955','font-weight':700},name),el('text',{x:16,y:top+48,fill:'#8490a2','class':'overview-count'},calls.length?calls.length+' runs':group.length+' records'));
+  heading.append(el('rect',{x:4,y:top+13,width:3,height:45,rx:1.5,fill:laneColor}),el('text',{x:16,y:top+27,fill:'#273955','font-weight':700,...(name.length>11?{textLength:84,lengthAdjust:'spacingAndGlyphs'}:{})},name),el('text',{x:16,y:top+48,fill:'#8490a2','class':'overview-count'},calls.length?calls.length+(calls.length===1?' run':' runs'):group.length+(group.length===1?' record':' records')));
   const commands=items.filter(i=>key==='human'&&(i.rowGroup||i.e.agent_id)===key&&!i.message&&!['execution','action','model','state'].includes(i.track));
   if(commands.length){const text=el('text',{x:12,y:top+67,fill:'#73518e','class':'overview-count'},commands.length+' actions');activate(text,'View '+commands.length+' user actions',()=>onGroup(commands));heading.append(text);}
   rowHeadings.push({node:heading,top,bottom:y,height:78});
@@ -424,8 +424,8 @@ function renderTiming(container,{items,links,origin,end,names,onSelect,onLinkSel
  if(!calls.length){container.append(el('p','没有执行记录'));return;}
  const width=Math.max(1000,container.clientWidth||1000),left=150,span=Math.max(1,end-origin),x=t=>left+(t-origin)/span*(width-left-30),y=id=>65+agents.indexOf(id)*92;
  const ns='http://www.w3.org/2000/svg',s=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};
- const svg=s('svg',{width,height:100+agents.length*92,role:'group','aria-label':'按真实时间比例展示的 Agent 执行时段'}),colors=['#4778d8','#18a993','#a665df','#e18a45'];
- for(let n=0;n<=6;n++){const t=origin+span*n/6,px=x(t);svg.append(s('line',{x1:px,x2:px,y1:42,y2:80+agents.length*92,stroke:'#e8e8e5','stroke-dasharray':'3 5'}),s('text',{x:px,y:24,'text-anchor':'middle',fill:'#969994','font-size':12},((t-origin)/60000).toFixed(1)+'m'));}
+ const svg=s('svg',{width,height:100+agents.length*92,viewBox:'0 0 '+width+' '+(100+agents.length*92),role:'group','aria-label':'按真实时间比例展示的 Agent 执行时段'}),colors=['#4778d8','#18a993','#a665df','#e18a45'];
+ for(let n=0;n<=6;n++){const t=origin+span*n/6,px=x(t);svg.append(s('line',{x1:px,x2:px,y1:42,y2:80+agents.length*92,stroke:'#e8e8e5','stroke-dasharray':'3 5'}),s('text',{x:px,y:24,'text-anchor':'middle',fill:'#969994','font-size':12},span<120000?((t-origin)/1000).toFixed(1)+'s':((t-origin)/60000).toFixed(1)+'m'));}
  agents.forEach((id,n)=>svg.append(s('text',{x:18,y:y(id)+22,fill:'#353a35','font-size':14},names[id]||id)));
  for(const c of calls){const px=x(c.start),known=Number.isFinite(c.stop),w=known?Math.max(3,x(c.stop)-px):6,py=y(agent(c)),color=c.error?'#bd654f':colors[agents.indexOf(agent(c))%colors.length],label=(names[agent(c)]||agent(c))+' · '+elapsed(c.start,c.stop)+' · '+(c.tools?.length||0)+' 次工具';const g=s('g',{role:'button',tabindex:0,'aria-label':label,style:'cursor:pointer'});g.append(s('rect',{x:px,y:py,width:w,height:36,rx:Math.min(9,w/2),fill:color+'20',stroke:color,'stroke-width':1.4}),s('title',{},label));if(w>75)g.append(s('text',{x:px+10,y:py+23,fill:color,'font-size':12},elapsed(c.start,c.stop)));g.addEventListener('click',()=>onSelect(c));g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(c);}});svg.append(g);}
  const scroll=el('div',null,'metro-scroll');scroll.append(svg);container.append(scroll);
@@ -607,7 +607,8 @@ async function load(p){
  trace=normalized;linkData=graph;expanded.clear();detailCards.clear();edgeSelection=null;selected=null;selectedFile='';edgeMode='both';$('all-links').checked=false;$('all-file-links').checked=false;agentNames={};channelNames={};updateDetailVisibility();
  for(const ch of trace.channels||[])channelDisplay(ch.channel_id,ch.channel_name,ch.channel_kind,ch.platform_task_id);
  for(const e of trace.events){
-  if(e.agent_id&&e.data?.agent_name)agentNames[e.agent_id]=e.data.agent_name;
+  if(e.agent_id&&(e.data?.agent_name||!agentNames[e.agent_id]))
+   agentNames[e.agent_id]=M.agentLabel(e.scenario_id||trace.scenario_id,e.data?.agent_name||e.agent_id);
   const d=e.data||{},after=d.after||{};
   const name=e.channel_name||d.channel_name||after.name;
   const kind=e.channel_kind||d.channel_kind||after.kind;
@@ -737,6 +738,14 @@ function renderDetail(i,target){
  }else if(i.e.type==='resource.service_called'||i.e.type==='world.tool_called'){
   const d=i.e.data||{};
   fields(target,[['资源形态',resourceForm(d)],['操作',d.op],['结果',d.ok===false?'失败':'成功'],['是否变更状态',d.mutated?'是':'否'],['错误码',d.error_code],['目标对象',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
+  if(d.ok && Array.isArray(d.revisions))for(const r of d.revisions){
+   if(!r?.resource_key)continue;
+   if(Number.isSafeInteger(r.read_rev))fields(target,[['读取版本',r.resource_key+' · rev '+r.read_rev]]);
+   else if(Number.isSafeInteger(r.before_rev)&&Number.isSafeInteger(r.after_rev))
+    fields(target,[['提交版本',r.resource_key+' · rev '+r.before_rev+' → '+r.after_rev]]);
+  }
+  if(d.error_code==='CONFLICT'&&d.details?.expected_rev!=null&&d.details.current_rev!=null)
+   fields(target,[['版本冲突','提交基于第 '+d.details.expected_rev+' 版，当前为第 '+d.details.current_rev+' 版']]);
   if(d.error)block(target,'错误信息',d.error);
   if(d.details)block(target,'结构化详情',d.details,true);
   if(Array.isArray(d.concurrency_signals)&&d.concurrency_signals.length)block(target,'并发信号',d.concurrency_signals,true);
@@ -929,6 +938,7 @@ $('download').addEventListener('click',()=>{const u=URL.createObjectURL(new Blob
  const params=new URLSearchParams(location.search);
  const rid=params.get('run');
  let url=document.documentElement.dataset.traceUrl;
+ if(params.get('demo')==='library')url='./examples/library.json';
  if(params.get('demo')==='1')url='./examples/demo.json';
  if(rid){
   if(!/^web_[a-f0-9]{16}$/.test(rid))throw new Error('无效的运行编号');

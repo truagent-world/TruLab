@@ -18,6 +18,8 @@ Controller 的 run 是一次控制器会话，不自动等于业务任务。事�
 
 受控服务型资源网关调用记录为 `resource.service_called`（`source: "controller"`，由 Agent 调用 `tools.py world <op>` 或系统事件动作 `world_call` 触发），`data` 包含 `op`、`ok`、`mutated`、`target_keys`，并发冲突或滞后覆盖时附带 `concurrency_signals`（`stale_overwrite` / `blind_write` / `optimistic_conflict` / `post_conflict_overwrite`），失败时附带结构化 `error_code`、`error` 与可选 `details`；事件触发记录为 `scenario.event_fired`（`trigger` 为 `at` / `task` / `file` / `observer` / `world`），仅在条件静默轮询（`check_world` / `file` / `observer`）时不刷新活动时钟也不写 `resource.service_called`。展示层据此区分服务型资源查询、写入、权限拒绝/冲突/并发信号与事件触发。
 
+成功的服务调用可附带 `data.revisions[]`。每一项记录处理器明确报告的资源版本。读取为 `{resource_key, read_rev}`，提交为 `{resource_key, before_rev, after_rev}`。Open Library 在查阅、编辑、迁移、重定向和删除时记录对应对象。预演和失败不报告提交。单击详细时间轴中的工具记录可核对版本。仅有 `target_keys` 或错误详情不能证明版本传递。
+
 ## Identity and observation extension
 
 Optional `task_id` and `experiment_id` accompany run/invocation IDs. New controller sessions always generate an experiment UUID when none is supplied; task remains null when unspecified. Viewer filters and detail metadata expose both. Imported old logs remain unknown.

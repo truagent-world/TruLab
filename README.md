@@ -75,6 +75,8 @@ python3 -m maslab delete TauRetailRun --yes
 
 **观测报告与产物管理**
 
+Run 页面和 `runs/<id>/usage.json` 按 Agent、服务商与模型、任务分别汇总 Token 用量，包括非缓存输入、缓存读取、缓存写入和输出。详见 [Token 统计口径](docs/guide/usage.md)。
+
 ```bash
 python3 -m maslab trace OLSampledRun          # 合并原生轨迹与平台事件
 python3 -m maslab view OLSampledRun --port 8771

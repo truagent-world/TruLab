@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f6">
+  <title>User Guide · TruAgent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" type="image/svg+xml">
+  <link rel="stylesheet" href="builder/landing.css">
+  <link rel="stylesheet" href="builder/guide.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap header-row">
+      <a href="TruAgent.html#home" class="wordmark" aria-label="TruAgent home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruAgent</a>
+      <nav aria-label="Main navigation">
+        <a href="TruAgent.html#exploration">Exploration</a>
+        <a href="TruAgent.html#traces">Trace</a>
+      </nav>
+      <nav class="nav-tools" aria-label="Resources">
+        <a href="user-guide.html" aria-label="User Guide" data-label="Guide" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="11.25"/>
+            <path fill="var(--paper)" d="M5.5 7.2q3-.6 5.8 1.1v9q-2.8-1.7-5.8-1.1zM18.5 7.2q-3-.6-5.8 1.1v9q2.8-1.7 5.8-1.1z"/>
+          </svg>
+        </a>
+        <a href="quick-start.html" aria-label="Quick Start" data-label="Quickstart">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="11.25"/>
+            <path fill="var(--paper)" d="M9 7.6q0-1.2 1-.6l7.2 4.3q1.1.7 0 1.4L10 17q-1 .6-1-.6z"/>
+          </svg>
+        </a>
+        <a class="github" href="https://github.com/s4-lab-cuhksz" target="_blank" rel="noopener noreferrer" aria-label="S4 Lab on GitHub"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.73 2.64 1.23 3.29.94.1-.73.39-1.23.71-1.51-2.5-.28-5.12-1.25-5.12-5.56 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.09 1.15a10.76 10.76 0 0 1 5.62 0c2.15-1.45 3.09-1.15 3.09-1.15.61 1.55.23 2.7.12 2.98.72.79 1.15 1.79 1.15 3.02 0 4.32-2.63 5.28-5.13 5.56.4.35.76 1.03.76 2.08v3.1c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z"/></svg></a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap guide">
+    <aside class="guide-index">
+      <button type="button" aria-controls="guide-links" aria-expanded="false" hidden>Contents</button>
+      <nav id="guide-links" aria-label="User Guide">
+        <h2><a href="#first-run">Get started</a></h2>
+        <a href="#overview">Overview</a>
+        <a href="#first-run">Your first run</a>
+        <a href="#trace">Check the result</a>
+        <h2><a href="#scenarios">Experiments</a></h2>
+        <a href="#scenarios">Choose a scenario</a>
+        <a href="#cases">Compare cases</a>
+        <a href="#usage">Token usage</a>
+        <h2><a href="#setup">Setup &amp; help</a></h2>
+        <a href="#setup">Environment setup</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+      </nav>
+    </aside>
+    <article class="guide-body">
+      <section id="overview">
+        <h1>User Guide</h1>
+        <p class="guide-lead">Two agents update the same record. Could one overwrite the other’s work?</p>
+        <p>In Open Library, one agent corrects a book’s publication year while another moves the edition to a different page. Check whether the corrected year survives the move.</p>
+        <dl>
+          <dt><a href="TruAgent.html#traces">Try the example</a></dt>
+          <dd>In the Open Library sample trace, select the red marker at <strong>37s</strong> on the Librarian row. Compare it with the green marker at <strong>51s</strong>. This simulation needs no API key.</dd>
+          <dt><a href="#first-run">Run it yourself</a></dt>
+          <dd>Use the preset team and catalog. You’ll need a model API key and a working <a href="#setup">runtime</a>.</dd>
+          <dt><a href="#usage">Check usage</a></dt>
+          <dd>See how many tokens each agent used.</dd>
+        </dl>
+      </section>
+      <section id="first-run">
+        <h2>Your first run</h2>
+        <ol>
+          <li>Open <a href="quick-start.html">Quick Start</a>. Expand <code>openlibrary_sampled</code> and select <strong>Open Scenario</strong>.</li>
+          <li>Go straight to <strong>Run</strong>. The scenario already includes five agents, the catalog and the tasks.</li>
+          <li>Under <strong>Harness</strong>, choose the runtime installed on your host (dsh or Pi). Choose a <strong>Model provider</strong> and a model if prompted. Leave <strong>Run duration</strong> at 10 minutes.</li>
+          <li>On the Run page, select <a href="#setup">Check Environment</a>. If a check fails, see <a href="#troubleshooting">Troubleshooting</a>.</li>
+          <li>Enter your provider’s API key and select <strong>Start Run</strong>.</li>
+        </ol>
+        <p>The status bar shows the run ID, task progress and token usage. Keep the ID so you can find this run later.</p>
+      </section>
+      <section id="trace">
+        <h2>Check the result</h2>
+        <p>Find your run under <strong>Run → Saved Runs &amp; Artifacts</strong>. The reader’s report about <em>Conspiracy of Bones</em> is scheduled for 90 seconds into the run.</p>
+        <dl>
+          <dt>Raft Chat</dt><dd>Who picked up the report? Look for the handoff from the contributor to the librarian.</dd>
+          <dt>Trace Viewer</dt><dd>Follow the edits to <code>OL40459144M</code>. If the catalog rejected a move, did the librarian read the latest version and try again?</dd>
+          <dt>Other Artifacts</dt><dd>Download the event log and saved files. Check the final year and where the old link leads.</dd>
+        </dl>
+        <p class="guide-note">The fix worked if the edition still shows <strong>2020</strong> and both links reach the same book. A rejected edit can be part of a successful run. If the report <a href="#troubleshooting">never arrived</a>, this run didn’t test the fix.</p>
+      </section>
+      <section id="scenarios">
+        <h2>Choose a scenario</h2>
+        <p>A scenario defines the environment, the agents and their tasks. Pick one in <a href="quick-start.html">Quick Start</a> based on what you want to test.</p>
+        <dl>
+          <dt>Open Library</dt><dd>Do <a href="case.html?id=concurrent-edits">concurrent edits</a> overwrite each other? Check the revision history.</dd>
+          <dt>Retail Operations</dt><dd>Can <a href="case.html?id=duplicates">a duplicate request</a> trigger a second refund? Check the order history.</dd>
+          <dt>Scientific Research</dt><dd>Did someone else <a href="case.html?id=coordination">verify the result</a>? Compare the author and reviewer.</dd>
+        </dl>
+        <details>
+          <summary>Set up your own scenario</summary>
+          <p>Select <strong>Create Custom Scenario</strong>. Describe the work in <strong>Scenario</strong>, assign roles in <strong>Agents</strong>, add resources and permissions in <strong>World</strong>, then define the work in <strong>Tasks</strong>.</p>
+          <p>Check <strong>Run → Final configuration → Preview scenario.json</strong>. Values in <strong>Custom Code</strong> override matching form fields.</p>
+        </details>
+      </section>
+      <section id="cases">
+        <h2>Compare cases</h2>
+        <p>Does checking the latest version before a move reduce conflicts? Save two versions of the Open Library setup as separate cases.</p>
+        <ol>
+          <li>Under <strong>Run → Final configuration</strong>, choose <strong>Save → Save as Case</strong>. Select the parent scenario and name the case <code>baseline</code>.</li>
+          <li>Reopen <code>baseline</code>. In <strong>Agents</strong>, add one instruction for the librarian (LIT).</li>
+        </ol>
+        <blockquote>Read the latest edition record just before moving it.</blockquote>
+        <ol start="3">
+          <li>Save as <code>read_before_move</code>. Reusing the original name will update the baseline.</li>
+          <li>Run each case several times with the same model, starting data, schedule and time limit. Choose <strong>All Runs</strong> to see both sets.</li>
+        </ol>
+        <p>Count how often both edits survived. Compare retries and <a href="#usage">token usage</a> across the two cases.</p>
+      </section>
+      <section id="usage">
+        <h2>Token usage</h2>
+        <p>TruAgent tracks token usage for each run. The status bar shows the latest count while the agents work.</p>
+        <p>Under <strong>Run → Saved Runs &amp; Artifacts</strong>, expand a run’s token total to see usage by <strong>Agent</strong>, <strong>Model</strong> or <strong>Task</strong>. Each view breaks down the same total.</p>
+        <p>The total includes uncached input, cache reads, cache writes and output.</p>
+        <p class="guide-note">If you see <strong>Partial data</strong>, check <strong>Coverage</strong>. For example, 8/10 means eight of ten records include token counts. A dash means the count is unknown.</p>
+        <details>
+          <summary>Download usage data or generate an offline report</summary>
+          <p>Download <code>usage.json</code> under <strong>Other Artifacts</strong>. It includes <code>by_agent</code>, <code>by_model</code> and <code>by_task</code>. Work without a task ID appears under <strong>No linked task</strong>.</p>
+          <p>To rebuild <code>report.md</code> and <code>usage.json</code> from saved data, replace <code>DemoRun</code> with your run ID. These commands make no model calls.</p>
+          <pre><code>python3 -m maslab runs list
+python3 -m maslab runs show DemoRun
+python3 -m maslab report DemoRun</code></pre>
+        </details>
+      </section>
+      <section id="setup">
+        <h2>Environment setup</h2>
+        <p>In <a href="quick-start.html">Quick Start</a>, open a scenario and select <strong>Run → Check Environment</strong>. If all checks pass, you’re ready for <a href="#first-run">your first run</a>.</p>
+        <h3>Local setup</h3>
+        <p>To host TruAgent yourself, use Python 3.9 or later and run these commands from the repository root.</p>
+        <pre><code>./setup.sh --check
+python3 -m maslab.web --port 8766</code></pre>
+        <p>Open <a href="http://localhost:8766/">localhost:8766</a>. You can browse examples and save cases without a model key.</p>
+        <h3>Before you start a live run</h3>
+        <p>The host needs Raft, an agent runtime, Git, zstd and sandbox access. Check these in a second terminal from the repository root.</p>
+        <pre><code>python3 tools/check_env.py --strict</code></pre>
+      </section>
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <h3>Sandbox helper or Local admin grant is missing</h3>
+        <p>Ask the host administrator to review the sandbox setup. The current setup can store a local administrator password in plaintext. You can still <a href="TruAgent.html#traces">try the sample trace</a> without granting access.</p>
+        <h3>The server reports CUSTOM_HANDLER_DISABLED</h3>
+        <p>The package includes Python code that runs on the host. For a trusted package, the server operator can restart the web app with <code>--allow-custom-handler</code>.</p>
+        <h3>The reader’s report never arrived</h3>
+        <p>Check the run’s end time in the event log. An idle run can end before the 90-second mark. To test the report straight away, schedule it at the start in both cases.</p>
+        <h3>I can’t find a saved run</h3>
+        <p>Switch from <strong>Current Scenario / Case</strong> to <strong>All Runs</strong> and select <strong>Refresh</strong>. Each case has its own run history.</p>
+      </section>
+    </article>
+  </main>
+  <script src="builder/guide.js"></script>
+  <footer>
+    <div class="wrap footer-row">
+      <a href="TruAgent.html#home" class="wordmark" aria-label="TruAgent home"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23eee9df%22%2F%3E%3Cpath%20d%3D%22M7%2016h18M16%207v18M9.6%209.6l12.8%2012.8m0-12.8L9.6%2022.4%22%20stroke%3D%22%23262523%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%224%22%20fill%3D%22%23eee9df%22%20stroke%3D%22%23262523%22%20stroke-width%3D%221.75%22%2F%3E%3C%2Fsvg%3E" width="28" height="28" alt="">TruAgent</a>
+      <a href="https://mincyu.github.io/" class="lab-link" data-label="Visit">S4 LAB</a>
+      <a class="email" data-label="Contact us" href="mailto:yuminchen@cuhk.edu.cn" aria-label="Contact us by email"><img src="builder/mail.svg" width="30" height="30" alt=""></a>
+    </div>
+  </footer>
+</body>
+</html>

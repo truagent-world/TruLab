@@ -72,13 +72,13 @@ function render(o){
   const statuses=(i.statuses||[]).map(s=>s.label),failed=isCall?(i.tools||[]).filter(t=>t.error).length:0;
   const warning=failed||i.error||i.statuses?.some(s=>s.tone==='warning'||s.tone==='error');
   const parts=String(i.label||'Record').split(' · '),kinds={model:'Model',file_read:'Read',file_list:'Search',file_write:'Write',file_delete:'Delete',execute:'Command',message_send:'Message',agent_delegate:'Delegate',wait:'Wait'};
-  const title=i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0];
-  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+' tools':parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
-  const status=i.message?((i.message.consumers?.length||0)+' recipients'):failed?failed+' failures':i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
+  const title=i.cardTitle||(i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0]);
+  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+(i.tools?.length===1?' tool':' tools'):parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
+  const status=i.message?((i.message.consumers?.length||0)+(i.message.consumers?.length===1?' recipient':' recipients')):failed?failed+(failed===1?' failure':' failures'):i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
   const g=el('g',{'class':'record-node overview-node','data-event-id':i.e.event_id||'','aria-pressed':'false'});
   g.append(el('rect',{x:cx,y:cy,width:w,height:h,rx:6,fill:failed||i.error?'#fff0ee':warning?'#fff8e9':i.message?'#edf8f3':'white',stroke:failed||i.error?'#c5716b':warning?'#c79740':'#c9c4bb','stroke-width':1.2}));
   for(const [line,text]of [title,middle,status].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line===0?'overview-title':'overview-label',fill:line===2&&warning?'#a04a35':'#37352f'},lines(text,w-6,1)[0]||''));
-  const objects=(i.tools||[]).map(t=>t.label).join('；');
+  const objects=(i.tools||[]).map(t=>t.label).join(', ');
   const full=[name,title,i.message?String(i.preview||TraceModel.preview(i.message.body)).slice(0,180):isCall?objects.slice(0,180):i.label,statuses.join(' / '),'T+'+((i.start-origin)/1000).toFixed(3)+'s'].filter(Boolean).join(' · ');
   const mark=el('g',{'class':'selection-marker','aria-hidden':'true'});mark.append(el('circle',{cx:cx+w-3,cy:cy+3,r:8,fill:'#17685d'}),el('text',{x:cx+w-3,y:cy+7,'text-anchor':'middle',fill:'white'},'✓'));g.append(mark,el('title',{},full));activate(g,full,()=>onSelect(i));nodes.append(g);
   const anchor={start:{x:cx,y:cy+h/2},end:{x:cx+w,y:cy+h/2},node:g,label:name+' · '+title,rect:{x:cx,y:cy,width:w,height:h}};cardAnchors.set(i,anchor);
@@ -115,14 +115,14 @@ function render(o){
    for(const failure of failureChains(call.tools||[])){
     const from=cardAnchors.get(failure.item),to=cardAnchors.get(failure.successful);if(!from||!to||from===to)continue;const a=from.end,b=to.start;
     const path=el('path',{d:'M '+a.x+' '+a.y+' C '+(a.x+25)+' '+a.y+', '+(b.x-25)+' '+b.y+', '+b.x+' '+b.y,fill:'none',stroke:'#b97770','stroke-width':1.5,'stroke-dasharray':'5 4'});
-    path.append(el('title',{},'失败后的首次成功工具调用；不代表原问题已修复'));paths.append(path);
+    path.append(el('title',{},'First successful tool call after the failure'));paths.append(path);
    }
   }
   const detached=group.filter(i=>['action','model'].includes(i.track)&&!calls.some(c=>inv(c)===inv(i)));
   if(detached.length){const p=pack(detached,main.length?y:top);for(const at of p.placed)card(at,calls,name);y=p.bottom;}
   const background=el('rect',{x:0,y:top,width:left,height:y-top,fill:'white',stroke:'#eeeae4'}),heading=el('g');labels.append(background,heading,...stepLabels);
   const laneColor=['#4778d8','#a665df','#25a5d9','#52b98e','#d959a0','#e18a45','#6969ce'][index%7];
-  heading.append(el('rect',{x:4,y:top+13,width:3,height:45,rx:1.5,fill:laneColor}),el('text',{x:16,y:top+27,fill:'#273955','font-weight':700},name),el('text',{x:16,y:top+48,fill:'#8490a2','class':'overview-count'},calls.length?calls.length+' runs':group.length+' records'));
+  heading.append(el('rect',{x:4,y:top+13,width:3,height:45,rx:1.5,fill:laneColor}),el('text',{x:16,y:top+27,fill:'#273955','font-weight':700,...(name.length>11?{textLength:84,lengthAdjust:'spacingAndGlyphs'}:{})},name),el('text',{x:16,y:top+48,fill:'#8490a2','class':'overview-count'},calls.length?calls.length+(calls.length===1?' run':' runs'):group.length+(group.length===1?' record':' records')));
   const commands=items.filter(i=>key==='human'&&(i.rowGroup||i.e.agent_id)===key&&!i.message&&!['execution','action','model','state'].includes(i.track));
   if(commands.length){const text=el('text',{x:12,y:top+67,fill:'#73518e','class':'overview-count'},commands.length+' actions');activate(text,'View '+commands.length+' user actions',()=>onGroup(commands));heading.append(text);}
   rowHeadings.push({node:heading,top,bottom:y,height:78});

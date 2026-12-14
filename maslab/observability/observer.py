@@ -381,7 +381,7 @@ class Observer:
         self.request_export()
         return data
 
-    def observe_service_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None):
+    def observe_service_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None,revisions=()):
         scope=CURRENT.get()
         meta=self.meta() if scope and scope['started'] and (aid is None or scope.get('agent_id')==aid) else {'agent_id':aid}
         data={'op':op,'ok':bool(ok),'mutated':bool(mutated),'target_keys':list(target_keys)}
@@ -391,14 +391,15 @@ class Observer:
         if error_code:data['error_code']=error_code
         if error:data['error']=str(error)[:400]
         if details:data['details']=details
+        if ok and revisions:data['revisions']=list(revisions)
         if concurrency_signals:data['concurrency_signals']=list(concurrency_signals)
         self.trace.emit('resource.service_called',**meta,data=data)
         self.request_export()
         return data
 
-    def service_resource_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None):
+    def service_resource_call(self,aid,op,*,ok,mutated=False,error_code=None,target_keys=(),error=None,details=None,concurrency_signals=(),resource_kind=None,revisions=()):
         """Dispatch entry used by the controller. Records the same flat service event."""
-        return self.observe_service_call(aid,op,ok=ok,mutated=mutated,error_code=error_code,target_keys=target_keys,error=error,details=details,concurrency_signals=concurrency_signals,resource_kind=resource_kind)
+        return self.observe_service_call(aid,op,ok=ok,mutated=mutated,error_code=error_code,target_keys=target_keys,error=error,details=details,concurrency_signals=concurrency_signals,resource_kind=resource_kind,revisions=revisions)
 
     def request_export(self):self._requested.set()
 

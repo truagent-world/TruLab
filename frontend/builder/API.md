@@ -57,8 +57,9 @@ Open Library 的既有运行路径仍由服务端安装的 world 与 task_machin
   - 两种载荷都需要 `api_key`、`duration`（60–3600 秒）与可选 `runtime = {"harness": "pi", "provider": "google", "model": "gemini-2.5-flash"}`。
 - `GET /api/runs?scenario=<scenario>`：Run 列表，按 `updated_at` 从新到旧；可选 `scenario` 过滤 `GET /api/runs?scenario=<scenario>/<case>` 形式的当前 Scenario 或 Case。每项包含 `run_id`、`status`、`scenario`、`task_summary`、`size_bytes`、`updated_at`、`worker_active` 与 `files`。
 - `GET /api/runs/:id`：状态、任务、Agents、最近 200 条控制器事件、`chat_url`、`trace_url`、`trace_json_url`、`task_summary` 与 `worker_active`；页面每 1.5 秒刷新。
+- Run 列表与详情的 `usage` 返回最新用量快照，尚未生成时可能为空。字段与下载文件 `usage.json` 一致，见 [Token 统计口径](../../docs/guide/usage.md)。
 - `POST /api/runs/:id/stop`：请求 worker 停止并清理运行进程。
-- `DELETE /api/runs/:id`：删除整个 Run bundle（`runs/<id>` 与 `state/web-runs/<id>`），需要 `X-Quickstart-Request: 1`；worker 仍活动时返回 409。`GET /api/runs/:id/artifacts` 返回可下载文件索引（`artifacts/chat.html`、`artifacts/trace.html`、`files/...`、`report.md`、`trace/merged.json`、`events.jsonl`、`state.json`）；`GET /api/runs/:id/artifact?path=...` 下载单个文件。
+- `DELETE /api/runs/:id`：删除整个 Run bundle（`runs/<id>` 与 `state/web-runs/<id>`），需要 `X-Quickstart-Request: 1`；worker 仍活动时返回 409。`GET /api/runs/:id/artifacts` 返回可下载文件索引（`artifacts/chat.html`、`artifacts/trace.html`、`files/...`、`report.md`、`usage.json`、`trace/merged.json`、`events.jsonl`、`state.json`）；`GET /api/runs/:id/artifact?path=...` 下载单个文件。
 - `GET /runs/:id/chat.html`：Raft 风格的独立 HTML 会话页（频道、消息、任务活动），首次访问时按 `state.json` 与事件日志生成。
 - `GET /runs/:id/trace.html`：独立 Trace Viewer HTML 页；`GET /runs/:id/trace.json` 提供同一 Trace 的 JSON。
 - `/runs/:id/view/`：嵌入统一 viewer；支持新窗口和 JSON 下载。

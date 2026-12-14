@@ -1452,6 +1452,16 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
                          'the persisted world/handler.py has no stale UI OVERRIDES')
 
     # -- Run artifacts -------------------------------------------------
+    def test_run_usage_with_download(self):
+        from maslab.observability.usage import save_usage
+        run = self.write_run()
+        usage = save_usage(run, [dict(type='message.output', event_id='test', agent_id='a1',
+                           data={'usage': {'input': 123, 'output': 5}})])
+        self.assertEqual(json.loads(self.request('GET', '/api/runs')['body'])['runs'][0]['usage'], usage)
+        self.assertEqual(json.loads(self.request('GET', '/api/runs/OLSampledRun4')['body'])['usage'], usage)
+        url = '/api/runs/OLSampledRun4/artifact?path=usage.json'
+        self.assertEqual(json.loads(self.request('GET', url)['body']), usage)
+
     def test_run_artifact_views_and_whole_bundle_delete(self):
         run = self.write_run()
 

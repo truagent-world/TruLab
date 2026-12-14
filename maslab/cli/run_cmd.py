@@ -99,10 +99,14 @@ def handle_runs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
                 return
             for entry in entries:
                 summary = entry.get("task_summary") or {}
+                usage = entry.get("usage") or {}
+                metrics = " ".join(f"{key}={usage[key] if usage.get(key) is not None else '-'}"
+                                   for key in ("total_tokens", "partial"))
                 print(
                     f"RUN {entry['run_id']} status={entry.get('status')} "
                     f"scenario={entry.get('scenario') or 'unknown'} "
                     f"tasks={summary.get('done', 0)}/{summary.get('total', 0)} "
+                    f"{metrics} "
                     f"updated_at={entry.get('updated_at') or '-'}"
                 )
             return
@@ -121,6 +125,13 @@ def handle_runs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
             print(f"Scenario: {info.get('scenario') or 'unknown'}")
             print(f"Status: {info.get('status')}")
             print(f"Tasks: {summary.get('done', 0)}/{summary.get('total', 0)} complete")
+            usage = info.get("usage") or {}
+            total = usage.get("total_tokens")
+            suffix = " (partial)" if usage.get("partial") else ""
+            print(f"Tokens: {total if total is not None else 'unknown'}{suffix}")
+            if total is not None:
+                print(f"  Uncached input: {usage['input_tokens']}  Cache read: {usage['cache_read_tokens']}  "
+                      f"Cache write: {usage['cache_write_tokens']}  Output: {usage['output_tokens']}")
             print(f"Size: {info.get('size_bytes', 0)} bytes")
             print("Agents: " + (", ".join(agent["name"] for agent in info.get("agents") or []) or "none"))
             chat = generated.get("chat")

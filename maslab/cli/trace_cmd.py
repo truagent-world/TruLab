@@ -24,10 +24,12 @@ def add_view(sub: argparse._SubParsersAction) -> None:
 
 
 def handle_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    del parser
     from maslab.observability.report import generate_report
 
-    print(generate_report(Path("runs") / args.id))
+    try:
+        print(generate_report(Path("runs") / args.id))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
 
 def handle_trace(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:

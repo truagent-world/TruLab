@@ -11,6 +11,7 @@ import tempfile
 from maslab.runtime.registry import RunRegistry
 from maslab.observability.resources import resource_kind_for
 from maslab.observability.trace import read_trace, service_op
+from maslab.observability.usage import save_usage
 
 
 _FILE_READS = {"file.list", "file.read", "file.search", "file.exists", "file.history", "file.download"}
@@ -149,6 +150,36 @@ def _channel_members(channel):
     return members
 
 
+def _usage_snapshot(directory):
+    # Keep native-only dsh responses and any controller rows newer than the merge.
+    trace = directory / "trace"
+    merged = trace / "merged.json"
+    rows = []
+    partial = False
+    if merged.is_file():
+        try:
+            payload = json.loads(merged.read_text(encoding="utf-8"))
+            rows = [row for row in payload["events"] if isinstance(row, dict)]
+            partial = payload.get("auto_merge", {}).get("state") == "partial"
+        except (ValueError, KeyError, TypeError, OSError):
+            partial = True
+    known = {(row.get("run_id"), row.get("event_id")) for row in rows}
+    controller = trace / "controller.events.jsonl"
+    if controller.is_file():
+        with controller.open("rb") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    partial = True
+                    continue
+                if isinstance(row, dict) and (row.get("run_id"), row.get("event_id")) not in known:
+                    rows.append(row)
+    return save_usage(directory, rows, partial=partial)
+
+
 def generate_report(directory: Path) -> Path:
     state = RunRegistry(directory).read()  # Existing state only; no lease/writes.
     events, notes, _ = read_trace(directory / "events.jsonl")
@@ -168,6 +199,23 @@ def generate_report(directory: Path) -> Path:
         lines.append("")
     table("Agent", ["名字 / ID", "角色", "Group"],
           [(named('agents', aid), a.get('role', ''), ', '.join(named('groups', g) for g in a.get('groups', []))) for aid, a in state['agents'].items()])
+    usage = _usage_snapshot(directory)
+    def usage_row(label, item):
+        return [label, f"{item['metered']}/{item['records']}",
+                item["missing_attempts"], item["input_tokens"], item["cache_read_tokens"],
+                item["cache_write_tokens"], item["output_tokens"], item["total_tokens"]]
+    rows = [usage_row("Run", usage)]
+    for dimension, label in (("agent", "Agent"), ("model", "模型"), ("task", "任务")):
+        for key, item in usage["by_" + dimension].items():
+            name = named("agents", key) if dimension == "agent" else key
+            if dimension == "task" and key == "unknown":
+                name = "未绑定任务"
+            rows.append(usage_row(f"{label} · {name}", item))
+    table("Token 用量", ["范围", "有效记录 / 总记录", "无回复尝试", "非缓存输入", "缓存读",
+                       "缓存写", "输出", "总 Token"], rows)
+    lines.extend(["各维度独立汇总，横线表示未知。总 Token 包含非缓存输入、缓存读取、缓存写入和输出。", ""])
+    if usage["partial"]:
+        notes.append("Token 用量记录不完整，仅展示已采集的部分。")
     group_members = {gid: [named('agents', aid) for aid, a in state['agents'].items() if gid in (a.get('groups') or [])] for gid in state['groups']}
     table("Group", ["名字 / ID", "成员"],
           [(named('groups', gid), ', '.join(group_members.get(gid, [])) or '—') for gid in state['groups']])
@@ -232,7 +280,7 @@ def generate_report(directory: Path) -> Path:
     lines.extend(["## 采集限制", ""] + [f"- {n}" for n in notes] + [
         "- 统计仅覆盖已落盘事件；不保证完整业务审计或恰好一次统计。",
         "- done 仅表示显式完成操作，不代表业务正确。",
-        "- Token、费用、运行时长：未采集。",
+        "- 运行时长未采集。",
         "- 未读取私有 Session 内容；未输出凭证或待发送正文。", ""])
     output = directory / "report.md"
     fd, temporary = tempfile.mkstemp(prefix=".report-", dir=directory)

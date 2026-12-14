@@ -17,7 +17,8 @@ def observe_runtime_event(trace, raw, meta, attempt_id, kind, session_id=None):
         message = raw.get('message') or {}
         if message.get('role') != 'assistant': return
         name = 'message.output'
-        data.update(content=message.get('content'), usage=message.get('usage'), stop_reason=message.get('stopReason'))
+        data.update(content=message.get('content'), usage=message.get('usage'), stop_reason=message.get('stopReason'),
+                    provider=message.get('provider'), model=message.get('model'))
     elif kind == 'pi' and event_type in ('turn_start', 'turn_end'):
         name = 'agent.turn_started' if event_type == 'turn_start' else 'agent.turn_ended'
     else:

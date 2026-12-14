@@ -418,6 +418,7 @@ class OpenLibraryWorldHandler(WorldHandler):
                     raw.get("publish_date"), new_rev, now, payload, key,
                 ),
             )
+        self.record_revision(key, new_rev, previous=current_rev)
         return {
             "key": key,
             "table": table,
@@ -436,6 +437,7 @@ class OpenLibraryWorldHandler(WorldHandler):
                 _fail("NOT_FOUND", f"记录不存在: {norm_key}")
             refs = self._active_references(ro, norm_key, table)
             ro.track(norm_key)
+            self.record_revision(norm_key, row["revision"])
         return {
             "key": norm_key,
             "table": table,
@@ -534,6 +536,7 @@ class OpenLibraryWorldHandler(WorldHandler):
                 data={"from_works": old_works, "to_work": work_key},
                 timestamp=now,
             )
+            self.record_revision(ed_key, new_rev, previous=current_rev)
             tx.track(work_key)
         return {
             "edition_key": ed_key,
@@ -620,6 +623,7 @@ class OpenLibraryWorldHandler(WorldHandler):
                 data={"master": to_key, "duplicates": [from_key]},
                 timestamp=now,
             )
+            self.record_revision(from_key, new_rev, previous=current_rev)
             tx.track(to_key)
         return {
             "from_key": from_key,
@@ -667,6 +671,7 @@ class OpenLibraryWorldHandler(WorldHandler):
                 data={"deleted_key": key},
                 timestamp=now,
             )
+            self.record_revision(key, new_rev, previous=current_rev)
         return {"key": key, "previous_rev": current_rev, "revision": new_rev, "last_modified": now, "change_seq": seq}
 
     @action(

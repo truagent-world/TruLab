@@ -439,12 +439,17 @@ def list_run_files(run_dir: Path, run_id: str) -> list[dict[str, Any]]:
     if _regular_file(report):
         add("report.md", "report", report.stat().st_size)
 
-    for name in ("trace/merged.json", "events.jsonl", "state.json"):
+    for name in ("usage.json", "trace/merged.json", "events.jsonl", "state.json"):
         path = run_dir / name
         if _regular_file(path):
             add(name, "data", path.stat().st_size)
 
     return items
+
+
+def read_usage(run_dir: Path):
+    path = Path(run_dir) / "usage.json"
+    return _read_json(path) if _regular_file(path) else None
 
 
 def _read_controlled_file(run_dir: Path, file_id: str) -> bytes:
@@ -1778,6 +1783,7 @@ def inspect_run_bundle(
         "status": status_value,
         "agents": agents,
         "task_summary": task_summary,
+        "usage": read_usage(run_dir) if run_exists else None,
         "updated_at": updated_at,
         "worker_active": bool(worker_active),
         "size_bytes": _disk_size(run_dir) if run_exists else 0,

@@ -2,6 +2,14 @@
 (function(root){
 'use strict';
 const categories={model:{label:'模型调用',color:'#8b5cf6',bg:'#f0eafa'},file_read:{label:'读取 / 查询',color:'#0ea5e9',bg:'#e7f4fb'},file_list:{label:'列举 / 检索',color:'#4196b5',bg:'#e8f3f7'},file_write:{label:'写入 / 修改',color:'#c9468e',bg:'#f9e8f1'},file_delete:{label:'删除',color:'#df5353',bg:'#fbeaea'},message_send:{label:'频道发言',color:'#10a57b',bg:'#e5f5ee'},agent_delegate:{label:'委派',color:'#6366f1',bg:'#eeeefa'},wait:{label:'等待',color:'#c38a23',bg:'#fbf2dc'},execute:{label:'执行 / 混合命令',color:'#8b8175',bg:'#f0ede8'},state:{label:'状态变化',color:'#89939d',bg:'#edf0f3'},block:{label:'Block 变化',color:'#a479b8',bg:'#f3ebf6'},channel:{label:'Channel 变化',color:'#b78644',bg:'#f8efdf'},other:{label:'其他事件',color:'#8d969f',bg:'#eff1f3'}};
+// Keep identities intact for matching events and permissions across saved runs.
+const libraryRoles = new Map([
+ ['Contributor','Catalog Editor'], ['LIT','Librarian'], ['SuperLib','Lead Librarian'],
+ ['ImportOp','Import Analyst'], ['Maintainer','Data Engineer']
+]);
+function agentLabel(scenario, name) {
+ return scenario === 'openlibrary_sampled' ? libraryRoles.get(name) || name : name;
+}
 function time(e){const t=Date.parse(e.occurred_at||e.observed_at);return Number.isFinite(t)?t:null}
 function scope(e){return JSON.stringify([e.run_id,e.agent_id,e.channel_id,e.session_id,e.turn_id,e.invocation_id])}
 function content(e){const c=e?.data?.message?.content;if(typeof c==='string')return c;if(!Array.isArray(c))return '';return c.filter(v=>v.type==='text'||v.type==='output').map(v=>v.text||'').join('\n')}
@@ -214,5 +222,5 @@ function decorate(p,graph){
  return p;
 }
 
-root.TraceModel={categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath,preview,fileOperationLabel,serviceLabel,channelObservedLabel};if(typeof module!=='undefined')module.exports=root.TraceModel;
+root.TraceModel={agentLabel,categories,time,scope,content,args,classify,project,decorate,messageText,toolResult,objectPath,preview,fileOperationLabel,serviceLabel,channelObservedLabel};if(typeof module!=='undefined')module.exports=root.TraceModel;
 })(typeof globalThis!=='undefined'?globalThis:this);

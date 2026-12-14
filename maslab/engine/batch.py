@@ -11,6 +11,7 @@ import sys
 import time
 
 from maslab.protocol.errors import RegistryError
+from maslab.observability.run_artifacts import read_usage
 from maslab.runtime.registry import RunRegistry
 from maslab.scenario import check_binding, load_scenario, scenario_path, read_input_json
 
@@ -124,5 +125,6 @@ def run_batch(path, *, launch=None):
                 process.kill()
                 process.wait()
     return [{"run_id": run_id, "status": "succeeded" if results[run_id] == 0 else "failed",
-             "exit_code": results[run_id], "path": str(Path("runs", run_id).absolute())}
+             "exit_code": results[run_id], "path": str(Path("runs", run_id).absolute()),
+             "usage": read_usage(Path("runs", run_id)) if results[run_id] is not None else None}
             for run_id, _ in plan]

@@ -441,6 +441,9 @@ class PiIntegrationTests(unittest.TestCase):
                 for delta,finish in chunks:
                     chunk={'id':'test','object':'chat.completion.chunk','created':1,'model':model,
                            'choices':[{'index':0,'delta':delta,'finish_reason':finish}]}
+                    if finish:
+                        chunk['usage'] = {'prompt_tokens': 100, 'completion_tokens': 12, 'total_tokens': 112,
+                                          'prompt_tokens_details': {'cached_tokens': 25}}
                     self.wfile.write(('data: '+json.dumps(chunk)+'\n\n').encode())
                 self.wfile.write(b'data: [DONE]\n\n')
         server=ThreadingHTTPServer(('127.0.0.1',0),Model)
@@ -465,5 +468,14 @@ class PiIntegrationTests(unittest.TestCase):
                 self.assertIn('first turn',json.dumps(requests[2]['messages']))
                 self.assertIn('second turn',json.dumps(requests[2]['messages']))
                 self.assertTrue(any(e.get('type')=='tool_execution_end' for e in events))
+                from maslab.observability.usage import summarize
+                trace = EventTrace(root / 'trace.jsonl')
+                for event in events:
+                    observe_runtime_event(trace, event, {'agent_id': 'a'}, 'first', 'pi')
+                usage = summarize([json.loads(line) for line in trace.path.read_text().splitlines()])
+                self.assertEqual(usage['records'], 2)
+                self.assertEqual(usage['total_tokens'], 224)
+                self.assertEqual(usage['cache_read_tokens'], 50)
+                self.assertIn(provider + '/' + model, usage['by_model'])
         finally:
             server.shutdown();server.server_close();thread.join()

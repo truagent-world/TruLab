@@ -209,6 +209,7 @@ class _CallState:
     dry_run: bool
     read_only: bool
     target_keys: list[str]
+    revisions: list[dict[str, Any]] = field(default_factory=list)
 
 
 _CALL: contextvars.ContextVar[_CallState | None] = contextvars.ContextVar("maslab_world_call", default=None)

@@ -93,7 +93,8 @@ async function load(p){
  trace=normalized;linkData=graph;expanded.clear();detailCards.clear();edgeSelection=null;selected=null;selectedFile='';edgeMode='both';$('all-links').checked=false;$('all-file-links').checked=false;agentNames={};channelNames={};updateDetailVisibility();
  for(const ch of trace.channels||[])channelDisplay(ch.channel_id,ch.channel_name,ch.channel_kind,ch.platform_task_id);
  for(const e of trace.events){
-  if(e.agent_id&&e.data?.agent_name)agentNames[e.agent_id]=e.data.agent_name;
+  if(e.agent_id&&(e.data?.agent_name||!agentNames[e.agent_id]))
+   agentNames[e.agent_id]=M.agentLabel(e.scenario_id||trace.scenario_id,e.data?.agent_name||e.agent_id);
   const d=e.data||{},after=d.after||{};
   const name=e.channel_name||d.channel_name||after.name;
   const kind=e.channel_kind||d.channel_kind||after.kind;
@@ -223,6 +224,14 @@ function renderDetail(i,target){
  }else if(i.e.type==='resource.service_called'||i.e.type==='world.tool_called'){
   const d=i.e.data||{};
   fields(target,[['资源形态',resourceForm(d)],['操作',d.op],['结果',d.ok===false?'失败':'成功'],['是否变更状态',d.mutated?'是':'否'],['错误码',d.error_code],['目标对象',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
+  if(d.ok && Array.isArray(d.revisions))for(const r of d.revisions){
+   if(!r?.resource_key)continue;
+   if(Number.isSafeInteger(r.read_rev))fields(target,[['读取版本',r.resource_key+' · rev '+r.read_rev]]);
+   else if(Number.isSafeInteger(r.before_rev)&&Number.isSafeInteger(r.after_rev))
+    fields(target,[['提交版本',r.resource_key+' · rev '+r.before_rev+' → '+r.after_rev]]);
+  }
+  if(d.error_code==='CONFLICT'&&d.details?.expected_rev!=null&&d.details.current_rev!=null)
+   fields(target,[['版本冲突','提交基于第 '+d.details.expected_rev+' 版，当前为第 '+d.details.current_rev+' 版']]);
   if(d.error)block(target,'错误信息',d.error);
   if(d.details)block(target,'结构化详情',d.details,true);
   if(Array.isArray(d.concurrency_signals)&&d.concurrency_signals.length)block(target,'并发信号',d.concurrency_signals,true);
@@ -415,6 +424,7 @@ $('download').addEventListener('click',()=>{const u=URL.createObjectURL(new Blob
  const params=new URLSearchParams(location.search);
  const rid=params.get('run');
  let url=document.documentElement.dataset.traceUrl;
+ if(params.get('demo')==='library')url='./examples/library.json';
  if(params.get('demo')==='1')url='./examples/demo.json';
  if(rid){
   if(!/^web_[a-f0-9]{16}$/.test(rid))throw new Error('无效的运行编号');

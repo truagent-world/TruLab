@@ -1,0 +1,824 @@
+{
+  "label": "Open Library \u00b7 Synthetic example",
+  "synthetic": true,
+  "scenario_id": "openlibrary_sampled",
+  "events": [
+    {
+      "occurred_at": "2026-01-01T00:00:00+00:00",
+      "type": "run.started",
+      "agent_id": null,
+      "invocation_id": null,
+      "data": {},
+      "source_seq": 1,
+      "event_id": "library-01",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:01+00:00",
+      "type": "message.sent",
+      "agent_id": null,
+      "invocation_id": null,
+      "data": {
+        "content": "The publication year is 2098 and there are two book pages. Can you fix both?",
+        "receipt": {
+          "messageId": "report"
+        }
+      },
+      "source_seq": 2,
+      "event_id": "library-02",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:02+00:00",
+      "type": "context.prepared",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "report",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 3,
+      "event_id": "library-03",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:02+00:00",
+      "type": "harness.started",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "attempt_id": "Contributor-1"
+      },
+      "source_seq": 4,
+      "event_id": "library-04",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:04+00:00",
+      "type": "resource.service_called",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "op": "get_record",
+        "ok": true,
+        "mutated": false,
+        "target_keys": [
+          "/books/OL40459144M"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/books/OL40459144M",
+            "read_rev": 2
+          }
+        ]
+      },
+      "source_seq": 5,
+      "event_id": "library-05",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:06+00:00",
+      "type": "message.sent",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "content": "Please check other records from this import for the same placeholder.",
+        "receipt": {
+          "messageId": "check"
+        }
+      },
+      "source_seq": 6,
+      "event_id": "library-06",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:08+00:00",
+      "type": "message.sent",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "content": "Please verify the duplicate and move the edition to the correct work.",
+        "receipt": {
+          "messageId": "move"
+        }
+      },
+      "source_seq": 7,
+      "event_id": "library-07",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:09+00:00",
+      "type": "context.prepared",
+      "agent_id": "ImportOp",
+      "invocation_id": "ImportOp-1",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "check",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 8,
+      "event_id": "library-08",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:09+00:00",
+      "type": "harness.started",
+      "agent_id": "ImportOp",
+      "invocation_id": "ImportOp-1",
+      "data": {
+        "attempt_id": "ImportOp-1"
+      },
+      "source_seq": 9,
+      "event_id": "library-09",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:10+00:00",
+      "type": "resource.service_called",
+      "agent_id": "ImportOp",
+      "invocation_id": "ImportOp-1",
+      "data": {
+        "op": "get_record",
+        "ok": true,
+        "mutated": false,
+        "target_keys": [
+          "/books/OL39279258M"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/books/OL39279258M",
+            "read_rev": 1
+          }
+        ]
+      },
+      "source_seq": 10,
+      "event_id": "library-10",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:11+00:00",
+      "type": "context.prepared",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-1",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "report",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 11,
+      "event_id": "library-11",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:11+00:00",
+      "type": "harness.started",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-1",
+      "data": {
+        "attempt_id": "SuperLib-1"
+      },
+      "source_seq": 12,
+      "event_id": "library-12",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:13+00:00",
+      "type": "resource.service_called",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-1",
+      "data": {
+        "op": "get_record",
+        "ok": true,
+        "mutated": false,
+        "target_keys": [
+          "/works/OL29405311W"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/works/OL29405311W",
+            "read_rev": 3
+          }
+        ]
+      },
+      "source_seq": 13,
+      "event_id": "library-13",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:16+00:00",
+      "type": "resource.service_called",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-1",
+      "data": {
+        "op": "redirect_record",
+        "ok": false,
+        "error_code": "PRECONDITION_FAILED",
+        "details": {
+          "from_key": "/works/OL29405311W",
+          "to_key": "/works/OL20652399W",
+          "blocking_editions": [
+            "/books/OL40459144M"
+          ]
+        },
+        "mutated": false
+      },
+      "source_seq": 14,
+      "event_id": "library-14",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:18+00:00",
+      "type": "harness.ended",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-1",
+      "data": {
+        "attempt_id": "SuperLib-1"
+      },
+      "source_seq": 15,
+      "event_id": "library-15",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:18+00:00",
+      "type": "invocation.ended",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-1",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 16,
+      "event_id": "library-16",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:19+00:00",
+      "type": "context.prepared",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "move",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 17,
+      "event_id": "library-17",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:19+00:00",
+      "type": "harness.started",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "attempt_id": "LIT-1"
+      },
+      "source_seq": 18,
+      "event_id": "library-18",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:22+00:00",
+      "type": "resource.service_called",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "op": "get_record",
+        "ok": true,
+        "mutated": false,
+        "target_keys": [
+          "/books/OL40459144M"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/books/OL40459144M",
+            "read_rev": 2
+          }
+        ]
+      },
+      "source_seq": 19,
+      "event_id": "library-19",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:28+00:00",
+      "type": "message.sent",
+      "agent_id": "ImportOp",
+      "invocation_id": "ImportOp-1",
+      "data": {
+        "content": "Another date lacks evidence. I left that record unchanged.",
+        "receipt": {
+          "messageId": "uncertain"
+        }
+      },
+      "source_seq": 20,
+      "event_id": "library-20",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:30+00:00",
+      "type": "harness.ended",
+      "agent_id": "ImportOp",
+      "invocation_id": "ImportOp-1",
+      "data": {
+        "attempt_id": "ImportOp-1"
+      },
+      "source_seq": 21,
+      "event_id": "library-21",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:30+00:00",
+      "type": "invocation.ended",
+      "agent_id": "ImportOp",
+      "invocation_id": "ImportOp-1",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 22,
+      "event_id": "library-22",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:31+00:00",
+      "type": "resource.service_called",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "op": "edit_record",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "/books/OL40459144M"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/books/OL40459144M",
+            "before_rev": 2,
+            "after_rev": 3
+          }
+        ]
+      },
+      "source_seq": 23,
+      "event_id": "library-23",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:34+00:00",
+      "type": "harness.ended",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "attempt_id": "Contributor-1"
+      },
+      "source_seq": 24,
+      "event_id": "library-24",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:34+00:00",
+      "type": "invocation.ended",
+      "agent_id": "Contributor",
+      "invocation_id": "Contributor-1",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 25,
+      "event_id": "library-25",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:37+00:00",
+      "type": "resource.service_called",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "op": "relink_edition",
+        "ok": false,
+        "error_code": "CONFLICT",
+        "details": {
+          "table": "editions",
+          "key": {
+            "key": "/books/OL40459144M"
+          },
+          "target_key": "/books/OL40459144M",
+          "expected_rev": 2,
+          "current_rev": 3
+        },
+        "mutated": false
+      },
+      "source_seq": 26,
+      "event_id": "library-26",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:43+00:00",
+      "type": "resource.service_called",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "op": "get_record",
+        "ok": true,
+        "mutated": false,
+        "target_keys": [
+          "/books/OL40459144M"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/books/OL40459144M",
+            "read_rev": 3
+          }
+        ]
+      },
+      "source_seq": 27,
+      "event_id": "library-27",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:51+00:00",
+      "type": "resource.service_called",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "op": "relink_edition",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "/books/OL40459144M",
+          "/works/OL20652399W"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/books/OL40459144M",
+            "before_rev": 3,
+            "after_rev": 4
+          }
+        ]
+      },
+      "source_seq": 28,
+      "event_id": "library-28",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:54+00:00",
+      "type": "message.sent",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "content": "The edition has moved. The old work is ready for a redirect.",
+        "receipt": {
+          "messageId": "ready"
+        }
+      },
+      "source_seq": 29,
+      "event_id": "library-29",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:55+00:00",
+      "type": "harness.ended",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "attempt_id": "LIT-1"
+      },
+      "source_seq": 30,
+      "event_id": "library-30",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:55+00:00",
+      "type": "invocation.ended",
+      "agent_id": "LIT",
+      "invocation_id": "LIT-1",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 31,
+      "event_id": "library-31",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:58+00:00",
+      "type": "context.prepared",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-2",
+      "data": {
+        "message_slice": {
+          "included": [
+            {
+              "message_id": "ready",
+              "partial": false
+            },
+            {
+              "message_id": "uncertain",
+              "partial": false
+            }
+          ]
+        }
+      },
+      "source_seq": 32,
+      "event_id": "library-32",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:00:58+00:00",
+      "type": "harness.started",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-2",
+      "data": {
+        "attempt_id": "SuperLib-2"
+      },
+      "source_seq": 33,
+      "event_id": "library-33",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:02+00:00",
+      "type": "resource.service_called",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-2",
+      "data": {
+        "op": "get_record",
+        "ok": true,
+        "mutated": false,
+        "target_keys": [
+          "/works/OL29405311W"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/works/OL29405311W",
+            "read_rev": 3
+          }
+        ]
+      },
+      "source_seq": 34,
+      "event_id": "library-34",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:14+00:00",
+      "type": "resource.service_called",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-2",
+      "data": {
+        "op": "redirect_record",
+        "ok": true,
+        "mutated": true,
+        "target_keys": [
+          "/works/OL29405311W",
+          "/works/OL20652399W"
+        ],
+        "revisions": [
+          {
+            "resource_key": "/works/OL29405311W",
+            "before_rev": 3,
+            "after_rev": 4
+          }
+        ]
+      },
+      "source_seq": 35,
+      "event_id": "library-35",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:18+00:00",
+      "type": "harness.ended",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-2",
+      "data": {
+        "attempt_id": "SuperLib-2"
+      },
+      "source_seq": 36,
+      "event_id": "library-36",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:18+00:00",
+      "type": "invocation.ended",
+      "agent_id": "SuperLib",
+      "invocation_id": "SuperLib-2",
+      "data": {
+        "outcome": "published"
+      },
+      "source_seq": 37,
+      "event_id": "library-37",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    },
+    {
+      "occurred_at": "2026-01-01T00:01:21+00:00",
+      "type": "run.ended",
+      "agent_id": null,
+      "invocation_id": null,
+      "data": {},
+      "source_seq": 38,
+      "event_id": "library-38",
+      "source": "controller",
+      "run_id": "library-example",
+      "channel_id": "catalog"
+    }
+  ],
+  "presentation": {
+    "external": "Reader",
+    "request": "Report a duplicate",
+    "agents": [
+      "Contributor",
+      "ImportOp",
+      "LIT",
+      "SuperLib"
+    ],
+    "heading": "Two edits, one conflict",
+    "summary": [
+      "A reader reported a duplicate page and a publication year of 2098. The editor fixed the year while the librarian was moving the edition.",
+      "The catalog rejected the stale update. The librarian read the latest revision and tried again. Both changes survived."
+    ],
+    "evidence": {
+      "library-14": "Redirect attempted too early",
+      "library-23": "Year corrected to 2020",
+      "library-26": "Move based on revision 2",
+      "library-28": "Move saved as revision 4",
+      "library-35": "Old link redirected"
+    },
+    "related": {
+      "library-26": [
+        "library-23",
+        "See the earlier edit"
+      ]
+    },
+    "notes": {
+      "library-02": {
+        "title": "Reader report"
+      },
+      "library-04": {
+        "title": "Correct the year",
+        "text": "The editor corrected the publication year from 2098 to 2020. That change advanced the edition from revision 2 to 3."
+      },
+      "library-06": {
+        "title": "Check the import"
+      },
+      "library-07": {
+        "title": "Move the edition"
+      },
+      "library-09": {
+        "title": "Check the import",
+        "text": "The analyst checked a second book from the same import. The date was uncertain, so the record stayed unchanged."
+      },
+      "library-12": {
+        "title": "Redirect blocked",
+        "text": "The old page still had an active edition. The librarian had to move it before the lead librarian could redirect the page."
+      },
+      "library-14": {
+        "title": "Redirect blocked",
+        "text": "The old page still had an active edition. The librarian had to move it before the lead librarian could redirect the page."
+      },
+      "library-18": {
+        "title": "Move the edition",
+        "text": "The librarian tried to move an outdated copy. Reading the latest revision preserved the year correction on the second attempt."
+      },
+      "library-20": {
+        "title": "Unverified date"
+      },
+      "library-23": {
+        "title": "Year corrected",
+        "text": "The editor changed the publication year from 2098 to 2020 while the librarian still had revision 2."
+      },
+      "library-26": {
+        "title": "Version conflict",
+        "text": "The librarian submitted revision 2. The catalog already held revision 3, so it rejected the move and kept the corrected year."
+      },
+      "library-28": {
+        "title": "Edition moved",
+        "text": "After reading revision 3, the librarian moved the edition to the main page. The catalog saved the move as revision 4."
+      },
+      "library-29": {
+        "title": "Ready for review"
+      },
+      "library-33": {
+        "title": "Redirect approved",
+        "text": "The old page now points to the main entry. Readers can still use their saved links."
+      },
+      "library-35": {
+        "title": "Page redirected",
+        "text": "The old page now points to the main entry. Readers can still use their saved links."
+      },
+      "library-05": {
+        "title": "Read revision 2",
+        "text": "The agent read revision 2 of the edition record."
+      },
+      "library-10": {
+        "title": "Read revision 1",
+        "text": "The agent read revision 1 of the edition record."
+      },
+      "library-13": {
+        "title": "Read revision 3",
+        "text": "The agent read revision 3 of the work record."
+      },
+      "library-19": {
+        "title": "Read revision 2",
+        "text": "The agent read revision 2 of the edition record."
+      },
+      "library-27": {
+        "title": "Read revision 3",
+        "text": "The agent read revision 3 of the edition record."
+      },
+      "library-34": {
+        "title": "Read revision 3",
+        "text": "The agent read revision 3 of the work record."
+      }
+    }
+  }
+}

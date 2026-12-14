@@ -252,3 +252,16 @@ dialog::backdrop { background: #24252140; backdrop-filter: blur(4px); }
   .merge-conflict-table { display: block; overflow-x: auto; }
   .merge-preview { max-width: 12rem; }
 }
+
+/* Per-run token usage */
+.run-meter { display: inline-flex; flex-wrap: wrap; gap: 5px 18px; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-meter strong, .run-meter b { color: var(--ink); font-weight: 600; }
+.live-run .run-meter { margin-top: 10px; }
+.usage-details { min-width: 0; }
+.usage-details summary { cursor: pointer; color: var(--accent); font-size: .8rem; }
+.meter-warning { color: #925215; }
+.usage-scroll { overflow-x: auto; }
+.usage-scroll table { width: 100%; font-size: .78rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage-scroll :is(th, td) { text-align: right; white-space: nowrap; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+.usage-scroll th { color: var(--muted); font-weight: 550; }
+.usage-scroll th:first-child { text-align: left; }
