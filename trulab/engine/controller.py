@@ -30,7 +30,7 @@ from trulab.observability.observer import Observer, observed_reply
 from trulab.observability.trace import Trace
 from trulab.protocol.agents import normalize_selector
 from trulab.protocol.errors import RegistryError
-from trulab.protocol.policy import ContextPolicy
+from trulab.protocol.policy import ContextPolicy, discussion_block
 from trulab.protocol.runtime_config import RuntimeConfig
 from trulab.raft.client import RaftError
 from trulab.runtime.environment import EnvError, RunEnvironment
@@ -1320,8 +1320,8 @@ class RunController:
         )
         full_text, full_manifest = rendered(rows_to_messages(context_rows, channel_name))
         fresh_text, fresh_manifest = rendered(rows_to_messages(fresh, channel_name))
-        full = header + "\n完整讨论：\n" + full_text
-        prompt = header + "\n新增消息：\n" + fresh_text if progress.get("id") else full
+        full = header + discussion_block(full_text, full_manifest)
+        prompt = header + discussion_block(fresh_text, fresh_manifest, incremental=True) if session_id else full
         runtime_kind, credential = self._runtime_credentials(aid)
         key = self.env.write_key(credential) if credential else None
 

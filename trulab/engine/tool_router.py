@@ -14,7 +14,7 @@ from trulab.raft.client import RaftError
 
 
 CLAIM_TARGET_ID = "__claim_queue__"
-_CLAIM_ONLY = "领取检查轮仅允许 list / task-schema / claim 认领操作，禁止访问 world 或发送频道消息"
+_CLAIM_ONLY = "领取检查轮仅支持 list、task-schema 和 is_claim=true 的 transition"
 
 
 def _claim_turn(controller, aid):
@@ -163,9 +163,8 @@ def send_discussion(controller, aid, request):
                     "error_code": exc.code,
                 })
             raise RaftError(
-                "目标频道在你上次读取后有新消息，本次 tools.py send 未发出。"
-                "请先用 tools.py read <target> 查看新增消息，确认内容仍适用后复用同一 --request-id 重试；"
-                "若修改正文请换新的 --request-id。",
+                f"目标频道有新消息，本次 send 未发出。read {target['id']} --after {seen} 可读取新增消息并推进已读进度。"
+                "相同请求重试复用原 --request-id，正文改变需用新 ID。",
                 exc.status,
                 exc.code,
             ) from exc
@@ -514,13 +513,12 @@ def transition_task(controller, task_id, aid, action, *, note=None, from_tool=Fa
                     if task_id not in claimed:
                         if len(claimed) >= max_claims:
                             raise RegistryError(
-                                f"本轮领取检查已领取任务 {', '.join(claimed)}，一次领取检查最多只能领取 {max_claims} 个任务；"
-                                "请先结束本轮（输出 NO_REPLY），在已领取任务的任务频道中处理完成后再领取下一个。"
+                                f"本轮领取检查已领取任务 {', '.join(claimed)}，已达本轮上限 {max_claims}。"
                             )
                         if len(claimed) + len(in_flight) >= max_claims and task_id not in in_flight:
                             raise RegistryError(
                                 f"本轮领取检查正在处理任务 {', '.join(sorted(in_flight))} 的领取请求，"
-                                f"一次领取检查最多只能领取 {max_claims} 个任务，请勿并发领取多个任务。"
+                                f"已领取和处理中的任务合计已达本轮上限 {max_claims}。"
                             )
                         if task_id not in in_flight:
                             in_flight.add(task_id)

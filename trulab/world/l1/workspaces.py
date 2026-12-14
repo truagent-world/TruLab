@@ -1013,7 +1013,7 @@ class WorkspaceProvider:
         if porcelain.strip():
             raise WorldError(
                 "BAD_REQUEST",
-                f"工作区 {ws_id} 存在未提交改动，请先在本地 git commit 后再合并",
+                f"工作区 {ws_id} 存在未提交改动，ws.merge 要求工作区干净",
                 details={
                     "reason": "dirty_worktree",
                     "workspace": ws_id,

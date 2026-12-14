@@ -379,15 +379,34 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
 
     def test_v3_claim_and_channel_turns_with_keyless_command(self):
         from trulab.engine.controller import CLAIM_TARGET_ID
+        from trulab.protocol.policy import ContextPolicy
         controller = self.command_controller()
-        with patch('trulab.engine.controller.build_claim_prompt', return_value='check queue'):
+        with controller.registry.transaction() as state:
+            state['agents']['a'].update(raft_name='external', role='Observer')
+            state['config']['briefing'] = 'Scenario instructions.'
+            state['channels']['c']['agents'] = ['a']
+            state['tasks']['T'] = dict(id='T', title='Review', status='open', eligible=['*'])
+        controller.client.agent_members.return_value = ['a']
+        controller.policy = ContextPolicy()
+        controller.tasks = Tasks(controller.registry, controller.client)
+        del controller._actor_for, controller._claim_queue_check
+        with patch.object(controller.harness, 'turn', wraps=controller.harness.turn) as turn:
             controller.claim_once('a')
+            claim = turn.call_args.args[1]
+            self.assertIn('Scenario instructions.', claim)
+            self.assertIn('claim → claimed', claim)
+            self.assertNotIn('general', claim)
+            controller.client.messages.return_value = [
+                {'seq': 1, 'content': 'earlier message'}, {'seq': 2, 'content': 'new message'}]
+            controller.registry.update_progress('a', 'c', id='channel-session', seen=1)
+            controller.reply_once('a', {'id': 'c'})
+            channel = turn.call_args.args[1]
+            self.assertIn('Scenario instructions.', channel)
+            self.assertIn('【频道新增消息】', channel)
+            self.assertIn('new message', channel)
+            self.assertNotIn('earlier message', channel)
         self.assertEqual(controller.registry.progress('a', CLAIM_TARGET_ID),
                          dict(id='new-session', queue_seen=1, recheck_seen=0))
-        controller.registry.update_progress('a', 'c', id='channel-session')
-        with patch('trulab.engine.controller.build_turn_prompt',
-                   return_value=('read channel', lambda rows: ('', {}))):
-            controller.reply_once('a', {'id': 'c'})
         self.assertEqual(controller.registry.progress('a', 'c')['id'], 'channel-session')
         controller.env.write_key.assert_not_called()
         controller._deliver.assert_called_once()

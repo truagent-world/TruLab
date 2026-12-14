@@ -68,39 +68,11 @@ def _trim(text: str, max_bytes: int) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def collaboration_context(channel, channel_id, collaborators, world_access=()):
-    """Format one flat channel plus the caller's WorldGateway resource summary.
-
-    Task channels and collaboration channels share this text. Membership does
-    not grant world writes, and the text never lists filesystem directories.
-    """
-    if not isinstance(channel, dict) or not isinstance(channel.get("name"), str) or not channel["name"]:
-        raise ValueError("channel 必须包含名称")
-    if not isinstance(channel_id, str) or not channel_id:
-        raise ValueError("channel_id 必须是非空字符串")
-    task_id = channel.get("task_id")
-    if task_id is not None and not isinstance(task_id, str):
-        raise ValueError("task_id 必须是字符串或 null")
-    kind = "任务频道" if task_id else "协作频道"
-    lines = [f"当前频道：{channel['name']} ({channel_id})；类型：{kind}"]
-    if task_id:
-        lines.append(f"绑定任务：{task_id}")
-    lines.append("可协作成员：")
-    if not collaborators:
-        lines.append("- （无）")
-    else:
-        for agent in collaborators:
-            if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
-                raise ValueError("collaborators 必须是带 name 的对象列表")
-            role = agent.get("role") or ""
-            handle = agent.get("raft_name") or agent["name"]
-            lines.append(f"- {agent['name']}：{role}；@{handle}")
-    lines.append("WorldGateway 资源（按个人身份鉴权，频道成员身份不授予世界写权限）：")
-    if isinstance(world_access, str) or not isinstance(world_access, (list, tuple)):
-        raise ValueError("world_access 必须是资源摘要列表")
-    if not world_access:
-        lines.append("- （无额外资源摘要）")
-    else:
-        for item in world_access:
-            lines.append(f"- {item}")
-    return "\n".join(lines) + "\n"
+def discussion_block(text, manifest, *, incremental=False):
+    """Label the supplied slice without claiming the entire log was included."""
+    label = "频道新增消息" if incremental else "频道消息"
+    if manifest.get("dropped_message_ids"):
+        label += "（较早消息已省略）"
+    if any(item.get("partial") for item in manifest.get("included", ())):
+        label += "（消息有截断）"
+    return f"\n【{label}】\n{text}"

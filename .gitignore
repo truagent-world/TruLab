@@ -77,5 +77,6 @@ workspaces/
 !/tests/test_web.py
 !/tests/test_frontend_contract.mjs
 !/tests/test_runtimes.py
+!/tests/test_prompts.py
 !/tests/test_trace_revisions.py
 !/tests/test_usage.py
