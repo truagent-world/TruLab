@@ -2,7 +2,7 @@
 
 **Tru Agent**（仓库名 `Context-server`，CLI 包名 `maslab`）是 Agentic AI 技术栈中的**环境层（The Environment Layer for the Agentic AI Stack）**。它把真实生产协作建模为可声明、可隔离、可复现的实验世界，让多个 Agent 在贴近真实业务逻辑的环境中协作、竞争与决策，并把全过程沉淀为可审计、可回放的运行轨迹。
 
-> **完整用户手册**：[docs/README.md](docs/README.md) — [01 设计理念](docs/01-design-philosophy.md) · [02 整体架构](docs/02-overall-architecture.md) · [03 内核设计](docs/03-kernel-design.md) · [04 场景构建与转换协议](docs/04-scenario-protocol.md) · [05 Agent Runtime 接入](docs/05-agent-runtime.md) · [06 场景示例与模板](docs/scenarios/README.md)
+> **完整用户手册**：[docs/README.md](docs/README.md) — [01 设计理念](docs/01-design-philosophy.md) · [02 整体架构](docs/02-overall-architecture.md) · [03 内核设计](docs/03-kernel-design.md) · [04 场景构建与转换协议](docs/04-scenario-protocol.md) · [05 场景示例与模板](docs/scenarios/README.md)
 
 ## 快速开始
 
@@ -113,8 +113,7 @@ python3 -m maslab runs delete OLSampledRun --yes
 | [01 设计理念](docs/01-design-philosophy.md) | 为什么需要逼真、隔离、可复现的环境层 |
 | [02 整体架构](docs/02-overall-architecture.md) | 前端、内核、场景资产与实验产物四大支柱 |
 | [03 内核设计](docs/03-kernel-design.md) | 三原语、两条对称管道、受控世界与两级扩展 |
-| [04 场景构建与转换协议](docs/04-scenario-protocol.md) | 从真实语义到 Core IR 的声明式转换 |
-| [05 Agent Runtime 接入](docs/05-agent-runtime.md) | `dsh`、`Pi` 与自定义 Agent 的接入协议 |
-| [06 场景示例与模板](docs/scenarios/README.md) | 内置场景、Case 组织与模板复用 |
+| [04 场景构建与转换协议](docs/04-scenario-protocol.md) | 核心抽象声明与编译、信息传入流、单源同步与多渠道收敛 |
+| [05 场景示例与模板](docs/scenarios/README.md) | 内置场景、Case 组织与模板复用 |
 | [附录：场景声明契约速查](docs/reference/scenario-contract.md) | `scenario.json` 字段、展开规则与校验命令 |
 | [Web 前端接口说明](frontend/builder/API.md) | 本机后端接口、Custom Code 与安全边界 |

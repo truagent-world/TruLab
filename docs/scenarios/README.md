@@ -1,4 +1,4 @@
-# 06 场景示例与模板
+# 05 场景示例与模板
 
 Tru Agent 用同一套 `Scenario` / `Case` / `Run` 契约承载不同领域的多 Agent 实验。仓库内置 **4 个场景**和 **1 个参考模板**；它们只依赖 `scenario.json` 声明、`world/` 初始资源与可选的 `world/handler.py`，无需修改内核即可运行。
 
@@ -77,3 +77,7 @@ Case 的引用方式相同：`--scenario <scenario>/<case>`。运行 `python3 -m
 | **适合研究** | 分级权限、跨角色升级、不可逆操作与变更流巡检 | 政策遵从、工具选择、身份核验与串行队列下的状态一致性 |
 
 范式 A 的溯源报告为 `reports/openlibrary_sampled_sampling_report.{md,json}`，范式 B 为 `reports/sampling_report.{md,json}`。
+
+---
+
+上一章：[04 场景构建与转换协议](../04-scenario-protocol.md) · 附录：[场景声明契约速查](../reference/scenario-contract.md)

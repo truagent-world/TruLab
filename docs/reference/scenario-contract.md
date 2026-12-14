@@ -272,3 +272,7 @@ python3 -m maslab scenario import scenarios/<name>
 可直接校验的官方包：`scenario_template`（含 `examples/minimal_db_scenario.json`）、`tau_retail_fulfillment`、`cooperbench`（无处理器）、`openlibrary_sampled`、`science_virtual_lab`。带处理器的包需要额外运行 `validate-handler`。
 
 模型密钥用控制台 `key <Agent>` 绑定，或在 `run` 时用 `--key-from <已有Run>/<Agent>` 复用。密钥文件保存在控制器本机，按 Run、Agent 与协作服务 generation 读取；场景包、任务、提示、工具响应与审计记录里不放密钥、Cookie 或密码。
+
+---
+
+返回[用户手册](../README.md) · 上一章：[05 场景示例与模板](../scenarios/README.md) · 相关：[04 场景构建与转换协议](../04-scenario-protocol.md)
