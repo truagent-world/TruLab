@@ -88,15 +88,15 @@ _RECURSIVE_ACTION = getattr(sqlite3, "SQLITE_RECURSIVE", 33)
 def safe_world_rel(value: Any, label: str) -> PurePosixPath:
     """Validate a safe POSIX relative path strictly inside ``world/``."""
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value or ":" in value or len(value) > 1024:
-        raise RegistryError(f"{label} 必须是相对 POSIX 路径")
+        raise RegistryError(f"{label} must be a relative POSIX path")
     parts = value.split("/")
     if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
-        raise RegistryError(f"{label} 不允许绝对路径、隐藏文件或路径穿越: {value}")
+        raise RegistryError(f"{label} must not be an absolute path, hidden file, or contain path traversal: {value}")
     path = PurePosixPath(value)
     if path.is_absolute() or path.as_posix() != value:
-        raise RegistryError(f"{label} 路径不规范: {value}")
+        raise RegistryError(f"{label} path is not canonical: {value}")
     if parts[0] != WORLD_DIR or len(parts) < 2:
-        raise RegistryError(f"{label} 必须位于 {WORLD_DIR}/ 目录内: {value}")
+        raise RegistryError(f"{label} must be inside {WORLD_DIR}/: {value}")
     return path
 
 
@@ -108,14 +108,14 @@ def check_under(path: Path, root: Path) -> None:
     if abs_root.is_symlink() or not (
         abs_path.is_relative_to(abs_root) or abs_path.is_relative_to(resolved_root)
     ):
-        raise RegistryError("世界文件路径越出授权目录或使用符号链接")
+        raise RegistryError("World file path escapes the authorized directory or uses a symbolic link")
     for part in [abs_path, *abs_path.parents]:
         if part == abs_root or part == resolved_root:
             break
         if part.is_symlink():
-            raise RegistryError("世界文件路径不允许符号链接")
+            raise RegistryError("World file path must not contain symbolic links")
     if not abs_path.resolve().is_relative_to(resolved_root):
-        raise RegistryError("世界文件路径越出授权目录")
+        raise RegistryError("World file path escapes the authorized directory")
 
 
 def quote_ident(name: str) -> str:
@@ -231,7 +231,7 @@ def is_sqlite_auth_error(exc: sqlite3.Error) -> bool:
 def scan_sql_statement(sql: Any, *, label: str) -> tuple[str, set[str]]:
     """Lex a single SQLite statement, rejecting multi-statement/positional SQL and returning ``:param`` names."""
     if not isinstance(sql, str) or not sql.strip():
-        raise RegistryError(f"{label} 必须是非空 SQL 字符串")
+        raise RegistryError(f"{label} must be a non-empty SQL string")
     n = len(sql)
     i = 0
     semi_positions: list[int] = []
@@ -253,7 +253,7 @@ def scan_sql_statement(sql: Any, *, label: str) -> tuple[str, set[str]]:
         if ch == "/" and i + 1 < n and sql[i + 1] == "*":
             end = sql.find("*/", i + 2)
             if end == -1:
-                raise RegistryError(f"{label} 包含未闭合的 SQL 块注释")
+                raise RegistryError(f"{label} contains an unclosed SQL block comment")
             i = end + 2
             continue
         if semi_positions:
@@ -274,13 +274,13 @@ def scan_sql_statement(sql: Any, *, label: str) -> tuple[str, set[str]]:
                     break
                 i += 1
             if not closed:
-                raise RegistryError(f"{label} 包含未闭合的 SQL 引号或标识符")
+                raise RegistryError(f"{label} contains an unclosed SQL quote or identifier")
             continue
         # Bracket identifier [...]
         if ch == "[":
             end = sql.find("]", i + 1)
             if end == -1:
-                raise RegistryError(f"{label} 包含未闭合的方括号标识符")
+                raise RegistryError(f"{label} contains an unclosed bracketed identifier")
             i = end + 1
             continue
         if ch == ";":
@@ -288,9 +288,9 @@ def scan_sql_statement(sql: Any, *, label: str) -> tuple[str, set[str]]:
             i += 1
             continue
         if ch == "?":
-            raise RegistryError(f"{label} 不允许位置参数 ?，请使用命名参数 :name")
+            raise RegistryError(f"{label} does not allow positional parameter ?; use named parameters :name")
         if ch in ("@", "$"):
-            raise RegistryError(f"{label} 请统一使用 :name 命名参数，不要使用 {ch}")
+            raise RegistryError(f"{label} must use :name named parameters consistently instead of {ch}")
         if ch == ":":
             if i + 1 < n and sql[i + 1] == ":":
                 i += 2
@@ -302,18 +302,18 @@ def scan_sql_statement(sql: Any, *, label: str) -> tuple[str, set[str]]:
                 params.add(sql[i + 1 : j])
                 i = j
                 continue
-            raise RegistryError(f"{label} 包含非法 ':' 参数写法")
+            raise RegistryError(f"{label} contains an invalid ':' parameter form")
         i += 1
 
     if tail_has_code or len(semi_positions) > 1:
-        raise RegistryError(f"{label} 仅允许单条 SQL 语句")
+        raise RegistryError(f"{label} allows only a single SQL statement")
     cleaned = sql
     if semi_positions:
         pos = semi_positions[0]
         cleaned = sql[:pos] + sql[pos + 1 :]
     cleaned = cleaned.strip()
     if not cleaned:
-        raise RegistryError(f"{label} SQL 语句不能为空")
+        raise RegistryError(f"{label} SQL statement must not be empty")
     return cleaned, params
 
 
@@ -336,26 +336,26 @@ def load_world_json(raw: Any, template: Path, *, label: str, expected_type: type
     if isinstance(raw, str):
         rel = safe_world_rel(raw, label)
         if rel.suffix.lower() != ".json":
-            raise RegistryError(f"{label} 需要 .json 文件: {raw}")
+            raise RegistryError(f"{label} must reference a .json file: {raw}")
         path = template / rel
         check_under(path, template / WORLD_DIR)
         if not path.exists():
-            raise RegistryError(f"{label} 文件不存在: {raw}")
+            raise RegistryError(f"{label} file does not exist: {raw}")
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
-            raise RegistryError(f"{label} 必须是普通文件: {raw}")
+            raise RegistryError(f"{label} must be a regular file: {raw}")
         with path.open("rb") as reader:
             data = reader.read(MAX_WORLD_JSON_BYTES + 1)
         if len(data) > MAX_WORLD_JSON_BYTES:
-            raise RegistryError(f"{label} JSON 文件不能超过 1 MiB: {raw}")
+            raise RegistryError(f"{label} JSON file must not exceed 1 MiB: {raw}")
         try:
             loaded = json.loads(data.decode("utf-8"))
         except (UnicodeError, ValueError) as exc:
-            raise RegistryError(f"{label} 不是有效 UTF-8 JSON ({raw}): {exc}") from exc
+            raise RegistryError(f"{label} is not valid UTF-8 JSON ({raw}): {exc}") from exc
         if not isinstance(loaded, expected_type):
-            raise RegistryError(f"{label} 内容类型不合法: 期望 {expected_type.__name__}")
+            raise RegistryError(f"{label} has an invalid content type; expected {expected_type.__name__}")
         return loaded
-    raise RegistryError(f"{label} 必须是 {expected_type.__name__} 或 world/*.json 相对路径")
+    raise RegistryError(f"{label} must be {expected_type.__name__} or a relative world/*.json path")
 
 
 def list_user_tables(conn: sqlite3.Connection) -> list[str]:
@@ -374,7 +374,7 @@ def _explain_readonly(conn: sqlite3.Connection, sql: str, label: str) -> None:
     try:
         conn.execute(f"EXPLAIN {sql}", bindings).fetchall()
     except sqlite3.Error as exc:
-        raise RegistryError(f"{label} SQL 静态检查失败: {exc}") from exc
+        raise RegistryError(f"{label} SQL static check failed: {exc}") from exc
     finally:
         conn.set_authorizer(_allow_all_authorizer)
 
@@ -392,9 +392,9 @@ def offline_schema_connection(database: dict[str, Any], template: Path) -> Itera
             try:
                 conn.executescript(script)
             except sqlite3.Error as exc:
-                raise RegistryError(f"无法使用 seed_sql 校验声明式操作: {exc}") from exc
+                raise RegistryError(f"Cannot validate declarative operations using seed_sql: {exc}") from exc
             if conn.in_transaction:
-                raise RegistryError("world.database.seed_sql 存在未提交事务")
+                raise RegistryError("world.database.seed_sql left an uncommitted transaction")
             conn.set_authorizer(_allow_all_authorizer)
             yield conn
         finally:
@@ -404,7 +404,7 @@ def offline_schema_connection(database: dict[str, Any], template: Path) -> Itera
     try:
         conn = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
     except sqlite3.Error as exc:
-        raise RegistryError(f"无法以只读方式打开数据库进行校验: {exc}") from exc
+        raise RegistryError(f"Cannot open database read-only for validation: {exc}") from exc
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA trusted_schema = OFF")
@@ -592,13 +592,13 @@ class SqliteStore:
     ) -> None:
         """Register or replace a Python invariant checked inside every ``write_tx`` commit."""
         if not isinstance(inv_id, str) or not INVARIANT_ID_RE.fullmatch(inv_id):
-            raise RegistryError(f"Python invariant id 不合法: {inv_id!r}")
+            raise RegistryError(f"Invalid Python invariant id: {inv_id!r}")
         if not callable(fn):
-            raise RegistryError(f"Python invariant {inv_id} 必须是可调用对象")
+            raise RegistryError(f"Python invariant {inv_id} must be callable")
         if not isinstance(message, str) or not message.strip():
-            raise RegistryError(f"Python invariant {inv_id} 必须提供非空 message")
+            raise RegistryError(f"Python invariant {inv_id} must provide a non-empty message")
         if not isinstance(error_code, str) or not error_code.strip():
-            raise RegistryError(f"Python invariant {inv_id} 的 error_code 必须是非空字符串")
+            raise RegistryError(f"Python invariant {inv_id} error_code must be a non-empty string")
         entry = {
             "id": inv_id,
             "fn": fn,
@@ -646,7 +646,7 @@ class SqliteStore:
         if is_read_only_world_call():
             raise WorldError(
                 "FORBIDDEN",
-                "只读操作不能开启写事务",
+                "Read-only operations cannot open a write transaction",
                 details={"reason": "read_only_violation"},
             )
         conn = self._open(self.path, read_only=False)

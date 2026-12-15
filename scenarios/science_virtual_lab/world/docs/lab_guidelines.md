@@ -1,25 +1,25 @@
 # Virtual Lab Guidelines
 
-本实验室围绕 DKPES 真实化学筛选数据开展离线计算研究。只读数据集挂载在 `workspaces_ro/dkpes/`。可复现脚本、图表和 `dkpes_test_pred.csv` 从私有 sandbox 经 `world file.upload` 提交到 `submissions` 文件集合，同行用 `world file.list` / `world file.read` / `world file.download` 取回。受控协作记录使用两层世界：
+This lab conducts offline computational research on real DKPES chemical screening data. The read-only dataset is mounted at `workspaces_ro/dkpes/`. Reproducible scripts, charts, and `dkpes_test_pred.csv` are submitted from the private sandbox to the `submissions` file collection via `world file.upload`; peers retrieve them with `world file.list` / `world file.read` / `world file.download`. Controlled collaboration records use the two-layer world:
 
-## L1 表
+## L1 tables
 
-- `db.query` 读取课题与算力池，例如 `{"table": "studies", "order_by": [{"column": "id", "dir": "asc"}]}` 与 `{"table": "compute_pools"}`。
-- `db.get` 读取单个算力池，例如 `{"table": "compute_pools", "key": {"id": "MODEL_COMPUTE"}}`。写入前记下 `rev`。
+- `db.query` reads studies and compute pools, e.g. `{"table": "studies", "order_by": [{"column": "id", "dir": "asc"}]}` and `{"table": "compute_pools"}`.
+- `db.get` reads a single compute pool, e.g. `{"table": "compute_pools", "key": {"id": "MODEL_COMPUTE"}}`. Record `rev` before writing.
 
-## L1 文件
+## L1 files
 
-- `file.read` `{"file_id": "lab_guidelines"}` 阅读本规范。
-- `file.create` 在集合 `study_reports` 中创建研究报告（`file_id` 形如 `reports/<name>`）。
-- `file.create` 在集合 `review_notes` 中创建书面评审（`file_id` 形如 `reviews/<name>`），由 Critic / PI 撰写。
-- `file.append` 可向 `lab_changelog` 追加实验室纪要，也可由 Critic / PI 向研究报告追加审稿批注。服务端在启用 `auto_stamp_actor` 时盖上操作者戳。
-- 私有笔记用 `file.read` 阅读 `private/<Agent>/...`。
+- `file.read` `{"file_id": "lab_guidelines"}` reads these guidelines.
+- `file.create` creates a research report in the `study_reports` collection (`file_id` such as `reports/<name>`).
+- `file.create` creates a written review in the `review_notes` collection (`file_id` such as `reviews/<name>`), authored by Critic / PI.
+- `file.append` can append lab notes to `lab_changelog`, and Critic / PI may also append review comments to research reports. The server stamps the actor when `auto_stamp_actor` is enabled.
+- Read private notes via `file.read` at `private/<Agent>/...`.
 
-## L2 领域动作
+## L2 domain actions
 
-1. `propose_hypothesis` 登记假设，`approve_hypothesis` 由 PI 批准，`update_hypothesis_status` 记录 SUPPORTED / REFUTED / REVISED。
-2. 实验前 `reserve_compute` 向 `CPU_ANALYTICS`（6 槽）或 `MODEL_COMPUTE`（4 槽）预约，完成后由预约人或 PI 调用 `release_compute`。
-3. 本地脚本在 sandbox cwd 跑完后，用 `world file.upload` 提交到 `submissions`，再 `log_experiment` 登记 file_id 与指标，由非作者同行 `file.download` 后 `verify_experiment`。
-4. Critic 调用 `submit_review`（`APPROVED` / `REVISION_REQUESTED` / `ESCALATE_MEETING`）。批准并可指向已有研究报告时，该报告会被登记为审稿对象。
+1. `propose_hypothesis` registers a hypothesis, `approve_hypothesis` is approved by PI, and `update_hypothesis_status` records SUPPORTED / REFUTED / REVISED.
+2. Before an experiment, `reserve_compute` reserves slots from `CPU_ANALYTICS` (6 slots) or `MODEL_COMPUTE` (4 slots); after completion, the reservation owner or PI calls `release_compute`.
+3. After a local script finishes in the sandbox cwd, submit it to `submissions` with `world file.upload`, then `log_experiment` registers the file_id and metrics; a non-author peer calls `file.download` and then `verify_experiment`.
+4. Critic calls `submit_review` (`APPROVED` / `REVISION_REQUESTED` / `ESCALATE_MEETING`). When approved and pointing to an existing research report, that report is registered as the review subject.
 
-槽位守恒、独立复核（`verified_by != author`）与状态枚举由 handler 内的 `@invariant` 在每次写事务提交前检查。
+Slot conservation, independent verification (`verified_by != author`), and status enumerations are checked by the handler's `@invariant` guards before every write transaction commits.

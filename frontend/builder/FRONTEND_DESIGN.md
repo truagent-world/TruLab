@@ -1,6 +1,6 @@
 # Frontend Information Architecture & Case Display
 
-Intended for product, design, and frontend contributors. Notes below distinguish current behavior from proposed UX improvements. For CLI user workflows, see the [CLI Quickstart](../../docs/guide/quickstart.md).
+Intended for product, design, and frontend contributors. Notes below distinguish current behavior from proposed UX improvements. For CLI user workflows, see [01 CLI Quickstart](../../docs/guide/01-quickstart.md).
 
 ## Current Entrypoints
 
@@ -45,7 +45,7 @@ Styling lives in [landing.css](landing.css), navigation/scroll in [landing.js](l
 ## Copy Guidelines
 
 - Keep list questions general (e.g., *"What happens when agents interfere with each other?"*).
-- Tell the concrete story inside the detail page (see [Open Library Walkthrough](../../docs/guide/openlibrary-walkthrough.md)): one agent corrects `2098` to `2020` while another moves the edition — do both edits survive?
+- Tell the concrete story inside the detail page (see [Open Library Scenario](../../docs/scenarios/openlibrary_sampled.md)): one agent corrects `2098` to `2020` while another moves the edition — do both edits survive?
 - Show "Edit Case" only when a real Case package exists, and "View Trace" only when a real Run exists.
 
 ## Code & Data Boundaries

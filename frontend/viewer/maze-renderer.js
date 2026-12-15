@@ -73,8 +73,8 @@ function render(o){
   const warning=failed||i.error||i.statuses?.some(s=>s.tone==='warning'||s.tone==='error');
   const parts=String(i.label||'Record').split(' · '),kinds={model:'Model',file_read:'Read',file_list:'Search',file_write:'Write',file_delete:'Delete',execute:'Command',message_send:'Message',agent_delegate:'Delegate',wait:'Wait'};
   const title=i.cardTitle||(i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0]);
-  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+(i.tools?.length===1?' tool':' tools'):parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
-  const status=i.message?((i.message.consumers?.length||0)+(i.message.consumers?.length===1?' recipient':' recipients')):failed?failed+(failed===1?' failure':' failures'):i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
+  const middle=i.message?(i.message.status||'Unknown'):isCall?(i.tools?.length||0)+(i.tools?.length===1?' tool':' tools'):parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
+  const status=i.message?((i.message.consumers?.length||0)+(i.message.consumers?.length===1?' recipient':' recipients')):failed?failed+(failed===1?' failure':' failures'):i.error?'Tool failed':statuses.includes('Model output truncated')?'Truncated':statuses.includes('Execution interrupted')?'Interrupted':statuses.includes('Message delivered after recovery')?'Recovered':statuses.includes('Completed')?'Completed':statuses[0]||'Unknown';
   const g=el('g',{'class':'record-node overview-node','data-event-id':i.e.event_id||'','aria-pressed':'false'});
   g.append(el('rect',{x:cx,y:cy,width:w,height:h,rx:6,fill:failed||i.error?'#fff0ee':warning?'#fff8e9':i.message?'#edf8f3':'white',stroke:failed||i.error?'#c5716b':warning?'#c79740':'#c9c4bb','stroke-width':1.2}));
   for(const [line,text]of [title,middle,status].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line===0?'overview-title':'overview-label',fill:line===2&&warning?'#a04a35':'#37352f'},lines(text,w-6,1)[0]||''));
@@ -174,7 +174,7 @@ function drawFileLinks(onSelect){
  const rects=[...scene.recordAnchors.values()].map(a=>a.rect).concat(scene.fileEntries.map(f=>f.anchor.rect)),badges=[],badgeNodes=[];
  for(const {file,groups,anchor:hub}of scene.fileEntries)for(const {anchor,operations}of groups){
   const counts=new Map();for(const op of operations){const label=TraceModel.fileOperationLabel(op);counts.set(label,(counts.get(label)||0)+1);}
-  const label=[...counts].map(([name,count])=>name+(count>1?' ×'+count:'')).join(' / '),title=label+' · '+file.path+'（同路径关联，未验证文件版本）';
+  const label=[...counts].map(([name,count])=>name+(count>1?' ×'+count:'')).join(' / '),title=label+' · '+file.path+' (same-path association, file version not verified)';
   const points=messageRoute(anchor.rect,hub.rect,rects),d=roundedRoute(points);
   const path=el('path',{d,fill:'none',stroke:'#287cb9','stroke-width':1.8,'stroke-dasharray':'6 4','stroke-linecap':'round','class':'file-link'});path.append(el('title',{},title));scene.fileLayer.append(path);anchor.node.setAttribute('data-file-linked','true');
   const hit=el('path',{d,fill:'none',stroke:'transparent','stroke-width':12,role:'button',tabindex:0,'aria-label':title,'class':'file-link-hit'});

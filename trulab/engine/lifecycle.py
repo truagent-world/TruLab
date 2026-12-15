@@ -19,13 +19,13 @@ def _exclusive(registry, server_id):
             continue
         other = RunRegistry(path.parent).read()
         if other.get("server_id") == server_id:
-            raise RegistryError(f"server 已被 Run {other['id']} 使用")
+            raise RegistryError(f"server is already used by Run {other['id']}")
 
 
 def _find(client, slug):
     matches = [s for s in client.list_servers() if s.get("slug") == slug and not s.get("deletedAt")]
     if len(matches) > 1:
-        raise RegistryError("server slug 不唯一，拒绝绑定")
+        raise RegistryError("server slug is not unique; refusing to bind")
     return matches[0] if matches else None
 
 
@@ -36,18 +36,18 @@ class WorkspaceCompatibilityError(RegistryError):
 def workspace_channels(client):
     """Inspect backend-owned channels without adopting them into the scenario."""
     if client.list_agents():
-        raise WorkspaceCompatibilityError("后端空间已有额外 Agent，无法保证实验隔离。请使用未启用自动 Agent 的空间。")
+        raise WorkspaceCompatibilityError("Backend workspace already has extra Agents; cannot guarantee experiment isolation. Use a workspace with automatic Agents disabled.")
     channels = [c for c in client.list_channels() if c.get("name") != "all"]
     if any(c.get("type") != "private" or c.get("parentChannelId") or c.get("parentId")
            or c.get("allowExternalAgents") or c.get("allowGuestAgents") for c in channels):
-        raise WorkspaceCompatibilityError("后端空间包含共享频道或已有任务，无法作为新的隔离实验空间。")
+        raise WorkspaceCompatibilityError("Backend workspace contains shared channels or existing tasks; cannot use it as a new isolated experiment workspace.")
     return {c["id"]: {"type": c["type"]} for c in channels}
 
 
 def ensure_server(registry, client, *, create=False):
     state = registry.read()
     if state.get("deleting"):
-        raise RegistryError("Run 正在删除；请重试 delete，不能恢复运行")
+        raise RegistryError("Run is being deleted; retry delete; it cannot resume")
     sid = state.get("server_id")
     if sid:
         _exclusive(registry, sid)
@@ -56,20 +56,20 @@ def ensure_server(registry, client, *, create=False):
             server = scoped.get_server()
         except RaftError as exc:
             if exc.status == 404:
-                raise RegistryError("原 server 不存在或不可访问；拒绝创建替代 server") from exc
+                raise RegistryError("Original server is missing or inaccessible; refusing to create a replacement server") from exc
             raise
         if server["id"] != sid or server.get("slug") != state.get("server_slug"):
-            raise RegistryError("Run 的 server 绑定不一致")
+            raise RegistryError("Run server binding does not match")
         if not state["agents"] and not state["channels"] and not state.get("scenario_initialized"):
             if workspace_channels(scoped) != state.get("backend_channels", {}):
-                raise WorkspaceCompatibilityError("后端空间的初始频道已变化，请创建新的运行；不会自动接管已有对象。")
+                raise WorkspaceCompatibilityError("Backend workspace initial channels changed; create a new Run; existing objects are not adopted automatically.")
         return scoped
     if state["agents"] or state["channels"]:
-        raise RegistryError("旧 Run 尚未绑定 server；请使用 bind <Run> --server <ID>")
+        raise RegistryError("Legacy Run has no bound server; use bind <Run> --server <ID>")
     slug = state.get("server_slug")
     if not slug:
         if not create:
-            raise RegistryError("Run 尚未初始化 server")
+            raise RegistryError("Run has no initialized server")
         slug = "trulab-" + uuid4().hex
         with registry.transaction() as current:
             current["server_slug"] = slug
@@ -102,18 +102,18 @@ def bind_existing(directory, client, server_id):
     try:
         state = registry.read()
         if state.get("server_id") or state.get("server_slug") or state.get("deleting"):
-            raise RegistryError("Run 已有 server 绑定或创建记录，拒绝改绑")
+            raise RegistryError("Run already has a server binding or creation record; refusing to rebind")
         _exclusive(registry, server_id)
         scoped = client.for_server(server_id)
         server = scoped.get_server()
         agents = {a["id"] for a in scoped.list_agents() if not a.get("deletedAt")}
         channels = {c["id"] for c in scoped.list_channels() if c.get("name") != "all"}
         if agents != set(state["agents"]) or channels != set(state["channels"]):
-            raise RegistryError("server 对象与旧 Run 不一致；先拆分共享实验，不能整体绑定")
+            raise RegistryError("Server objects do not match the legacy Run; split shared experiments first; cannot bind as a whole")
         for task in state["tasks"].values():
             channel_id = task.get("channel_id") if isinstance(task, dict) else None
             if channel_id is not None and channel_id not in state["channels"]:
-                raise RegistryError("Task 的 channel_id 不在本 Run 的频道中")
+                raise RegistryError("Task channel_id is not among this Run's channels")
         with registry.transaction() as current:
             current.update(server_id=server_id, server_slug=server["slug"])
     finally:
@@ -123,7 +123,7 @@ def bind_existing(directory, client, server_id):
 def delete_run(directory, client, *, state_dir=Path("state")):
     directory = Path(directory)
     if directory.absolute() != directory.resolve():
-        raise RegistryError("拒绝通过符号链接或路径穿越删除 Run")
+        raise RegistryError("Refusing to delete a Run through a symlink or path traversal")
     registry = RunRegistry(directory)
     registry.acquire_controller()
     try:
@@ -133,7 +133,7 @@ def delete_run(directory, client, *, state_dir=Path("state")):
             server = _find(client, state["server_slug"])
             sid = server["id"] if server else None
         if not sid and (state["agents"] or state["channels"]):
-            raise RegistryError("旧 Run 未绑定 server；拒绝猜测删除范围")
+            raise RegistryError("Legacy Run has no bound server; refusing to guess the deletion scope")
         if sid:
             _exclusive(registry, sid)
             scoped = client.for_server(sid)
@@ -144,7 +144,7 @@ def delete_run(directory, client, *, state_dir=Path("state")):
                     raise
             else:
                 if server.get("slug") != state.get("server_slug"):
-                    raise RegistryError("server 绑定不一致，拒绝删除")
+                    raise RegistryError("Server binding does not match; refusing to delete")
         env = RunEnvironment(directory, state_dir)
         env.ensure_admin()
         with registry.transaction() as current:

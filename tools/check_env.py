@@ -40,7 +40,7 @@ INFO = "info"
 FAIL = "fail"
 
 BADGES = {OK: "[OK]", WARN: "[WARN]", INFO: "[INFO]", FAIL: "[FAIL]"}
-SUMMARY_LABELS = ((OK, "通过"), (WARN, "提醒"), (INFO, "提示"), (FAIL, "失败"))
+SUMMARY_LABELS = ((OK, "passed"), (WARN, "warnings"), (INFO, "info"), (FAIL, "failed"))
 
 
 @dataclass
@@ -63,10 +63,10 @@ def _ensure_root_on_path() -> None:
 def _tcp_probe(host: str, port: int, timeout: float = 0.8) -> Tuple[bool, str]:
     try:
         with socket.create_connection((host, port), timeout=timeout):
-            return True, "可达"
+            return True, "reachable"
     except OSError as exc:
         reason = exc.strerror or exc.__class__.__name__
-        return False, "不可达（%s）" % reason
+        return False, "unreachable (%s)" % reason
 
 
 def _check_python() -> Tuple[str, str, str]:
@@ -76,8 +76,8 @@ def _check_python() -> Tuple[str, str, str]:
     return (
         FAIL,
         version,
-        "需要 Python %d.%d 或更高版本。macOS 可执行 `brew install python@3.12`，"
-        "Debian/Ubuntu 可执行 `sudo apt install python3`，然后用该 Python 重新运行 `./setup.sh`。"
+        "Python %d.%d or higher is required. On macOS run `brew install python@3.12`; "
+        "on Debian/Ubuntu run `sudo apt install python3`, then rerun `./setup.sh` with that Python."
         % MIN_PYTHON,
     )
 
@@ -88,9 +88,9 @@ def _check_sqlite() -> Tuple[str, str, str]:
     except ImportError as exc:  # pragma: no cover - broken interpreter
         return (
             FAIL,
-            "无法导入 sqlite3（%s）" % exc,
-            "当前 Python 未编译或未安装 sqlite3。安装发行版提供的 python3-sqlite3，"
-            "或改用官方 python.org / Homebrew 的完整 Python。",
+            "Cannot import sqlite3 (%s)" % exc,
+            "This Python was built without or does not include sqlite3. Install your distribution's python3-sqlite3 package, "
+            "or use the full Python from python.org or Homebrew.",
         )
     return OK, "SQLite %s" % sqlite3.sqlite_version, ""
 
@@ -105,12 +105,12 @@ def _check_trulab() -> Tuple[str, str, str]:
         except Exception as exc:
             return (
                 FAIL,
-                "无法导入（%s）" % exc,
-                "在仓库根目录执行 `./setup.sh` 创建 .venv，或激活已安装 trulab 的环境后重试。",
+                "Cannot import (%s)" % exc,
+                "Run `./setup.sh` from the repository root to create .venv, or activate an environment with trulab installed and retry.",
             )
     package = Path(trulab.__file__).resolve().parent
     version = getattr(trulab, "__version__", "unknown")
-    return OK, "%s（版本 %s）" % (package, version), ""
+    return OK, "%s (version %s)" % (package, version), ""
 
 
 def _check_git() -> Tuple[str, str, str]:
@@ -119,9 +119,9 @@ def _check_git() -> Tuple[str, str, str]:
         return OK, found, ""
     return (
         WARN,
-        "未找到 git",
-        "安装 git 后可运行 `git` 工作区场景（分支、差异、合并）。"
-        "macOS 执行 `xcode-select --install`；Debian/Ubuntu 执行 `sudo apt install git`。",
+        "git not found",
+        "Install git to run `git` workspace scenarios (branches, diffs, merges). "
+        "On macOS run `xcode-select --install`; on Debian/Ubuntu run `sudo apt install git`.",
     )
 
 
@@ -131,9 +131,9 @@ def _check_zstd() -> Tuple[str, str, str]:
         return OK, found, ""
     return (
         WARN,
-        "未找到 zstd",
-        "`dsh` 运行时需要 zstd。macOS 执行 `brew install zstd`；"
-        "Debian/Ubuntu 执行 `sudo apt install zstd`。仅使用 Pi 或自定义 Agent 时可跳过。",
+        "zstd not found",
+        "The `dsh` runtime requires zstd. On macOS run `brew install zstd`; "
+        "on Debian/Ubuntu run `sudo apt install zstd`. You can skip this when only using Pi or custom Agents.",
     )
 
 
@@ -158,13 +158,13 @@ def _check_runtime() -> Tuple[str, str, str]:
     if pi:
         found.append("pi: %s" % pi)
     if found:
-        return OK, "；".join(found), ""
+        return OK, "; ".join(found), ""
     return (
         WARN,
-        "未找到 dsh 或 pi",
-        "至少安装一个 Agent 运行时：`dsh`（DeepSeek Harness）或 "
-        "`npm install -g @earendil-works/pi-coding-agent`（Pi），"
-        "也可用 `--agent-runtimes` 绑定自有 Agent 命令。",
+        "dsh or pi not found",
+        "Install at least one Agent Runtime: `dsh` (DeepSeek Harness) or "
+        "`npm install -g @earendil-works/pi-coding-agent` (Pi). "
+        "You can also bind a custom Agent command with `--agent-runtimes`.",
     )
 
 
@@ -179,15 +179,15 @@ def _raft_env_path() -> Path:
 def _check_raft() -> Tuple[str, str, str]:
     env_path = _raft_env_path()
     config_ok = env_path.is_file()
-    config_note = "存在" if config_ok else "缺失"
+    config_note = "present" if config_ok else "missing"
     if config_ok:
         try:
             json.loads(env_path.read_text(encoding="utf-8"))
         except Exception:
             config_ok = False
-            config_note = "无法解析"
+            config_note = "unreadable"
     reachable, reach_note = _tcp_probe(RAFT_HOST, RAFT_PORT)
-    detail = "配置 %s（%s）；服务 %s:%d %s" % (
+    detail = "Config %s (%s); service %s:%d %s" % (
         env_path,
         config_note,
         RAFT_HOST,
@@ -199,17 +199,17 @@ def _check_raft() -> Tuple[str, str, str]:
     hints = []
     if not config_ok:
         hints.append(
-            "本机 Raft 凭据尚未就绪：在 raft-source 根目录执行 `./raftdev start trulab`，"
-            "默认生成 %s。" % env_path
+            "Local Raft credentials are not ready: run `./raftdev start trulab` in the raft-source root; "
+            "it generates %s by default." % env_path
         )
     if not reachable:
         hints.append(
-            "启动本地 Raft 协作服务：`./raftdev start trulab`，用 `./raftdev ports trulab` 确认 "
-            "%s:%d 正在监听。" % (RAFT_HOST, RAFT_PORT)
+            "Start the local Raft collaboration service: `./raftdev start trulab`, then confirm with "
+            "`./raftdev ports trulab` that %s:%d is listening." % (RAFT_HOST, RAFT_PORT)
         )
     if reachable and not config_ok:
-        hints.append("服务已可达但凭据文件缺失，请确认上述路径由同一份 Raft 开发环境生成。")
-    hints.append("Web 预览、场景校验与 `scenario` 管理不依赖 Raft；启动实时 Agent 实验前必须就绪。")
+        hints.append("The service is reachable but the credentials file is missing; confirm the path above comes from the same Raft development environment.")
+    hints.append("Web preview, Scenario validation, and `scenario` management do not depend on Raft; it must be ready before starting live Agent experiments.")
     return WARN, detail, "\n".join(hints)
 
 
@@ -231,25 +231,25 @@ def _check_sandbox() -> Tuple[str, str, str]:
         except OSError:
             password_mode = None
     if helper_ready and password_ready:
-        detail = "隔离 helper 已安装且与仓库一致；%s 已保存（mode %04o）" % (
+        detail = "Isolation helper is installed and matches the repository; %s is saved (mode %04o)" % (
             HELPER_PASSWORD,
             password_mode if password_mode is not None else 0,
         )
         if password_mode is not None and password_mode != 0o600:
-            return INFO, detail, "建议收紧权限：`chmod 600 state/admin-password`。"
+            return INFO, detail, "Consider tightening permissions: `chmod 600 state/admin-password`."
         return OK, detail, ""
     parts = [
-        "隔离 helper %s" % ("就绪" if helper_ready else "未安装"),
-        "本机未保存管理员密码" if not password_ready else "已保存管理员密码",
+        "Isolation helper: %s" % ("ready" if helper_ready else "not installed"),
+        "No local admin password saved" if not password_ready else "Local admin password saved",
     ]
     if helper_error:
-        parts.append("检测异常：%s" % helper_error)
+        parts.append("Check error: %s" % helper_error)
     return (
         INFO,
-        "；".join(parts),
-        "Web 临时授权只在启动服务的终端有效，请在 Run 页面查看 Environment。"
-        "如需启动服务，请用 Python 3.11+ 执行 `python3 -m trulab.web --session-admin --port 8766`。"
-        "仅做预览、校验与静态管理时可跳过。",
+        "; ".join(parts),
+        "Web temporary authorization is valid only in the terminal that started the service; check Environment on the Run page. "
+        "To start the service, run `python3 -m trulab.web --session-admin --port 8766` with Python 3.11+. "
+        "You can skip this for preview, validation, and static management only.",
     )
 
 
@@ -258,8 +258,8 @@ def _check_node() -> Tuple[str, str, str]:
     if not found:
         return (
             INFO,
-            "未安装",
-            "仅前端契约测试需要 Node.js；Web UI 与 CLI 运行时不依赖它。",
+            "Not installed",
+            "Node.js is needed only for frontend contract tests; the Web UI and CLI runtime do not depend on it.",
         )
     version = ""
     try:
@@ -273,15 +273,15 @@ def _check_node() -> Tuple[str, str, str]:
 
 
 CHECKS: Sequence[Tuple[str, str, Callable[[], Tuple[str, str, str]], bool, bool]] = (
-    ("python", "Python 版本", _check_python, True, False),
-    ("sqlite", "sqlite3 标准库", _check_sqlite, True, False),
-    ("trulab", "TruLab 可导入", _check_trulab, True, False),
-    ("git", "git 可执行文件", _check_git, False, False),
-    ("zstd", "zstd 可执行文件", _check_zstd, False, False),
-    ("runtime", "Agent 运行时（dsh / pi）", _check_runtime, False, True),
-    ("raft", "本地 Raft 服务", _check_raft, False, True),
-    ("sandbox", "隔离沙盒授权", _check_sandbox, False, True),
-    ("node", "Node.js（可选）", _check_node, False, False),
+    ("python", "Python version", _check_python, True, False),
+    ("sqlite", "sqlite3 standard library", _check_sqlite, True, False),
+    ("trulab", "TruLab importable", _check_trulab, True, False),
+    ("git", "git executable", _check_git, False, False),
+    ("zstd", "zstd executable", _check_zstd, False, False),
+    ("runtime", "Agent Runtime (dsh / pi)", _check_runtime, False, True),
+    ("raft", "Local Raft service", _check_raft, False, True),
+    ("sandbox", "Isolated sandbox authorization", _check_sandbox, False, True),
+    ("node", "Node.js (optional)", _check_node, False, False),
 )
 
 MODE_CHECKS = {
@@ -301,8 +301,8 @@ def run_checks(mode: str) -> List[CheckResult]:
             status, detail, hint = probe()
         except Exception as exc:  # a probe must never abort the report
             status = FAIL if hard else WARN
-            detail = "检查异常：%s" % exc
-            hint = "请提交 issue 或手动确认该项依赖。"
+            detail = "Check error: %s" % exc
+            hint = "Please file an issue or verify this dependency manually."
         results.append(
             CheckResult(
                 check_id=check_id,
@@ -336,25 +336,25 @@ def _counts(results: Sequence[CheckResult]) -> dict:
 
 
 def _summary_line(counts: dict) -> str:
-    parts = ["%d 项%s" % (counts.get(status, 0), label) for status, label in SUMMARY_LABELS]
-    return "汇总：" + " · ".join(parts)
+    parts = ["%d %s" % (counts.get(status, 0), label) for status, label in SUMMARY_LABELS]
+    return "Summary: " + " · ".join(parts)
 
 
 def _next_steps(mode: str) -> List[str]:
     steps = [
-        "启动 Web 前端：./setup.sh --web            # 默认 http://localhost:8766",
-        "启动实时实验前先开 Raft：./raftdev start trulab",
-        "校验场景：trulab validate scenarios/scenario_template --resolved",
-        "浏览全部命令：trulab --help",
+        "Start the Web UI: ./setup.sh --web            # default http://localhost:8766",
+        "Start Raft before live experiments: ./raftdev start trulab",
+        "Validate a Scenario: trulab validate scenarios/scenario_template --resolved",
+        "Browse all commands: trulab --help",
     ]
     if mode == "cli":
-        steps = [step for step in steps if not step.startswith("启动 Web")]
+        steps = [step for step in steps if not step.startswith("Start the Web")]
     return steps
 
 
 def print_report(results: Sequence[CheckResult], mode: str, strict: bool) -> None:
     counts = _counts(results)
-    title = "TruLab 环境与依赖检查"
+    title = "TruLab Environment and Dependency Check"
     meta = "mode=%s · Python %d.%d.%d" % (
         mode,
         sys.version_info[0],
@@ -363,7 +363,7 @@ def print_report(results: Sequence[CheckResult], mode: str, strict: bool) -> Non
     )
     if strict:
         meta += " · strict"
-    print("%s（%s）" % (title, meta))
+    print("%s (%s)" % (title, meta))
     line = "─" * 72
     print(line)
     labels = [result.label for result in results]
@@ -383,14 +383,14 @@ def print_report(results: Sequence[CheckResult], mode: str, strict: bool) -> Non
     flagged = [result for result in results if result.status != OK and result.hint]
     if flagged:
         print("")
-        print("建议的下一步：")
+        print("Suggested next steps:")
         for result in flagged:
             print("  %s %s" % (BADGES[result.status], result.label))
             for hint_line in result.hint.splitlines():
                 print("       %s" % hint_line)
 
     print("")
-    print("常用命令：")
+    print("Common commands:")
     for step in _next_steps(mode):
         print("  - %s" % step)
 
@@ -433,20 +433,20 @@ def resolve_exit_code(results: Sequence[CheckResult], strict: bool) -> int:
 
 def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="检查 TruLab 的 Python 内核前置条件、外部工具与实时运行条件。",
-        epilog="--strict 会把 Raft、Agent 运行时与沙盒授权未就绪视为失败（退出码 1）。",
+        description="Check TruLab Python core prerequisites, external tools, and live-run conditions.",
+        epilog="--strict treats an unready Raft service, Agent Runtime, or sandbox authorization as a failure (exit code 1).",
     )
     parser.add_argument(
         "--mode",
         choices=("all", "web", "cli"),
         default="all",
-        help="检查范围：web/all 含前端测试用的 node 探测，cli 跳过（默认 all）",
+        help="Check scope: web/all include the node probe for frontend tests; cli skips it (default all)",
     )
-    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="实时运行条件（Raft / Agent 运行时 / 沙盒授权）未就绪时以退出码 1 结束",
+        help="Exit with code 1 when live-run conditions (Raft / Agent Runtime / sandbox authorization) are not ready",
     )
     return parser.parse_args(argv)
 
@@ -462,9 +462,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if exit_code != 0:
             print("")
             if args.strict:
-                print("结果：严格模式下仍有实时运行条件未就绪（见上方 [WARN] / [INFO]）。")
+                print("Result: live-run conditions are still not ready in strict mode (see [WARN] / [INFO] above).")
             else:
-                print("结果：核心前置条件未满足，请先完成上方 [FAIL] 项。")
+                print("Result: core prerequisites are not met; resolve the [FAIL] items above first.")
     return exit_code
 
 

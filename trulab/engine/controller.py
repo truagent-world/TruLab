@@ -62,7 +62,7 @@ class RunController:
         runtime: RuntimeConfig | None = None,
     ):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", directory.name):
-            raise RegistryError("Run ID 只允许 1–32 位字母、数字、下划线和短横线")
+            raise RegistryError("Run ID allows only 1–32 letters, digits, underscores, and hyphens")
         self.client, self.harness = client, harness
         self.runtime = runtime or RuntimeConfig()
         self.registry = RunRegistry(directory, create=create)
@@ -158,7 +158,7 @@ class RunController:
         data = state if state is not None else self.registry.read()
         agent = data["agents"].get(aid)
         if not agent:
-            raise RegistryError("Agent 不属于本 Run")
+            raise RegistryError("Agent does not belong to this Run")
         groups = list(agent.get("groups") or [])
         group_names = [data["groups"][gid]["name"] for gid in groups if gid in data.get("groups", {})]
         return {
@@ -174,7 +174,7 @@ class RunController:
         """Run a silent World predicate without refreshing activity timers."""
         gateway = self._ensure_world_loaded()
         if gateway is None:
-            raise RegistryError("当前场景未启用 World，无法执行世界谓词检查")
+            raise RegistryError("The current Scenario has no World enabled; cannot evaluate World predicates")
         if actor is None:
             actor = self._actor_for(None, is_system=True)
         return gateway.check(actor, op, params or {}, task=task)
@@ -182,7 +182,7 @@ class RunController:
     def dispatch_world(self, aid, op, params=None, *, is_system=False):
         gateway = self._ensure_world_loaded()
         if gateway is None:
-            raise RegistryError("当前场景未启用服务型资源工具")
+            raise RegistryError("The current Scenario has no service resource tools enabled")
         self._last_activity_at = time.monotonic()
         actor = self._actor_for(aid, is_system=is_system)
         try:
@@ -297,17 +297,17 @@ class RunController:
             if record.get("uid") == uid and aid in self.registry.read()["agents"]
         ]
         if len(matches) != 1:
-            raise RegistryError("这个进程身份不是本 Run 的 Agent")
+            raise RegistryError("This process identity is not an Agent in this Run")
         return matches[0]
 
     def require_member(self, aid, cid):
         state = self.registry.read()
         if aid not in state["agents"] or cid not in state["channels"]:
-            raise RegistryError("Agent/Channel 不属于本 Run")
+            raise RegistryError("Agent/Channel does not belong to this Run")
         if aid not in self._desired_channel_members(state, cid):
-            raise RegistryError("不是 Channel 的显式成员或绑定 Group 成员")
+            raise RegistryError("Not an explicit Channel member or a member of a bound Group")
         if aid not in self._raft_member_ids(cid):
-            raise RegistryError("只有 Channel 成员可以访问或操作")
+            raise RegistryError("Only Channel members can access or operate on this Channel")
 
     def _tool_target(self, aid, value):
         return tool_router.tool_target(self, aid, value)
@@ -335,7 +335,7 @@ class RunController:
     def tool_dispatch(self, aid, request):
         with self._agent_locks[aid]:
             if aid in self._interrupted_agents or not self.registry.read()["agents"][aid].get("enabled", True):
-                raise RegistryError("Agent 已暂停")
+                raise RegistryError("Agent is paused")
         with self.observer.world_scope(aid) if request.get("action") == "world" else nullcontext():
             return tool_router.tool_dispatch(self, aid, request)
 
@@ -362,7 +362,7 @@ class RunController:
                 raft_matches = [key for key, item in items.items() if item.get("raft_name") == candidate]
                 if len(raft_matches) == 1:
                     return raft_matches[0]
-        raise RegistryError(f"找不到唯一的 {bucket}: {name}")
+        raise RegistryError(f"Cannot find a unique {bucket}: {name}")
 
     def _server_name(self, kind, name):
         safe = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:23] or kind
@@ -382,11 +382,11 @@ class RunController:
 
     def _check_turn(self, aid):
         if aid in self._interrupted_agents:
-            raise HarnessStopped("Agent 回合已中断", reason="cancelled")
+            raise HarnessStopped("Agent turn was interrupted", reason="cancelled")
 
     def create_agent(self, name, role="", api_key=None, *, enabled=True):
         if any(agent["name"] == name for agent in self.registry.read()["agents"].values()):
-            raise RegistryError("已有同名 Agent")
+            raise RegistryError("An Agent with this name already exists")
         agent = self.client.create_agent(
             self._server_name("agent", name),
             description=f"TruLab run:{self.registry.directory.name}",
@@ -445,7 +445,7 @@ class RunController:
         def take(token):
             nonlocal wildcard
             if not isinstance(token, str) or not token.strip():
-                raise RegistryError("Channel 成员选择器必须是非空字符串")
+                raise RegistryError("Channel member selector must be a non-empty string")
             token = token.strip()
             if token in state["groups"]:
                 add_group(token)
@@ -488,21 +488,21 @@ class RunController:
         topic=None,
     ):
         if not isinstance(name, str) or not name.strip():
-            raise RegistryError("Channel 名称不能为空")
+            raise RegistryError("Channel name cannot be empty")
         name = name.strip()
         if kind not in {"collab", "task"}:
-            raise RegistryError("Channel kind 必须是 collab 或 task")
+            raise RegistryError("Channel kind must be collab or task")
         if adhoc and kind != "collab":
-            raise RegistryError("临时频道只能是协作频道")
+            raise RegistryError("Ad-hoc channels must be collaboration channels")
         if wake_mode not in {"all", "mention_only", "none"}:
-            raise RegistryError("Channel wake_mode 必须是 all、mention_only 或 none")
+            raise RegistryError("Channel wake_mode must be all, mention_only, or none")
         if topic is not None:
             if not isinstance(topic, str):
-                raise RegistryError("Channel topic 必须是字符串")
+                raise RegistryError("Channel topic must be a string")
             topic = topic.strip()[:200] or None
         state = self.registry.read()
         if any(channel.get("name") == name for channel in state["channels"].values() if isinstance(channel, dict)):
-            raise RegistryError("已有同名 Channel")
+            raise RegistryError("A Channel with this name already exists")
         wildcard, selectors, norm_groups, norm_agents = self._resolve_binding(state, members, groups, agents)
         raft_requested = self._server_name("channel", name)
         kwargs = {
@@ -538,7 +538,7 @@ class RunController:
 
     def create_group(self, name):
         if not isinstance(name, str) or not name.strip():
-            raise RegistryError("Group 名称不能为空")
+            raise RegistryError("Group name cannot be empty")
         existing = next((gid for gid, group in self.registry.read()["groups"].items() if group["name"] == name), None)
         if existing is not None:
             return existing
@@ -592,14 +592,14 @@ class RunController:
     def set_member(self, aid, cid, joined):
         state = self.registry.read()
         if aid not in state["agents"] or cid not in state["channels"]:
-            raise RegistryError("Agent/Channel 不属于本 Run")
+            raise RegistryError("Agent/Channel does not belong to this Run")
         channel = state["channels"][cid]
         if not joined:
             if channel.get("wildcard") or "*" in (channel.get("members_selectors") or ()):
-                raise RegistryError("全员频道不能单独移除成员")
+                raise RegistryError("Cannot remove an individual member from an all-members Channel")
             bound = set(channel.get("groups") or [])
             if bound & set(state["agents"][aid].get("groups") or []):
-                raise RegistryError("该 Agent 通过绑定 Group 拥有此 Channel 权限；请用 leave 从对应 Group 移除")
+                raise RegistryError("This Agent has access to this Channel through a bound Group; remove it from that Group with leave")
         with self.registry.transaction() as data:
             agents_list = data["channels"][cid].setdefault("agents", [])
             if joined and aid not in agents_list:
@@ -611,7 +611,7 @@ class RunController:
     def join_group(self, aid, gid):
         state = self.registry.read()
         if aid not in state["agents"] or gid not in state["groups"]:
-            raise RegistryError("Agent 或 Group 不属于本 Run")
+            raise RegistryError("Agent or Group does not belong to this Run")
         with self.registry.transaction() as data:
             data["operations"][f"join:{aid}:{gid}"] = {"kind": "join_group", "agent": aid, "group": gid}
             if gid not in data["agents"][aid]["groups"]:
@@ -628,7 +628,7 @@ class RunController:
     def leave_group(self, aid, gid):
         state = self.registry.read()
         if aid not in state["agents"] or gid not in state["groups"]:
-            raise RegistryError("Agent 或 Group 不属于本 Run")
+            raise RegistryError("Agent or Group does not belong to this Run")
         self.env.stop_agent(aid)
         with self.registry.transaction() as data:
             data["operations"][f"leave:{aid}:{gid}"] = {"kind": "leave_group", "agent": aid, "group": gid}
@@ -684,10 +684,10 @@ class RunController:
     def target(self, target_id=None):
         tid = target_id or self.current
         if not tid:
-            raise RegistryError("先 use 频道")
+            raise RegistryError("Use a channel first with use")
         state = self.registry.read()
         if tid not in state["channels"]:
-            raise RegistryError("目标不属于本 Run")
+            raise RegistryError("Target does not belong to this Run")
         return self._channel_target(tid, state["channels"][tid]), tid
 
     def _channel_target(self, tid, stored):
@@ -713,7 +713,7 @@ class RunController:
         with self.registry.channel_lock(task_id=target["task_id"], channel_id=target["id"]):
             channel = self.registry.read()["channels"][target["id"]]
             if is_archived(target) or is_archived(channel):
-                raise RegistryError("目标已归档，只读")
+                raise RegistryError("Target is archived and read-only")
             yield channel
 
     def board(self):
@@ -1061,7 +1061,7 @@ class RunController:
             name = self.registry.read()["agents"][aid]["name"]
         except Exception:
             name = aid
-        self._note(f"{name} → {cid}: {pending['body'] or '(无需公开回复)'}")
+        self._note(f"{name} → {cid}: {pending['body'] or '(no public reply needed)'}")
 
     def _readonly_workspace_dirs(self, actor):
         gateway = self._ensure_world_loaded()
@@ -1400,7 +1400,7 @@ class RunController:
         if not opened:
             return
         if not self.runtime_ready(aid):
-            raise RegistryError("领取检查需要已就绪的 Agent runtime")
+            raise RegistryError("Claim check requires a ready Agent Runtime")
         fsm = self.tasks.machine(state)
         prompt = build_claim_prompt(self, aid, state, opened=opened, fsm=fsm)
         progress = self.registry.progress(aid, CLAIM_TARGET_ID)

@@ -1,15 +1,15 @@
-# 计算建模、脚本复现与集群作业规范
+# Computational modeling, script reproduction, and cluster job guidelines
 
-## 1. 可复现实验脚本规范
-- 所有正式分析、特征选择、建模与预测脚本请保存于 `submissions` 文件集合（先在私有 sandbox 运行，再 `world file.upload`）（例如 `study01_eda.py`、`study02_sar.py`、`study03_backward_fs.py`、`study04_rf_model.py`），并保持**完全离线可运行**（输入路径指向 `workspaces_ro/dkpes/`，输出写入 `submissions` 文件集合（先在私有 sandbox 运行，再 `world file.upload`））。
-- 请在脚本开头检查本地已安装的 Python 科学计算库（优先使用 `pandas`/`numpy`/`scipy`/`scikit-learn`/`matplotlib`；若某些可选库如 `mlxtend` 或 `matplotlib` 未安装，请采用等价的 `scikit-learn` / 标准库实现并输出结构化 JSON/CSV/Markdown 结果表，确保脚本真实跑通且可被同事直接复现）。
-- 所有随机过程（如分层交叉验证、Random Forest 训练）请固定 `random_state` 并把超参数与折间均值/标准差写入输出摘要及 `world log_experiment` 的 `metrics` 字段。
+## 1. Reproducible experiment script guidelines
+- Save all formal analysis, feature selection, modeling, and prediction scripts in the `submissions` file collection (run in the private sandbox first, then `world file.upload`) (for example `study01_eda.py`, `study02_sar.py`, `study03_backward_fs.py`, `study04_rf_model.py`), and keep them **fully runnable offline** (input paths point to `workspaces_ro/dkpes/`, outputs are written to the `submissions` file collection (run in the private sandbox first, then `world file.upload`)).
+- At the top of scripts, check locally installed Python scientific computing libraries (prefer `pandas`/`numpy`/`scipy`/`scikit-learn`/`matplotlib`; if optional libraries such as `mlxtend` or `matplotlib` are not installed, use equivalent `scikit-learn` / standard-library implementations and output structured JSON/CSV/Markdown result tables, ensuring the script actually runs and can be reproduced directly by colleagues).
+- Fix `random_state` for all stochastic processes (such as stratified cross-validation and Random Forest training), and record hyperparameters and cross-fold means/standard deviations in the output summary and the `metrics` field of `world log_experiment`.
 
-## 2. 特征预处理与防泄露提示
-- 建模特征矩阵应显式剔除 `index`、`Signal-inhibition` 与字符串列 `ShapeQuery`。
-- 逻辑回归等尺度敏感模型须在交叉验证折内执行特征标准化（如 `Pipeline([StandardScaler, LogisticRegression])`）；随机森林等树模型建议做不同特征子集（全特征 vs 仅 11 官能团 vs `STUDY-03` 筛选特征）的对照消融实验。
-- `STUDY-04` 留出测试集预测结果请输出为 文件 `dkpes_test_pred.csv`（经 `world file.upload` 提交到 `submissions`），包含 `index` 与预测的活性类别/概率列。
+## 2. Feature preprocessing and leakage prevention tips
+- The modeling feature matrix should explicitly exclude `index`, `Signal-inhibition`, and the string column `ShapeQuery`.
+- Scale-sensitive models such as logistic regression must standardize features inside the cross-validation folds (e.g. `Pipeline([StandardScaler, LogisticRegression])`); tree models such as random forests should run comparative ablation experiments with different feature subsets (all features vs. only the 11 functional groups vs. `STUDY-03` selected features).
+- Output the `STUDY-04` held-out test set predictions as the file `dkpes_test_pred.csv` (submitted to `submissions` via `world file.upload`), including `index` and the predicted activity class/probability columns.
 
-## 3. 算力集群使用与交叉复核
-- 特征选择、网格搜索与多模型交叉验证请向 `MODEL_COMPUTE` 预约槽位（一般每次 2 槽位）；轻量统计与复核运行向 `CPU_ANALYTICS` 预约 1–2 槽位。
-- 运行完成并登记 `world log_experiment` 后立即 `world release_compute` 释放槽位；收到同事复核请求时，独立重新执行其脚本并核对指标一致后调用 `world verify_experiment`。
+## 3. Compute cluster usage and cross-verification
+- For feature selection, grid search, and multi-model cross-validation, reserve slots from `MODEL_COMPUTE` (typically 2 slots per run); for lightweight statistics and verification runs, reserve 1–2 slots from `CPU_ANALYTICS`.
+- After a run completes and `world log_experiment` is logged, immediately call `world release_compute` to release slots; when receiving a colleague's verification request, independently re-run their script, confirm the metrics match, and call `world verify_experiment`.

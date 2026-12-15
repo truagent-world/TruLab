@@ -255,35 +255,35 @@ def _sdk_subclasses(tree: ast.AST, symbols: _SdkSymbols) -> list[ast.ClassDef]:
 def _check_imports(tree: ast.AST) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and int(node.level or 0) > 0:
-            _fail(f"world/handler.py 禁止相对导入 (第 {node.lineno} 行)")
+            _fail(f"world/handler.py must not use relative imports (line {node.lineno})")
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if not world_import_allowed(alias.name):
-                    _fail(f"world/handler.py 禁止导入 {alias.name} (第 {node.lineno} 行)")
+                    _fail(f"world/handler.py must not import {alias.name} (line {node.lineno})")
         elif isinstance(node, ast.ImportFrom) and int(node.level or 0) == 0:
             module = node.module or ""
             if not module or not world_import_allowed(module):
-                _fail(f"world/handler.py 禁止导入 {module or '(empty)'} (第 {node.lineno} 行)")
+                _fail(f"world/handler.py must not import {module or '(empty)'} (line {node.lineno})")
 
 
 def _check_forbidden_nodes(tree: ast.AST, symbols: _SdkSymbols | None = None) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in _FORBIDDEN_BUILTINS:
-            _fail(f"world/handler.py 禁止使用 {node.id} (第 {node.lineno} 行)")
+            _fail(f"world/handler.py must not use {node.id} (line {node.lineno})")
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             if node.func.id in _FORBIDDEN_BUILTINS:
-                _fail(f"world/handler.py 禁止调用 {node.func.id} (第 {node.lineno} 行)")
+                _fail(f"world/handler.py must not call {node.func.id} (line {node.lineno})")
             if node.func.id == "type" and len(node.args) >= 3:
-                _fail(f"world/handler.py 禁止三参数 type() 动态建类 (第 {node.lineno} 行)")
+                _fail(f"world/handler.py must not create classes dynamically with three-argument type() (line {node.lineno})")
         if isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_ATTRS:
-            _fail(f"world/handler.py 禁止访问 {node.attr} (第 {node.lineno} 行)")
+            _fail(f"world/handler.py must not access {node.attr} (line {node.lineno})")
         if isinstance(node, ast.AsyncFunctionDef) and symbols is not None:
             for dec in node.decorator_list:
                 parsed = _decorator_kind(dec, symbols)
                 if parsed is None:
                     continue
                 kind, _call = parsed
-                _fail(f"world/handler.py 禁止使用 async def 声明 @{kind} 操作 {node.name} (第 {node.lineno} 行)")
+                _fail(f"world/handler.py must not declare @{kind} operation {node.name} as async def (line {node.lineno})")
 
 
 def _decorator_kind(dec: ast.AST, symbols: _SdkSymbols) -> tuple[str, ast.Call | None] | None:
@@ -310,7 +310,7 @@ def _kw_str(call: ast.Call | None, name: str, *, strict_literal: bool = False) -
                 return None
             value = _const_str(kw.value)
             if value is None and strict_literal:
-                _fail(f"world/handler.py 装饰器参数 {name} 必须是字符串字面量 (第 {kw.value.lineno} 行)")
+                _fail(f"world/handler.py decorator argument {name} must be a string literal (line {kw.value.lineno})")
             return value
     return None
 
@@ -453,7 +453,7 @@ def _check_op_task_params(func: ast.FunctionDef, *, kind: str, op_name: str) -> 
             continue
         is_task, _nullable = _annotation_task_info(arg.annotation)
         if is_task:
-            _fail(f"world/handler.py 操作 {op_name} 不能使用 TaskView (第 {arg.lineno} 行)")
+            _fail(f"world/handler.py operation {op_name} must not use TaskView (line {arg.lineno})")
         is_actor = arg.arg == "actor" or _annotation_is_actor(arg.annotation)
         if kind == "action" and arg.arg == "dry_run":
             continue
@@ -475,16 +475,16 @@ def _check_removed_apis(tree: ast.AST) -> None:
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
             if node.attr in {"docs", "tasks"}:
                 _fail(
-                    f"world/handler.py 禁止使用 self.{node.attr} (第 {node.lineno} 行)；请改用 self.files 或 self.workspaces"
+                    f"world/handler.py must not use self.{node.attr} (line {node.lineno}); use self.files or self.workspaces instead"
                 )
         if isinstance(node, ast.Name) and node.id == "TaskView":
-            _fail(f"world/handler.py 禁止使用 TaskView (第 {node.lineno} 行)")
+            _fail(f"world/handler.py must not use TaskView (line {node.lineno})")
         if isinstance(node, ast.Attribute) and node.attr == "TaskView":
-            _fail(f"world/handler.py 禁止使用 TaskView (第 {node.lineno} 行)")
+            _fail(f"world/handler.py must not use TaskView (line {node.lineno})")
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 if alias.name == "TaskView" or alias.asname == "TaskView" or alias.name.endswith(".TaskView"):
-                    _fail(f"world/handler.py 禁止导入 TaskView (第 {node.lineno} 行)")
+                    _fail(f"world/handler.py must not import TaskView (line {node.lineno})")
 
 
 def _collect_members(
@@ -508,14 +508,14 @@ def _collect_members(
                 continue
             op_kinds = [item for item in found if item[0] != "invariant"]
             if len(op_kinds) > 1:
-                _fail(f"world/handler.py 方法 {stmt.name} 不能同时标记多个操作装饰器 (第 {stmt.lineno} 行)")
+                _fail(f"world/handler.py method {stmt.name} must not be marked with multiple operation decorators (line {stmt.lineno})")
             if op_kinds:
                 kind, call, lineno = op_kinds[0]
                 op_name = _kw_str(call, "name", strict_literal=True) or stmt.name
                 if op_name == "help" or not OP_NAME_RE.fullmatch(op_name):
-                    _fail(f"world/handler.py 操作名不合法: {op_name} (第 {lineno} 行)")
+                    _fail(f"world/handler.py has an invalid operation name: {op_name} (line {lineno})")
                 if op_name in ops:
-                    _fail(f"world/handler.py 操作名重复: {op_name} (第 {lineno} 行)")
+                    _fail(f"world/handler.py has a duplicate operation name: {op_name} (line {lineno})")
                 roles_node = None
                 roles_explicit = False
                 if call is not None:
@@ -554,12 +554,12 @@ def _assignment(stmt: ast.stmt) -> tuple[str, str, int] | None:
     if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
         value = _const_str(stmt.value)
         if value is None:
-            _fail(f"world/handler.py 上下文常量必须是字符串 (第 {stmt.lineno} 行)")
+            _fail(f"world/handler.py context constants must be strings (line {stmt.lineno})")
         return stmt.targets[0].id, value, stmt.lineno
     if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
         value = _const_str(stmt.value)
         if value is None:
-            _fail(f"world/handler.py 上下文常量必须是字符串 (第 {stmt.lineno} 行)")
+            _fail(f"world/handler.py context constants must be strings (line {stmt.lineno})")
         return stmt.target.id, value, stmt.lineno
     return None
 
@@ -570,7 +570,7 @@ def _parse_constant_classes(tree: ast.AST) -> dict[str, Any]:
         if not isinstance(node, ast.ClassDef) or node.name not in _CONSTANT_CLASSES:
             continue
         if node.name in parsed:
-            _fail(f"world/handler.py 重复的上下文类 {node.name} (第 {node.lineno} 行)")
+            _fail(f"world/handler.py has a duplicate context class {node.name} (line {node.lineno})")
         if node.name == "Columns":
             nested: dict[str, dict[str, tuple[str, int]]] = {}
             for stmt in node.body:
@@ -591,7 +591,7 @@ def _parse_constant_classes(tree: ast.AST) -> dict[str, Any]:
                 if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
                 if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
-                    _fail(f"world/handler.py Columns 必须使用嵌套类声明列常量 (第 {stmt.lineno} 行)")
+                    _fail(f"world/handler.py Columns must declare column constants in nested classes (line {stmt.lineno})")
             parsed[node.name] = nested
             continue
         values: dict[str, tuple[str, int]] = {}
@@ -610,7 +610,7 @@ def _parse_constant_classes(tree: ast.AST) -> dict[str, Any]:
 def _selector_parts(value: str, *, expect: str, label: str, lineno: int) -> str:
     kind, sep, name = value.partition(":")
     if not sep or kind != expect or not name:
-        _fail(f"world/handler.py {label} 选择器格式不合法: {value!r} (第 {lineno} 行)")
+        _fail(f"world/handler.py {label} has an invalid selector format: {value!r} (line {lineno})")
     return name
 
 
@@ -652,21 +652,21 @@ def _check_constants(
     for const, (value, lineno) in (constants.get("Groups") or {}).items():
         group_name = _selector_parts(value, expect="group", label=f"Groups.{const}", lineno=lineno)
         if groups is not None and group_name not in groups:
-            _fail(f"world/handler.py Groups.{const} 引用了未知 Group: {group_name} (第 {lineno} 行)")
+            _fail(f"world/handler.py Groups.{const} references an unknown Group: {group_name} (line {lineno})")
     for const, (value, lineno) in (constants.get("Agents") or {}).items():
         agent_name = _selector_parts(value, expect="agent", label=f"Agents.{const}", lineno=lineno)
         if agent_names is not None and agent_name not in agent_names:
-            _fail(f"world/handler.py Agents.{const} 引用了未知 Agent: {agent_name} (第 {lineno} 行)")
+            _fail(f"world/handler.py Agents.{const} references an unknown Agent: {agent_name} (line {lineno})")
     tables: dict[str, tuple[str, int]] = constants.get("Tables") or {}
     if schema is not None:
         for const, (value, lineno) in tables.items():
             if value not in schema:
-                _fail(f"world/handler.py Tables.{const} 引用了不存在的表: {value} (第 {lineno} 行)")
+                _fail(f"world/handler.py Tables.{const} references a nonexistent table: {value} (line {lineno})")
     columns: dict[str, dict[str, tuple[str, int]]] = constants.get("Columns") or {}
     for table_const, col_map in columns.items():
         table_entry = tables.get(table_const)
         if table_entry is None:
-            _fail(f"world/handler.py Columns.{table_const} 没有对应的 Tables.{table_const} 常量")
+            _fail(f"world/handler.py Columns.{table_const} has no corresponding Tables.{table_const} constant")
         table_name = table_entry[0]
         if schema is None:
             continue
@@ -676,26 +676,26 @@ def _check_constants(
         for col_const, (col_name, lineno) in col_map.items():
             if col_name not in known_cols:
                 _fail(
-                    f"world/handler.py Columns.{table_const}.{col_const} 引用了表 {table_name} 中不存在的列: {col_name} (第 {lineno} 行)"
+                    f"world/handler.py Columns.{table_const}.{col_const} references a nonexistent column in table {table_name}: {col_name} (line {lineno})"
                 )
     files = world_cfg.get("files") if isinstance(world_cfg.get("files"), dict) else {}
     items = set((files.get("items") or {}).keys()) if isinstance(files, dict) else set()
     collections = set((files.get("collections") or {}).keys()) if isinstance(files, dict) else set()
     for const, (value, lineno) in (constants.get("Files") or {}).items():
         if value not in items:
-            _fail(f"world/handler.py Files.{const} 引用了不存在的文件: {value} (第 {lineno} 行)")
+            _fail(f"world/handler.py Files.{const} references a nonexistent file: {value} (line {lineno})")
     for const, (value, lineno) in (constants.get("FileCollections") or {}).items():
         if value not in collections:
-            _fail(f"world/handler.py FileCollections.{const} 引用了不存在的文件集合: {value} (第 {lineno} 行)")
+            _fail(f"world/handler.py FileCollections.{const} references a nonexistent file collection: {value} (line {lineno})")
     workspaces = world_cfg.get("workspaces") if isinstance(world_cfg.get("workspaces"), dict) else {}
     workspace_ids = set(workspaces.keys()) if isinstance(workspaces, dict) else set()
     for const, (value, lineno) in (constants.get("Workspaces") or {}).items():
         if value not in workspace_ids:
-            _fail(f"world/handler.py Workspaces.{const} 引用了不存在的工作区: {value} (第 {lineno} 行)")
+            _fail(f"world/handler.py Workspaces.{const} references a nonexistent workspace: {value} (line {lineno})")
     if channel_names is not None:
         for const, (value, lineno) in (constants.get("Channels") or {}).items():
             if value not in channel_names:
-                _fail(f"world/handler.py Channels.{const} 引用了未知 Channel: {value} (第 {lineno} 行)")
+                _fail(f"world/handler.py Channels.{const} references an unknown Channel: {value} (line {lineno})")
 
 
 def _check_constant_references(tree: ast.AST, constants: dict[str, Any]) -> None:
@@ -710,12 +710,12 @@ def _check_constant_references(tree: ast.AST, constants: dict[str, Any]) -> None
             if cls_name in flat_classes and cls_name in constants:
                 if node.attr not in constants[cls_name]:
                     _fail(
-                        f"world/handler.py 引用了未定义的常量 {cls_name}.{node.attr} (第 {node.lineno} 行)"
+                        f"world/handler.py references undefined constant {cls_name}.{node.attr} (line {node.lineno})"
                     )
             elif cls_name == "Columns" and columns_map is not None:
                 if node.attr not in columns_map:
                     _fail(
-                        f"world/handler.py 引用了未定义的表列常量 Columns.{node.attr} (第 {node.lineno} 行)"
+                        f"world/handler.py references undefined table-column constant Columns.{node.attr} (line {node.lineno})"
                     )
         elif (
             isinstance(node.value, ast.Attribute)
@@ -726,11 +726,11 @@ def _check_constant_references(tree: ast.AST, constants: dict[str, Any]) -> None
             table_const = node.value.attr
             if table_const not in columns_map:
                 _fail(
-                    f"world/handler.py 引用了未定义的表列常量 Columns.{table_const} (第 {node.lineno} 行)"
+                    f"world/handler.py references undefined table-column constant Columns.{table_const} (line {node.lineno})"
                 )
             if node.attr not in columns_map[table_const]:
                 _fail(
-                    f"world/handler.py 引用了未定义的列常量 Columns.{table_const}.{node.attr} (第 {node.lineno} 行)"
+                    f"world/handler.py references undefined column constant Columns.{table_const}.{node.attr} (line {node.lineno})"
                 )
 
 
@@ -739,14 +739,14 @@ def _resolve_role(node: ast.AST, constants: dict[str, Any]) -> str:
     if text is not None:
         return text
     if isinstance(node, ast.Constant) and node.value is None:
-        _fail(f"world/handler.py roles 含有空选择器 (第 {node.lineno} 行)")
+        _fail(f"world/handler.py roles contain an empty selector (line {node.lineno})")
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in {"Groups", "Agents"}:
         table = constants.get(node.value.id) or {}
         entry = table.get(node.attr)
         if entry is None:
-            _fail(f"world/handler.py 引用了未定义的常量 {node.value.id}.{node.attr} (第 {node.lineno} 行)")
+            _fail(f"world/handler.py references undefined constant {node.value.id}.{node.attr} (line {node.lineno})")
         return entry[0]
-    _fail(f"world/handler.py roles 必须是字符串或 Groups/Agents 常量 (第 {getattr(node, 'lineno', 0)} 行)")
+    _fail(f"world/handler.py roles must be strings or Groups/Agents constants (line {getattr(node, 'lineno', 0)})")
     return ""
 
 
@@ -754,11 +754,11 @@ def _resolve_roles(node: ast.AST, constants: dict[str, Any]) -> list[str] | None
     if isinstance(node, ast.Constant) and node.value is None:
         return None
     if not isinstance(node, (ast.List, ast.Tuple)):
-        _fail(f"world/handler.py roles 必须是字符串列表 (第 {getattr(node, 'lineno', 0)} 行)")
+        _fail(f"world/handler.py roles must be a list of strings (line {getattr(node, 'lineno', 0)})")
     resolved: list[str] = []
     for elt in node.elts:
         if isinstance(elt, ast.Starred):
-            _fail(f"world/handler.py roles 必须是静态字符串列表 (第 {elt.lineno} 行)")
+            _fail(f"world/handler.py roles must be a static list of strings (line {elt.lineno})")
         resolved.append(_resolve_role(elt, constants))
     return resolved
 
@@ -778,7 +778,7 @@ def _check_role_selectors(
         selectors,
         groups=groups,
         agent_names=agent_names,
-        label=f"world/handler.py {label} (第 {lineno} 行)",
+        label=f"world/handler.py {label} (line {lineno})",
     )
 
 
@@ -798,7 +798,7 @@ def _check_op_collisions(ops: dict[str, dict[str, Any]], *, external_namespaces:
         lineno = spec["lineno"]
         head, sep, _rest = op_name.partition(".")
         if op_name in external_namespaces or (sep and head in external_namespaces):
-            _fail(f"world/handler.py 操作名与保留命名空间冲突: {op_name} (第 {lineno} 行)")
+            _fail(f"world/handler.py operation name conflicts with a reserved namespace: {op_name} (line {lineno})")
 
 
 def _referenced_guard_op(guard: Any) -> str | None:
@@ -832,9 +832,9 @@ def _check_cross_config(
             continue
         spec = ops.get(op_name)
         if spec is None:
-            _fail(f"task_machine.guard 引用了未定义的世界操作: {op_name}")
+            _fail(f"task_machine.guard references an undefined world operation: {op_name}")
         if spec["kind"] == "action" or spec["kind"] not in {"guard", "query"}:
-            _fail(f"task_machine.guard 不能引用写操作 {op_name}，请改用 @guard 或 @query")
+            _fail(f"task_machine.guard must not reference write operation {op_name}; use @guard or @query instead")
     for event in events or []:
         if not isinstance(event, dict):
             continue
@@ -845,11 +845,11 @@ def _check_cross_config(
             if isinstance(op_name, str) and not _is_external_op(op_name, external_namespaces):
                 spec = ops.get(op_name)
                 if spec is None:
-                    _fail(f"events.{event_id} 的 trigger 引用了未定义的世界操作: {op_name}")
+                    _fail(f"events.{event_id} trigger references an undefined world operation: {op_name}")
                 if spec["kind"] not in {"guard", "query"}:
-                    _fail(f"events.{event_id} 的 trigger 不能引用写操作 {op_name}，请改用 @guard 或 @query")
+                    _fail(f"events.{event_id} trigger must not reference write operation {op_name}; use @guard or @query instead")
                 if spec.get("requires_task"):
-                    _fail(f"events.{event_id} 的 trigger 不能引用需要额外上下文的 @guard {op_name}")
+                    _fail(f"events.{event_id} trigger must not reference @guard {op_name} because it requires extra context")
         for action in event.get("actions") or []:
             if not isinstance(action, dict) or action.get("type") != "world_call":
                 continue
@@ -858,11 +858,11 @@ def _check_cross_config(
                 continue
             spec = ops.get(op_name)
             if spec is None:
-                _fail(f"events.{event_id} 的 world_call 引用了未定义的世界操作: {op_name}")
+                _fail(f"events.{event_id} world_call references an undefined world operation: {op_name}")
             roles = spec.get("roles")
             if roles is not None and "system" not in roles:
                 _fail(
-                    f"events.{event_id} 的 world_call 引用了 {op_name}，请在装饰器 roles 中显式包含 'system' 或省略 roles"
+                    f"events.{event_id} world_call references {op_name}; explicitly include 'system' in the decorator roles or omit roles"
                 )
 
 
@@ -1018,12 +1018,12 @@ def _run_smoke(
                 cwd=str(smoke_run_dir),
             )
         except subprocess.TimeoutExpired as exc:
-            raise RegistryError("world/handler.py 隔离冒烟校验超时 (>5s)，可能存在死循环或阻塞 I/O") from exc
+            raise RegistryError("world/handler.py isolated smoke check timed out (>5s); an infinite loop or blocking I/O is likely") from exc
     if proc.returncode != 0:
-        _fail(f"world/handler.py 隔离冒烟校验失败: {_smoke_error(proc)}")
+        _fail(f"world/handler.py isolated smoke check failed: {_smoke_error(proc)}")
     data = _json_line(proc.stdout)
     if not data or data.get("ok") is not True:
-        _fail(f"world/handler.py 隔离冒烟校验失败: {_smoke_error(proc)}")
+        _fail(f"world/handler.py isolated smoke check failed: {_smoke_error(proc)}")
     return {
         "ok": True,
         "checked_actors": int(data.get("checked_actors") or 0),
@@ -1059,31 +1059,31 @@ def validate_handler_file(
     try:
         info = handler_path.lstat()
     except OSError as exc:
-        _fail(f"无法读取 world/handler.py: {exc}")
+        _fail(f"Cannot read world/handler.py: {exc}")
     if stat.S_ISLNK(info.st_mode):
-        _fail("world/handler.py 不能是符号链接")
+        _fail("world/handler.py must not be a symbolic link")
     if not stat.S_ISREG(info.st_mode):
-        _fail("world/handler.py 必须是普通文件")
+        _fail("world/handler.py must be a regular file")
     if info.st_size > MAX_HANDLER_BYTES:
-        _fail(f"world/handler.py 超过大小上限 {MAX_HANDLER_BYTES} 字节")
+        _fail(f"world/handler.py exceeds the size limit of {MAX_HANDLER_BYTES} bytes")
     try:
         source = handler_path.read_text(encoding="utf-8")
     except UnicodeError as exc:
-        _fail(f"world/handler.py 不是有效 UTF-8: {exc}")
+        _fail(f"world/handler.py is not valid UTF-8: {exc}")
     except OSError as exc:
-        _fail(f"无法读取 world/handler.py: {exc}")
+        _fail(f"Cannot read world/handler.py: {exc}")
     try:
         tree = ast.parse(source, filename=str(handler_path))
     except SyntaxError as exc:
-        _fail(f"world/handler.py 语法错误 (第 {exc.lineno} 行): {exc.msg}")
+        _fail(f"world/handler.py syntax error (line {exc.lineno}): {exc.msg}")
 
     symbols = _collect_sdk_symbols(tree)
     subclasses = _sdk_subclasses(tree, symbols)
     mode = "strict"
     if len(subclasses) != 1:
         if not subclasses:
-            _fail("world/handler.py 必须定义恰好一个 WorldHandler 子类")
-        _fail("world/handler.py 只能定义一个 WorldHandler 子类")
+            _fail("world/handler.py must define exactly one WorldHandler subclass")
+        _fail("world/handler.py may define only one WorldHandler subclass")
     _check_imports(tree)
     _check_forbidden_nodes(tree, symbols)
     _check_removed_apis(tree)

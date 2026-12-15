@@ -2,23 +2,23 @@
   "schema_version": "3.0",
   "id": "minimal_db_demo",
   "version": "1.0.0",
-  "title": "最小双文件纯数据库协作示例",
-  "description": "仅通过单个 JSON 与配套数据库文件即可离线校验的纯 L1 双文件示例（db.get / db.query / db.update，不变量由场景 handler 承担，本示例不声明 handler）。",
+  "title": "Minimal two-file database-only collaboration example",
+  "description": "A pure L1 two-file example that can be validated offline with a single JSON and companion database file (db.get / db.query / db.update; invariants are the responsibility of the Scenario handler, which this example does not declare).",
   "license": "CC0-1.0",
   "config": {
-    "briefing": "本示例只有一张可更新的资源表。用 `world db.get` 读取 `resources`，用 `world db.update` 携带 `expected_rev` 修改 `title`。先运行 `world help`。",
+    "briefing": "This example has only one updatable resource table. Use `world db.get` to read `resources`, and `world db.update` with `expected_rev` to modify `title`. Run `world help` first.",
     "agents": [
       {
         "name": "Operator",
         "count": 2,
-        "role": "执行员：认领任务后用 db.get 查询 RES-A，再用 db.update 更新 title，并在 desk 频道通知 Reviewer。",
+        "role": "Operator: after claiming the task, query RES-A with db.get, update title with db.update, and notify Reviewer in the desk channel.",
         "groups": [
           "operators"
         ]
       },
       {
         "name": "Reviewer",
-        "role": "审签员：用 db.query 查看 allocations，并在 desk 频道确认标题已更新。",
+        "role": "Reviewer: inspect allocations with db.query and confirm in the desk channel that the title has been updated.",
         "groups": [
           "reviewers"
         ]
@@ -35,7 +35,7 @@
       }
     ],
     "world": {
-      "description": "最小双文件 L1 资源表（db.get / db.update）。",
+      "description": "Minimal two-file L1 resource table (db.get / db.update).",
       "database": {
         "defaults": {
           "read_by": [
@@ -44,7 +44,7 @@
         },
         "tables": {
           "resources": {
-            "description": "共享资源池",
+            "description": "Shared resource pool",
             "update_by": [
               "operators"
             ],
@@ -60,7 +60,7 @@
             }
           },
           "allocations": {
-            "description": "分配单只读视图",
+            "description": "Read-only view of allocations",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
@@ -71,11 +71,11 @@
     },
     "tasks": [
       {
-        "title": "为 RES-A 申请并审签 3 单位配额",
+        "title": "Request and approve a 3-unit quota for RES-A",
         "eligible": [
           "operators"
         ],
-        "instruction": "1. 使用 world db.get 读取 resources 表中 id 为 RES-A 的当前 rev 与余量；\n2. 调用 world db.update 将 title 更新为 Primary Compute Pool (checked) 并携带该 expected_rev；\n3. 在 desk 频道 @Reviewer 确认后结案。"
+        "instruction": "1. Use world db.get to read the current rev and remaining capacity of the resources table row with id RES-A;\n2. Call world db.update to set title to Primary Compute Pool (checked), carrying that expected_rev;\n3. After @Reviewer confirms in the desk channel, close the task."
       }
     ]
   }

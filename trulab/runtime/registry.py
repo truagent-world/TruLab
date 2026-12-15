@@ -27,7 +27,7 @@ class RunRegistry:
         self._lease = None
         if not self.path.exists():
             if not create:
-                raise RegistryError(f"Run 不存在: {self.directory.name}")
+                raise RegistryError(f"Run does not exist: {self.directory.name}")
             self.directory.mkdir(parents=True, exist_ok=True)
             with self.transaction(create=True) as state:
                 if not state:
@@ -52,7 +52,7 @@ class RunRegistry:
         except BlockingIOError:
             self._lease.close()
             self._lease = None
-            raise RegistryError("这个 Run 已有控制器运行") from None
+            raise RegistryError("This Run already has a controller running") from None
 
     def close(self) -> None:
         if self._lease is not None:
@@ -63,13 +63,13 @@ class RunRegistry:
         try:
             state = json.loads(self.path.read_text(encoding="utf-8"))
             if state.get("version") != STATE_VERSION or state.get("id") != self.directory.name:
-                raise ValueError("状态版本或 Run ID 不匹配")
+                raise ValueError("State version or Run ID does not match")
             for name in ("agents", "groups", "channels", "tasks", "sessions", "operations", "config"):
                 if not isinstance(state[name], dict):
-                    raise ValueError(f"{name} 必须是对象")
+                    raise ValueError(f"{name} must be an object")
             return state
         except (OSError, ValueError, KeyError, AttributeError) as exc:
-            raise RegistryError(f"Run 状态损坏，拒绝初始化覆盖: {self.path}: {exc}") from exc
+            raise RegistryError(f"Run state is corrupted; refusing to overwrite on init: {self.path}: {exc}") from exc
 
     def read(self) -> dict:
         with self.lock:

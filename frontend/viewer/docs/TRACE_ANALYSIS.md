@@ -1,6 +1,6 @@
 # Finding Handoffs Worth Adjusting in Traces
 
-**Current Timeline & Future Dependency Analysis Design** · [Open Library Walkthrough](../../../docs/guide/openlibrary-walkthrough.md) · [Trace Event Contract v1](EVENTS.md)
+**Current Timeline & Future Dependency Analysis Design** · [Open Library Scenario](../../../docs/scenarios/openlibrary_sampled.md) · [Trace Event Contract v1](EVENTS.md)
 
 When a user selects a failed sign-off, they want to know: *"Which step is still unfinished, who can clear that blocker, and what else could have run earlier?"* A practical first version can start directly from recorded event relationships without instrumenting every agent with vector clocks first.
 

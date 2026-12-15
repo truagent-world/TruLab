@@ -48,7 +48,7 @@ def _main() -> None:
         return
     run_id = args.run if args.command == "chat" else args.id
     if run_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", run_id):
-        parser.error("Run ID 必须是 1–32 位字母、数字、下划线或短横线")
+        parser.error("Run ID must be 1–32 letters, digits, underscores, or hyphens")
     if args.command == "report":
         trace_cmd.handle_report(args, parser)
         return

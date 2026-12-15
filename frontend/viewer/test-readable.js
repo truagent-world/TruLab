@@ -15,17 +15,17 @@ assert.equal(p.files.length,1);assert.equal(p.files[0].agents.length,2);assert.e
 assert.equal(p.files[0].path,'/shared/report.md');
 assert.equal(JSON.stringify(events),before,'projection never changes original events');
 const call=p.items.find(i=>i.track==='execution');
-assert(call.statuses.some(s=>s.label==='执行完成'));assert(call.statuses.some(s=>s.kind==='publication'&&s.tone==='warning'));
+assert(call.statuses.some(s=>s.label==='Completed'));assert(call.statuses.some(s=>s.kind==='publication'&&s.tone==='warning'));
 assert.equal(M.toolResult({end:{data:{message:{content:[{type:'text',text:'this document mentions error and exit code: 127'}]}}}}).error,false);
 const cut=M.decorate(M.project([start,e('agent.turn_ended',5,{reason:{kind:'max-tokens'}}),e('harness.ended',6,{attempt_id:'try',outcome:'process_exit'}),e('invocation.ended',7,{outcome:'process_exit'})]));
-assert(cut.items.find(i=>i.track==='execution').statuses.some(s=>s.label==='模型输出截断'));
+assert(cut.items.find(i=>i.track==='execution').statuses.some(s=>s.label==='Model output truncated'));
 console.log('PASS: readable records, explicit exit status, separate publication state, normalized shared paths, original events intact');
 
 assert.equal(M.preview('@stock — **Verdict: PASS**\nNo changes.'),'Verdict: PASS No changes.');
 assert.equal(M.preview('WH_DISPATCH_001/output/submission.json'),'WH_DISPATCH_001/output/submission.json','preview preserves identifiers');
 
 const systemEvent={event_id:'system-message',run_id:'r',type:'message.received',occurred_at:'2026-01-01T00:00:00Z',data:{}};
-const systemMessage={key:'system',id:'system',seq:1,sender_type:'system',event:systemEvent,events:[systemEvent],start:0,body:'@stock was added.',consumers:[{}],status:'已观测'};
+const systemMessage={key:'system',id:'system',seq:1,sender_type:'system',event:systemEvent,events:[systemEvent],start:0,body:'@stock was added.',consumers:[{}],status:'Observed'};
 const systemProjection=M.decorate({items:[],events:[],stats:{}},{messages:[systemMessage]});
 assert.equal(systemProjection.items[0].rowGroup,'system-message');
 assert.equal(systemProjection.items[0].preview,'@stock was added.');
@@ -51,9 +51,9 @@ assert(detachedCall.statuses.some(s=>s.tone==='error'&&s.label.includes('FORBIDD
 const conflictCall=serviceProj.items.find(i=>i.e.event_id==='svc-conflict');
 assert(conflictCall.statuses.some(s=>s.tone==='warning'&&s.label.includes('VERSION_CONFLICT')));
 const sysIngest=serviceProj.items.find(i=>i.e.event_id==='svc-ingest');
-assert.equal(sysIngest.rowGroup,'system');assert.equal(sysIngest.label,'服务资源写入 · ingest');
+assert.equal(sysIngest.rowGroup,'system');assert.equal(sysIngest.label,'Service resource write · ingest');
 const fileEv=serviceProj.items.find(i=>i.e.event_id==='ev-file');
-assert.equal(fileEv.label,'事件触发 · ev_file');assert(fileEv.statuses.some(s=>s.label==='文件触发 #1'));
+assert.equal(fileEv.label,'Event fired · ev_file');assert(fileEv.statuses.some(s=>s.label==='File triggered #1'));
 const obsEv=serviceProj.items.find(i=>i.e.event_id==='ev-obs');
-assert.equal(obsEv.label,'事件触发 · ev_obs');assert(obsEv.statuses.some(s=>s.label==='观测器触发 #1'));
+assert.equal(obsEv.label,'Event fired · ev_obs');assert(obsEv.statuses.some(s=>s.label==='Observer triggered #1'));
 console.log('PASS: resource.service_called and scenario.event_fired projection and statuses');

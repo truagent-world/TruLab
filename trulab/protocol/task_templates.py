@@ -25,43 +25,43 @@ def task_ref_key(ref: str) -> str:
 
 def _render(text, params, required, field):
     if not isinstance(text, str) or not text.strip():
-        raise RegistryError(f"Task {field} 必须是非空字符串")
+        raise RegistryError(f"Task {field} must be a non-empty string")
     chunks = []
     used_bytes = 0
     end = 0
     for token in _FIELD.finditer(text):
         name = token.group(1)
         if name is None:
-            raise RegistryError(f"Task {field} 仅允许 {{param_name}} 形式的占位符")
+            raise RegistryError(f"Task {field} allows only {{param_name}} placeholders")
         required.add(name)
         value = "" if params is None else params.get(name)
         if value is None:
-            raise RegistryError(f"Task 缺少模板参数 {name}")
+            raise RegistryError(f"Task is missing template parameter {name}")
         literal = text[end:token.start()]
         used_bytes += len(literal.encode()) + len(value.encode())
         if used_bytes > TEXT_LIMITS[field]:
-            raise RegistryError(f"Task {field} 超过 {TEXT_LIMITS[field]} 字节")
+            raise RegistryError(f"Task {field} exceeds {TEXT_LIMITS[field]} bytes")
         chunks.extend((literal, value))
         end = token.end()
     tail = text[end:]
     if used_bytes + len(tail.encode()) > TEXT_LIMITS[field]:
-        raise RegistryError(f"Task {field} 超过 {TEXT_LIMITS[field]} 字节")
+        raise RegistryError(f"Task {field} exceeds {TEXT_LIMITS[field]} bytes")
     chunks.append(tail)
     return "".join(chunks)
 
 
 def _reject_channel(container: dict, label: str) -> None:
     if "channel" in container:
-        raise RegistryError(f"{label} 不再支持 channel 字段")
+        raise RegistryError(f"{label} no longer supports a channel field")
 
 
 def _normalize_tags(raw: object, label: str) -> list[str]:
     if not isinstance(raw, list):
-        raise RegistryError(f"{label} 必须是字符串列表")
+        raise RegistryError(f"{label} must be a list of strings")
     tags: list[str] = []
     for item in raw:
         if not isinstance(item, str) or not _TAG_RE.fullmatch(item):
-            raise RegistryError(f"{label} 包含非法标签: {item!r}")
+            raise RegistryError(f"{label} contains an invalid tag: {item!r}")
         if item not in tags:
             tags.append(item)
     return tags
@@ -69,51 +69,51 @@ def _normalize_tags(raw: object, label: str) -> list[str]:
 
 def _normalize_assignee(raw: object, *, groups: set[str], agent_names: set[str], label: str) -> str:
     if not isinstance(raw, str) or not raw or raw != raw.strip() or raw in _REMOVED_ASSIGNEE:
-        raise RegistryError(f"{label} 必须是具体 Agent 名称: {raw!r}")
+        raise RegistryError(f"{label} must be a concrete Agent name: {raw!r}")
     names = set(agent_names)
     group_names = set(groups)
     if raw.startswith("group:") or raw in group_names:
         shown = raw[len("group:"):] if raw.startswith("group:") else raw
-        raise RegistryError(f"{label} 必须是具体 Agent，不能是 Group 或同质池: {shown}")
+        raise RegistryError(f"{label} must be a concrete Agent, not a Group or homogeneous pool: {shown}")
     if raw.startswith("agent:"):
         name = raw[len("agent:"):]
     elif ":" in raw:
-        raise RegistryError(f"{label} 不支持的选择器前缀: {raw!r}")
+        raise RegistryError(f"{label} has an unsupported selector prefix: {raw!r}")
     else:
         name = raw
     if name not in names:
         if name in group_names:
-            raise RegistryError(f"{label} 必须是具体 Agent，不能是 Group 或同质池: {name}")
-        raise RegistryError(f"{label} 引用了未知 Agent: {name}")
+            raise RegistryError(f"{label} must be a concrete Agent, not a Group or homogeneous pool: {name}")
+        raise RegistryError(f"{label} references an unknown Agent: {name}")
     return name
 
 
 def _check_assignment_shape(container: dict, label: str) -> None:
     _reject_channel(container, label)
     if "assignee" in container and "eligible" in container:
-        raise RegistryError(f"{label} 不能同时指定 assignee 与 eligible")
+        raise RegistryError(f"{label} cannot specify both assignee and eligible")
     if "assignee" in container and (not isinstance(container["assignee"], str) or not container["assignee"].strip()):
-        raise RegistryError(f"{label} 的 assignee 必须是具体 Agent 名称")
+        raise RegistryError(f"{label} assignee must be a concrete Agent name")
     if "eligible" in container:
         eligible = container["eligible"]
         if not isinstance(eligible, list) or not eligible or any(not isinstance(item, str) or not item.strip() for item in eligible):
-            raise RegistryError(f"{label} 的 eligible 必须是非空字符串列表")
+            raise RegistryError(f"{label} eligible must be a non-empty list of strings")
     if "tags" in container:
         _normalize_tags(container["tags"], f"{label} tags")
 
 
 def validate_template_definitions(templates, *, groups=None, agent_names=None):
     if not isinstance(templates, dict):
-        raise RegistryError("config.task_templates 必须是对象")
+        raise RegistryError("config.task_templates must be an object")
     for name, definition in templates.items():
         if not isinstance(name, str) or not _TEMPLATE_NAME.fullmatch(name):
-            raise RegistryError("Task 模板名称不合法")
+            raise RegistryError("Invalid Task template name")
         if not isinstance(definition, dict):
-            raise RegistryError(f"Task 模板 {name} 字段不合法")
-        label = f"Task 模板 {name}"
+            raise RegistryError(f"Invalid fields for Task template {name}")
+        label = f"Task template {name}"
         _check_assignment_shape(definition, label)
         if set(definition) - _TEMPLATE_FIELDS:
-            raise RegistryError(f"{label} 字段不合法")
+            raise RegistryError(f"{label} has invalid fields")
         for field in TEXT_LIMITS:
             _render(definition.get(field), None, set(), field)
         if groups is not None and agent_names is not None:
@@ -138,7 +138,7 @@ def validate_template_definitions(templates, *, groups=None, agent_names=None):
 
 def _assignment_from(source: dict) -> dict:
     if "assignee" in source and "eligible" in source:
-        raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+        raise RegistryError("Task cannot specify both assignee and eligible")
     if "assignee" in source:
         return {"assignee": source["assignee"]}
     if "eligible" in source:
@@ -148,13 +148,13 @@ def _assignment_from(source: dict) -> dict:
 
 def expand_task(spec, templates):
     if not isinstance(spec, dict):
-        raise RegistryError("Task 必须是对象")
+        raise RegistryError("Task must be an object")
     _reject_channel(spec, "Task")
     if "assignee" in spec and "eligible" in spec:
-        raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+        raise RegistryError("Task cannot specify both assignee and eligible")
     if "template" not in spec:
         if set(spec) - (_TASK_FIELDS - {"template"}):
-            raise RegistryError("Task 包含未知字段")
+            raise RegistryError("Task contains unknown fields")
         task = {key: spec[key] for key in ("title", "instruction", "ref") if key in spec}
         task.update(_assignment_from(spec))
         if "tags" in spec:
@@ -162,28 +162,28 @@ def expand_task(spec, templates):
         return task
 
     if set(spec) - _INSTANCE_FIELDS:
-        raise RegistryError("模板 Task 仅支持 template、params、assignee、eligible、tags、ref")
+        raise RegistryError("A template Task supports only template, params, assignee, eligible, tags, ref")
     name = spec["template"]
     if not isinstance(name, str) or name not in templates:
-        raise RegistryError("Task 引用了未知模板")
+        raise RegistryError("Task references an unknown template")
     params = spec.get("params", {})
     if not isinstance(params, dict):
-        raise RegistryError("Task params 必须是具名参数对象")
+        raise RegistryError("Task params must be an object of named parameters")
     values = {}
     for key, val in params.items():
         if isinstance(val, (list, dict)):
-            raise RegistryError("Task params 值必须是 JSON 标量")
+            raise RegistryError("Task params values must be JSON scalars")
         try:
             value = val if isinstance(val, str) else json.dumps(val, allow_nan=False)
         except (TypeError, ValueError):
-            raise RegistryError("Task params 值必须是有限 JSON 标量") from None
+            raise RegistryError("Task params values must be finite JSON scalars") from None
         values[key] = value
     template = templates[name]
     if not isinstance(template, dict):
-        raise RegistryError(f"Task 模板 {name} 字段不合法")
-    _reject_channel(template, f"Task 模板 {name}")
+        raise RegistryError(f"Invalid fields for Task template {name}")
+    _reject_channel(template, f"Task template {name}")
     if "assignee" in template and "eligible" in template:
-        raise RegistryError(f"Task 模板 {name} 不能同时指定 assignee 与 eligible")
+        raise RegistryError(f"Task template {name} cannot specify both assignee and eligible")
     task = {
         "title": template.get("title"),
         "instruction": template.get("instruction"),
@@ -203,9 +203,9 @@ def expand_task(spec, templates):
     for field in TEXT_LIMITS:
         task[field] = _render(task.get(field), values, required, field)
         if not task[field].strip():
-            raise RegistryError(f"Task {field} 展开后不能为空")
+            raise RegistryError(f"Task {field} cannot be empty after expansion")
     if values.keys() != required:
-        raise RegistryError("Task params 含模板未使用的参数")
+        raise RegistryError("Task params contain parameters not used by the template")
     return task
 
 
@@ -221,26 +221,26 @@ def validate_task(
     """Normalize one task. ``assignee`` and ``eligible`` are mutually exclusive and channel-free."""
     del channel_names
     if not isinstance(task, dict):
-        raise RegistryError("Task 必须是对象")
+        raise RegistryError("Task must be an object")
     _reject_channel(task, "Task")
     if set(task) - _TASK_FIELDS:
-        raise RegistryError("Task 包含未知字段")
+        raise RegistryError("Task contains unknown fields")
     if "ref" in task and (not isinstance(task["ref"], str) or not _TAG_RE.fullmatch(task["ref"])):
-        raise RegistryError("Task ref 必须为 1–64 位字母、数字、点、冒号、下划线或短横线")
+        raise RegistryError("Task ref must be 1–64 letters, digits, dots, colons, underscores, or hyphens")
     if "template" in task:
         template_name = task["template"]
         if not isinstance(template_name, str) or not _TEMPLATE_NAME.fullmatch(template_name):
-            raise RegistryError("Task template 名称不合法")
+            raise RegistryError("Invalid Task template name")
     for field, limit in TEXT_LIMITS.items():
         value = task.get(field)
         if not isinstance(value, str) or not value.strip():
-            raise RegistryError(f"Task {field} 必须是非空字符串")
+            raise RegistryError(f"Task {field} must be a non-empty string")
         if package_limits and len(value.encode()) > limit:
-            raise RegistryError(f"Task {field} 不能超过 {limit} 字节")
+            raise RegistryError(f"Task {field} cannot exceed {limit} bytes")
     if "tags" in task:
         task["tags"] = _normalize_tags(task["tags"], "Task tags")
     if "assignee" in task and "eligible" in task:
-        raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+        raise RegistryError("Task cannot specify both assignee and eligible")
     if "assignee" in task:
         task["assignee"] = _normalize_assignee(
             task["assignee"],
@@ -265,7 +265,7 @@ def validate_task(
         elif len(names) >= 2:
             task["eligible"] = ["*"]
         else:
-            raise RegistryError("没有可用 Agent，无法默认指派任务")
+            raise RegistryError("No Agents available to assign the Task by default")
     else:
-        raise RegistryError("Task 必须指定 assignee 或 eligible")
+        raise RegistryError("Task must specify assignee or eligible")
     return task

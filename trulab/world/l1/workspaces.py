@@ -61,7 +61,7 @@ def _selectors(
     if raw is None:
         return list(default or [])
     if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
-        raise RegistryError(f"{label} 必须是选择器列表")
+        raise RegistryError(f"{label} must be a selector list")
     if not raw:
         return []
     rest = [item for item in raw if item != "*"]
@@ -75,10 +75,10 @@ def _selectors(
 
 def _safe_segments(value: str, label: str) -> list[str]:
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value or value.startswith("/"):
-        raise RegistryError(f"{label} 路径不合法: {value!r}")
+        raise RegistryError(f"{label} has an invalid path: {value!r}")
     parts = value.split("/")
     if any(part in {"", ".", ".."} or part.startswith(".") for part in parts):
-        raise RegistryError(f"{label} 不允许空段、隐藏段或路径穿越: {value}")
+        raise RegistryError(f"{label} must not contain empty segments, hidden segments, or path traversal: {value}")
     return parts
 
 
@@ -86,7 +86,7 @@ def _src_rel(raw: Any, label: str) -> str | None:
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw:
-        raise RegistryError(f"{label} 必须是 world/workspaces/ 下的相对路径")
+        raise RegistryError(f"{label} must be a relative path under world/workspaces/")
     text = raw
     if not text.startswith("world/"):
         _safe_segments(text, label)
@@ -94,7 +94,7 @@ def _src_rel(raw: Any, label: str) -> str | None:
     rel = safe_world_rel(text, label)
     parts = rel.parts
     if len(parts) < 3 or parts[1] != "workspaces":
-        raise RegistryError(f"{label} 必须位于 world/workspaces/ 下: {raw}")
+        raise RegistryError(f"{label} must be located under world/workspaces/: {raw}")
     return rel.as_posix()
 
 
@@ -111,7 +111,7 @@ def _validate_branch(raw: Any, label: str) -> str:
         or raw.endswith(".lock")
         or "@{" in raw
     ):
-        raise RegistryError(f"{label} 分支名不合法: {raw!r}")
+        raise RegistryError(f"{label} has an invalid branch name: {raw!r}")
     return raw
 
 
@@ -126,38 +126,38 @@ def validate_workspaces_config(
     if raw_ws is None:
         return {}
     if not isinstance(raw_ws, dict) or not raw_ws:
-        raise RegistryError("world.workspaces 必须是非空对象")
+        raise RegistryError("world.workspaces must be a non-empty object")
     template_dir = Path(template_dir)
     normalized: dict[str, dict[str, Any]] = {}
     for ws_id, spec in raw_ws.items():
         label = f"world.workspaces.{ws_id}"
         if not isinstance(ws_id, str) or not WS_ID_RE.fullmatch(ws_id):
-            raise RegistryError(f"world.workspaces id 不合法: {ws_id!r}")
+            raise RegistryError(f"Invalid world.workspaces id: {ws_id!r}")
         if not isinstance(spec, dict):
-            raise RegistryError(f"{label} 字段不合法")
+            raise RegistryError(f"Invalid fields in {label}")
         if "artifacts" in spec:
-            raise RegistryError(f"{label}.artifacts 已移除；请改用 world.files 的 collections")
+            raise RegistryError(f"{label}.artifacts has been removed; use collections in world.files instead")
         if set(spec) - _WS_KEYS:
-            raise RegistryError(f"{label} 字段不合法")
+            raise RegistryError(f"Invalid fields in {label}")
         mode = spec.get("mode")
         if mode == "isolated_copy":
-            raise RegistryError(f"{label}.mode 不再支持 isolated_copy；请改用 isolated")
+            raise RegistryError(f"{label}.mode no longer supports isolated_copy; use isolated instead")
         if mode not in _MODES:
-            raise RegistryError(f"{label}.mode 必须是 readonly、shared、isolated 或 git")
+            raise RegistryError(f"{label}.mode must be readonly, shared, isolated, or git")
         if "branch" in spec and mode != "git":
-            raise RegistryError(f"{label}.branch 仅在 mode='git' 时允许")
+            raise RegistryError(f"{label}.branch is allowed only when mode='git'")
         description = spec.get("description", "")
         if not isinstance(description, str):
-            raise RegistryError(f"{label}.description 必须是字符串")
+            raise RegistryError(f"{label}.description must be a string")
         src_rel = _src_rel(spec.get("src"), f"{label}.src")
         if src_rel is not None:
             src_path = template_dir / src_rel
             check_under(src_path, template_dir / WORLD_DIR / "workspaces")
             if src_path.is_symlink() or not src_path.is_dir():
-                raise RegistryError(f"{label}.src 必须是 world/workspaces/ 下的真实目录")
+                raise RegistryError(f"{label}.src must be a real directory under world/workspaces/")
             for child in src_path.rglob("*"):
                 if child.is_symlink():
-                    raise RegistryError(f"{label}.src 不允许符号链接: {child.name}")
+                    raise RegistryError(f"{label}.src must not contain symbolic links: {child.name}")
         entry: dict[str, Any] = {
             "mode": mode,
             "access_by": _selectors(
@@ -184,13 +184,13 @@ def _copy_tree_nofollow(src: Path, dest: Path, *, skip_git: bool = False) -> Non
         if skip_git and child.name == ".git":
             continue
         if child.is_symlink():
-            raise RegistryError(f"工作区种子不允许符号链接: {child.name}")
+            raise RegistryError(f"Workspace seed must not contain symbolic links: {child.name}")
         target = dest / child.name
         if child.is_dir():
             _copy_tree_nofollow(child, target, skip_git=skip_git)
             continue
         if not child.is_file():
-            raise RegistryError(f"工作区种子只能包含普通文件: {child.name}")
+            raise RegistryError(f"Workspace seed may contain only regular files: {child.name}")
         fd, temporary = tempfile.mkstemp(prefix=".ws-seed-", dir=dest)
         try:
             with os.fdopen(fd, "wb") as output, child.open("rb") as reader:
@@ -237,12 +237,12 @@ def _git(
             timeout=_GIT_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RegistryError(f"无法执行 git: {exc}") from exc
+        raise RegistryError(f"Failed to run git: {exc}") from exc
     stdout = proc.stdout.decode("utf-8", "replace")
     stderr = proc.stderr.decode("utf-8", "replace")
     if check and proc.returncode != 0:
         command = "git " + " ".join(args)
-        raise RegistryError(f"git 命令失败 ({command}): {stderr.strip() or stdout.strip()}")
+        raise RegistryError(f"git command failed ({command}): {stderr.strip() or stdout.strip()}")
     return proc.returncode, stdout, stderr
 
 
@@ -264,10 +264,10 @@ def _stage_git_bare_repo(
 ) -> None:
     """Materialize ``world/repos/<ws_id>.git`` from a seed directory or existing repo."""
     if bare.is_symlink():
-        raise RegistryError(f"工作区 {ws_id} 的 bare 仓库不能是符号链接")
+        raise RegistryError(f"Bare repository for workspace {ws_id} must not be a symbolic link")
     if bare.exists():
         if not bare.is_dir():
-            raise RegistryError(f"工作区 {ws_id} 的 bare 仓库路径不是目录")
+            raise RegistryError(f"Bare repository path for workspace {ws_id} is not a directory")
         os.chmod(bare, 0o700)
         return
     if src is not None and (src / ".git").exists():
@@ -307,10 +307,10 @@ def _stage_git_seed(ws_id: str, *, branch: str, bare: Path, seeds: Path, world_d
     """Clone the agent-safe seed from the canonical bare repo and drop ``origin``."""
     seed = seeds / ws_id
     if seed.is_symlink():
-        raise RegistryError(f"工作区 {ws_id} 的 seed 不能是符号链接")
+        raise RegistryError(f"Workspace {ws_id} seed must not be a symbolic link")
     if seed.exists():
         if not seed.is_dir():
-            raise RegistryError(f"工作区 {ws_id} 的 seed 路径不是目录")
+            raise RegistryError(f"Workspace {ws_id} seed path is not a directory")
         if (seed / ".git").is_dir():
             # A resumed run may have been interrupted between clone and remote cleanup.
             code, remotes, _err = _git(["remote"], cwd=seed, check=False)
@@ -355,7 +355,7 @@ def _stage_git_workspace(
         src = template_dir / src_rel
         check_under(src, template_dir / WORLD_DIR / "workspaces")
         if src.is_symlink() or not src.is_dir():
-            raise RegistryError(f"工作区 {ws_id} 的 src 必须是真实目录")
+            raise RegistryError(f"Workspace {ws_id} src must be a real directory")
     branch = spec.get("branch") or "main"
     bare = repos / f"{ws_id}.git"
     _stage_git_bare_repo(ws_id, src=src, branch=branch, world_dir=world_dir, bare=bare)
@@ -369,19 +369,19 @@ def stage_workspaces(workspaces_cfg: dict[str, Any], template_dir: Path, world_d
     template_dir = Path(template_dir)
     world_dir = Path(world_dir)
     if world_dir.is_symlink():
-        raise RegistryError("Run world 目录不能是符号链接")
+        raise RegistryError("Run world directory must not be a symbolic link")
     world_dir.mkdir(mode=0o700, exist_ok=True)
     os.chmod(world_dir, 0o700)
     seeds = world_dir / "workspace_seeds"
     if seeds.exists() and (seeds.is_symlink() or not seeds.is_dir()):
-        raise RegistryError("workspace_seeds 必须是目录")
+        raise RegistryError("workspace_seeds must be a directory")
     seeds.mkdir(mode=0o700, exist_ok=True)
     os.chmod(seeds, 0o700)
     needs_repos = any(spec.get("mode") == "git" for spec in workspaces_cfg.values())
     repos = world_dir / "repos"
     if needs_repos:
         if repos.exists() and (repos.is_symlink() or not repos.is_dir()):
-            raise RegistryError("repos 必须是目录")
+            raise RegistryError("repos must be a directory")
         repos.mkdir(mode=0o700, exist_ok=True)
         os.chmod(repos, 0o700)
     for ws_id, spec in workspaces_cfg.items():
@@ -401,7 +401,7 @@ def stage_workspaces(workspaces_cfg: dict[str, Any], template_dir: Path, world_d
         src = template_dir / src_rel
         check_under(src, template_dir / WORLD_DIR / "workspaces")
         if src.is_symlink() or not src.is_dir():
-            raise RegistryError(f"工作区 {ws_id} 的 src 必须是真实目录")
+            raise RegistryError(f"Workspace {ws_id} src must be a real directory")
         dest = seeds / ws_id
         check_under(dest, seeds)
         if dest.exists():
@@ -666,7 +666,7 @@ class WorkspaceProvider:
         names = self._visible(actor)
         if not names:
             return ""
-        return "可用工作区: " + ", ".join(names)
+        return "Available workspaces: " + ", ".join(names)
 
     def _help_ops(self, actor: dict[str, Any]) -> list[str]:
         visible = self._visible(actor)
@@ -715,7 +715,7 @@ class WorkspaceProvider:
     # ---------------------------------------------------------------- git core
     def _world_dir(self) -> Path:
         if self.run_dir is None:
-            raise WorldError("CONFIG_ERROR", "当前场景未配置 world 运行目录")
+            raise WorldError("CONFIG_ERROR", "world run directory is not configured for this Scenario")
         return self.run_dir / WORLD_DIR
 
     def _bare_repo(self, ws_id: str) -> Path:
@@ -723,12 +723,12 @@ class WorkspaceProvider:
 
     def _git_spec(self, ws_id: Any) -> tuple[str, dict[str, Any]]:
         if not isinstance(ws_id, str) or not ws_id:
-            raise WorldError("BAD_REQUEST", "workspace 必须是非空字符串")
+            raise WorldError("BAD_REQUEST", "workspace must be a non-empty string")
         spec = self.workspaces.get(ws_id)
         if not isinstance(spec, dict):
-            raise WorldError("NOT_FOUND", f"未知工作区: {ws_id}", details={"workspace": ws_id})
+            raise WorldError("NOT_FOUND", f"Unknown workspace: {ws_id}", details={"workspace": ws_id})
         if spec.get("mode") != "git":
-            raise WorldError("BAD_REQUEST", f"工作区 {ws_id} 不是 git 模式", details={"workspace": ws_id})
+            raise WorldError("BAD_REQUEST", f"Workspace {ws_id} is not in git mode", details={"workspace": ws_id})
         return ws_id, spec
 
     def _require_git(self, actor: dict[str, Any], ws_id: Any) -> tuple[str, dict[str, Any]]:
@@ -736,7 +736,7 @@ class WorkspaceProvider:
         if not self._can_access(actor, ws_id):
             raise WorldError(
                 "FORBIDDEN",
-                f"角色 {actor.get('name')} 无权访问工作区 {ws_id}",
+                f"Actor {actor.get('name')} is not allowed to access workspace {ws_id}",
                 details={"reason": "workspace_denied", "workspace": ws_id},
             )
         return ws_id, spec
@@ -758,7 +758,7 @@ class WorkspaceProvider:
         _code, out, _err = self._git(["rev-parse", "--verify", ref], cwd=cwd)
         sha = out.strip()
         if not sha:
-            raise WorldError("INTERNAL_ERROR", f"无法解析 git 引用: {ref}")
+            raise WorldError("INTERNAL_ERROR", f"Cannot resolve git ref: {ref}")
         return sha
 
     def _canonical_head(self, ws_id: str) -> str:
@@ -771,7 +771,7 @@ class WorkspaceProvider:
         _code, out, _err = self._git(["rev-list", "--max-parents=0", head], cwd=bare)
         roots = [line for line in out.splitlines() if line.strip()]
         if not roots:
-            raise WorldError("INTERNAL_ERROR", f"无法定位工作区 {ws_id} 的基线提交")
+            raise WorldError("INTERNAL_ERROR", f"Cannot locate baseline commit for workspace {ws_id}")
         return roots[0].strip()
 
     def _log(self, repo: Path, ref: str, limit: int) -> list[dict[str, Any]]:
@@ -790,19 +790,19 @@ class WorkspaceProvider:
 
     def _sandbox_root(self, actor: dict[str, Any]) -> Path:
         if self.sandbox_root_resolver is None:
-            raise WorldError("CONFIG_ERROR", "当前场景未配置沙盒目录解析器")
+            raise WorldError("CONFIG_ERROR", "Sandbox directory resolver is not configured for this Scenario")
         agent_id = actor.get("agent_id") or actor.get("name")
         if not agent_id:
-            raise WorldError("FORBIDDEN", "调用者缺少 agent_id", details={"reason": "unauthenticated"})
+            raise WorldError("FORBIDDEN", "Caller is missing agent_id", details={"reason": "unauthenticated"})
         try:
             raw = self.sandbox_root_resolver(str(agent_id))
         except Exception as exc:  # pragma: no cover - defensive
-            raise WorldError("FORBIDDEN", "无法解析调用者沙盒", details={"reason": "sandbox_unresolved"}) from exc
+            raise WorldError("FORBIDDEN", "Cannot resolve caller sandbox", details={"reason": "sandbox_unresolved"}) from exc
         if raw is None:
-            raise WorldError("FORBIDDEN", "调用者没有可用沙盒", details={"reason": "sandbox_unresolved"})
+            raise WorldError("FORBIDDEN", "Caller has no available sandbox", details={"reason": "sandbox_unresolved"})
         root = Path(raw)
         if root.is_symlink() or not root.is_dir():
-            raise WorldError("FORBIDDEN", "调用者沙盒目录不合法", details={"reason": "sandbox_unresolved"})
+            raise WorldError("FORBIDDEN", "Caller sandbox directory is invalid", details={"reason": "sandbox_unresolved"})
         return root.resolve()
 
     def _clone_path(self, actor: dict[str, Any], ws_id: str) -> Path:
@@ -813,26 +813,26 @@ class WorkspaceProvider:
         except RegistryError as exc:
             raise WorldError(
                 "FORBIDDEN",
-                f"工作区副本路径越出沙盒: {ws_id}",
+                f"Workspace clone path escapes the sandbox: {ws_id}",
                 details={"reason": "sandbox_escape", "workspace": ws_id},
             ) from exc
         if clone.is_symlink() or not clone.is_dir():
             raise WorldError(
                 "BAD_REQUEST",
-                f"沙盒中不存在 git 工作区副本 workspaces/{ws_id}，请稍后重试或联系控制器",
+                f"Git workspace clone workspaces/{ws_id} does not exist in the sandbox; retry later or contact the controller",
                 details={"reason": "missing_sandbox_clone", "workspace": ws_id},
             )
         git_dir = clone / ".git"
         if git_dir.is_symlink() or not git_dir.is_dir():
             raise WorldError(
                 "BAD_REQUEST",
-                f"沙盒工作区 workspaces/{ws_id} 不是 git 仓库",
+                f"Sandbox workspace workspaces/{ws_id} is not a git repository",
                 details={"reason": "missing_sandbox_clone", "workspace": ws_id},
             )
         if not clone.resolve().is_relative_to(root):
             raise WorldError(
                 "FORBIDDEN",
-                f"工作区副本路径越出沙盒: {ws_id}",
+                f"Workspace clone path escapes the sandbox: {ws_id}",
                 details={"reason": "sandbox_escape", "workspace": ws_id},
             )
         return clone
@@ -865,7 +865,7 @@ class WorkspaceProvider:
             except WorldError as exc:
                 if exc.code != "RESULT_TOO_LARGE":
                     raise
-        raise WorldError("RESULT_TOO_LARGE", "结果超出 world 响应上限")
+        raise WorldError("RESULT_TOO_LARGE", "Result exceeds the world response limit")
 
     # ------------------------------------------------------------- operations
     def _op_status(self, actor: dict[str, Any], params: dict[str, Any]) -> OpResult:
@@ -918,7 +918,7 @@ class WorkspaceProvider:
         ws_id, spec = self._require_git(actor, params.get("workspace"))
         against = params.get("against", "head")
         if against not in {"head", "base"}:
-            raise WorldError("BAD_REQUEST", "against 仅支持 head 或 base", details={"param": "against"})
+            raise WorldError("BAD_REQUEST", "against supports only head or base", details={"param": "against"})
         branch = spec.get("branch") or "main"
         clone = self._clone_path(actor, ws_id)
         bare = self._bare_repo(ws_id)
@@ -994,26 +994,26 @@ class WorkspaceProvider:
         branch = spec.get("branch") or "main"
         dry_run = params.get("dry_run", False)
         if type(dry_run) is not bool:
-            raise WorldError("BAD_REQUEST", "dry_run 必须是布尔值", details={"param": "dry_run"})
+            raise WorldError("BAD_REQUEST", "dry_run must be a boolean", details={"param": "dry_run"})
         message = params.get("message")
         if message is not None and (
             not isinstance(message, str) or not message.strip() or len(message) > _MERGE_MESSAGE_LIMIT
         ):
             raise WorldError(
                 "BAD_REQUEST",
-                f"message 必须是非空字符串且不超过 {_MERGE_MESSAGE_LIMIT} 字符",
+                f"message must be a non-empty string of at most {_MERGE_MESSAGE_LIMIT} characters",
                 details={"param": "message"},
             )
         expected_head = params.get("expected_head")
         if expected_head is not None and (not isinstance(expected_head, str) or not expected_head.strip()):
-            raise WorldError("BAD_REQUEST", "expected_head 必须是非空字符串", details={"param": "expected_head"})
+            raise WorldError("BAD_REQUEST", "expected_head must be a non-empty string", details={"param": "expected_head"})
 
         clone = self._clone_path(actor, ws_id)
         _code, porcelain, _err = self._git(["status", "--porcelain"], cwd=clone)
         if porcelain.strip():
             raise WorldError(
                 "BAD_REQUEST",
-                f"工作区 {ws_id} 存在未提交改动，ws.merge 要求工作区干净",
+                f"Workspace {ws_id} has uncommitted changes; ws.merge requires a clean workspace",
                 details={
                     "reason": "dirty_worktree",
                     "workspace": ws_id,
@@ -1027,7 +1027,7 @@ class WorkspaceProvider:
         if expected_head is not None and expected_head != current_head:
             raise WorldError(
                 "CONFLICT",
-                f"工作区 {ws_id} 的远端已变化：期望 {expected_head}，实际 {current_head}",
+                f"Workspace {ws_id} remote has changed: expected {expected_head}, actual {current_head}",
                 details={
                     "reason": "head_mismatch",
                     "workspace": ws_id,
@@ -1099,7 +1099,7 @@ class WorkspaceProvider:
                     preview = self._conflict_preview(work, files)
                     raise WorldError(
                         "CONFLICT",
-                        f"合并冲突 ({ws_id}): {', '.join(files)}",
+                        f"Merge conflict ({ws_id}): {', '.join(files)}",
                         details={
                             "reason": "merge_conflict",
                             "workspace": ws_id,
@@ -1112,7 +1112,7 @@ class WorkspaceProvider:
                     )
                 raise WorldError(
                     "INTERNAL_ERROR",
-                    f"合并失败 ({ws_id}): {merge_err.strip() or merge_out.strip()}",
+                    f"Merge failed ({ws_id}): {merge_err.strip() or merge_out.strip()}",
                     details={"reason": "merge_failed", "workspace": ws_id},
                 )
             new_head = self._rev_parse(work, "HEAD")
@@ -1138,7 +1138,7 @@ class WorkspaceProvider:
             if push_code != 0:
                 raise WorldError(
                     "CONFLICT",
-                    f"无法推送工作区 {ws_id} 的合并结果：{push_err.strip() or push_out.strip()}",
+                    f"Cannot push merge result for workspace {ws_id}: {push_err.strip() or push_out.strip()}",
                     details={
                         "reason": "non_fast_forward",
                         "workspace": ws_id,
@@ -1176,14 +1176,14 @@ class WorkspaceProvider:
     ) -> OpResult:
         full_op = op if op.startswith("ws.") else f"ws.{op}"
         if full_op not in _WS_PARAMS:
-            raise WorldError("UNKNOWN_OP", f"未知工作区操作: {full_op}")
+            raise WorldError("UNKNOWN_OP", f"Unknown workspace operation: {full_op}")
         if not isinstance(params, dict):
-            raise WorldError("BAD_REQUEST", f"{full_op} 参数必须是 JSON 对象")
+            raise WorldError("BAD_REQUEST", f"{full_op} params must be a JSON object")
         extra = set(params) - _WS_PARAMS[full_op]
         if extra:
-            raise WorldError("BAD_REQUEST", f"{full_op} 参数不合法: 未知参数 {sorted(extra)}")
+            raise WorldError("BAD_REQUEST", f"Invalid {full_op} params: unknown parameters {sorted(extra)}")
         if read_only_check and full_op == "ws.merge":
-            raise WorldError("FORBIDDEN", "只读检查不能执行 ws.merge", details={"reason": "read_only_violation"})
+            raise WorldError("FORBIDDEN", "Read-only check cannot execute ws.merge", details={"reason": "read_only_violation"})
         if full_op == "ws.list":
             rows = [self._summary_row(actor, name) for name in self._visible(actor)]
             return OpResult(data=fit_world_response({"workspaces": rows}), mutated=False, target_keys=[])

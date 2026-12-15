@@ -5,11 +5,11 @@ Recovery here means first later successful execution, not business problem resol
 (function(root){
 function argTokens(s){
   const out = new Set()
-  for (const w of String(s).split(/[^\w一-鿿./-]+/)) if (w.length > 2) out.add(w)
+  for (const w of String(s).split(/[^\w\u4e00-\u9fff./-]+/)) if (w.length > 2) out.add(w)
   return out
 }
 
-/** 参数相似度：token 集 Jaccard，用于识别「几乎相同的重复调用」。 */
+/** Argument similarity: token-set Jaccard, used to identify nearly identical repeated calls. */
 function argSimilarity(a, b){
   const ta = argTokens(a), tb = argTokens(b)
   if (ta.size === 0 || tb.size === 0) return 0

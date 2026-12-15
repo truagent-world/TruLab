@@ -448,7 +448,7 @@ class CustomWorld(WorldHandler):
   assert.equal(summary.actions[5].dry_run, false);
   assert.deepEqual(summary.queries[0], {
     name: 'get_record', params: ['key: str'], roles: ['*'],
-    summary: '按 OLID 或完整 key 读取 Author/Work/Edition 及其活跃引用',
+    summary: 'Read an Author/Work/Edition and its active references by OLID or full key',
   });
   assert.deepEqual(summary.invariants.map(invariant => invariant.id),
     ['positive_revisions', 'no_self_redirects']);

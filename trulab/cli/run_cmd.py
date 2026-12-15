@@ -15,7 +15,7 @@ def add_chat(sub: argparse._SubParsersAction) -> None:
     chat.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
     chat.add_argument("--idle-timeout", type=float, default=None, help="Exit cleanly once experiment is quiescent for N seconds")
     chat.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
-    chat.add_argument('--agent-runtimes', type=Path, help='每个 Agent 的 runtime 绑定 JSON（已有 Run 自动沿用）')
+    chat.add_argument('--agent-runtimes', type=Path, help='Per-Agent Agent Runtime bindings JSON (existing Runs keep theirs)')
 
 
 def add_run(sub: argparse._SubParsersAction) -> None:
@@ -29,7 +29,7 @@ def add_run(sub: argparse._SubParsersAction) -> None:
     experiment.add_argument("--duration", type=float, default=None, help="Run automatically for N seconds then exit cleanly")
     experiment.add_argument("--idle-timeout", type=float, default=None, help="Exit cleanly once experiment is quiescent for N seconds")
     experiment.add_argument("--non-interactive", action="store_true", help="Run watch/poll loop without requiring a TTY")
-    experiment.add_argument('--agent-runtimes', type=Path, help='按 Agent 名称选择 dsh、pi 或自有 command runtime')
+    experiment.add_argument('--agent-runtimes', type=Path, help='Choose dsh, pi, or a custom command runtime per Agent name')
 
 
 def add_delete(sub: argparse._SubParsersAction) -> None:
@@ -182,12 +182,12 @@ def handle_admin(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
     directory = Path("runs") / args.id
     if args.command == "delete":
         if not args.yes:
-            parser.error("删除会移除该 Run 的 server、文件和会话；确认后使用 --yes")
+            parser.error("Deleting removes this Run's server, files, and sessions; pass --yes to confirm")
         delete_run(directory, connect())
-        print(f"Run {args.id} 已删除")
+        print(f"Run {args.id} deleted")
     else:
         bind_existing(directory, connect(), args.server)
-        print(f"Run {args.id} 已绑定现有 server {args.server}")
+        print(f"Run {args.id} bound to existing server {args.server}")
 
 
 def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -201,9 +201,9 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         except (RegistryError, OSError, ValueError) as exc:
             parser.error(str(exc))
     if args.duration is not None and args.duration <= 0:
-        parser.error("--duration 必须大于 0")
+        parser.error("--duration must be greater than 0")
     if args.idle_timeout is not None and args.idle_timeout <= 0:
-        parser.error("--idle-timeout 必须大于 0")
+        parser.error("--idle-timeout must be greater than 0")
     from trulab.engine.controller import RunController, connect, run_experiment
     from trulab.engine.repl import _loop
 
@@ -235,12 +235,12 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
 
             source_run, separator, source_name = args.key_from.partition("/")
             if not separator or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", source_run):
-                raise RegistryError("--key-from 使用 Run/Agent，例如 TauRetailRun/Support_1")
+                raise RegistryError("--key-from expects Run/Agent, for example TauRetailRun/Support_1")
             source = RunRegistry(Path("runs") / source_run).read()
             matches = [aid for aid, agent in source["agents"].items() if agent["name"] == source_name]
             original_keys = load_keys(Path("state") / f"agent-keys-{source_run}.json", session.generation)
             if len(matches) != 1 or matches[0] not in original_keys:
-                raise RegistryError("指定 Agent 没有本机绑定的模型 key")
+                raise RegistryError("The specified Agent has no locally bound model key")
             key = original_keys[matches[0]]
         if template is not None:
             initialize(session, template, None, prepared=prepared)
@@ -251,7 +251,7 @@ def handle_session(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                     session.bind_key(aid, key)
         if args.init_only:
             session._halt_agents("initialized")
-            print(f"Run {args.id} 已初始化；文件和会话不会在恢复时重置。")
+            print(f"Run {args.id} initialized; files and sessions are not reset on resume.")
         else:
             _loop(session, duration=args.duration, idle_timeout=args.idle_timeout, non_interactive=args.non_interactive)
     finally:

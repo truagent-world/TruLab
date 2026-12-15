@@ -35,35 +35,35 @@ def format_system_message(kind, **fields):
     engine system post goes through this function.
     """
     if kind not in _SYSTEM_KINDS:
-        raise RegistryError(f"不支持的系统消息类型: {kind}")
+        raise RegistryError(f"Unsupported system message kind: {kind}")
     unknown = set(fields) - _SYSTEM_FIELDS
     if unknown:
-        raise RegistryError("系统消息包含未授权字段: " + ", ".join(sorted(unknown)))
+        raise RegistryError("System message contains unauthorized fields: " + ", ".join(sorted(unknown)))
     clean = {}
     for key, value in fields.items():
         if value is None:
             continue
         if isinstance(value, (dict, list, tuple)) or not isinstance(value, (str, int, float, bool)):
-            raise RegistryError(f"系统消息字段 {key} 不能携带结构化载荷")
+            raise RegistryError(f"System message field {key} cannot carry a structured payload")
         if isinstance(value, str) and len(value) > _FIELD_MAX:
-            raise RegistryError(f"系统消息字段 {key} 过长")
+            raise RegistryError(f"System message field {key} is too long")
         clean[key] = value
     if kind == "task_receipt":
         handle = clean.get("requester_handle") or ""
         mention = f"@{handle} " if handle else ""
         return (
-            f"{mention}任务完成回执：{clean.get('title', '')}；"
-            f"Task {clean.get('task_id', '')}；"
-            f"状态 {clean.get('status', '')}；"
-            f"相位 {clean.get('phase', '')}；"
-            f"负责人 {clean.get('assignee_name', '无')}；"
-            f"频道 {clean.get('channel_id', '-')}。"
+            f"{mention}Task completion receipt: {clean.get('title', '')}; "
+            f"Task {clean.get('task_id', '')}; "
+            f"status {clean.get('status', '')}; "
+            f"phase {clean.get('phase', '')}; "
+            f"assignee {clean.get('assignee_name', 'none')}; "
+            f"channel {clean.get('channel_id', '-')}."
         )
-    topic = clean.get("topic") or "（无）"
+    topic = clean.get("topic") or "(none)"
     return (
-        f"临时协作频道已开启：{clean.get('channel_name', '')}"
-        f"（{clean.get('channel_id', '')}）；"
-        f"创建者 {clean.get('creator_name', '')}；主题 {topic}。"
+        f"Ad-hoc collaboration channel opened: {clean.get('channel_name', '')} "
+        f"({clean.get('channel_id', '')}); "
+        f"creator {clean.get('creator_name', '')}; topic {topic}."
     )
 
 
@@ -191,24 +191,24 @@ def _render_factory(controller):
 
 def _header(controller, agent, actor, config, facts, *, peers=(), **surface):
     """Keep authored text separate from the two platform-generated sections."""
-    groups = "、".join(actor.get("group_names") or []) or "无"
-    identity = f"你的身份是 {agent['name']}（@{agent['raft_name']}），所属组 {groups}。"
-    sections = ["\n".join(["【环境事实】", identity, *facts])]
+    groups = ", ".join(actor.get("group_names") or []) or "none"
+    identity = f"You are {agent['name']} (@{agent['raft_name']}), in groups: {groups}."
+    sections = ["\n".join(["[Environment Facts]", identity, *facts])]
     authored = []
     if agent.get("role"):
-        authored.append(f"你的角色\n{agent['role']}")
+        authored.append(f"Your Role\n{agent['role']}")
     if config.get("briefing"):
-        authored.append(f"公共简报\n{config['briefing']}")
+        authored.append(f"Shared Briefing\n{config['briefing']}")
     for peer in peers:
         if peer.get("role"):
-            authored.append(f"成员 {peer['name']} 的角色\n{peer['role']}")
+            authored.append(f"Role of member {peer['name']}\n{peer['role']}")
     if authored:
-        sections.append("\n".join(["【场景提供】", *authored]))
+        sections.append("\n".join(["[Scenario Provided]", *authored]))
     env = getattr(controller, "env", None)
     root = env.data_root if isinstance(env, RunEnvironment) else controller.registry.directory
     socket = (root / "tools.sock").absolute()
     tool = shlex.join(["/usr/bin/python3", str(_tools_path(controller)), str(socket)])
-    sections.append("\n".join(["【接口协议】", *interface_lines(tool, **surface)]))
+    sections.append("\n".join(["[Interface Protocol]", *interface_lines(tool, **surface)]))
     return "\n\n".join(sections) + "\n"
 
 
@@ -216,10 +216,10 @@ def _channel_facts(controller, aid, cid, state, task, fsm, peers, archived):
     channel = state["channels"][cid]
     kind = _channel_kind(channel)
     name = channel.get("name") or cid
-    label = "任务频道" if kind == "task" else "协作频道"
-    yield f"当前{label} {name}（ID {cid}）"
+    label = "Task Channel" if kind == "task" else "Collaboration Channel"
+    yield f"Current {label} {name} (ID {cid})"
     if channel.get("topic"):
-        yield f"频道主题 {channel['topic']}"
+        yield f"Channel topic {channel['topic']}"
     if archived:
         mode = "archived"
     elif kind == "task":
@@ -229,16 +229,16 @@ def _channel_facts(controller, aid, cid, state, task, fsm, peers, archived):
     else:
         mode = channel.get("wake_mode", "all")
     yield {
-        "archived": "当前频道已归档，只读。本轮仅补读未读消息，无需回复。",
-        "all": "其他成员的新消息可以唤醒你。",
-        "mention_only": "其他成员的新消息仅在提及你时可以唤醒你。",
-        "none": "频道新消息不触发你的自动唤醒。",
+        "archived": "This channel is archived and read-only. This turn only catches up on unread messages; no reply is needed.",
+        "all": "New messages from other members can wake you.",
+        "mention_only": "New messages from other members wake you only when they mention you.",
+        "none": "New channel messages do not wake you automatically.",
     }[mode]
 
     if peers:
-        yield "本频道其他成员 " + "、".join(f"{peer['name']}（@{peer['raft_name']}）" for peer in peers)
+        yield "Other members of this channel: " + ", ".join(f"{peer['name']} (@{peer['raft_name']})" for peer in peers)
     else:
-        yield "本频道没有其他 Agent。"
+        yield "This channel has no other Agents."
 
     others = []
     for key, other in state["channels"].items():
@@ -248,10 +248,10 @@ def _channel_facts(controller, aid, cid, state, task, fsm, peers, archived):
             continue
         if aid not in _raft_member_ids(controller, key, state):
             continue
-        detail = f"任务 {other['task_id']}" if other.get("task_id") else f"协作，wake_mode={other.get('wake_mode', 'all')}"
-        others.append(f"{other.get('name') or key}（{key}，{detail}）")
+        detail = f"Task {other['task_id']}" if other.get("task_id") else f"Collaboration, wake_mode={other.get('wake_mode', 'all')}"
+        others.append(f"{other.get('name') or key} ({key}, {detail})")
     if others:
-        yield "其他可访问频道 " + "、".join(others)
+        yield "Other accessible channels: " + ", ".join(others)
 
 
 def _actions(fsm, actor, task, *, claim=False):
@@ -262,19 +262,19 @@ def _actions(fsm, actor, task, *, claim=False):
             continue
         allowed, _ = fsm.can_transition(action, actor=actor, task=task, is_member=True)
         if allowed:
-            guard = "（执行时另有条件校验）" if "guard" in edge else ""
+            guard = " (extra checks at execution time)" if "guard" in edge else ""
             actions.append(f"{action} → {edge['to']}{guard}")
-    return "、".join(actions) or "无"
+    return ", ".join(actions) or "none"
 
 
 def _task_facts(state, actor, task, fsm):
     aid = actor["agent_id"]
     if task:
         owner = task.get("assignee_agent_id")
-        assignee = "你" if owner == aid else (state["agents"].get(owner) or {}).get("name", "无")
-        yield f"绑定任务 {task['id']}，状态 {task['status']}（{task['phase']}），负责人 {assignee}。"
-        yield f"任务标题 {task['title']}"
-        yield f"当前身份与状态匹配的动作 {_actions(fsm, actor, task)}"
+        assignee = "you" if owner == aid else (state["agents"].get(owner) or {}).get("name", "none")
+        yield f"Bound Task {task['id']}, status {task['status']} ({task['phase']}), assignee {assignee}."
+        yield f"Task title {task['title']}"
+        yield f"Actions available for your identity and status: {_actions(fsm, actor, task)}"
     assigned = []
     eligible = 0
     for item in state.get("tasks", {}).values():
@@ -283,10 +283,10 @@ def _task_facts(state, actor, task, fsm):
         if task and item["id"] == task["id"]:
             continue
         if item.get("assignee_agent_id") == aid and not fsm.is_terminal(item["status"]):
-            assigned.append(f"{item['id']} {item['title']}（{item['status']}）")
+            assigned.append(f"{item['id']} {item['title']} ({item['status']})")
     if assigned:
-        yield ("你负责的其他活跃任务 " if task else "你负责的活跃任务 ") + "、".join(assigned)
-    yield f"符合你领取资格的未分配任务数 {eligible}"
+        yield ("Other active Tasks you own: " if task else "Active Tasks you own: ") + ", ".join(assigned)
+    yield f"Unassigned Tasks you are eligible to claim: {eligible}"
 
 
 def _workspace_facts(gateway, actor, run):
@@ -297,26 +297,26 @@ def _workspace_facts(gateway, actor, run):
     specs = gateway.workspace_projections_for([actor])
     spec = specs.get(actor["name"], {})
     mounts = {Path(path).name: path for path in run.add_dirs}
-    for mode, label in (("readonly", "只读目录"), ("shared", "共享可写目录")):
+    for mode, label in (("readonly", "Read-only directory"), ("shared", "Shared writable directory")):
         for name, _ in spec.get(mode, ()):
             if name in mounts:
                 lines.append(f"{label} {name}  {mounts[name]}")
     for name, _ in spec.get("isolated", ()):
-        lines.append(f"私有工作区副本 {name}  workspaces/{name}")
+        lines.append(f"Private workspace copy {name}  workspaces/{name}")
     git = spec.get("git", ())
     if git:
         branches = gateway.workspace_git_branches()
         for name, _ in git:
-            lines.append(f"Git 本地副本 {name}  workspaces/{name}（共享仓库分支 {branches[name]}）")
+            lines.append(f"Git local copy {name}  workspaces/{name} (shared repository branch {branches[name]})")
     return lines, bool(git)
 
 
 def _held_draft(pending):
     body = str(pending.get("body") or "")
     if len(body) > _FIELD_MAX:
-        body = body[:_FIELD_MAX] + "\n（草稿已截断）"
-    return (f"上次频道回复因 send_held 未发出（result_id={pending['id']}，seen={pending.get('seen', 0)}）。"
-            f"以下为未发布的草稿\n{body}")
+        body = body[:_FIELD_MAX] + "\n(draft truncated)"
+    return (f"Your last channel reply was held and not sent by send_held (result_id={pending['id']}, seen={pending.get('seen', 0)}). "
+            f"Unpublished draft:\n{body}")
 
 
 def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_pending, fsm):
@@ -333,16 +333,16 @@ def build_turn_prompt(controller, aid, target, state, *, task, run, fresh, held_
     facts = [
         *_channel_facts(controller, aid, cid, state, task, fsm, peers, archived),
         *_task_facts(state, actor, task, fsm),
-        f"私有沙盒工作目录 {run.cwd}。本环境不允许直接访问外网。",
+        f"Private sandbox working directory: {run.cwd}. Direct external network access is not allowed.",
         *workspaces,
     ]
     if world:
-        facts.append("受控资源通过 World 接口访问。权限取决于个人身份，频道成员资格不授予资源写权限。")
+        facts.append("Controlled resources are accessed through the World interface. Permissions depend on your identity; channel membership does not grant resource write access.")
         summary = gateway.prompt_summary(actor)
         if summary:
             facts.append(summary)
     if fresh:
-        facts.append(f"本轮包含的频道更新截至 seq={fresh[-1]['seq']}。")
+        facts.append(f"Included channel updates this turn end at seq={fresh[-1]['seq']}.")
     if held_pending:
         facts.append(_held_draft(held_pending))
     header = _header(controller, state["agents"][aid], actor, config, facts, peers=peers,
@@ -354,10 +354,10 @@ def build_claim_prompt(controller, aid, state, *, opened, fsm):
     """The queue shares scenario context, but has no channel or World tool surface."""
     actor = controller._actor_for(aid, state)
     limit = fsm.max_claims_per_turn
-    cap = f"本轮领取上限为 {limit} 个" if limit is not None else "本轮无领取数量上限"
+    cap = f"allows at most {limit} claims" if limit is not None else "has no claim limit"
     facts = [
-        f"当前是领取检查轮，{cap}。本轮不提供频道和 World 接口。",
-        "符合领取资格的未分配任务及匹配的领取动作",
+        f"This is a claim check turn; it {cap}. Channels and the World interface are not available.",
+        "Eligible unassigned Tasks and matching claim actions",
     ]
     for item in opened:
         details = []
@@ -365,6 +365,6 @@ def build_claim_prompt(controller, aid, state, *, opened, fsm):
             details.append("tags=" + ",".join(item["tags"]))
         if item.get("template"):
             details.append("template=" + item["template"])
-        details.append(f"领取动作 {_actions(fsm, actor, item, claim=True)}")
+        details.append(f"claim actions {_actions(fsm, actor, item, claim=True)}")
         facts.append(f"- {item['id']} {item['title']}  " + "  ".join(details))
     return _header(controller, state["agents"][aid], actor, state.get("config") or {}, facts, claim=True)

@@ -185,7 +185,7 @@ def _selectors(
     if raw is None or raw == []:
         return []
     if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
-        raise RegistryError(f"{label} 必须是选择器列表")
+        raise RegistryError(f"{label} must be a selector list")
     rest = [item for item in raw if item != "*"]
     validated: list[str] = []
     if rest:
@@ -197,7 +197,7 @@ def _selectors(
 
 def _check_file_id(file_id: Any, label: str) -> str:
     if not isinstance(file_id, str) or not file_id or len(file_id) > 256 or not ITEM_ID_RE.fullmatch(file_id):
-        raise RegistryError(f"{label} 文件 ID 不合法: {file_id!r}")
+        raise RegistryError(f"Invalid {label} file ID: {file_id!r}")
     return file_id
 
 
@@ -224,7 +224,7 @@ def _file_extension(file_id: str) -> str:
 
 def _iter_regular_files(root: Path, label: str) -> list[Path]:
     if root.is_symlink():
-        raise RegistryError(f"{label} 不能是符号链接")
+        raise RegistryError(f"{label} must not be a symbolic link")
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
@@ -232,7 +232,7 @@ def _iter_regular_files(root: Path, label: str) -> list[Path]:
         for dirname in list(dirnames):
             path = current / dirname
             if path.is_symlink():
-                raise RegistryError(f"{label} 不允许符号链接: {dirname}")
+                raise RegistryError(f"{label} must not contain symbolic links: {dirname}")
             if dirname.startswith("."):
                 continue
             kept.append(dirname)
@@ -243,7 +243,7 @@ def _iter_regular_files(root: Path, label: str) -> list[Path]:
             if filename.startswith(".") or any(part.startswith(".") for part in rel.parts):
                 continue
             if path.is_symlink():
-                raise RegistryError(f"{label} 不允许符号链接: {rel.as_posix()}")
+                raise RegistryError(f"{label} must not contain symbolic links: {rel.as_posix()}")
             if path.is_file():
                 found.append(path)
     found.sort()
@@ -272,14 +272,14 @@ def _private_reader(
     agent_names: set[str] | None,
 ) -> list[str]:
     if not _OWNER_RE.fullmatch(owner):
-        raise RegistryError(f"world/private/{owner} 所有者名称不合法")
+        raise RegistryError(f"Invalid owner name in world/private/{owner}")
     if groups is None and agent_names is None:
         return [f"agent:{owner}"]
     if agent_names is not None and owner in agent_names:
         return [f"agent:{owner}"]
     if groups is not None and owner in groups:
         return [f"group:{owner}"]
-    raise RegistryError(f"world/private/{owner} 必须是已声明的 agent 或 group/pool 名称")
+    raise RegistryError(f"world/private/{owner} must be a declared agent or group/pool name")
 
 
 def discover_convention_files(
@@ -295,7 +295,7 @@ def discover_convention_files(
     public = world / "public"
     if public.exists():
         if public.is_symlink() or not public.is_dir():
-            raise RegistryError("world/public 必须是目录且不能是符号链接")
+            raise RegistryError("world/public must be a directory and must not be a symbolic link")
         for path in _iter_regular_files(public, "world/public"):
             rel = path.relative_to(public).as_posix()
             file_id = _check_file_id(f"public/{rel}", "world/public")
@@ -307,12 +307,12 @@ def discover_convention_files(
     private = world / "private"
     if private.exists():
         if private.is_symlink() or not private.is_dir():
-            raise RegistryError("world/private 必须是目录且不能是符号链接")
+            raise RegistryError("world/private must be a directory and must not be a symbolic link")
         for owner_dir in sorted(private.iterdir(), key=lambda item: item.name):
             if owner_dir.name.startswith("."):
                 continue
             if owner_dir.is_symlink() or not owner_dir.is_dir():
-                raise RegistryError(f"world/private/{owner_dir.name} 必须是真实目录")
+                raise RegistryError(f"world/private/{owner_dir.name} must be a real directory")
             read_by = _private_reader(owner_dir.name, groups=groups, agent_names=agent_names)
             for path in _iter_regular_files(owner_dir, f"world/private/{owner_dir.name}"):
                 rel = path.relative_to(owner_dir).as_posix()
@@ -342,7 +342,7 @@ def _max_bytes(raw: Any, label: str, *, default: int = DEFAULT_MAX_BYTES) -> int
     if raw is None:
         return default
     if type(raw) is not int or not 1 <= raw <= HARD_MAX_BYTES:
-        raise RegistryError(f"{label} 必须是 1 到 {HARD_MAX_BYTES} 之间的整数")
+        raise RegistryError(f"{label} must be an integer between 1 and {HARD_MAX_BYTES}")
     return raw
 
 
@@ -350,7 +350,7 @@ def _max_files(raw: Any, label: str) -> int:
     if raw is None:
         return DEFAULT_MAX_FILES
     if type(raw) is not int or not 1 <= raw <= HARD_MAX_FILES:
-        raise RegistryError(f"{label} 必须是 1 到 {HARD_MAX_FILES} 之间的整数")
+        raise RegistryError(f"{label} must be an integer between 1 and {HARD_MAX_FILES}")
     return raw
 
 
@@ -358,10 +358,10 @@ def _concurrency(raw: Any, label: str) -> dict[str, str]:
     if raw is None:
         return {"mode": "none"}
     if not isinstance(raw, dict) or set(raw) - {"mode"}:
-        raise RegistryError(f"{label} 仅允许 mode")
+        raise RegistryError(f"{label} allows only mode")
     mode = raw.get("mode", "none")
     if mode not in {"none", "optimistic"}:
-        raise RegistryError(f"{label}.mode 仅支持 none 或 optimistic")
+        raise RegistryError(f"{label}.mode supports only none or optimistic")
     return {"mode": mode}
 
 
@@ -369,30 +369,30 @@ def _extensions(raw: Any, label: str) -> list[str] | None:
     if raw is None:
         return None
     if not isinstance(raw, list) or not raw or any(not isinstance(item, str) for item in raw):
-        raise RegistryError(f"{label} 必须是以 . 开头的小写扩展名列表")
+        raise RegistryError(f"{label} must be a list of lowercase extensions starting with .")
     out: list[str] = []
     for item in raw:
         if item != item.lower() or not _EXT_RE.fullmatch(item) or item in out:
-            raise RegistryError(f"{label} 扩展名不合法: {item!r}")
+            raise RegistryError(f"{label} has an invalid extension: {item!r}")
         out.append(item)
     return out
 
 
 def _validate_prefix(prefix: Any, label: str) -> str:
     if not isinstance(prefix, str) or not prefix.endswith("/") or prefix.startswith("/") or "\\" in prefix or "\x00" in prefix:
-        raise RegistryError(f"{label} 必须是以 / 结尾的相对目录前缀")
+        raise RegistryError(f"{label} must be a relative directory prefix ending with /")
     parts = prefix.split("/")[:-1]
     if not parts or any(part in {"", ".", ".."} or part.startswith(".") for part in parts):
-        raise RegistryError(f"{label} 不允许空段、隐藏段或路径穿越: {prefix}")
+        raise RegistryError(f"{label} must not contain empty segments, hidden segments, or path traversal: {prefix}")
     return prefix
 
 
 def _read_file_bytes(path: Path, *, label: str, max_bytes: int) -> bytes:
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise RegistryError(f"{label} 必须是普通文件")
+        raise RegistryError(f"{label} must be a regular file")
     if info.st_size > max_bytes:
-        raise RegistryError(f"{label} 超过 max_bytes ({max_bytes})")
+        raise RegistryError(f"{label} exceeds max_bytes ({max_bytes})")
     return path.read_bytes()
 
 
@@ -401,18 +401,18 @@ def _read_text_file(path: Path, *, label: str, max_bytes: int) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise RegistryError(f"{label} 必须是 UTF-8 文本") from exc
+        raise RegistryError(f"{label} must be UTF-8 text") from exc
 
 
 def _dynamic_read_by(raw: Any) -> list[str]:
     if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
-        raise WorldError("VALIDATION_ERROR", "read_by 必须是选择器列表", details={"rule": "read_by"})
+        raise WorldError("VALIDATION_ERROR", "read_by must be a selector list", details={"rule": "read_by"})
     out: list[str] = []
     for item in raw:
         if not _DYNAMIC_SELECTOR_RE.fullmatch(item):
             raise WorldError(
                 "VALIDATION_ERROR",
-                f"read_by 选择器不合法: {item!r}",
+                f"Invalid read_by selector: {item!r}",
                 details={"rule": "read_by"},
             )
         if item not in out:
@@ -426,7 +426,7 @@ def _ensure_json_text(content: str, label: str) -> None:
     try:
         json.loads(content)
     except ValueError as exc:
-        raise RegistryError(f"{label} 不是合法 JSON: {exc}") from exc
+        raise RegistryError(f"{label} is not valid JSON: {exc}") from exc
 
 
 def _owner_policy(
@@ -439,14 +439,14 @@ def _owner_policy(
     if raw is None:
         raw = {}
     if not isinstance(raw, dict) or set(raw) - _OWNER_POLICY_KEYS:
-        raise RegistryError(f"{label} 字段不合法")
+        raise RegistryError(f"Invalid fields in {label}")
     read_scope = raw.get("read_scope", "all")
     write_scope = raw.get("write_scope", "any")
     delete_scope = raw.get("delete_scope", "any")
     if read_scope not in _READ_SCOPES:
-        raise RegistryError(f"{label}.read_scope 仅支持 all 或 owner_only")
+        raise RegistryError(f"{label}.read_scope supports only all or owner_only")
     if write_scope not in _WRITE_SCOPES or delete_scope not in _WRITE_SCOPES:
-        raise RegistryError(f"{label} 的 write_scope/delete_scope 不合法")
+        raise RegistryError(f"{label} has invalid write_scope/delete_scope")
     return {
         "read_scope": read_scope,
         "write_scope": write_scope,
@@ -478,11 +478,11 @@ def validate_files_config(
     if raw is None:
         raw = {}
     if not isinstance(raw, dict) or set(raw) - {"items", "collections"}:
-        raise RegistryError("world.files 字段不合法")
+        raise RegistryError("Invalid world.files fields")
     if "items" in raw and not isinstance(raw.get("items"), dict):
-        raise RegistryError("world.files.items 必须是对象")
+        raise RegistryError("world.files.items must be an object")
     if "collections" in raw and not isinstance(raw.get("collections"), dict):
-        raise RegistryError("world.files.collections 必须是对象")
+        raise RegistryError("world.files.collections must be an object")
     raw_items = raw.get("items") or {}
     raw_collections = raw.get("collections") or {}
     discovered = discover_convention_files(template, groups=groups, agent_names=agent_names)
@@ -493,19 +493,19 @@ def validate_files_config(
         file_id = _check_file_id(file_id, "world.files.items")
         if not isinstance(spec, dict) or set(spec) - _ITEM_KEYS:
             if isinstance(spec, dict) and "doc_id" in spec:
-                raise RegistryError(f"{label}.doc_id 已移除；请改用 file_id")
-            raise RegistryError(f"{label} 字段不合法")
+                raise RegistryError(f"{label}.doc_id has been removed; use file_id instead")
+            raise RegistryError(f"Invalid fields in {label}")
         if "doc_id" in spec:
-            raise RegistryError(f"{label}.doc_id 已移除；请改用 file_id")
+            raise RegistryError(f"{label}.doc_id has been removed; use file_id instead")
         if "src" in spec and "initial_content" in spec:
-            raise RegistryError(f"{label} 不能同时指定 src 与 initial_content")
+            raise RegistryError(f"{label} must not specify both src and initial_content")
         fmt = spec.get("format", "markdown")
         if fmt not in FILE_FORMATS:
-            raise RegistryError(f"{label}.format 不合法")
+            raise RegistryError(f"Invalid {label}.format")
         max_bytes = _max_bytes(spec.get("max_bytes"), f"{label}.max_bytes")
         title = spec.get("title", "")
         if not isinstance(title, str):
-            raise RegistryError(f"{label}.title 必须是字符串")
+            raise RegistryError(f"{label}.title must be a string")
         initial = ""
         src_rel = None
         if "src" in spec and spec["src"] is not None:
@@ -513,7 +513,7 @@ def validate_files_config(
             path = template / rel
             check_under(path, template / WORLD_DIR)
             if not path.exists():
-                raise RegistryError(f"{label}.src 文件不存在: {spec['src']}")
+                raise RegistryError(f"{label}.src file does not exist: {spec['src']}")
             if fmt == "binary":
                 _read_file_bytes(path, label=f"{label}.src", max_bytes=max_bytes)
             else:
@@ -521,18 +521,18 @@ def validate_files_config(
             src_rel = rel.as_posix()
         elif "initial_content" in spec and spec["initial_content"] is not None:
             if not isinstance(spec["initial_content"], str):
-                raise RegistryError(f"{label}.initial_content 必须是字符串")
+                raise RegistryError(f"{label}.initial_content must be a string")
             initial = spec["initial_content"]
             if len(initial.encode("utf-8")) > max_bytes:
-                raise RegistryError(f"{label}.initial_content 超过 max_bytes")
+                raise RegistryError(f"{label}.initial_content exceeds max_bytes")
         if fmt == "json":
-            _ensure_json_text(initial, f"{label} 初始内容")
+            _ensure_json_text(initial, f"{label} initial content")
         stamp = spec.get("auto_stamp_actor", False)
         if not isinstance(stamp, bool):
-            raise RegistryError(f"{label}.auto_stamp_actor 必须是布尔值")
+            raise RegistryError(f"{label}.auto_stamp_actor must be a boolean")
         immutable = spec.get("immutable", False)
         if not isinstance(immutable, bool):
-            raise RegistryError(f"{label}.immutable 必须是布尔值")
+            raise RegistryError(f"{label}.immutable must be a boolean")
         items[file_id] = {
             "title": title,
             "format": fmt,
@@ -553,17 +553,17 @@ def validate_files_config(
     for col_id, spec in raw_collections.items():
         label = f"world.files.collections.{col_id}"
         if not isinstance(col_id, str) or not COLLECTION_ID_RE.fullmatch(col_id):
-            raise RegistryError(f"world.files.collections ID 不合法: {col_id!r}")
+            raise RegistryError(f"Invalid world.files.collections ID: {col_id!r}")
         if not isinstance(spec, dict) or set(spec) - _COLLECTION_KEYS:
             if isinstance(spec, dict) and "max_docs" in spec:
-                raise RegistryError(f"{label}.max_docs 已移除；请改用 max_files")
-            raise RegistryError(f"{label} 字段不合法")
+                raise RegistryError(f"{label}.max_docs has been removed; use max_files instead")
+            raise RegistryError(f"Invalid fields in {label}")
         if "max_docs" in spec:
-            raise RegistryError(f"{label}.max_docs 已移除；请改用 max_files")
+            raise RegistryError(f"{label}.max_docs has been removed; use max_files instead")
         prefix = _validate_prefix(spec.get("prefix"), f"{label}.prefix")
         description = spec.get("description", "")
         if not isinstance(description, str):
-            raise RegistryError(f"{label}.description 必须是字符串")
+            raise RegistryError(f"{label}.description must be a string")
         formats = spec.get("allowed_formats", sorted(FILE_FORMATS))
         if (
             not isinstance(formats, list)
@@ -571,10 +571,10 @@ def validate_files_config(
             or any(item not in FILE_FORMATS for item in formats)
             or len(set(formats)) != len(formats)
         ):
-            raise RegistryError(f"{label}.allowed_formats 必须是 markdown/text/json/yaml/binary 的非空子集")
+            raise RegistryError(f"{label}.allowed_formats must be a non-empty subset of markdown/text/json/yaml/binary")
         stamp = spec.get("auto_stamp_actor", False)
         if not isinstance(stamp, bool):
-            raise RegistryError(f"{label}.auto_stamp_actor 必须是布尔值")
+            raise RegistryError(f"{label}.auto_stamp_actor must be a boolean")
         collections[col_id] = {
             "prefix": prefix,
             "description": description,
@@ -602,18 +602,18 @@ def validate_files_config(
     items = merged
     if not items and not collections:
         if explicit:
-            raise RegistryError("world.files 至少需要声明非空的 items 或 collections")
+            raise RegistryError("world.files must declare non-empty items or collections")
         return None
 
     prefixes = [(col_id, spec["prefix"]) for col_id, spec in collections.items()]
     for index, (left_id, left) in enumerate(prefixes):
         for right_id, right in prefixes[index + 1 :]:
             if left.startswith(right) or right.startswith(left):
-                raise RegistryError(f"world.files.collections 前缀重叠: {left_id} 与 {right_id}")
+                raise RegistryError(f"world.files.collections prefixes overlap: {left_id} and {right_id}")
     for file_id in items:
         for col_id, prefix in prefixes:
             if file_id.startswith(prefix) or prefix.startswith(file_id + "/"):
-                raise RegistryError(f"world.files 文件 {file_id} 与集合 {col_id} 的前缀重叠")
+                raise RegistryError(f"world.files file {file_id} prefix overlaps with collection {col_id}")
     return {"items": items, "collections": collections}
 
 
@@ -639,15 +639,15 @@ class FileStore:
 
     def _private_file(self, path: Path) -> None:
         if path.is_symlink() or path.resolve() != path or not path.is_relative_to(self.world_dir):
-            raise RegistryError("受控文件数据库必须位于私有 world 目录内且不能是符号链接")
+            raise RegistryError("Controlled Files database must be inside the private world directory and must not be a symbolic link")
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise RegistryError("受控文件数据库必须是没有额外硬链接的普通文件")
+            raise RegistryError("Controlled Files database must be a regular file without extra hard links")
 
     def _open(self, *, read_only: bool) -> sqlite3.Connection:
         self._private_file(self.path)
         if stat.S_IMODE(self.world_dir.stat().st_mode) != 0o700 or stat.S_IMODE(self.path.stat().st_mode) != 0o600:
-            raise RegistryError("受控文件存储需要 0700 world 目录和 0600 数据库文件")
+            raise RegistryError("Controlled Files storage requires a 0700 world directory and a 0600 database file")
         if is_read_only_world_call():
             read_only = True
         mode = "ro" if read_only else "rw"
@@ -669,7 +669,7 @@ class FileStore:
     def initialize(self) -> None:
         """Create the private database and seed static items once."""
         if self.world_dir.is_symlink():
-            raise RegistryError("Run world 目录不能是符号链接")
+            raise RegistryError("Run world directory must not be a symbolic link")
         self.world_dir.mkdir(mode=0o700, exist_ok=True)
         try:
             fd = os.open(self.world_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -678,7 +678,7 @@ class FileStore:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 self.blobs_dir.mkdir(mode=0o700, exist_ok=True)
                 if self.blobs_dir.is_symlink() or not self.blobs_dir.is_dir():
-                    raise RegistryError("world/blobs 必须是目录且不能是符号链接")
+                    raise RegistryError("world/blobs must be a directory and must not be a symbolic link")
                 os.chmod(self.blobs_dir, 0o700)
                 if not os.path.lexists(self.path):
                     self.path.touch(mode=0o600)
@@ -700,7 +700,7 @@ class FileStore:
             finally:
                 os.close(fd)
         except (OSError, UnicodeError, sqlite3.Error) as exc:
-            raise RegistryError(f"无法初始化受控文件存储: {exc}") from exc
+            raise RegistryError(f"Cannot initialize Controlled Files storage: {exc}") from exc
         self._ready = True
 
     def _initial_payload(self, file_id: str, spec: dict[str, Any]) -> tuple[str, bytes | None]:
@@ -719,7 +719,7 @@ class FileStore:
             try:
                 json.loads(text)
             except ValueError as exc:
-                raise RegistryError(f"文件 {file_id} 的初始内容不是合法 JSON") from exc
+                raise RegistryError(f"Initial content of file {file_id} is not valid JSON") from exc
         return text, None
 
     def _seed_items(self, conn: sqlite3.Connection) -> None:
@@ -776,16 +776,16 @@ class FileStore:
         if self._ready:
             return
         if not self.path.exists():
-            raise WorldError("BAD_REQUEST", "受控文件存储尚未初始化")
+            raise WorldError("BAD_REQUEST", "Controlled Files storage is not initialized yet")
         try:
             with closing(self._open(read_only=True)) as conn:
                 row = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files'"
                 ).fetchone()
         except (OSError, sqlite3.Error, RegistryError) as exc:
-            raise WorldError("BAD_REQUEST", f"受控文件存储尚未初始化: {exc}") from exc
+            raise WorldError("BAD_REQUEST", f"Controlled Files storage is not initialized yet: {exc}") from exc
         if row is None:
-            raise WorldError("BAD_REQUEST", "受控文件存储尚未初始化")
+            raise WorldError("BAD_REQUEST", "Controlled Files storage is not initialized yet")
         self._ready = True
 
     @contextmanager
@@ -803,7 +803,7 @@ class FileStore:
         if is_read_only_world_call():
             raise WorldError(
                 "FORBIDDEN",
-                "只读操作不能修改受控文件",
+                "Read-only operations cannot modify Controlled Files",
                 details={"reason": "read_only_violation"},
             )
         conn = self._open(read_only=False)
@@ -835,11 +835,11 @@ class FileStore:
         if collection_id:
             spec = self.collections.get(collection_id)
             if spec is None:
-                raise WorldError("NOT_FOUND", f"文件集合不存在: {collection_id}")
+                raise WorldError("NOT_FOUND", f"File collection does not exist: {collection_id}")
             return "collection", spec
         spec = self.items.get(file_id)
         if spec is None:
-            raise WorldError("NOT_FOUND", f"文件不存在: {file_id}")
+            raise WorldError("NOT_FOUND", f"File does not exist: {file_id}")
         return "item", spec
 
     def _collection_for_file(self, file_id: str) -> tuple[str, dict[str, Any]] | None:
@@ -926,7 +926,7 @@ class FileStore:
         bypass_key = "write_bypass_roles" if scope_key == "write_scope" else "delete_bypass_roles"
         raise WorldError(
             "FORBIDDEN",
-            f"角色 {_actor_name(actor)} 不满足文件 {row['file_id']} 的所有权策略 {scope}",
+            f"Actor {_actor_name(actor)} does not satisfy the ownership policy {scope} for file {row['file_id']}",
             details={
                 "reason": self._owner_reason(str(scope)),
                 "file_id": row["file_id"],
@@ -972,7 +972,7 @@ class FileStore:
     def _require_file(self, conn: sqlite3.Connection, file_id: str) -> tuple[sqlite3.Row, str, dict[str, Any]]:
         row = self._fetch(conn, file_id)
         if row is None:
-            raise WorldError("NOT_FOUND", f"文件不存在: {file_id}", details={"file_id": file_id})
+            raise WorldError("NOT_FOUND", f"File does not exist: {file_id}", details={"file_id": file_id})
         kind, spec = self._spec_for_id(file_id, row["collection_id"])
         return row, kind, spec
 
@@ -991,7 +991,7 @@ class FileStore:
             return
         if type(expected_rev) is not int or not (-(2**63) <= expected_rev < 2**63):
             code = "CONFLICT" if mode == "optimistic" and required else "VALIDATION_ERROR"
-            message = "An integer expected_rev is required" if code == "CONFLICT" else "expected_rev 必须是整数"
+            message = "An integer expected_rev is required" if code == "CONFLICT" else "expected_rev must be an integer"
             raise WorldError(
                 code,
                 message,
@@ -1012,14 +1012,14 @@ class FileStore:
 
     def _validate_text(self, spec: dict[str, Any], content: str, fmt: str) -> tuple[str, int]:
         if not isinstance(content, str):
-            raise WorldError("VALIDATION_ERROR", "文件内容必须是字符串", details={"rule": "content"})
+            raise WorldError("VALIDATION_ERROR", "File content must be a string", details={"rule": "content"})
         raw = content.encode("utf-8")
         digest, size = _digest_bytes(raw)
         max_bytes = int(spec["max_bytes"])
         if size > max_bytes:
             raise WorldError(
                 "VALIDATION_ERROR",
-                f"文件超过 max_bytes ({max_bytes})",
+                f"File exceeds max_bytes ({max_bytes})",
                 details={"rule": "max_bytes", "size_bytes": size, "max_bytes": max_bytes},
             )
         if fmt == "json" and content.strip():
@@ -1028,7 +1028,7 @@ class FileStore:
             except ValueError as exc:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"文件内容不是合法 JSON: {exc}",
+                    f"File content is not valid JSON: {exc}",
                     details={"rule": "json"},
                 ) from exc
         return digest, size
@@ -1069,7 +1069,7 @@ class FileStore:
         if fmt == "binary":
             raise WorldError(
                 "VALIDATION_ERROR",
-                "二进制文件请使用 file.upload 更新",
+                "Use file.upload to update binary files",
                 details={"rule": "binary", "file_id": row["file_id"]},
             )
         digest, size = self._validate_text(spec, content, fmt)
@@ -1117,11 +1117,11 @@ class FileStore:
                 try:
                     base = json.loads(existing)
                 except ValueError as exc:
-                    raise WorldError("VALIDATION_ERROR", "现有 JSON 文件无法解析", details={"rule": "json"}) from exc
+                    raise WorldError("VALIDATION_ERROR", "Existing JSON file cannot be parsed", details={"rule": "json"}) from exc
             if not isinstance(base, list):
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    "带 auto_stamp_actor 的 JSON 文件必须是数组才能追加",
+                    "JSON files with auto_stamp_actor must be arrays to support appending",
                     details={"rule": "json"},
                 )
             entry: Any = addition
@@ -1143,11 +1143,11 @@ class FileStore:
         prefix: str | None = None,
     ) -> dict[str, Any]:
         if collection is not None and collection not in self.collections:
-            raise WorldError("VALIDATION_ERROR", f"未知文件集合: {collection}", details={"collection": collection})
+            raise WorldError("VALIDATION_ERROR", f"Unknown file collection: {collection}", details={"collection": collection})
         if owner is not None and not isinstance(owner, str):
-            raise WorldError("BAD_REQUEST", "owner 必须是字符串")
+            raise WorldError("BAD_REQUEST", "owner must be a string")
         if prefix is not None and (not isinstance(prefix, str) or ".." in prefix.split("/") or "\\" in prefix):
-            raise WorldError("BAD_REQUEST", "prefix 不合法")
+            raise WorldError("BAD_REQUEST", "Invalid prefix")
         files: list[dict[str, Any]] = []
         with self._read_conn() as conn:
             rows = conn.execute("SELECT * FROM files ORDER BY file_id").fetchall()
@@ -1200,11 +1200,11 @@ class FileStore:
             if not self._can(actor, kind, spec, "read"):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"角色 {_actor_name(actor)} 不能读取文件 {file_id}",
+                    f"Actor {_actor_name(actor)} is not allowed to read file {file_id}",
                     details={"reason": "op_denied", "file_id": file_id, "op": "file.read"},
                 )
             if self._owner_denied(actor, spec, row, scope_key="read_scope"):
-                raise WorldError("NOT_FOUND", f"文件不存在: {file_id}", details={"file_id": file_id})
+                raise WorldError("NOT_FOUND", f"File does not exist: {file_id}", details={"file_id": file_id})
             payload = self._meta(actor, row, kind, spec)
             if row["format"] == "binary":
                 payload.update(
@@ -1214,7 +1214,7 @@ class FileStore:
                         "start_line": 0,
                         "end_line": 0,
                         "binary": True,
-                        "note": "二进制文件请使用 file.download 获取原始字节",
+                        "note": "Use file.download to retrieve raw bytes for binary files",
                         "matched": True,
                     }
                 )
@@ -1232,7 +1232,7 @@ class FileStore:
                 if end_line is None:
                     end_line = total or start_line
                 if type(start_line) is not int or type(end_line) is not int or start_line < 1 or end_line < start_line:
-                    raise WorldError("VALIDATION_ERROR", "行号范围不合法", details={"rule": "line_range"})
+                    raise WorldError("VALIDATION_ERROR", "Invalid line range", details={"rule": "line_range"})
                 sliced = "\n".join(lines[start_line - 1 : end_line])
                 start, end = start_line, end_line
             payload.update(
@@ -1257,19 +1257,19 @@ class FileStore:
         limit: int = 50,
     ) -> dict[str, Any]:
         if not isinstance(query, str) or not query:
-            raise WorldError("VALIDATION_ERROR", "query 必须是非空字符串", details={"rule": "query"})
+            raise WorldError("VALIDATION_ERROR", "query must be a non-empty string", details={"rule": "query"})
         if type(regex) is not bool:
-            raise WorldError("VALIDATION_ERROR", "regex 必须是布尔值")
+            raise WorldError("VALIDATION_ERROR", "regex must be a boolean")
         if type(limit) is not int or not 1 <= limit <= 200:
-            raise WorldError("VALIDATION_ERROR", "limit 必须是 1 到 200 的整数")
+            raise WorldError("VALIDATION_ERROR", "limit must be an integer from 1 to 200")
         pattern = None
         if regex:
             if len(query) > 256:
-                raise WorldError("VALIDATION_ERROR", "正则过长", details={"rule": "regex"})
+                raise WorldError("VALIDATION_ERROR", "Regular expression is too long", details={"rule": "regex"})
             try:
                 pattern = re.compile(query)
             except re.error as exc:
-                raise WorldError("VALIDATION_ERROR", f"正则不合法: {exc}", details={"rule": "regex"}) from exc
+                raise WorldError("VALIDATION_ERROR", f"Invalid regular expression: {exc}", details={"rule": "regex"}) from exc
         hits: list[dict[str, Any]] = []
         seen: list[str] = []
         with self._read_conn() as conn:
@@ -1314,18 +1314,18 @@ class FileStore:
         min_bytes: int | None = None,
     ) -> dict[str, Any]:
         if contains is not None and not isinstance(contains, str):
-            raise WorldError("VALIDATION_ERROR", "contains 必须是字符串")
+            raise WorldError("VALIDATION_ERROR", "contains must be a string")
         if regex is not None:
             if not isinstance(regex, str):
-                raise WorldError("VALIDATION_ERROR", "regex 必须是字符串")
+                raise WorldError("VALIDATION_ERROR", "regex must be a string")
             try:
                 compiled = re.compile(regex)
             except re.error as exc:
-                raise WorldError("VALIDATION_ERROR", f"正则不合法: {exc}", details={"rule": "regex"}) from exc
+                raise WorldError("VALIDATION_ERROR", f"Invalid regular expression: {exc}", details={"rule": "regex"}) from exc
         else:
             compiled = None
         if min_bytes is not None and (type(min_bytes) is not int or min_bytes < 0):
-            raise WorldError("VALIDATION_ERROR", "min_bytes 必须是非负整数")
+            raise WorldError("VALIDATION_ERROR", "min_bytes must be a non-negative integer")
         with self._read_conn() as conn:
             row = self._fetch(conn, file_id)
             if row is None:
@@ -1355,17 +1355,17 @@ class FileStore:
 
     def history_file(self, actor: dict[str, Any], file_id: str, *, limit: int = 20) -> dict[str, Any]:
         if type(limit) is not int or not 1 <= limit <= 100:
-            raise WorldError("VALIDATION_ERROR", "limit 必须是 1 到 100 的整数")
+            raise WorldError("VALIDATION_ERROR", "limit must be an integer from 1 to 100")
         with self._read_conn() as conn:
             row, kind, spec = self._require_file(conn, file_id)
             if not self._can(actor, kind, spec, "read") or self._owner_denied(actor, spec, row, scope_key="read_scope"):
                 if not self._can(actor, kind, spec, "read"):
                     raise WorldError(
                         "FORBIDDEN",
-                        f"角色 {_actor_name(actor)} 不能读取文件 {file_id} 的历史",
+                        f"Actor {_actor_name(actor)} is not allowed to read the history of file {file_id}",
                         details={"reason": "op_denied", "file_id": file_id, "op": "file.history"},
                     )
-                raise WorldError("NOT_FOUND", f"文件不存在: {file_id}", details={"file_id": file_id})
+                raise WorldError("NOT_FOUND", f"File does not exist: {file_id}", details={"file_id": file_id})
             revisions = conn.execute(
                 """
                 SELECT seq, file_id, rev, actor, op, summary, sha256, size_bytes, created_at
@@ -1406,11 +1406,11 @@ class FileStore:
             if not self._can(actor, kind, spec, "read"):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"角色 {_actor_name(actor)} 不能读取文件 {file_id}",
+                    f"Actor {_actor_name(actor)} is not allowed to read file {file_id}",
                     details={"reason": "op_denied", "file_id": file_id, "op": "file.download"},
                 )
             if self._owner_denied(actor, spec, row, scope_key="read_scope"):
-                raise WorldError("NOT_FOUND", f"文件不存在: {file_id}", details={"file_id": file_id})
+                raise WorldError("NOT_FOUND", f"File does not exist: {file_id}", details={"file_id": file_id})
             return self._row_bytes(row)
 
     def _row_bytes(self, row: sqlite3.Row) -> bytes:
@@ -1429,17 +1429,17 @@ class FileStore:
     def _read_blob(self, rel_blob: str) -> bytes:
         path = self._blob_path(rel_blob)
         if path.is_symlink() or not path.is_file():
-            raise WorldError("NOT_FOUND", "二进制文件缺失", details={"path": rel_blob})
+            raise WorldError("NOT_FOUND", "Binary file is missing", details={"path": rel_blob})
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
-            raise WorldError("NOT_FOUND", "二进制文件缺失", details={"path": rel_blob})
+            raise WorldError("NOT_FOUND", "Binary file is missing", details={"path": rel_blob})
         return path.read_bytes()
 
     def _write_blob(self, digest: str, data: bytes) -> str:
         rel = str(PurePosixPath("blobs") / digest)
         path = self._blob_path(rel)
         if path.is_symlink():
-            raise WorldError("FORBIDDEN", "文件块路径不能是符号链接", details={"reason": "symlink"})
+            raise WorldError("FORBIDDEN", "Blob path must not be a symbolic link", details={"reason": "symlink"})
         self.blobs_dir.mkdir(mode=0o700, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".file-", dir=self.blobs_dir)
         try:
@@ -1470,7 +1470,7 @@ class FileStore:
         if not actor.get("is_system"):
             raise WorldError(
                 "FORBIDDEN",
-                "只有系统调用可以按 file_id 创建公共或私有文件",
+                "Only system calls may create public or private files by file_id",
                 details={"reason": "system_file", "op": "file.create"},
             )
         try:
@@ -1485,7 +1485,7 @@ class FileStore:
         else:
             raise WorldError(
                 "VALIDATION_ERROR",
-                "动态文件仅支持 public/<path> 或 private/<owner>/<path>",
+                "Dynamic files support only public/<path> or private/<owner>/<path>",
                 details={"rule": "file_id", "file_id": file_id},
             )
         if read_by is None:
@@ -1493,14 +1493,14 @@ class FileStore:
         else:
             selectors = _dynamic_read_by(read_by)
         if not isinstance(title, str):
-            raise WorldError("VALIDATION_ERROR", "title 必须是字符串")
+            raise WorldError("VALIDATION_ERROR", "title must be a string")
         chosen = fmt or "markdown"
         if chosen not in FILE_FORMATS:
-            raise WorldError("VALIDATION_ERROR", f"文件格式不合法: {chosen}", details={"rule": "format"})
+            raise WorldError("VALIDATION_ERROR", f"Invalid file format: {chosen}", details={"rule": "format"})
         if chosen == "binary":
             raise WorldError(
                 "VALIDATION_ERROR",
-                "二进制文件请使用 file.upload 创建",
+                "Use file.upload to create binary files",
                 details={"rule": "binary"},
             )
         spec = {
@@ -1522,7 +1522,7 @@ class FileStore:
             if self._fetch(conn, file_id) is not None or file_id in self.items:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"文件已存在: {file_id}",
+                    f"File already exists: {file_id}",
                     details={"rule": "unique", "file_id": file_id},
                 )
             conn.execute(
@@ -1579,28 +1579,28 @@ class FileStore:
     ) -> dict[str, Any]:
         spec = self.collections.get(collection)
         if spec is None:
-            raise WorldError("VALIDATION_ERROR", f"未知文件集合: {collection}", details={"collection": collection})
+            raise WorldError("VALIDATION_ERROR", f"Unknown file collection: {collection}", details={"collection": collection})
         if not self._can(actor, "collection", spec, "create"):
             raise WorldError(
                 "FORBIDDEN",
-                f"角色 {_actor_name(actor)} 不能在集合 {collection} 中创建文件",
+                f"Actor {_actor_name(actor)} cannot create files in collection {collection}",
                 details={"reason": "op_denied", "op": "file.create", "collection": collection},
             )
         if not isinstance(name, str) or not FILE_NAME_RE.fullmatch(name):
-            raise WorldError("VALIDATION_ERROR", "文件名称不合法", details={"rule": "name"})
+            raise WorldError("VALIDATION_ERROR", "Invalid file name", details={"rule": "name"})
         if not isinstance(title, str):
-            raise WorldError("VALIDATION_ERROR", "title 必须是字符串")
+            raise WorldError("VALIDATION_ERROR", "title must be a string")
         chosen = fmt or "markdown"
         if chosen not in spec["allowed_formats"]:
             raise WorldError(
                 "VALIDATION_ERROR",
-                f"集合 {collection} 不允许格式 {chosen}",
+                f"Collection {collection} does not allow format {chosen}",
                 details={"rule": "format", "allowed": list(spec["allowed_formats"])},
             )
         if chosen == "binary":
             raise WorldError(
                 "VALIDATION_ERROR",
-                "二进制文件请使用 file.upload 创建",
+                "Use file.upload to create binary files",
                 details={"rule": "binary"},
             )
         file_id = f"{spec['prefix']}{name}"
@@ -1610,7 +1610,7 @@ class FileStore:
             if ext not in extensions:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"文件扩展名 {ext or '(无)'} 不在允许列表中",
+                    f"File extension {ext or '(none)'} is not in the allow list",
                     details={"rule": "allowed_extensions", "extension": ext},
                 )
         digest, size = self._validate_text(spec, content, chosen)
@@ -1626,13 +1626,13 @@ class FileStore:
             if count >= int(spec["max_files"]):
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"集合 {collection} 已达到 max_files",
+                    f"Collection {collection} has reached max_files",
                     details={"rule": "max_files", "max_files": spec["max_files"]},
                 )
             if self._fetch(conn, file_id) is not None or file_id in self.items:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"文件已存在: {file_id}",
+                    f"File already exists: {file_id}",
                     details={"rule": "unique", "file_id": file_id},
                 )
             conn.execute(
@@ -1680,13 +1680,13 @@ class FileStore:
         dry_run: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(summary, str):
-            raise WorldError("VALIDATION_ERROR", "summary 必须是字符串")
+            raise WorldError("VALIDATION_ERROR", "summary must be a string")
         with self._write_conn(dry_run=dry_run) as conn:
             row, kind, spec = self._require_file(conn, file_id)
             if not self._can(actor, kind, spec, "write"):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"角色 {_actor_name(actor)} 不能改写文件 {file_id}",
+                    f"Actor {_actor_name(actor)} is not allowed to overwrite file {file_id}",
                     details={"reason": "op_denied", "file_id": file_id, "op": "file.write"},
                 )
             self._enforce_owner(actor, spec, row, scope_key="write_scope")
@@ -1711,35 +1711,35 @@ class FileStore:
         dry_run: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(target, str) or not target:
-            raise WorldError("VALIDATION_ERROR", "target 必须是非空字符串", details={"rule": "target"})
+            raise WorldError("VALIDATION_ERROR", "target must be a non-empty string", details={"rule": "target"})
         if not isinstance(replacement, str):
-            raise WorldError("VALIDATION_ERROR", "replacement 必须是字符串", details={"rule": "replacement"})
+            raise WorldError("VALIDATION_ERROR", "replacement must be a string", details={"rule": "replacement"})
         if type(replace_all) is not bool:
-            raise WorldError("VALIDATION_ERROR", "replace_all 必须是布尔值")
+            raise WorldError("VALIDATION_ERROR", "replace_all must be a boolean")
         with self._write_conn(dry_run=dry_run) as conn:
             row, kind, spec = self._require_file(conn, file_id)
             if not self._can(actor, kind, spec, "write"):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"角色 {_actor_name(actor)} 不能修改文件 {file_id}",
+                    f"Actor {_actor_name(actor)} is not allowed to modify file {file_id}",
                     details={"reason": "op_denied", "file_id": file_id, "op": "file.patch"},
                 )
             self._enforce_owner(actor, spec, row, scope_key="write_scope")
             self._check_rev(spec, row, expected_rev, required=True)
             if row["format"] == "binary":
-                raise WorldError("VALIDATION_ERROR", "二进制文件请使用 file.upload 更新", details={"rule": "binary"})
+                raise WorldError("VALIDATION_ERROR", "Use file.upload to update binary files", details={"rule": "binary"})
             content = row["content"] or ""
             found = content.count(target)
             if found == 0:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    "目标文本未出现",
+                    "Target text does not occur",
                     details={"rule": "target", "file_id": file_id},
                 )
             if found > 1 and not replace_all:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    "目标文本出现多次；请设置 replace_all 或提供更精确的 target",
+                    "Target text occurs multiple times; set replace_all or provide a more precise target",
                     details={"rule": "target_ambiguous", "file_id": file_id, "count": found},
                 )
             updated = content.replace(target, replacement) if replace_all else content.replace(target, replacement, 1)
@@ -1767,17 +1767,17 @@ class FileStore:
         dry_run: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(content, str):
-            raise WorldError("VALIDATION_ERROR", "追加内容必须是字符串", details={"rule": "content"})
+            raise WorldError("VALIDATION_ERROR", "Appended content must be a string", details={"rule": "content"})
         with self._write_conn(dry_run=dry_run) as conn:
             row, kind, spec = self._require_file(conn, file_id)
             if not self._can(actor, kind, spec, "append"):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"角色 {_actor_name(actor)} 不能向文件 {file_id} 追加内容",
+                    f"Actor {_actor_name(actor)} is not allowed to append to file {file_id}",
                     details={"reason": "op_denied", "file_id": file_id, "op": "file.append"},
                 )
             if row["format"] == "binary":
-                raise WorldError("VALIDATION_ERROR", "二进制文件请使用 file.upload 更新", details={"rule": "binary"})
+                raise WorldError("VALIDATION_ERROR", "Use file.upload to update binary files", details={"rule": "binary"})
             if not actor.get("is_system") and not self._match(actor, spec.get("append_by")):
                 self._enforce_owner(actor, spec, row, scope_key="write_scope")
             self._check_rev(spec, row, expected_rev, required=False)
@@ -1789,7 +1789,7 @@ class FileStore:
                 bool(spec.get("auto_stamp_actor")),
             )
             if stamped == (row["content"] or "") and not content and not spec.get("auto_stamp_actor"):
-                raise WorldError("VALIDATION_ERROR", "追加内容不能为空", details={"rule": "content"})
+                raise WorldError("VALIDATION_ERROR", "Appended content must not be empty", details={"rule": "content"})
             saved = self._save_content(
                 conn,
                 row,
@@ -1816,13 +1816,13 @@ class FileStore:
             if kind != "collection":
                 raise WorldError(
                     "FORBIDDEN",
-                    f"静态文件 {file_id} 不能删除",
+                    f"Static file {file_id} cannot be deleted",
                     details={"reason": "file_static", "file_id": file_id},
                 )
             if not self._can(actor, kind, spec, "delete"):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"角色 {_actor_name(actor)} 不能删除文件 {file_id}",
+                    f"Actor {_actor_name(actor)} is not allowed to delete file {file_id}",
                     details={"reason": "op_denied", "file_id": file_id, "op": "file.delete"},
                 )
             self._enforce_owner(actor, spec, row, scope_key="delete_scope")
@@ -1865,17 +1865,17 @@ class FileStore:
         dry_run: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(summary, str):
-            raise WorldError("VALIDATION_ERROR", "summary 必须是字符串")
+            raise WorldError("VALIDATION_ERROR", "summary must be a string")
         try:
             file_id = _check_file_id(file_id, "file_id")
         except RegistryError as exc:
             raise WorldError("VALIDATION_ERROR", str(exc), details={"rule": "file_id"}) from exc
         if not isinstance(data, (bytes, bytearray)):
-            raise WorldError("VALIDATION_ERROR", "文件内容必须是字节")
+            raise WorldError("VALIDATION_ERROR", "File content must be bytes")
         data = bytes(data)
         chosen = fmt or self._detect_upload_format(file_id, data)
         if chosen not in FILE_FORMATS:
-            raise WorldError("VALIDATION_ERROR", f"文件格式不合法: {chosen}", details={"rule": "format"})
+            raise WorldError("VALIDATION_ERROR", f"Invalid file format: {chosen}", details={"rule": "format"})
         actor_name = _actor_name(actor)
         digest, size = _digest_bytes(data)
         new_rel = ""
@@ -1887,11 +1887,11 @@ class FileStore:
             elif collection is not None:
                 spec = self.collections.get(collection)
                 if spec is None:
-                    raise WorldError("VALIDATION_ERROR", f"未知文件集合: {collection}", details={"collection": collection})
+                    raise WorldError("VALIDATION_ERROR", f"Unknown file collection: {collection}", details={"collection": collection})
                 if not file_id.startswith(spec["prefix"]):
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        f"文件 {file_id} 不在集合 {collection} 的前缀 {spec['prefix']} 下",
+                        f"File {file_id} is not under prefix {spec['prefix']} of collection {collection}",
                         details={"rule": "collection_prefix", "collection": collection},
                     )
                 kind = "collection"
@@ -1900,38 +1900,38 @@ class FileStore:
                 if match is None:
                     raise WorldError(
                         "NOT_FOUND",
-                        f"文件 {file_id} 不存在且不属于任何可上传集合",
+                        f"File {file_id} does not exist and does not belong to any uploadable collection",
                         details={"file_id": file_id},
                     )
                 kind, spec = "collection", match[1]
             if collection is not None and kind == "collection":
                 declared = self.collections.get(collection)
                 if declared is None:
-                    raise WorldError("VALIDATION_ERROR", f"未知文件集合: {collection}", details={"collection": collection})
+                    raise WorldError("VALIDATION_ERROR", f"Unknown file collection: {collection}", details={"collection": collection})
                 if not file_id.startswith(declared["prefix"]):
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        f"文件 {file_id} 不在集合 {collection} 的前缀 {declared['prefix']} 下",
+                        f"File {file_id} is not under prefix {declared['prefix']} of collection {collection}",
                         details={"rule": "collection_prefix", "collection": collection},
                     )
                 spec = declared
             if collection is not None and row is not None and row["collection_id"] != collection:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"文件 {file_id} 不属于集合 {collection}",
+                    f"File {file_id} does not belong to collection {collection}",
                     details={"rule": "collection_mismatch", "collection": collection, "file_id": file_id},
                 )
             if row is not None:
                 if spec.get("immutable"):
                     raise WorldError(
                         "FORBIDDEN",
-                        f"文件 {file_id} 不可修改",
+                        f"File {file_id} is immutable",
                         details={"reason": "file_immutable", "file_id": file_id},
                     )
                 if not self._can(actor, kind, spec, "write"):
                     raise WorldError(
                         "FORBIDDEN",
-                        f"角色 {actor_name} 不能改写文件 {file_id}",
+                        f"Actor {actor_name} is not allowed to overwrite file {file_id}",
                         details={"reason": "op_denied", "file_id": file_id, "op": "file.upload"},
                     )
                 self._enforce_owner(actor, spec, row, scope_key="write_scope")
@@ -1943,13 +1943,13 @@ class FileStore:
                 if kind != "collection":
                     raise WorldError(
                         "NOT_FOUND",
-                        f"文件 {file_id} 不存在",
+                        f"File {file_id} does not exist",
                         details={"file_id": file_id},
                     )
                 if not self._can(actor, kind, spec, "create"):
                     raise WorldError(
                         "FORBIDDEN",
-                        f"角色 {actor_name} 不能在集合中创建文件 {file_id}",
+                        f"Actor {actor_name} cannot create file {file_id} in the collection",
                         details={"reason": "op_denied", "file_id": file_id, "op": "file.upload"},
                     )
                 count = int(
@@ -1961,7 +1961,7 @@ class FileStore:
                 if count >= int(spec["max_files"]):
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        f"集合已达到 max_files",
+                        f"Collection has reached max_files",
                         details={"rule": "max_files", "max_files": spec["max_files"]},
                     )
                 if expected_rev not in (None, 0):
@@ -1982,7 +1982,7 @@ class FileStore:
             if chosen not in allowed_formats:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"不允许格式 {chosen}",
+                    f"Format {chosen} is not allowed",
                     details={"rule": "format", "allowed": allowed_formats},
                 )
             if extensions is not None:
@@ -1990,14 +1990,14 @@ class FileStore:
                 if ext not in extensions:
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        f"文件扩展名 {ext or '(无)'} 不在允许列表中",
+                        f"File extension {ext or '(none)'} is not in the allow list",
                         details={"rule": "allowed_extensions", "extension": ext},
                     )
             max_bytes = int(spec["max_bytes"])
             if size > max_bytes:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"文件超过 max_bytes ({max_bytes})",
+                    f"File exceeds max_bytes ({max_bytes})",
                     details={"rule": "max_bytes", "size_bytes": size, "max_bytes": max_bytes},
                 )
             if chosen == "binary":
@@ -2009,7 +2009,7 @@ class FileStore:
                 except UnicodeDecodeError as exc:
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        "文本文件必须是 UTF-8",
+                        "Text files must be UTF-8",
                         details={"rule": "format"},
                     ) from exc
                 if chosen == "json" and content.strip():
@@ -2018,7 +2018,7 @@ class FileStore:
                     except ValueError as exc:
                         raise WorldError(
                             "VALIDATION_ERROR",
-                            f"文件内容不是合法 JSON: {exc}",
+                            f"File content is not valid JSON: {exc}",
                             details={"rule": "json"},
                         ) from exc
                 new_rel = ""
@@ -2113,20 +2113,20 @@ def validate_file_id(value: Any) -> str:
 
 def _safe_segments(value: str, label: str) -> list[str]:
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value or value.startswith("/"):
-        raise RegistryError(f"{label} 路径不合法: {value!r}")
+        raise RegistryError(f"{label} has an invalid path: {value!r}")
     parts = value.split("/")
     if any(part in {"", ".", ".."} or part.startswith(".") for part in parts):
-        raise RegistryError(f"{label} 不允许空段、隐藏段或路径穿越: {value}")
+        raise RegistryError(f"{label} must not contain empty segments, hidden segments, or path traversal: {value}")
     return parts
 
 
 def _open_root(root: Path) -> int:
     if root.is_symlink() or not root.is_dir():
-        raise WorldError("CONFIG_ERROR", "沙盒根目录必须是真实目录", details={"reason": "sandbox_root"})
+        raise WorldError("CONFIG_ERROR", "Sandbox root must be a real directory", details={"reason": "sandbox_root"})
     try:
         return os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as exc:
-        raise WorldError("CONFIG_ERROR", f"无法打开沙盒根目录: {exc}", details={"reason": "sandbox_root"}) from exc
+        raise WorldError("CONFIG_ERROR", f"Cannot open sandbox root: {exc}", details={"reason": "sandbox_root"}) from exc
 
 
 def _close_quiet(fd: int | None) -> None:
@@ -2149,7 +2149,7 @@ def _walk_dir(root_fd: int, parts: list[str], *, create: bool) -> int:
                 nxt = os.open(part, flags, dir_fd=current)
             except FileNotFoundError:
                 if not create:
-                    raise WorldError("NOT_FOUND", "沙盒路径不存在", details={"reason": "sandbox_path", "path": part})
+                    raise WorldError("NOT_FOUND", "Sandbox path does not exist", details={"reason": "sandbox_path", "path": part})
                 try:
                     os.mkdir(part, 0o700, dir_fd=current)
                 except FileExistsError:
@@ -2159,14 +2159,14 @@ def _walk_dir(root_fd: int, parts: list[str], *, create: bool) -> int:
                 except OSError as exc:
                     raise WorldError(
                         "FORBIDDEN",
-                        "拒绝符号链接或越界沙盒路径",
+                        "Refusing symbolic link or sandbox path escape",
                         details={"reason": "symlink_or_escape"},
                     ) from exc
             except OSError as exc:
                 code = "NOT_FOUND" if exc.errno == errno.ENOENT else "FORBIDDEN"
                 raise WorldError(
                     code,
-                    "拒绝符号链接或越界沙盒路径",
+                    "Refusing symbolic link or sandbox path escape",
                     details={"reason": "symlink_or_escape"},
                 ) from exc
             opened.append(nxt)
@@ -2191,20 +2191,20 @@ def _read_sandbox_bytes(root: Path, rel: str, max_bytes: int) -> bytes:
         try:
             file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
         except FileNotFoundError as exc:
-            raise WorldError("NOT_FOUND", "沙盒文件不存在", details={"reason": "sandbox_path", "path": rel}) from exc
+            raise WorldError("NOT_FOUND", "Sandbox file does not exist", details={"reason": "sandbox_path", "path": rel}) from exc
         except OSError as exc:
             raise WorldError(
                 "FORBIDDEN",
-                "拒绝符号链接或越界沙盒路径",
+                "Refusing symbolic link or sandbox path escape",
                 details={"reason": "symlink_or_escape", "path": rel},
             ) from exc
         info = os.fstat(file_fd)
         if not stat.S_ISREG(info.st_mode):
-            raise WorldError("VALIDATION_ERROR", "src_path 必须是普通文件", details={"path": rel})
+            raise WorldError("VALIDATION_ERROR", "src_path must be a regular file", details={"path": rel})
         if info.st_size > max_bytes:
             raise WorldError(
                 "VALIDATION_ERROR",
-                f"文件超过 max_bytes ({max_bytes})",
+                f"File exceeds max_bytes ({max_bytes})",
                 details={"rule": "max_bytes", "size_bytes": int(info.st_size), "max_bytes": max_bytes},
             )
         with os.fdopen(file_fd, "rb", closefd=False) as handle:
@@ -2212,7 +2212,7 @@ def _read_sandbox_bytes(root: Path, rel: str, max_bytes: int) -> bytes:
         if len(data) > max_bytes:
             raise WorldError(
                 "VALIDATION_ERROR",
-                f"文件超过 max_bytes ({max_bytes})",
+                f"File exceeds max_bytes ({max_bytes})",
                 details={"rule": "max_bytes", "size_bytes": len(data), "max_bytes": max_bytes},
             )
         return data
@@ -2242,7 +2242,7 @@ def _write_sandbox_bytes(root: Path, rel: str, data: bytes) -> None:
         except OSError as exc:
             raise WorldError(
                 "FORBIDDEN",
-                "拒绝符号链接或越界沙盒路径",
+                "Refusing symbolic link or sandbox path escape",
                 details={"reason": "symlink_or_escape", "path": rel},
             ) from exc
         _write_all(file_fd, data)
@@ -2256,7 +2256,7 @@ def _write_sandbox_bytes(root: Path, rel: str, data: bytes) -> None:
 
 def _request_segments(value: Any, label: str) -> str:
     if not isinstance(value, str):
-        raise WorldError("VALIDATION_ERROR", f"{label} 必须是相对路径", details={"param": label})
+        raise WorldError("VALIDATION_ERROR", f"{label} must be a relative path", details={"param": label})
     try:
         parts = _safe_segments(value, label)
     except RegistryError as exc:
@@ -2305,8 +2305,8 @@ class FileProvider:
         names = self._visible_names(actor)
         if actor is None:
             labels = list(self.store.items) + [spec["prefix"] for spec in self.store.collections.values()]
-            return "可用受控文件: " + ", ".join(sorted(labels)) if labels else ""
-        return "可用受控文件: " + ", ".join(names) if names else ""
+            return "Available Controlled Files: " + ", ".join(sorted(labels)) if labels else ""
+        return "Available Controlled Files: " + ", ".join(names) if names else ""
 
     def _help_ops(self, actor: dict[str, Any]) -> list[str]:
         if actor.get("is_system"):
@@ -2365,16 +2365,16 @@ class FileProvider:
         if "dry_run" not in params:
             return False
         if type(params["dry_run"]) is not bool:
-            raise WorldError("VALIDATION_ERROR", "dry_run 必须是布尔值")
+            raise WorldError("VALIDATION_ERROR", "dry_run must be a boolean")
         return params["dry_run"]
 
     def _sandbox(self, actor: dict[str, Any]) -> Path:
         agent_id = actor.get("agent_id")
         if not isinstance(agent_id, str) or not agent_id or self.sandbox_root_resolver is None:
-            raise WorldError("CONFIG_ERROR", "无法解析调用方沙盒", details={"reason": "sandbox_root"})
+            raise WorldError("CONFIG_ERROR", "Cannot resolve caller sandbox", details={"reason": "sandbox_root"})
         root = self.sandbox_root_resolver(agent_id)
         if root is None:
-            raise WorldError("CONFIG_ERROR", "无法解析调用方沙盒", details={"reason": "sandbox_root"})
+            raise WorldError("CONFIG_ERROR", "Cannot resolve caller sandbox", details={"reason": "sandbox_root"})
         return Path(root)
 
     def _payload_bytes(self, actor: dict[str, Any], params: dict[str, Any], max_bytes: int) -> bytes:
@@ -2383,23 +2383,23 @@ class FileProvider:
         has_src = "src_path" in params and params.get("src_path") is not None
         if has_content or has_b64:
             if has_content and has_b64:
-                raise WorldError("VALIDATION_ERROR", "content 与 content_b64 不能同时提供")
+                raise WorldError("VALIDATION_ERROR", "content and content_b64 must not both be provided")
             if has_src:
-                raise WorldError("VALIDATION_ERROR", "直接提交内容时不能同时提供 src_path")
+                raise WorldError("VALIDATION_ERROR", "src_path must not be provided together with inline content")
             if has_content:
                 content = params.get("content")
                 if not isinstance(content, str):
-                    raise WorldError("VALIDATION_ERROR", "content 必须是字符串")
+                    raise WorldError("VALIDATION_ERROR", "content must be a string")
                 return content.encode("utf-8")
             raw = params.get("content_b64")
             if not isinstance(raw, str):
-                raise WorldError("VALIDATION_ERROR", "content_b64 必须是字符串")
+                raise WorldError("VALIDATION_ERROR", "content_b64 must be a string")
             try:
                 return base64.b64decode(raw, validate=True)
             except (ValueError, TypeError) as exc:
-                raise WorldError("VALIDATION_ERROR", "content_b64 不是合法 base64") from exc
+                raise WorldError("VALIDATION_ERROR", "content_b64 is not valid base64") from exc
         if not has_src:
-            raise WorldError("VALIDATION_ERROR", "缺少参数 src_path")
+            raise WorldError("VALIDATION_ERROR", "Missing parameter src_path")
         rel = _request_segments(params.get("src_path"), "src_path")
         try:
             return _read_sandbox_bytes(self._sandbox(actor), rel, max_bytes)
@@ -2416,17 +2416,17 @@ class FileProvider:
     ) -> OpResult:
         full_op = op if op.startswith("file.") else f"file.{op}"
         if full_op not in _FILE_PARAMS:
-            raise WorldError("UNKNOWN_OP", f"未知文件操作: {full_op}")
+            raise WorldError("UNKNOWN_OP", f"Unknown file operation: {full_op}")
         if not isinstance(params, dict):
-            raise WorldError("BAD_REQUEST", f"{full_op} 参数必须是 JSON 对象")
+            raise WorldError("BAD_REQUEST", f"{full_op} params must be a JSON object")
         extra = set(params) - _FILE_PARAMS[full_op]
         if extra:
             raise WorldError(
                 "BAD_REQUEST",
-                f"{full_op} 参数不合法: 未知参数 {sorted(extra)}（仅支持 {sorted(_FILE_PARAMS[full_op])}）",
+                f"Invalid {full_op} params: unknown parameters {sorted(extra)} (supported: {sorted(_FILE_PARAMS[full_op])})",
             )
         if read_only_check and full_op in _MUTATING:
-            raise WorldError("FORBIDDEN", "只读世界检查不能修改文件")
+            raise WorldError("FORBIDDEN", "Read-only world check cannot modify files")
         dry_run = self._dry_run(params) if full_op in _MUTATING else False
         if full_op == "file.list":
             data = self.store.list_files(
@@ -2440,7 +2440,7 @@ class FileProvider:
         if full_op == "file.read":
             file_id = params.get("file_id")
             if not isinstance(file_id, str) or not file_id:
-                raise WorldError("BAD_REQUEST", "file_id 不能为空")
+                raise WorldError("BAD_REQUEST", "file_id must not be empty")
             data = self.store.read_file(
                 actor,
                 file_id,
@@ -2463,7 +2463,7 @@ class FileProvider:
         if full_op == "file.exists":
             file_id = params.get("file_id")
             if not isinstance(file_id, str) or not file_id:
-                raise WorldError("BAD_REQUEST", "file_id 不能为空")
+                raise WorldError("BAD_REQUEST", "file_id must not be empty")
             data = self.store.exists_file(
                 actor,
                 file_id,
@@ -2476,13 +2476,13 @@ class FileProvider:
         if full_op == "file.history":
             file_id = params.get("file_id")
             if not isinstance(file_id, str) or not file_id:
-                raise WorldError("BAD_REQUEST", "file_id 不能为空")
+                raise WorldError("BAD_REQUEST", "file_id must not be empty")
             data = self.store.history_file(actor, file_id, limit=params.get("limit", 20))
             return OpResult(data=fit_world_response(data), mutated=False, target_keys=[f"file:{file_id}"])
         if full_op == "file.download":
             file_id = params.get("file_id")
             if not isinstance(file_id, str) or not file_id:
-                raise WorldError("BAD_REQUEST", "file_id 不能为空")
+                raise WorldError("BAD_REQUEST", "file_id must not be empty")
             dst = _request_segments(params.get("dst_path"), "dst_path")
             data = self.store.read_bytes(actor, file_id)
             _write_sandbox_bytes(self._sandbox(actor), dst, data)
@@ -2501,13 +2501,13 @@ class FileProvider:
         if full_op == "file.upload":
             file_id = params.get("file_id")
             if not isinstance(file_id, str) or not file_id:
-                raise WorldError("BAD_REQUEST", "file_id 不能为空")
+                raise WorldError("BAD_REQUEST", "file_id must not be empty")
             collection = params.get("collection")
             if collection is not None and not isinstance(collection, str):
-                raise WorldError("VALIDATION_ERROR", "collection 必须是字符串")
+                raise WorldError("VALIDATION_ERROR", "collection must be a string")
             fmt = params.get("format")
             if fmt is not None and fmt not in FILE_FORMATS:
-                raise WorldError("VALIDATION_ERROR", f"文件格式不合法: {fmt}", details={"rule": "format"})
+                raise WorldError("VALIDATION_ERROR", f"Invalid file format: {fmt}", details={"rule": "format"})
             data = self._payload_bytes(actor, params, HARD_MAX_BYTES)
             result = self.store.upload_file(
                 actor,
@@ -2527,9 +2527,9 @@ class FileProvider:
         if full_op == "file.create":
             if "file_id" in params:
                 if "collection" in params or "name" in params:
-                    raise WorldError("VALIDATION_ERROR", "file_id 不能与 collection 或 name 同时使用")
+                    raise WorldError("VALIDATION_ERROR", "file_id cannot be used together with collection or name")
                 if "content" not in params:
-                    raise WorldError("VALIDATION_ERROR", "缺少参数 content")
+                    raise WorldError("VALIDATION_ERROR", "Missing parameter content")
                 data = self.store.create_dynamic_file(
                     actor,
                     params["file_id"],
@@ -2542,7 +2542,7 @@ class FileProvider:
             else:
                 for key in ("collection", "name", "content"):
                     if key not in params:
-                        raise WorldError("VALIDATION_ERROR", f"缺少参数 {key}")
+                        raise WorldError("VALIDATION_ERROR", f"Missing parameter {key}")
                 data = self.store.create_file(
                     actor,
                     params["collection"],
@@ -2559,10 +2559,10 @@ class FileProvider:
             )
         file_id = params.get("file_id")
         if not isinstance(file_id, str) or not file_id:
-            raise WorldError("BAD_REQUEST", "file_id 不能为空")
+            raise WorldError("BAD_REQUEST", "file_id must not be empty")
         if full_op == "file.write":
             if "content" not in params:
-                raise WorldError("VALIDATION_ERROR", "缺少参数 content")
+                raise WorldError("VALIDATION_ERROR", "Missing parameter content")
             data = self.store.write_file(
                 actor,
                 file_id,
@@ -2573,7 +2573,7 @@ class FileProvider:
             )
         elif full_op == "file.patch":
             if "target" not in params or "replacement" not in params:
-                raise WorldError("VALIDATION_ERROR", "patch 需要 target 与 replacement")
+                raise WorldError("VALIDATION_ERROR", "patch requires target and replacement")
             data = self.store.patch_file(
                 actor,
                 file_id,
@@ -2586,7 +2586,7 @@ class FileProvider:
             )
         elif full_op == "file.append":
             if "content" not in params:
-                raise WorldError("VALIDATION_ERROR", "缺少参数 content")
+                raise WorldError("VALIDATION_ERROR", "Missing parameter content")
             data = self.store.append_file(
                 actor,
                 file_id,

@@ -43,9 +43,9 @@ def normalize(payload, name='import'):
                     'turn_id':str(d['turn']) if 'turn' in d else None,
                     'data':d, 'original_type':raw.get('type')})
         meta = {'schema_version':'trulab-events-v1', 'label':name,
-            'warnings':['导入编号仅用于分组，不是真实实验 run_id。',
-                        '旧日志未记录 observed_at 和 channel_id，保留为空。',
-                        '事件仅代表可观测行为，不代表完整模型内部思考。'],
+            'warnings':['The import ID is for grouping only and is not a real experiment run_id.',
+                        'Legacy logs did not record observed_at or channel_id; both remain null.',
+                        'Events represent observable behavior only, not the model\'s full internal reasoning.'],
             'limitations':payload.get('limitations',[])}
     else:
         raise ValueError('JSON must be an event, event array, events envelope or dsh export')
@@ -113,9 +113,9 @@ def load(path):
     result = normalize(value, path.name)
     result['integrity'] = {'runs':integrity(result['events']), 'truncated_final_record':truncated}
     warnings = list(result.get('warnings',[]))
-    if truncated: warnings.append('日志末尾存在不完整记录，已排除残片；完整记录保留，运行结束未知。')
+    if truncated: warnings.append('The log ends with an incomplete record; the trailing fragment was excluded and complete records were kept. Run end state is unknown.')
     if any(r['status'] != 'closed' for r in result['integrity']['runs']):
-        warnings.append('部分运行没有完整结束或流完整性记录；不能据此认定成功、失败或仍在运行。')
+        warnings.append('Some Runs lack complete end or stream-integrity records; they cannot be classified as succeeded, failed, or still running.')
     # Legacy recovery receipts are read-only supplementary evidence, never rewritten events.
     recoveries = list(result.get('recovery_receipts', []))
     for receipt_path in sorted(path.parent.glob('*release*.json')):
@@ -137,13 +137,13 @@ def load(path):
             if len(saved) != 1 or not observed or not saved[0].get('invocation_id'):
                 continue
             if any(hashlib.sha256(e['data'].get('content', '').encode()).hexdigest() != receipt.get('content_sha256') for e in observed):
-                warnings.append('恢复回执正文不匹配，未载入关联：' + receipt_path.name)
+                warnings.append('Recovery receipt body mismatch; association not loaded: ' + receipt_path.name)
                 continue
             entry = {'source_file': receipt_path.name, 'receipt': receipt}
             if entry not in recoveries:
                 recoveries.append(entry)
         except (OSError, ValueError, TypeError):
-            warnings.append('恢复回执无法读取：' + receipt_path.name)
+            warnings.append('Recovery receipt could not be read: ' + receipt_path.name)
     if recoveries:
         result['recovery_receipts'] = recoveries
     result['warnings'] = warnings
@@ -202,7 +202,7 @@ def main(argv=None):
     def provider():
         try:cached[0]=load(args.input)
         except (OSError,ValueError):
-            current={**cached[0],'warnings':[*cached[0].get('warnings',[]),'读取更新失败，保留上次有效快照。']}
+            current={**cached[0],'warnings':[*cached[0].get('warnings',[]),'Reload failed; keeping the last valid snapshot.']}
             return current
         return cached[0]
     server = ThreadingHTTPServer(('127.0.0.1',args.port),partial(Handler,trace=trace,provider=provider if args.reload_input else None))

@@ -43,12 +43,12 @@ def parse_scenario_ref(ref: str) -> tuple[str, str | None]:
     and each part is restricted to a conservative identifier alphabet.
     """
     if not isinstance(ref, str):
-        raise RegistryError("场景引用必须是字符串")
+        raise RegistryError("Scenario reference must be a string")
     parts = ref.split("/")
     if len(parts) > 2:
-        raise RegistryError("场景引用仅支持 <scenario> 或 <scenario>/<case>，不允许嵌套 cases")
+        raise RegistryError("Scenario reference must be <scenario> or <scenario>/<case>; nested cases are not allowed")
     if not parts or any(not _REF_PART_RE.fullmatch(part) for part in parts):
-        raise RegistryError(f"非法场景引用: {ref!r}（只允许字母、数字、下划线和短横线）")
+        raise RegistryError(f"Invalid Scenario reference: {ref!r} (only letters, digits, underscores, and hyphens are allowed)")
     return parts[0], (parts[1] if len(parts) == 2 else None)
 
 
@@ -66,31 +66,31 @@ def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
     if case_name is not None:
         components.extend([scenario / "cases", target])
     if any(component.is_symlink() for component in components):
-        raise RegistryError("场景路径不允许符号链接")
+        raise RegistryError("Scenario path must not be a symbolic link")
     if not scenario.is_dir() or not (scenario / "scenario.json").is_file():
-        raise RegistryError(f"找不到 v3 场景: {scenario_name}")
+        raise RegistryError(f"v3 Scenario not found: {scenario_name}")
     if case_name is not None and (not target.is_dir() or not (target / "scenario.json").is_file()):
-        raise RegistryError(f"找不到 v3 Case: {scenario_name}/{case_name}")
+        raise RegistryError(f"v3 Case not found: {scenario_name}/{case_name}")
     if not target.resolve().is_relative_to(root.resolve()):
-        raise RegistryError("场景必须位于 scenarios 内")
+        raise RegistryError("Scenario must be located inside scenarios")
     return target
 
 
 def _with_tasks_file(config: dict, source: Path) -> dict:
     overlay = read_input_json(source, "tasks-file", private_outside_home=True)
     if not isinstance(overlay, dict) or set(overlay) - {"mode", "tasks", "events"}:
-        raise RegistryError("tasks-file 仅支持 mode、tasks、events")
+        raise RegistryError("tasks-file supports only mode, tasks, and events")
     mode = overlay.get("mode", "append")
     if mode not in ("append", "replace") or not set(overlay) & {"tasks", "events"}:
-        raise RegistryError("tasks-file 需要 tasks 或 events，mode 仅支持 append 或 replace")
+        raise RegistryError("tasks-file requires tasks or events, and mode supports only append or replace")
     result = dict(config)
     for key in ("tasks", "events"):
         if key in overlay:
             if not isinstance(overlay[key], list):
-                raise RegistryError(f"tasks-file {key} 必须是列表")
+                raise RegistryError(f"tasks-file {key} must be a list")
             result[key] = overlay[key] if mode == "replace" else list(config.get(key, [])) + overlay[key]
     if len(result.get("tasks", [])) > 256:
-        raise RegistryError("本次 Run 的初始任务超过 256 项")
+        raise RegistryError("Initial tasks for this Run exceed the limit of 256")
     return result
 
 
@@ -125,35 +125,35 @@ def _covers_all(members, expanded: list) -> bool:
 
 def _normalize_author_channels(raw, groups: set, agent_names: set) -> list:
     if not isinstance(raw, list):
-        raise RegistryError("channels 必须是列表")
+        raise RegistryError("channels must be a list")
     channels = []
     seen = []
     for item in raw:
         if not isinstance(item, dict) or set(item) - _CHANNEL_INPUT:
-            raise RegistryError("Channel 字段不合法")
+            raise RegistryError("Invalid Channel fields")
         name = item.get("name")
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
-            raise RegistryError(f"Channel 名称不合法: {name!r}")
+            raise RegistryError(f"Invalid Channel name: {name!r}")
         if name in seen:
-            raise RegistryError(f"Channel 名称重复: {name}")
+            raise RegistryError(f"Duplicate Channel name: {name}")
         wake_mode = item.get("wake_mode", "all")
         if wake_mode not in WAKE_MODES:
-            raise RegistryError(f"Channel wake_mode 仅支持 {sorted(WAKE_MODES)}")
+            raise RegistryError(f"Channel wake_mode supports only {sorted(WAKE_MODES)}")
         raw_members = []
         if "members" in item:
             if not isinstance(item["members"], list):
-                raise RegistryError(f"Channel {name} 的 members 必须是列表")
+                raise RegistryError(f"Channel {name} members must be a list")
             raw_members.extend(item["members"])
         if "groups" in item:
             if not isinstance(item["groups"], list):
-                raise RegistryError(f"Channel {name} 的 groups 必须是列表")
+                raise RegistryError(f"Channel {name} groups must be a list")
             raw_members.extend(item["groups"])
         if "agents" in item:
             if not isinstance(item["agents"], list):
-                raise RegistryError(f"Channel {name} 的 agents 必须是列表")
+                raise RegistryError(f"Channel {name} agents must be a list")
             raw_members.extend(item["agents"])
         if not raw_members:
-            raise RegistryError(f"Channel {name} 必须声明 members、groups 或 agents")
+            raise RegistryError(f"Channel {name} must declare members, groups, or agents")
         members = normalize_selectors(
             raw_members,
             groups=groups,
@@ -270,7 +270,7 @@ def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
                     continue
                 warnings.append(_warning(
                     "WORKFLOW_DEADLOCK_RISK",
-                    "任务转换 %s 的世界门禁 %s 没有 L2 handler，参与者无法满足该谓词" % (action, op),
+                    "Task transition %s has world guard %s with no L2 handler; participants cannot satisfy this predicate" % (action, op),
                     {"transition": action, "op": op, "resource": {"kind": "custom", "name": op}},
                 ))
                 continue
@@ -283,7 +283,7 @@ def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
                     continue
                 warnings.append(_warning(
                     "WORKFLOW_DEADLOCK_RISK",
-                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可写的表 %s" % (action, op, table),
+                    "Task transition %s has world guard %s referencing table %s that no participant can write" % (action, op, table),
                     {"transition": action, "op": op, "resource": {"kind": "table", "name": table}},
                 ))
                 continue
@@ -293,7 +293,7 @@ def _deadlock_warnings(data: dict, agents: list, has_handler: bool) -> list:
                     continue
                 warnings.append(_warning(
                     "WORKFLOW_DEADLOCK_RISK",
-                    "任务转换 %s 的世界门禁 %s 引用了没有参与者可写或可创建的文件" % (action, op),
+                    "Task transition %s has world guard %s referencing a file that no participant can write or create" % (action, op),
                     {
                         "transition": action,
                         "op": op,
@@ -365,7 +365,7 @@ def _blind_review_warnings(data: dict, agents: list) -> list:
         return []
     return [_warning(
         "BLIND_REVIEW_RISK",
-        "审签状态唤醒了审阅者，但他们没有被提交产物或文档集合的 read_by 覆盖",
+        "Review states wake reviewers, but none of them are covered by read_by on any submitted artifact or document collection",
         {"states": state_names, "wake": reviewers, "targets": targets},
     )]
 
@@ -421,7 +421,7 @@ def _private_file_warnings(data: dict, agents: list) -> list:
         bucket = by_agent[name]
         warnings.append(_warning(
             "PRIVATE_DOC_IN_SHARED_CHANNEL",
-            "Agent %s 拥有私有文档，同时参与多人协作频道；平台只隔离 WorldGateway，不审查聊天转述" % name,
+            "Agent %s owns private documents while participating in multi-agent Collaboration Channels; the platform isolates only WorldGateway and does not audit chat paraphrases" % name,
             {"agent": name, "files": bucket["files"], "channels": bucket["channels"]},
         ))
     return warnings
@@ -430,7 +430,7 @@ def _private_file_warnings(data: dict, agents: list) -> list:
 def check_coherence_warnings(ir_dict) -> list:
     """Return D2.5 cross-plane warnings. Warnings never block and never change permissions."""
     if not isinstance(ir_dict, dict):
-        raise RegistryError("Core IR 必须是对象")
+        raise RegistryError("Core IR must be an object")
     data = copy.deepcopy({key: value for key, value in ir_dict.items() if key != "ir"})
     agents, has_handler = _scope_agents(data)
     warnings = []
@@ -482,7 +482,7 @@ def desugar_scenario(
         if allow_cases_dir and rel.parts and rel.parts[0] == "cases":
             continue
         if entry.is_symlink():
-            raise RegistryError(f"场景模板不允许符号链接: {entry.name}")
+            raise RegistryError(f"Scenario template must not contain symbolic links: {entry.name}")
     manifest = validate_package(template, allow_cases_dir=allow_cases_dir)
     config = copy.deepcopy(manifest["config"])
     if tasks_file is not None:
@@ -490,18 +490,18 @@ def desugar_scenario(
         config = _with_tasks_file(config, tasks_file)
     if "groups" in config:
         raise RegistryError(
-            "v3 不再支持 config.groups（D3.1）；Group 由 agents[].groups 与 count > 1 的同质池自动衍生"
+            "v3 no longer supports config.groups (D3.1); Groups are derived automatically from agents[].groups and homogeneous pools with count > 1"
         )
     if "workflow" in config:
-        raise RegistryError("v3 不再支持 config.workflow（D3.3）；请只声明 task_machine")
+        raise RegistryError("v3 no longer supports config.workflow (D3.3); declare only task_machine")
     if set(config) - ALLOWED_CONFIG_KEYS:
-        raise RegistryError("SCENARIO 字段不合法")
+        raise RegistryError("Invalid SCENARIO fields")
     briefing = config.get("briefing", "")
     if not isinstance(briefing, str):
-        raise RegistryError("briefing 必须是字符串")
+        raise RegistryError("briefing must be a string")
     for key in ("agents", "channels", "tasks", "events"):
         if not isinstance(config.get(key, []), list):
-            raise RegistryError(f"{key} 必须是列表")
+            raise RegistryError(f"{key} must be a list")
 
     expanded_agents, agent_names, _pool_names, all_groups = collect_and_expand_agents(config.get("agents", []))
     # Pools are already groups, so private/<pool>/ resolves without a separate pool_names argument.
@@ -518,10 +518,10 @@ def desugar_scenario(
 
     default_channel = config.get("default_channel", True)
     if not isinstance(default_channel, bool):
-        raise RegistryError("default_channel 必须是布尔值")
+        raise RegistryError("default_channel must be a boolean")
     adhoc = config.get("adhoc_channels", "off")
     if not isinstance(adhoc, str) or adhoc not in ADHOC_CHANNEL_MODES:
-        raise RegistryError("adhoc_channels 仅支持 off、shared_peers、any")
+        raise RegistryError("adhoc_channels supports only off, shared_peers, or any")
     channels = _normalize_author_channels(config.get("channels", []), all_groups, agent_names)
     if len(expanded_agents) == 1 and not channels:
         channels = []
@@ -539,7 +539,7 @@ def desugar_scenario(
     )
     templates = config.get("task_templates", {})
     if not isinstance(templates, dict):
-        raise RegistryError("config.task_templates 必须是对象")
+        raise RegistryError("config.task_templates must be an object")
     validate_template_definitions(templates, groups=all_groups, agent_names=agent_names)
     tasks = []
     for declaration in config.get("tasks", []):
@@ -664,7 +664,7 @@ def load_scenario(template: Path, *, tasks_file=None, allow_cases_dir: bool = Tr
 
 def check_binding(state: dict, name: str) -> None:
     if state.get("scenario") not in (None, name):
-        raise RegistryError("Run 已绑定其他场景，拒绝恢复或覆盖")
+        raise RegistryError("Run is already bound to another Scenario; refusing to restore or overwrite")
 
 
 def _hidden_roots(run_root: Path, tasks_file, prepared_config) -> list:
@@ -704,14 +704,14 @@ def initialize(controller, template, api_key=None, *, tasks_file=None, prepared=
     check_binding(state, template.name)
     if state.get("scenario_initialized"):
         if prepared is not None and state.get("scenario_fingerprint") != fingerprint:
-            raise RegistryError("已初始化 Run 的任务编排或场景指纹不匹配")
+            raise RegistryError("Task orchestration or Scenario fingerprint does not match the initialized Run")
         return
     if not state.get("scenario") and (state.get("agents") or state.get("channels") or state.get("groups")):
-        raise RegistryError("只能给空 Run 初始化场景")
+        raise RegistryError("A Scenario can only be initialized on an empty Run")
     if state.get("scenario_fingerprint") not in (None, fingerprint):
-        raise RegistryError("未完成初始化的场景模板已改变，拒绝混合配置；请恢复模板或使用新 Run")
+        raise RegistryError("The Scenario template changed during incomplete initialization; refusing mixed configuration. Restore the template or use a new Run")
     if state.get("scenario") and not state.get("scenario_fingerprint"):
-        raise RegistryError("旧的未完成初始化没有配置指纹；请保留它并用新 Run 初始化")
+        raise RegistryError("Legacy incomplete initialization has no config fingerprint; preserve it and initialize a new Run")
 
     with controller.registry.transaction() as data:
         data["scenario"] = template.name

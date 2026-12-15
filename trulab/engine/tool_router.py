@@ -14,7 +14,7 @@ from trulab.raft.client import RaftError
 
 
 CLAIM_TARGET_ID = "__claim_queue__"
-_CLAIM_ONLY = "领取检查轮仅支持 list、task-schema 和 is_claim=true 的 transition"
+_CLAIM_ONLY = "Claim check turns support only list, task-schema, and transitions with is_claim=true"
 
 
 def _claim_turn(controller, aid):
@@ -39,7 +39,7 @@ def _reject_claim_tools(controller, aid, request):
 
 def tool_target(controller, aid, value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
-        raise RegistryError("目标必须是本 Run 的频道名称或频道 ID")
+        raise RegistryError("Target must be a channel name or channel ID in this Run")
     channels = controller.registry.read()["channels"]
     if value in channels:
         tid = value
@@ -49,7 +49,7 @@ def tool_target(controller, aid, value):
             if isinstance(item, dict) and (item.get("name") == value or item.get("raft_name") == value)
         ]
         if len(matches) != 1:
-            raise RegistryError("目标不属于本 Run" if not matches else "目标频道名称不唯一")
+            raise RegistryError("Target does not belong to this Run" if not matches else "Target channel name is ambiguous")
         tid = matches[0]
     controller.require_member(aid, tid)
     return controller._channel_target(tid, channels[tid])
@@ -58,7 +58,7 @@ def tool_target(controller, aid, value):
 def tool_request_id(request):
     value = request.get("request_id")
     if not isinstance(value, str) or not value.strip() or len(value) > 128:
-        raise RegistryError("必须提供稳定的 request_id（1–128 字符），失败后复用同一 ID")
+        raise RegistryError("A stable request_id (1–128 characters) is required; reuse the same ID after a failure")
     return value.strip()
 
 
@@ -74,7 +74,7 @@ def read_discussion(controller, aid, request):
     target = controller._tool_target(aid, request.get("target"))
     after, limit = request.get("after", 0), request.get("limit", 50)
     if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100:
-        raise RegistryError("after 必须非负，limit 必须为 1–100")
+        raise RegistryError("after must be non-negative and limit must be 1–100")
     progress = controller.registry.progress(aid, target["id"])
     floor = read_through(progress)
     rows = controller.client.messages(target["id"], min(after, floor))
@@ -87,7 +87,7 @@ def read_discussion(controller, aid, request):
         length = len(json.dumps(item, ensure_ascii=False).encode())
         if size + length > read_limit:
             if not selected:
-                raise RegistryError("单条消息超过工具读取预算")
+                raise RegistryError("A single message exceeds the tool read budget")
             break
         selected.append(item)
         size += length
@@ -125,11 +125,11 @@ def advance_tool_seen(controller, aid, target_id, seq):
 def send_discussion(controller, aid, request):
     target = controller._tool_target(aid, request.get("target"))
     if is_archived(target):
-        raise RegistryError("目标已归档，只读")
+        raise RegistryError("Target is archived and read-only")
     body = request.get("body")
     msg_limit = getattr(getattr(controller, "runtime", None), "message_max_bytes", 32_000)
     if not isinstance(body, str) or not body.strip() or len(body.encode()) > msg_limit:
-        raise RegistryError(f"消息不能为空或超过 {msg_limit} 字节")
+        raise RegistryError(f"Message cannot be empty or exceed {msg_limit} bytes")
     rid = "send:" + aid + ":" + controller._tool_request_id(request)
     with controller.registry.transaction() as state:
         op = state["operations"].setdefault(rid, {
@@ -140,7 +140,7 @@ def send_discussion(controller, aid, request):
             "body": body,
         })
         if op.get("kind") != "send_message" or op.get("target_id") != target["id"] or op.get("body") != body:
-            raise RegistryError("发送请求 ID 已用于不同内容")
+            raise RegistryError("Send request ID was already used for different content")
         if "receipt" in op:
             return op["receipt"]
     progress = controller.registry.progress(aid, target["id"])
@@ -162,8 +162,8 @@ def send_discussion(controller, aid, request):
                     "error_code": exc.code,
                 })
             raise RaftError(
-                f"目标频道有新消息，本次 send 未发出。read {target['id']} --after {seen} 可读取新增消息并推进已读进度。"
-                "相同请求重试复用原 --request-id，正文改变需用新 ID。",
+                f"Target channel has new messages, so this send was not delivered. Run read {target['id']} --after {seen} to read the new messages and advance read progress. "
+                "Retry the same request with the same --request-id; use a new ID if the body changes.",
                 exc.status,
                 exc.code,
             ) from exc
@@ -249,7 +249,7 @@ def task_receipts(controller):
         try:
             agents = state.get("agents") or {}
             owner = task.get("assignee_agent_id")
-            assignee_name = agents.get(owner, {}).get("name") if owner and owner in agents else "无"
+            assignee_name = agents.get(owner, {}).get("name") if owner and owner in agents else "none"
             body = format_system_message(
                 "task_receipt",
                 requester_handle=agents[aid]["raft_name"],
@@ -326,9 +326,9 @@ def _open_adhoc(controller, aid, request):
     state = controller.registry.read()
     mode = (state.get("config") or {}).get("adhoc_channels") or "off"
     if mode == "off":
-        raise RegistryError("当前场景未启用运行期临时频道（adhoc_channels=off）")
+        raise RegistryError("The current Scenario does not enable runtime ad-hoc channels (adhoc_channels=off)")
     if mode not in {"shared_peers", "any"}:
-        raise RegistryError("adhoc_channels 仅支持 off、shared_peers、any")
+        raise RegistryError("adhoc_channels supports only off, shared_peers, any")
     rid = tool_request_id(request)
     opkey = "channel_open:" + aid + ":" + rid
     existing = (state.get("operations") or {}).get(opkey)
@@ -336,7 +336,7 @@ def _open_adhoc(controller, aid, request):
         return existing["result"]
     raw_members = request.get("members")
     if not isinstance(raw_members, list) or not raw_members:
-        raise RegistryError("channel-open 需要至少一名受邀成员")
+        raise RegistryError("channel-open requires at least one invited member")
     member_ids = []
     for item in raw_members:
         mid = controller._named("agents", item)
@@ -345,7 +345,7 @@ def _open_adhoc(controller, aid, request):
     if aid not in member_ids:
         member_ids.insert(0, aid)
     if len(set(member_ids)) < 2:
-        raise RegistryError("临时频道至少需要 2 名不同成员")
+        raise RegistryError("Ad-hoc channels require at least 2 distinct members")
     if mode == "shared_peers":
         for peer in member_ids:
             if peer == aid:
@@ -356,19 +356,19 @@ def _open_adhoc(controller, aid, request):
                     shared = True
                     break
             if not shared:
-                raise RegistryError("adhoc_channels=shared_peers 仅允许拉取与你有共同频道的协作对象")
+                raise RegistryError("adhoc_channels=shared_peers only allows inviting collaboration peers who share a channel with you")
     runtime = getattr(controller, "runtime", None)
     max_adhoc = getattr(runtime, "max_adhoc_channels", None)
     if not isinstance(max_adhoc, int) or max_adhoc < 1:
         max_adhoc = getattr(runtime, "adhoc_channel_max_per_run", 16)
     adhoc_count = sum(1 for channel in state["channels"].values() if isinstance(channel, dict) and channel.get("adhoc"))
     if not (isinstance(existing, dict) and existing.get("channel_id")) and adhoc_count >= max_adhoc:
-        raise RegistryError(f"本 Run 临时频道已达上限 {max_adhoc}")
+        raise RegistryError(f"This Run has reached the ad-hoc channel limit of {max_adhoc}")
     topic = request.get("topic")
     if topic is None:
         topic = ""
     if not isinstance(topic, str) or len(topic) > 200:
-        raise RegistryError("topic 必须是不超过 200 字符的字符串")
+        raise RegistryError("topic must be a string of at most 200 characters")
     topic = topic.strip()
     if isinstance(existing, dict) and existing.get("channel_id"):
         cid = existing["channel_id"]
@@ -437,7 +437,7 @@ def tool_dispatch(controller, aid, request):
         state = controller.registry.read()
         params = request.get("params") or {}
         if not isinstance(params, dict):
-            raise RegistryError("list params 必须是对象")
+            raise RegistryError("list params must be an object")
         return controller.tasks.list_tasks(
             state,
             actor=controller._actor_for(aid, state),
@@ -450,9 +450,9 @@ def tool_dispatch(controller, aid, request):
         assignee_raw = request.get("assignee")
         eligible_raw = request.get("eligible")
         if assignee_raw and eligible_raw:
-            raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+            raise RegistryError("Task cannot specify both assignee and eligible")
         if not assignee_raw and not eligible_raw:
-            raise RegistryError("Task 必须指定 assignee 或 eligible")
+            raise RegistryError("Task must specify assignee or eligible")
         assignee = controller._named("agents", assignee_raw) if assignee_raw else None
         eligible = None
         if eligible_raw is not None:
@@ -483,7 +483,7 @@ def tool_dispatch(controller, aid, request):
             note=request.get("note"),
             from_tool=True,
         )
-    raise RegistryError(f"不支持的工具动作: {action}")
+    raise RegistryError(f"Unsupported tool action: {action}")
 
 
 def transition_task(controller, task_id, aid, action, *, note=None, from_tool=False):
@@ -506,12 +506,12 @@ def transition_task(controller, task_id, aid, action, *, note=None, from_tool=Fa
                     if task_id not in claimed:
                         if len(claimed) >= max_claims:
                             raise RegistryError(
-                                f"本轮领取检查已领取任务 {', '.join(claimed)}，已达本轮上限 {max_claims}。"
+                                f"Claim check already claimed {', '.join(claimed)} this turn, reaching the turn limit of {max_claims}."
                             )
                         if len(claimed) + len(in_flight) >= max_claims and task_id not in in_flight:
                             raise RegistryError(
-                                f"本轮领取检查正在处理任务 {', '.join(sorted(in_flight))} 的领取请求，"
-                                f"已领取和处理中的任务合计已达本轮上限 {max_claims}。"
+                                f"Claim check is already processing claim requests for {', '.join(sorted(in_flight))}; "
+                                f"claimed and in-flight tasks together have reached the turn limit of {max_claims}."
                             )
                         if task_id not in in_flight:
                             in_flight.add(task_id)

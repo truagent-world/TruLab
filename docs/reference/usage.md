@@ -1,24 +1,19 @@
 # Token Usage Specification
 
-Whenever traces are exported or a report is generated, TruLab writes or refreshes `runs/<run_id>/usage.json`.
+Whenever traces are exported or a report is generated, TruLab writes (or refreshes) `runs/<run_id>/usage.json`. The Web UI (**Quick Start → Run** and **Run History**) and the CLI (`trulab runs`, `trulab report`, `trulab batch`) all read the exact same numbers.
 
-- **Web UI (Quick Start → Run)**: The live status bar shows the latest token snapshot. Expand the token total in **Run History** for per-dimension breakdowns, or click the file count to download `usage.json`.
-- **CLI & Batch**: `trulab runs`, `trulab report`, and `trulab batch` share the exact same accounting logic.
+## Offline CLI Commands
 
-## CLI Inspection & Offline Rebuild
-
-Run from the repository root; these commands read saved traces and controller events only and **make no model calls**:
+These commands read saved traces and controller logs only — **no model calls are made**:
 
 ```bash
 trulab runs list               # List Runs with token usage summaries
 trulab runs show DemoRun       # Show Run details and refresh HTML views
 trulab report DemoRun          # Rebuild report.md and usage.json offline
-trulab trace DemoRun           # Merge native dsh sessions first if rebuilding historical dsh Runs
+trulab trace DemoRun           # Merge native dsh sessions first for older dsh Runs
 ```
 
-## `usage.json` Schema & Fields
-
-### Top-Level Structure
+## `usage.json` Schema
 
 ```json
 {
@@ -38,79 +33,69 @@ trulab trace DemoRun           # Merge native dsh sessions first if rebuilding h
 }
 ```
 
-### Field Definitions
+### Fields
 
-The top-level totals and every bucket under `by_agent`, `by_model`, and `by_task` share the same fields:
+Top-level totals and every bucket inside `by_agent`, `by_model`, and `by_task` share the same fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `input_tokens` | `int \| null` | Uncached input tokens |
 | `cache_read_tokens` | `int \| null` | Cache-hit read tokens |
 | `cache_write_tokens` | `int \| null` | Cache-creation write tokens |
-| `output_tokens` | `int \| null` | Model output tokens (reasoning tokens already included in output are not double-counted) |
+| `output_tokens` | `int \| null` | Model output tokens (reasoning tokens included in output are never double-counted) |
 | `total_tokens` | `int \| null` | Exact sum of the four buckets above |
 | `records` | `int` | Total observed model response / usage records |
-| `metered` | `int` | Number of records carrying valid token counts |
+| `metered` | `int` | Records carrying valid token counts |
 | `missing_attempts` | `int` | Launched turns (`harness.started`) with zero observed responses or usage records |
 
-> When `metered == 0`, all five `*_tokens` fields are `null` in JSON and rendered as a dash (`—`) in the UI rather than a misleading `0`.
+> When `metered == 0`, all five `*_tokens` fields are `null` in JSON and shown as `—` in the UI instead of a misleading `0`.
 
-### Grouping Dimensions (Do Not Sum Across Dimensions)
+### Slicing Dimensions (Don't Add Across Them)
 
-`by_agent`, `by_model`, and `by_task` slice the **same underlying set of records** along three views — **never add totals across dimensions**:
+`by_agent`, `by_model`, and `by_task` slice the **exact same records** three different ways — never sum them together:
 
 - **`by_agent`**: Grouped by `agent_id`.
-- **`by_model`**: Grouped by `<provider>/<model>`. Identical model names under different providers are tracked separately; missing provider or model names appear as `unknown` (`dsh` defaults to `deepseek-official` when provider is unset).
-- **`by_task`**: Grouped by `platform_task_id`. Cross-channel coordination and claim turns not bound to a task appear under `unknown` (**No linked task** in the Web UI).
+- **`by_model`**: Grouped by `<provider>/<model>` (`unknown` if missing; `dsh` defaults to `deepseek-official`).
+- **`by_task`**: Grouped by `platform_task_id`. Coordination or claim turns not tied to a task land under `unknown` (**No linked task** in the Web UI).
 
-## Completeness & Coverage Rules
+## Completeness & Coverage
 
-Before comparing costs across Runs, inspect `partial` and **Coverage** (`metered / records`).
+Always check `partial` and **Coverage** (`metered / records`) before comparing costs across Runs. `partial` becomes `true` (**Partial data** in the UI) if **any** of these happen:
 
-`partial` is set to `true` (**Partial data** in the UI) if **any** of the following hold:
+1. No records were observed (`records == 0`).
+2. At least one launched turn produced no response or usage (`missing_attempts > 0`).
+3. Some observed records had invalid or missing token counts (`metered < records`).
+4. Any `harness.stream_ended` event reported `complete != true`.
 
-1. Zero records were observed (`records == 0`);
-2. One or more launched attempts produced no response or usage (`missing_attempts > 0`);
-3. Some observed records lacked valid token counts (`metered < records`);
-4. Any `harness.stream_ended` event recorded `complete != true`.
+## Deduplication by Runtime
 
-## Collection Sources & Deduplication
+TruLab counts per model response so streaming deltas, turn rollups, and duplicate session exports never inflate totals:
 
-TruLab counts at the granularity of individual model responses, preventing double-counting from streaming deltas, turn rollups, or duplicated native session exports:
-
-| Runtime | Event Source | Deduplication |
+| Runtime | Source Event | Deduplication Rule |
 | --- | --- | --- |
-| `dsh` | `assistant` / `message` records | Deduplicated by `(run_id, agent_id, invocation_id, attempt_id, "dsh", source_seq)` |
-| `pi` | Assistant `message_end` events | Deduplicated by `(run_id, event_id)` |
-| `command` | `runtime.event` (`usage` or `result`) | If at least one `usage` event is emitted during a turn, usage on `result` is ignored |
+| `dsh` | `assistant` / `message` records | `(run_id, agent_id, invocation_id, attempt_id, "dsh", source_seq)` |
+| `pi` | Assistant `message_end` events | `(run_id, event_id)` |
+| `command` | `runtime.event` (`usage` or `result`) | Any `usage` event in a turn suppresses usage on the final `result` |
 
-- Tool-use loops, retries, and responses observed prior to turn failure are all included.
-- Attempts cancelled before process launch (`cancelled_before_start`) do not increment `missing_attempts`.
-- A single turn may produce multiple model responses; if it produces none, it counts once toward `missing_attempts`.
+- Tool-use loops, retries, and responses observed before a turn fails are all counted.
+- Turns cancelled before process launch (`cancelled_before_start`) do not increment `missing_attempts`.
 
-## Custom Runtime (`command`) Reporting Contract
+## Custom Runtime (`command`) Reporting
 
-Custom `command` adapters (see [Custom Agent Protocol](agent-runtime.md#custom-agent-protocol)) can report token usage in two ways:
+Custom `command` adapters can report usage in two ways:
 
-### Option 1: Per-Request Incremental `usage` Events (Recommended)
+1. **Per-request `usage` JSONL lines (recommended)** — Emit one delta per model request before the final `result` (never cumulative session totals):
+   ```jsonl
+   {"type":"usage","provider":"example","model":"my-model","usage":{"input":120,"cacheRead":30,"cacheWrite":0,"output":20}}
+   {"type":"result","status":"completed","text":"NO_REPLY"}
+   ```
+2. **Turn summary on `result`** — Attach `provider`, `model`, and `usage` directly to the final `result` object (automatically ignored if any `usage` event was already emitted during that turn).
 
-Emit one JSONL line per model request before the final `result`. **Emit per-request deltas — never cumulative session totals**:
-
-```jsonl
-{"type":"usage","provider":"example","model":"my-model","usage":{"input":120,"cacheRead":30,"cacheWrite":0,"output":20}}
-{"type":"result","status":"completed","text":"NO_REPLY"}
-```
-
-### Option 2: Turn Summary on the Final `result`
-
-Alternatively, attach `provider`, `model`, and `usage` directly to the single `result` object for the turn. If any `type: "usage"` record was already emitted during that turn, usage on `result` is automatically ignored.
-
-### Field Aliases & OpenAI Normalization
-
-- All four buckets must be disjoint: `input` (or `inputTokens` / `input_tokens`) represents **uncached input only**.
-- When OpenAI-style fields are reported (`prompt_tokens` or `input_tokens_details`), TruLab automatically subtracts `prompt_tokens_details.cached_tokens` (and any `cache_write_tokens`) from `prompt_tokens` so all four buckets remain disjoint.
-- All-zero placeholder objects, negative values, or an explicit `totalTokens` / `total_tokens` that does not equal the sum of the four buckets are rejected as unmetered (`metered` is not incremented).
+**Normalization rules**:
+- Keep all four buckets disjoint: `input` (`inputTokens` / `input_tokens`) is **uncached input only**.
+- For OpenAI-style `prompt_tokens` / `input_tokens_details`, TruLab automatically subtracts `cached_tokens` (and any `cache_write_tokens`) from `prompt_tokens`.
+- All-zero placeholders, negative numbers, or a `totalTokens` / `total_tokens` value that disagrees with the four-bucket sum are rejected as unmetered.
 
 ---
 
-[Back to Reference Index](README.md) · [Agent Runtime Integration](agent-runtime.md) · [Scenario Contract Reference](scenario-contract.md)
+[Reference Index](README.md) · [Scenario Contract](scenario-contract.md) · [Documentation Index](../README.md)

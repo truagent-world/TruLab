@@ -23,7 +23,7 @@ class ContextPolicy:
         for message in messages:
             additional = _nbytes(_format_message(message)) + (2 if selected else 0)
             if not selected and additional > self.max_bytes:
-                raise ValueError(f"消息 {message.id} 超过上下文预算 {self.max_bytes} 字节；本轮未消费，请缩短消息")
+                raise ValueError(f"Message {message.id} exceeds the context budget of {self.max_bytes} bytes; it was not consumed this turn, so shorten the message")
             if selected and size + additional > self.max_bytes:
                 break
             selected.append(message)
@@ -70,9 +70,9 @@ def _trim(text: str, max_bytes: int) -> str:
 
 def discussion_block(text, manifest, *, incremental=False):
     """Label the supplied slice without claiming the entire log was included."""
-    label = "频道新增消息" if incremental else "频道消息"
+    label = "New Channel Messages" if incremental else "Channel Messages"
     if manifest.get("dropped_message_ids"):
-        label += "（较早消息已省略）"
+        label += " (earlier messages omitted)"
     if any(item.get("partial") for item in manifest.get("included", ())):
-        label += "（消息有截断）"
-    return f"\n【{label}】\n{text}"
+        label += " (messages truncated)"
+    return f"\n[{label}]\n{text}"

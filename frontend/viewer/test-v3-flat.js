@@ -33,20 +33,20 @@ const projected = M.decorate(M.project([
     concurrency_signals: [{type: 'stale_overwrite', key: 'ws_shared:proj/shared.py', workspace: 'proj', path: 'shared.py'}],
   }, {event_id: 'ws-fs-changed'}),
 ]));
-assert.equal(projected.items.find(item => item.e.event_id === 'obs-task').label, '任务频道 · task-k1 · K1');
-assert.equal(projected.items.find(item => item.e.event_id === 'obs-collab').label, '协作频道 · general');
-assert.equal(projected.items.find(item => item.e.event_id === 'doc-read').label, '公共文档读取 · doc.read');
-assert.equal(projected.items.find(item => item.e.event_id === 'doc-write').label, '私有文档写入 · doc.write');
-assert.equal(projected.items.find(item => item.e.event_id === 'ws-submit').label, '工作区产物提交 · ws.submit');
-assert.equal(projected.items.find(item => item.e.event_id === 'ws-fetch').label, '工作区产物获取 · ws.fetch');
+assert.equal(projected.items.find(item => item.e.event_id === 'obs-task').label, 'Task Channel · task-k1 · K1');
+assert.equal(projected.items.find(item => item.e.event_id === 'obs-collab').label, 'Collaboration Channel · general');
+assert.equal(projected.items.find(item => item.e.event_id === 'doc-read').label, 'Public document read · doc.read');
+assert.equal(projected.items.find(item => item.e.event_id === 'doc-write').label, 'Private document write · doc.write');
+assert.equal(projected.items.find(item => item.e.event_id === 'ws-submit').label, 'Workspace artifact submission · ws.submit');
+assert.equal(projected.items.find(item => item.e.event_id === 'ws-fetch').label, 'Workspace artifact fetch · ws.fetch');
 const upload = projected.items.find(item => item.e.event_id === 'file-upload');
-assert.equal(upload.label, '受控文件写入 · file.upload');
+assert.equal(upload.label, 'Controlled Files write · file.upload');
 assert.equal(upload.cat, 'file_write');
 const merge = projected.items.find(item => item.e.event_id === 'ws-merge');
-assert.equal(merge.label, '工作区写入 · ws.merge');
-assert.ok(merge.statuses.some(s => s.label === '拒绝/冲突：CONFLICT' && s.tone === 'warning'), 'ws.merge CONFLICT stays a warning');
+assert.equal(merge.label, 'Controlled Workspaces write · ws.merge');
+assert.ok(merge.statuses.some(s => s.label === 'Rejected/conflict: CONFLICT' && s.tone === 'warning'), 'ws.merge CONFLICT stays a warning');
 const fsChanged = projected.items.find(item => item.e.event_id === 'ws-fs-changed');
-assert.equal(fsChanged.label, '工作区变更 · proj · DevA · ~1');
+assert.equal(fsChanged.label, 'Workspace change · proj · DevA · ~1');
 assert.equal(fsChanged.cat, 'file_write');
 assert.ok(fsChanged.statuses.some(s => s.label.includes('stale_overwrite') && s.tone === 'warning'), 'workspace.fs_changed surfaces concurrency_signals');
 assert.equal(projected.items.some(item => item.e.event_id === 'turn'), false, 'turn preparation stays off the timeline');
@@ -58,8 +58,8 @@ const historical = M.decorate(M.project([
   event('message.sent', 13, {content: 'hi', receipt: {messageId: 'm'}, parent_channel_id: 'c', thread_id: null}, {event_id: 'v2-msg', channel_id: 'c'}),
 ]));
 assert.ok(historical.items.length >= 3);
-assert.equal(historical.items.find(item => item.e.event_id === 'v2-obs').label, '频道观测 · support-desk');
-assert.equal(historical.items.find(item => item.e.event_id === 'v2-world').label, '服务资源查询 · get_order_details');
+assert.equal(historical.items.find(item => item.e.event_id === 'v2-obs').label, 'Channel observed · support-desk');
+assert.equal(historical.items.find(item => item.e.event_id === 'v2-world').label, 'Service resource query · get_order_details');
 assert.equal(historical.items.find(item => item.e.event_id === 'v2-msg').cat, 'message_send');
 
 (async () => {
@@ -68,7 +68,7 @@ assert.equal(historical.items.find(item => item.e.event_id === 'v2-msg').cat, 'm
   const observed = event('message.received', 21, {message_id: 'm', sender: 'a', sender_type: 'agent', content: 'report'}, {event_id: 'obs', channel_id: 'c', agent_id: null, invocation_id: null});
   const context = event('context.prepared', 22, {message_slice: {included: [{message_id: 'm', seq: 1, content_sha256: await digest('report')}], dropped_message_ids: []}}, {event_id: 'ctx', channel_id: 'c', agent_id: 'b', invocation_id: 'i2'});
   const graph = await extractMessageLinks([saved, send, observed, context], [{receipt: {result_id: 'result', server_message_id: 'm', channel_id: 'c', agent_id: 'a', content_sha256: await digest('report')}}]);
-  assert.equal(graph.messages[0].status, '恢复送达');
+  assert.equal(graph.messages[0].status, 'Recovered');
   assert.equal(graph.links[0].source_invocation_id, 'i1');
 
   const runs = [

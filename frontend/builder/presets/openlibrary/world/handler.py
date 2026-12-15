@@ -141,7 +141,7 @@ def _fail(code: str, message: str, **details: Any) -> None:
 
 def _normalize_key(raw_key: str) -> tuple[str, str]:
     if not isinstance(raw_key, str) or not raw_key.strip():
-        _fail("VALIDATION_ERROR", "key 必须是非空字符串（例如 /works/OL20652399W）")
+        _fail("VALIDATION_ERROR", "key must be a non-empty string (for example /works/OL20652399W)")
     key = raw_key.strip()
     match = BARE_OLID_RE.fullmatch(key)
     if match:
@@ -153,7 +153,7 @@ def _normalize_key(raw_key: str) -> tuple[str, str]:
         return key, Tables.WORKS
     if EDITION_KEY_RE.fullmatch(key):
         return key, Tables.EDITIONS
-    _fail("VALIDATION_ERROR", f"不支持的 Open Library key 格式: {raw_key}")
+    _fail("VALIDATION_ERROR", f"Unsupported Open Library key format: {raw_key}")
     raise AssertionError("unreachable")
 
 
@@ -171,7 +171,7 @@ def _require_text(value: Any, message: str) -> None:
 
 def _require_str_list(name: str, value: Any) -> None:
     if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
-        _fail("VALIDATION_ERROR", f"{name} 必须是非空字符串列表")
+        _fail("VALIDATION_ERROR", f"{name} must be a list of non-empty strings")
 
 
 def _require_rev(expected_rev: Any, message: str) -> None:
@@ -219,14 +219,14 @@ def _extract_work_author_keys(raw_authors: Any) -> list[str]:
 
 def _normalize_work_authors_patch(value: Any) -> tuple[list[dict], list[str]]:
     if not isinstance(value, list) or not value:
-        _fail("VALIDATION_ERROR", "authors 必须是非空列表")
+        _fail("VALIDATION_ERROR", "authors must be a non-empty list")
     normalized: list[dict] = []
     keys: list[str] = []
     for entry in value:
         if isinstance(entry, str):
             author_key, table = _normalize_key(entry)
             if table != Tables.AUTHORS:
-                _fail("VALIDATION_ERROR", f"authors 项必须是 author key: {entry}")
+                _fail("VALIDATION_ERROR", f"authors entries must be author keys: {entry}")
             normalized.append({"author": {"key": author_key}, "type": {"key": "/type/author_role"}})
             keys.append(author_key)
         elif isinstance(entry, dict):
@@ -234,14 +234,14 @@ def _normalize_work_authors_patch(value: Any) -> tuple[list[dict], list[str]]:
             raw_key = author.get("key") if isinstance(author, dict) else entry.get("key")
             author_key, table = _normalize_key(str(raw_key or ""))
             if table != Tables.AUTHORS:
-                _fail("VALIDATION_ERROR", f"authors 项必须是 author key: {raw_key}")
+                _fail("VALIDATION_ERROR", f"authors entries must be author keys: {raw_key}")
             item = dict(entry)
             item["author"] = {"key": author_key}
             item.setdefault("type", {"key": "/type/author_role"})
             normalized.append(item)
             keys.append(author_key)
         else:
-            _fail("VALIDATION_ERROR", "authors 列表元素格式不合法")
+            _fail("VALIDATION_ERROR", "authors list elements must have a valid format")
     return normalized, keys
 
 
@@ -253,9 +253,9 @@ def _stamp(raw: dict, revision: int, now: str) -> None:
 class OpenLibraryWorldHandler(WorldHandler):
     """L2 Open Library catalog writes, reference checks, and schema guards."""
 
-    description = "Open Library 实时可写书目库（L2 领域写操作、引用完整性与 Schema 守卫）"
+    description = "Live writable Open Library catalog database (L2 domain writes, referential integrity, and schema guards)"
 
-    @invariant(id="positive_revisions", message="作者、作品与版本记录的 revision 必须为正整数")
+    @invariant(id="positive_revisions", message="revision on author, work, and edition records must be a positive integer")
     def positive_revisions(self, conn) -> bool:
         return not self.exists_in(
             conn,
@@ -264,7 +264,7 @@ class OpenLibraryWorldHandler(WorldHandler):
             "UNION ALL SELECT 1 FROM editions WHERE revision IS NULL OR revision < 1",
         )
 
-    @invariant(id="no_self_redirects", message="重定向源键与目标键不能相同")
+    @invariant(id="no_self_redirects", message="redirect source and target keys must differ")
     def no_self_redirects(self, conn) -> bool:
         return not self.exists_in(conn, "SELECT 1 FROM redirects WHERE from_key = to_key")
 
@@ -329,16 +329,16 @@ class OpenLibraryWorldHandler(WorldHandler):
         return int(cursor.lastrowid)
 
     def _apply_edit_in_tx(self, tx: Any, key: str, table: str, expected_rev: Any, patch: Any) -> dict[str, Any]:
-        _require_rev(expected_rev, "expected_rev 必须是非负整数（先用 get_record 读取当前 revision）")
+        _require_rev(expected_rev, "expected_rev must be a non-negative integer (use get_record to read the current revision first)")
         if not isinstance(patch, dict) or not patch:
-            _fail("VALIDATION_ERROR", "patch 必须是非空 JSON 对象")
+            _fail("VALIDATION_ERROR", "patch must be a non-empty JSON object")
         row, next_rev = tx.guard(table, {"key": key}, expected_rev, target_key=key)
         current_rev = int(row["revision"] or 0)
         record_type = row["record_type"] or _ACTIVE[table]
         if record_type in {"/type/delete", "/type/redirect"}:
             _fail(
                 "PRECONDITION_FAILED",
-                f"{key} 当前状态为 {record_type}，不能通过 edit_record 修改",
+                f"{key} currently has status {record_type} and cannot be modified via edit_record",
                 key=key,
                 record_type=record_type,
             )
@@ -346,31 +346,31 @@ class OpenLibraryWorldHandler(WorldHandler):
             if field in patch:
                 _fail(
                     "FORBIDDEN",
-                    f"禁止通过 edit_record 直接修改受保护字段 {field}（重定向/删除请由 SuperLib 使用专用工具）",
+                    f"Protected field {field} cannot be modified directly via edit_record (SuperLib must use the dedicated tools for redirects/deletes)",
                 )
         if table == Tables.EDITIONS and "works" in patch:
             _fail(
                 "FORBIDDEN",
-                "禁止通过 edit_record 直接改写 Edition 的 works 关联；请使用 relink_edition（校验目标 Work 并受权限保护）",
+                "Cannot directly rewrite an Edition's works association via edit_record; use relink_edition (validates the target Work and is permission-guarded)",
             )
         unknown = set(patch) - _ALLOWED[table]
         if unknown:
-            _fail("VALIDATION_ERROR", f"{table} 不支持编辑字段: {sorted(unknown)}")
+            _fail("VALIDATION_ERROR", f"{table} does not support editing fields: {sorted(unknown)}")
         if table == Tables.AUTHORS and "name" in patch:
-            _require_text(patch["name"], "Author name 不能为空或纯标点/占位符（#14666 防护）")
+            _require_text(patch["name"], "Author name cannot be empty, punctuation-only, or a placeholder (#14666 guard)")
         if table == Tables.AUTHORS and "alternate_names" in patch:
             _require_str_list("alternate_names", patch["alternate_names"])
         if table == Tables.WORKS and "title" in patch:
-            _require_text(patch["title"], "Work title 不能为空或纯标点/占位符（#14666 防护）")
+            _require_text(patch["title"], "Work title cannot be empty, punctuation-only, or a placeholder (#14666 guard)")
         if table == Tables.WORKS and "subjects" in patch:
             _require_str_list("subjects", patch["subjects"])
         if table == Tables.EDITIONS and "title" in patch:
-            _require_text(patch["title"], "Edition title 不能为空或纯标点/占位符（#14666 防护）")
+            _require_text(patch["title"], "Edition title cannot be empty, punctuation-only, or a placeholder (#14666 guard)")
         if table == Tables.EDITIONS and "publish_date" in patch and patch["publish_date"] is not None:
             publish_date = patch["publish_date"]
-            _require_text(publish_date, "publish_date 不能为纯标点或空占位符")
+            _require_text(publish_date, "publish_date cannot be punctuation-only or an empty placeholder")
             if any(int(year) >= 2050 for year in YEAR_RE.findall(publish_date)):
-                _fail("VALIDATION_ERROR", f"publish_date 包含非法占位未来年份（如 2098）: {publish_date}")
+                _fail("VALIDATION_ERROR", f"publish_date contains an invalid future placeholder year (such as 2098): {publish_date}")
         for field in ("isbn_10", "isbn_13", "publishers"):
             if table == Tables.EDITIONS and field in patch:
                 _require_str_list(field, patch[field])
@@ -428,13 +428,13 @@ class OpenLibraryWorldHandler(WorldHandler):
             "record": raw,
         }
 
-    @query(roles=None, summary="按 OLID 或完整 key 读取 Author/Work/Edition 及其活跃引用")
+    @query(roles=None, summary="Read an Author/Work/Edition and its active references by OLID or full key")
     def get_record(self, key: str) -> dict[str, Any]:
         norm_key, table = _normalize_key(key)
         with self.ro() as ro:
             row = ro.one(f"SELECT * FROM {table} WHERE key = ?", (norm_key,))
             if row is None:
-                _fail("NOT_FOUND", f"记录不存在: {norm_key}")
+                _fail("NOT_FOUND", f"Record not found: {norm_key}")
             refs = self._active_references(ro, norm_key, table)
             ro.track(norm_key)
             self.record_revision(norm_key, row["revision"])
@@ -451,7 +451,7 @@ class OpenLibraryWorldHandler(WorldHandler):
 
     @action(
         roles=[Groups.CONTRIBUTORS, Groups.LIBRARIANS, Groups.SUPER_LIBRARIANS, Groups.IMPORT_OPS, Groups.DATA_ENG],
-        summary="编辑单条 Author/Work/Edition 元数据（强校验 expected_rev、Schema 与防占位规则）",
+        summary="Edit metadata on a single Author/Work/Edition (strict expected_rev, schema, and placeholder guards)",
     )
     def edit_record(
         self,
@@ -461,7 +461,7 @@ class OpenLibraryWorldHandler(WorldHandler):
         patch: dict[str, Any],
         comment: str,
     ) -> dict[str, Any]:
-        comment = _require_comment(comment, "edit_record 需要填写非空 comment（写入审计流）")
+        comment = _require_comment(comment, "edit_record requires a non-empty comment (written to the audit stream)")
         norm_key, table = _normalize_key(key)
         with self.tx(tables=[table, Tables.RECENTCHANGES]) as tx:
             updated = self._apply_edit_in_tx(tx, norm_key, table, expected_rev, patch)
@@ -478,7 +478,7 @@ class OpenLibraryWorldHandler(WorldHandler):
 
     @action(
         roles=[Groups.LIBRARIANS, Groups.SUPER_LIBRARIANS, Groups.IMPORT_OPS],
-        summary="将 Edition 改挂到目标活跃 Work",
+        summary="Relink an Edition to a target active Work",
     )
     def relink_edition(
         self,
@@ -490,34 +490,34 @@ class OpenLibraryWorldHandler(WorldHandler):
     ) -> dict[str, Any]:
         ed_key, ed_tbl = _normalize_key(edition_key)
         if ed_tbl != Tables.EDITIONS:
-            _fail("VALIDATION_ERROR", f"edition_key 必须是 /books/OL...M: {ed_key}")
+            _fail("VALIDATION_ERROR", f"edition_key must be /books/OL...M: {ed_key}")
         work_key, work_tbl = _normalize_key(to_work_key)
         if work_tbl != Tables.WORKS:
-            _fail("VALIDATION_ERROR", f"to_work_key 必须是 /works/OL...W: {work_key}")
-        _require_rev(expected_rev, "relink_edition 的 expected_rev 必须是非负整数")
-        comment = _require_comment(comment, "relink_edition 需要填写非空 comment")
+            _fail("VALIDATION_ERROR", f"to_work_key must be /works/OL...W: {work_key}")
+        _require_rev(expected_rev, "expected_rev for relink_edition must be a non-negative integer")
+        comment = _require_comment(comment, "relink_edition requires a non-empty comment")
         with self.tx(tables=[Tables.EDITIONS, Tables.RECENTCHANGES]) as tx:
             edition, next_rev = tx.guard(Tables.EDITIONS, {"key": ed_key}, expected_rev, target_key=ed_key)
             if (edition["record_type"] or "/type/edition") != "/type/edition":
-                _fail("PRECONDITION_FAILED", f"{ed_key} 当前状态为 {edition['record_type']}，不能改挂")
+                _fail("PRECONDITION_FAILED", f"{ed_key} currently has status {edition['record_type']} and cannot be relinked")
             current_rev = int(edition["revision"] or 0)
             work = tx.one(
                 f"SELECT key, record_type, redirect_location FROM {Tables.WORKS} WHERE key = ?",
                 (work_key,),
             )
             if work is None:
-                _fail("NOT_FOUND", f"目标 Work 不存在: {work_key}")
+                _fail("NOT_FOUND", f"Target Work does not exist: {work_key}")
             if (work["record_type"] or "/type/work") != "/type/work":
                 _fail(
                     "PRECONDITION_FAILED",
-                    f"目标 Work {work_key} 当前状态为 {work['record_type']}，禁止改挂到非活跃记录",
+                    f"Target Work {work_key} currently has status {work['record_type']}; cannot relink to a non-active record",
                     to_work_key=work_key,
                     record_type=work["record_type"],
                     redirect_location=work["redirect_location"],
                 )
             old_works = json.loads(edition["work_keys_json"] or "[]")
             if old_works == [work_key]:
-                _fail("PRECONDITION_FAILED", f"{ed_key} 已经挂载在 {work_key} 下，无需重复改挂")
+                _fail("PRECONDITION_FAILED", f"{ed_key} is already attached to {work_key}; no relink needed")
             raw = json.loads(edition["raw_json"])
             new_rev = next_rev if next_rev is not None else current_rev + 1
             now = self.now_iso()
@@ -548,7 +548,7 @@ class OpenLibraryWorldHandler(WorldHandler):
             "change_seq": seq,
         }
 
-    @action(roles=[Groups.SUPER_LIBRARIANS], summary="签发正式记录合并重定向（活跃引用未迁出将被硬拦截）")
+    @action(roles=[Groups.SUPER_LIBRARIANS], summary="Sign off a formal record merge redirect (hard-blocked while active references remain)")
     def redirect_record(
         self,
         actor: Actor,
@@ -560,29 +560,29 @@ class OpenLibraryWorldHandler(WorldHandler):
         from_key, from_tbl = _normalize_key(from_key)
         to_key, to_tbl = _normalize_key(to_key)
         if from_tbl != to_tbl:
-            _fail("VALIDATION_ERROR", f"不能跨类型重定向: {from_key} -> {to_key}")
+            _fail("VALIDATION_ERROR", f"Cannot redirect across record types: {from_key} -> {to_key}")
         if from_key == to_key:
-            _fail("VALIDATION_ERROR", "from_key 与 to_key 不能相同")
-        _require_rev(expected_rev, "redirect_record 的 expected_rev 必须是非负整数（指向 from_key 当前版本）")
-        reason = _require_comment(reason, "redirect_record 需要填写非空 reason")
+            _fail("VALIDATION_ERROR", "from_key and to_key must differ")
+        _require_rev(expected_rev, "expected_rev for redirect_record must be a non-negative integer (referring to the current revision of from_key)")
+        reason = _require_comment(reason, "redirect_record requires a non-empty reason")
         active_type = _ACTIVE[from_tbl]
         with self.tx(tables=[from_tbl, Tables.REDIRECTS, Tables.RECENTCHANGES]) as tx:
             source, next_rev = tx.guard(from_tbl, {"key": from_key}, expected_rev, target_key=from_key)
             target = tx.one(f"SELECT * FROM {to_tbl} WHERE key = ?", (to_key,))
             if target is None:
-                _fail("NOT_FOUND", f"目标记录不存在: {to_key}")
+                _fail("NOT_FOUND", f"Target record does not exist: {to_key}")
             source_type = source["record_type"] or active_type
             target_type = target["record_type"] or active_type
             if source_type != active_type:
-                _fail("PRECONDITION_FAILED", f"源记录 {from_key} 当前状态为 {source_type}，不能重复重定向")
+                _fail("PRECONDITION_FAILED", f"Source record {from_key} currently has status {source_type} and cannot be redirected again")
             if target_type != active_type:
-                _fail("PRECONDITION_FAILED", f"目标记录 {to_key} 当前状态为 {target_type}，禁止链式重定向或指向已删除记录")
+                _fail("PRECONDITION_FAILED", f"Target record {to_key} currently has status {target_type}; chained redirects or redirecting to a deleted record are forbidden")
             current_rev = int(source["revision"] or 0)
             refs = self._active_references(tx, from_key, from_tbl)
             if from_tbl == Tables.WORKS and refs.get("referenced_by_editions"):
                 _fail(
                     "PRECONDITION_FAILED",
-                    f"Work {from_key} 下仍有活跃 Edition 挂载，禁止直接重定向；请先由 ImportOp/LIT 调用 relink_edition 改挂至 {to_key} 后再签发",
+                    f"Work {from_key} still has active Editions attached and cannot be redirected directly; ImportOp/LIT must first call relink_edition to move them to {to_key} before sign-off",
                     from_key=from_key,
                     to_key=to_key,
                     blocking_editions=refs["referenced_by_editions"],
@@ -590,7 +590,7 @@ class OpenLibraryWorldHandler(WorldHandler):
             if from_tbl == Tables.AUTHORS and refs.get("referenced_by_works"):
                 _fail(
                     "PRECONDITION_FAILED",
-                    f"Author {from_key} 仍有活跃 Work 引用，禁止直接重定向；请先迁移引用关系",
+                    f"Author {from_key} still has active Work references and cannot be redirected directly; migrate the references first",
                     from_key=from_key,
                     to_key=to_key,
                     blocking_works=refs["referenced_by_works"],
@@ -635,21 +635,21 @@ class OpenLibraryWorldHandler(WorldHandler):
             "change_seq": seq,
         }
 
-    @action(roles=[Groups.SUPER_LIBRARIANS], summary="签发正式删除记录（存在活跃引用或入站重定向将被硬拦截）")
+    @action(roles=[Groups.SUPER_LIBRARIANS], summary="Sign off a formal record deletion (hard-blocked while active references or inbound redirects exist)")
     def delete_record(self, actor: Actor, key: str, expected_rev: int, reason: str) -> dict[str, Any]:
         key, table = _normalize_key(key)
-        _require_rev(expected_rev, "delete_record 的 expected_rev 必须是非负整数")
-        reason = _require_comment(reason, "delete_record 需要填写非空 reason")
+        _require_rev(expected_rev, "expected_rev for delete_record must be a non-negative integer")
+        reason = _require_comment(reason, "delete_record requires a non-empty reason")
         active_type = _ACTIVE[table]
         with self.tx(tables=[table, Tables.RECENTCHANGES]) as tx:
             row, next_rev = tx.guard(table, {"key": key}, expected_rev, target_key=key)
             if (row["record_type"] or active_type) == "/type/delete":
-                _fail("PRECONDITION_FAILED", f"{key} 已经是 /type/delete 状态")
+                _fail("PRECONDITION_FAILED", f"{key} is already in /type/delete status")
             current_rev = int(row["revision"] or 0)
             refs = self._active_references(tx, key, table)
             blocking = refs.get("referenced_by_editions") or refs.get("referenced_by_works") or refs.get("incoming_redirects")
             if blocking:
-                _fail("PRECONDITION_FAILED", f"{key} 仍存在活跃引用或入站重定向，禁止直接删除", key=key, references=refs)
+                _fail("PRECONDITION_FAILED", f"{key} still has active references or inbound redirects and cannot be deleted directly", key=key, references=refs)
             new_rev = next_rev if next_rev is not None else current_rev + 1
             now = self.now_iso()
             new_raw = {
@@ -677,7 +677,7 @@ class OpenLibraryWorldHandler(WorldHandler):
     @action(
         roles=[Groups.IMPORT_OPS, Groups.SUPER_LIBRARIANS],
         dry_run=True,
-        summary="批量原子更新记录（支持 dry_run 预演校验）",
+        summary="Batch atomically update records (supports dry_run preview validation)",
     )
     def batch_update(
         self,
@@ -687,10 +687,10 @@ class OpenLibraryWorldHandler(WorldHandler):
         dry_run: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(operations, list) or not 1 <= len(operations) <= 100:
-            _fail("VALIDATION_ERROR", "operations 必须为 1–100 条更新项的列表")
+            _fail("VALIDATION_ERROR", "operations must be a list of 1–100 update items")
         comment = str(comment or "").strip()
         if not dry_run and not comment:
-            _fail("VALIDATION_ERROR", "非 dry_run 的 batch_update 需要填写非空 comment")
+            _fail("VALIDATION_ERROR", "batch_update without dry_run requires a non-empty comment")
         with self.tx(
             tables=[Tables.AUTHORS, Tables.WORKS, Tables.EDITIONS, Tables.RECENTCHANGES],
             dry_run=dry_run,
@@ -699,7 +699,7 @@ class OpenLibraryWorldHandler(WorldHandler):
             errors: list[dict[str, Any]] = []
             for index, item in enumerate(operations):
                 if not isinstance(item, dict):
-                    errors.append({"index": index, "code": "VALIDATION_ERROR", "error": "operation 必须是对象"})
+                    errors.append({"index": index, "code": "VALIDATION_ERROR", "error": "operation must be an object"})
                     continue
                 try:
                     item_key, table = _normalize_key(str(item.get("key") or ""))
@@ -724,7 +724,7 @@ class OpenLibraryWorldHandler(WorldHandler):
             if errors:
                 _fail(
                     errors[0]["code"],
-                    f"batch_update 存在 {len(errors)} 条校验/版本冲突，整批已原子回滚",
+                    f"batch_update has {len(errors)} validation/version conflict(s); the whole batch was atomically rolled back",
                     errors=errors,
                     planned_before_rollback=len(applied),
                 )
@@ -746,7 +746,7 @@ class OpenLibraryWorldHandler(WorldHandler):
             "last_modified": now,
         }
 
-    @action(roles=["system"], dry_run=False, summary="系统事件定时注入关联书目实体")
+    @action(roles=["system"], dry_run=False, summary="System event: scheduled ingestion of related bibliographic entities")
     def ingest_entities(
         self,
         actor: Actor,
@@ -824,7 +824,7 @@ class OpenLibraryWorldHandler(WorldHandler):
                         )
         return {"inserted": inserted, "total_inserted": sum(inserted.values()), "inserted_keys": inserted_keys}
 
-    @action(roles=["system"], dry_run=False, summary="系统事件定时注入站内变更流")
+    @action(roles=["system"], dry_run=False, summary="System event: scheduled ingestion of the site change stream")
     def ingest_recentchanges(
         self,
         actor: Actor,

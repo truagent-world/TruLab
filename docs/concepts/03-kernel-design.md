@@ -1,78 +1,71 @@
 # 03 Kernel Design
 
-The TruLab kernel enforces scenario-declared rules, schedules agents, and records every interaction with the world. This chapter covers the kernel's semantic model, context boundaries, two-tier world extensions, and convergence rules.
+The TruLab kernel does three jobs: enforce the scenario's rules, schedule agent turns cleanly, and record everything that happens. Here is the mental model behind it.
 
-## Core Abstractions & Semantic Model
+## Three Primitives, Two Pipes
 
-The kernel models who does what in which environment using **three orthogonal primitives**, linked by **two symmetric pipes**. Scenario authors can independently vary roles, world resources, and task designs.
+Everything in TruLab boils down to **three orthogonal primitives** wired together by **two symmetric pipes**. Because they stay independent, you can change roles, world policies, or task workflows without tangling them up.
 
 ![Kernel Abstractions and Semantic Model](../assets/kernel-objects-and-context.svg)
 
-| Primitive | Meaning |
+| Primitive | Role |
 | --- | --- |
-| `Agent` | A named execution actor running inside an isolated sandbox. `Group` is an optional membership label for reusing permissions and selectors. |
-| `World` | A controlled environment hosting files, databases, workspaces, read-only external mounts, and an optional domain handler. |
-| `Task` | An independent work unit. Scenario-defined states map onto three kernel phases: `unassigned`, `active`, and `terminal`. |
+| `Agent` | A named actor running inside an isolated sandbox. `Group` is an optional tag for sharing permissions and selectors. |
+| `World` | The controlled environment: files, databases, workspaces, read-only mounts, and an optional Python handler. |
+| `Task` | An independent unit of work. Custom task states always map onto three kernel phases: `unassigned`, `active`, and `terminal`. |
 
-- **`WorldGateway`** connects `Agent` to `World`. It exposes only authorized tools for each actor and group, enforces access control and concurrency checks on every call, and records outcomes.
-- **`Channel`** carries task discussion and cross-task collaboration. A dedicated **Task Channel** is created when a task first enters `active`; **Collaboration Channels** can be declared, auto-derived, or opened ad hoc under policy.
+- **`WorldGateway` (`Agent ↔ World`)**: Exposes only the tools an actor is allowed to call, enforces RBAC and concurrency checks on every call, and logs every read/write.
+- **`Channel` (`Agent ↔ Agent`)**: Carries discussion. A **Task Channel** opens automatically when a task first enters `active`; **Collaboration Channels** are declared, auto-derived (`#general`), or opened ad hoc under policy.
 
-### Permissions & Visibility Boundaries
+### Visibility vs. Permissions
 
-The **Control Plane** owns task state, channel membership, events, and scheduling. Channel membership determines who sees a conversation, while world resource access is declared separately. A reviewer joining a Task Channel can read the discussion, yet still needs explicit read permission to access a delivery file.
+The **Control Plane** owns tasks, channels, events, and scheduling. Joining a channel lets an agent read that conversation — **it never grants World permissions**. A reviewer pulled into a Task Channel still needs explicit read access to inspect a delivery file.
 
-For the Control Plane / Execution Plane split and 6-layer acyclic package layout, see the [Kernel Architecture Diagram](../assets/platform-kernel-architecture.svg).
+For the Control Plane / Execution Plane split and package dependency layers, see the [Kernel Architecture Diagram](../assets/platform-kernel-architecture.svg).
 
 ## Context & Turns
 
-The kernel maintains a separate consumption cursor and runtime session per **`(Agent, Channel)`** pair. Every turn regenerates current environment facts and interface instructions. New sessions include budgeted channel history; follow-up turns attach only new messages. When history omits older messages or truncates content, the prompt header explicitly reports what was included. Claim turns run in a dedicated session.
+The kernel tracks a separate cursor and runtime session for each **`(Agent, Channel)`** pair. Every turn rebuilds fresh environment facts and protocol instructions: new sessions receive budgeted channel history, while follow-up turns attach only new messages (truncation is noted explicitly in the prompt header). Claim turns run in their own dedicated session.
 
 ### What the Platform Provides to Agents
 
-The platform generates two categories of prompt sections. Scenario author text is separated under scenario-provided blocks, while channel messages retain sender names and sequence numbers.
+Platform-generated sections stay cleanly separated from scenario author prompts, and channel messages preserve sender names and sequence numbers:
 
-| Source | Contents | Implementation |
+| Section | What's Inside | Source |
 | --- | --- | --- |
-| Environment facts | Actor identity, channel members, wake reason, bound task, visible resources, mounted paths, and unpublished drafts | [Turn assembly](../../trulab/engine/prompt.py) reads per-actor snapshots; world providers render scoped summaries via `prompt_summary(actor)`. |
-| Interface protocol | Commands, parameters, response formats, retry semantics, and final-text publishing rules for the current turn | [Agent interface spec](../../trulab/protocol/agent_interface.py) maintains canonical signatures, verified against the CLI by [prompt tests](../../tests/test_prompts.py). |
+| Environment facts | Actor identity, channel members, wake reason, bound task, visible resources, mounted paths, unpublished drafts | [Turn assembly](../../trulab/engine/prompt.py) & per-provider `prompt_summary(actor)` |
+| Interface protocol | Tool signatures, response formats, retry rules, and reply conventions for the current turn | [Agent interface spec](../../trulab/protocol/agent_interface.py), verified by [prompt tests](../../tests/test_prompts.py) |
 
-Available task transitions are derived from the scenario's `task_machine`. Prompt assembly checks only the current state and actor role; guarded transitions note that runtime verification still applies, and prompt assembly never invokes world guard predicates. Actual authorization and state checks occur when tools execute.
+- **Task transitions**: Prompt assembly lists transitions matching the current state and actor role (without executing world guards); real authorization and guard checks run when tools execute.
+- **Posting rules**: Claim turns expose only `list`, `task-schema`, and `is_claim=true` transitions and never post to channels. In writable channels, plain final text posts if the agent didn't call `send`; `NO_REPLY` stays silent; a `raft-send` fenced block specifies the exact body. Sending a message never changes task state by itself.
+- **Archived channels**: Once a task hits a `terminal` state, its Task Channel becomes read-only. Members can still `read` it or `send` follow-ups elsewhere, and final text is never posted back into an archived channel.
 
-Claim turns expose only `list`, `task-schema`, and transitions marked `is_claim=true`; final text is never posted to a channel. In writable channels, if the agent did not call `send` during the turn, plain final text is posted to the current channel. `NO_REPLY` suppresses posting, and the last `raft-send` fenced block can specify the exact message body. Sending a message never transitions task state by itself.
-
-Once a task reaches a `terminal` state, its Task Channel is archived as read-only. Members can still call `read` to review messages or `send` follow-ups to other writable channels. Even if archiving occurs mid-turn, final text and `raft-send` blocks are never posted back to an archived channel.
-
-Scenario authors control business framing, responsibilities, and delivery standards via [scenario prompt fields](04-scenario-protocol.md#where-scenario-prompts-live).
+For where scenario authors write domain instructions, see [Where Scenario Prompts Live](04-scenario-protocol.md#where-scenario-prompts-live).
 
 ## Controlled World & Two-Tier Extensions
 
 ![WorldGateway and Two-Tier World Extensions](../assets/world-gateway-and-semantics.svg)
 
-### Four World Resources
-
-| Resource | Interface & Boundary |
+| World Resource | What It Gives Agents |
 | --- | --- |
-| Controlled Files (`world.files`) | `file.*` manages public guidelines, private notes, and dynamic delivery collections in a unified text/binary namespace. Locking defaults to `none`; reads and writes still require authorization. |
-| Structured Database (`world.database`) | `db.*` enforces table, row, and column permissions plus field constraints. `none` allows last-writer-wins overwrites; `optimistic` requires matching revisions on update/delete. |
-| Controlled Workspaces (`world.workspaces`) | Supports `readonly`, `shared` (per-turn filesystem diff auditing), `isolated` (per-agent copy), and `git` (branch & merge via `ws.*`). Formal cross-agent deliveries use `file.upload`. |
-| Read-Only External Mounts (`world.mounts`) | Scoped read-only Web documentation and MCP tool servers restricted by domain or tool allowlists. |
+| Controlled Files (`world.files`) | `file.*` tools over public guidelines, private notes, and dynamic delivery collections (text or binary). Locking defaults to `none`. |
+| Structured Database (`world.database`) | `db.*` tools with table/row/column RBAC and field constraints. Supports `none` (last-writer-wins) or `optimistic` revision locking. |
+| Controlled Workspaces (`world.workspaces`) | `readonly`, `shared` (turn-boundary filesystem diff audit), `isolated` (per-agent copy), or `git` (canonical bare repo + `ws.*` sync/merge). |
+| Read-Only Mounts (`world.mounts`) | Scoped read-only Web fetches and read-only MCP tools behind domain/tool allowlists. |
 
-### L1 Declarative Rules & L2 Domain Handler
-
-**L1** declares resources, RBAC, and concurrency policies in `scenario.json`. When a scenario needs multi-table atomic transactions or domain constraints, an optional **L2 domain handler** (`WorldHandler` in `world/handler.py`) encapsulates domain behavior with `@action`, `@query`, `@guard`, and `@invariant`, accessing `self.tx`, `self.files`, and read-only `self.workspaces`.
-
-The world layer depends only on actor identity and world state. The Control Plane queries `WorldGateway` for task transition guards and event triggers, while domain handlers stay completely agnostic to channels, tasks, and scheduling.
+- **L1 declarative rules** live in `scenario.json` (resources, RBAC, locking).
+- **L2 domain handlers** (`WorldHandler` in `world/handler.py`) are optional Python classes with `@action`, `@query`, `@guard`, and `@invariant` using `self.tx`, `self.files`, and read-only `self.workspaces`. Handlers only know about actors and world state — never channels, tasks, or scheduling.
 
 ## How a Run Ends
 
-Quick Start and the CLI share the same [convergence loop](../../trulab/engine/repl.py). Quick Start uses a 30-second quiescence window; the CLI enables identical behavior with `--idle-timeout 30` (omitting `--idle-timeout` disables automatic idle exit).
+Web Quick Start and the CLI share the same [convergence loop](../../trulab/engine/repl.py). Quick Start uses a 30-second quiescence window; the CLI matches it with `--idle-timeout 30` (omitting `--idle-timeout` disables automatic idle exit).
 
-After completing a polling pass, a Run **converges** naturally if the entire quiescence window elapses with no active agents, schedulable work, pending retries, pending task receipts, or blocking events. Future events default to `blocking: false`; set `blocking: true` explicitly when convergence must wait for a scheduled or conditional event.
+A Run **converges** when the full quiescence window passes with no active agents, schedulable work, pending retries, pending task receipts, or `blocking: true` events. Future events default to `blocking: false`, so mark an event `blocking: true` whenever the Run must wait for it.
 
-Archived channels participate in convergence only through unread messages. After other work completes, the scheduler dispatches catch-up read turns to enabled, runtime-ready channel members without requiring mentions (self-sent, system, and empty messages do not trigger catch-up). Successful catch-up turns or `read` calls acknowledge only messages actually observed; failures retry, while stale drafts do not block convergence.
+Archived channels only keep a Run alive if enabled members still have unread non-system messages — the scheduler dispatches catch-up read turns after other work finishes.
 
-A Run may converge even when selected tasks remain unfinished. Both Quick Start's **Run History** and the [CLI review workflow](../guide/quickstart.md#step-4-run-experiments) separate exit reasons (`Converged`, `Time limit reached`, `Stopped`) from task outcomes (`Completed`, `Incomplete`).
+Because a Run can go quiet while tasks remain unfinished, both Quick Start and the [CLI workflow](../guide/01-quickstart.md#4-launch-experiments) report **exit reason** (`Converged`, `Time limit reached`, `Stopped`) separately from **task outcome** (`Completed`, `Incomplete`).
 
 ---
 
-[Previous · 02 Overall Architecture](02-overall-architecture.md) · [Back to Documentation Index](../README.md) · [Next · 04 Scenario Protocol](04-scenario-protocol.md)
+[Previous · 02 Overall Architecture](02-overall-architecture.md) · [Concepts Index](README.md) · [Next · 04 Scenario Protocol](04-scenario-protocol.md)

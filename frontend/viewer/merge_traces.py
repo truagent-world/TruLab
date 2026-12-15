@@ -120,10 +120,10 @@ def merge(controller,native_sessions):
     events.sort(key=lambda e:(stamp(e.get('occurred_at') or e['observed_at']),0 if e.get('source')=='controller' else 1,e.get('source_seq') or 0))
     return {'schema_version':'trulab-events-v3','channel_model':'flat','channels':channel_catalog(events),'label':'controller-dsh-merged','events':events,
         'merge_stats':stats,'warnings':[
-            'dsh 通过控制器返回的精确 session_id 加唯一调用时间区间归属，不使用最近时间猜测。',
-            '已有适配器观察时间予以保留；离线补充事件的 observed_at 是导出时间，未知来源时钟不补造。',
-            '控制器调用条包含内部模型和工具开销，不可与内部步骤耗时相加。',
-            f'{stats["unassigned"]} 条未能唯一归属的可视化事件未合入；完整原始会话另存 native-sessions.json。']}
+            'dsh events are assigned only by the exact session_id returned by the controller and a unique call time interval, never guessed by nearest time.',
+            'Existing adapter observation times are preserved; for offline supplemental events, observed_at is the export time, and unknown source clocks are not fabricated.',
+            'Controller call bars include internal model and tool overhead and must not be added to internal step durations.',
+            f'{stats["unassigned"]} visual events could not be uniquely assigned and were not merged; complete raw sessions are saved separately in native-sessions.json.']}
 
 
 def main():

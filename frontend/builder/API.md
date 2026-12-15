@@ -89,7 +89,7 @@ CLI equivalents use `trulab scenario`, `trulab scenario case`, and `trulab runs`
 
 Staged scenario copies live in `state/web-runs/<run_id>/scenario`; Run artifacts live in `runs/<run_id>/`. Each Web Run allows one active worker; restarting the web server does not resume active runs and marks orphaned jobs as failed.
 
-API keys pass from the request body to the worker over `stdin` and are never written to CLI args, `localStorage`, or persisted config. Local admin authorization is handled in the terminal; Python 3.11+ supports `python3 -m trulab.web --session-admin --port 8766` (see [Web Quick Selection](../../docs/reference/agent-runtime.md#web-quick-selection)).
+API keys pass from the request body to the worker over `stdin` and are never written to CLI args, `localStorage`, or persisted config. Local admin authorization is handled in the terminal; Python 3.11+ supports `python3 -m trulab.web --session-admin --port 8766` (see [03 Environment & Troubleshooting](../../docs/guide/03-troubleshooting.md)).
 
 ## Execution & Traces
 

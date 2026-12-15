@@ -23,11 +23,11 @@ def prepare_run(run_id, scenario, tasks_file):
     """Resolve and validate the effective scenario before contacting Raft."""
     directory = Path("runs") / run_id
     if directory.is_symlink() or directory.parent.is_symlink():
-        raise RegistryError("Run 路径不能经过符号链接")
+        raise RegistryError("Run path cannot traverse a symlink")
     state = RunRegistry(directory).read() if directory.exists() else {}
     scenario = scenario or state.get("scenario")
     if not scenario:
-        raise RegistryError("新 Run 使用 --tasks-file 时需要 --scenario")
+        raise RegistryError("A new Run using --tasks-file requires --scenario")
     template = scenario_path(scenario)
     check_binding(state, scenario)
     prepared = None
@@ -35,7 +35,7 @@ def prepare_run(run_id, scenario, tasks_file):
         prepared = load_scenario(template, tasks_file=tasks_file)
         fingerprint = state.get("scenario_fingerprint")
         if (fingerprint is not None or state.get("scenario_initialized")) and prepared[1] != fingerprint:
-            raise RegistryError("Run 的场景或任务编排与原指纹不同，请使用新的 Run ID")
+            raise RegistryError("Run scenario or task setup differs from the original fingerprint; use a new Run ID")
     return template, prepared
 
 
@@ -43,42 +43,42 @@ def _batch_plan(path):
     path = Path(path).absolute()
     batch = read_input_json(path, "batch")
     if not isinstance(batch, dict) or batch.keys() - {"runs", "max_parallel"}:
-        raise RegistryError("批次字段仅支持 runs 与 max_parallel")
+        raise RegistryError("Batch fields support only runs and max_parallel")
     runs = batch.get("runs")
     parallel = batch.get("max_parallel", 1)
     if not isinstance(runs, list) or not runs or type(parallel) is not int or parallel < 1:
-        raise RegistryError("runs 必须是非空列表，max_parallel 必须是正整数")
+        raise RegistryError("runs must be a non-empty list and max_parallel a positive integer")
     plan = []
     seen = set()
     for item in runs:
         if not isinstance(item, dict) or item.keys() - {
             "run_id", "scenario", "tasks_file", "duration", "idle_timeout", "key_from",
         }:
-            raise RegistryError("批次 Run 配置字段不合法")
+            raise RegistryError("Invalid batch Run configuration fields")
         run_id, scenario = item.get("run_id"), item.get("scenario")
         if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id) or run_id in seen:
-            raise RegistryError("批次 Run ID 格式无效或重复")
+            raise RegistryError("Invalid or duplicate batch Run ID")
         if not isinstance(scenario, str) or not scenario:
-            raise RegistryError("批次 Run 必须指定场景名称")
+            raise RegistryError("Batch Runs must specify a scenario name")
         seen.add(run_id)
         argv = [sys.executable, "-m", "trulab", "run", "--scenario=" + scenario, "--non-interactive"]
         tasks_file = None
         if "tasks_file" in item:
             value = item["tasks_file"]
             if not isinstance(value, str) or not value:
-                raise RegistryError("tasks_file 必须是 JSON 文件路径")
+                raise RegistryError("tasks_file must be a JSON file path")
             tasks_file = path.parent / value
             argv.extend(("--tasks-file", str(tasks_file)))
         if "key_from" in item:
             ref = item["key_from"]
             if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}/[^/\\\x00-\x1f]+", ref):
-                raise RegistryError("key_from 必须是本机的 Run/Agent 引用")
+                raise RegistryError("key_from must be a local Run/Agent reference")
             argv.append("--key-from=" + ref)
         for key in ("duration", "idle_timeout"):
             if key in item:
                 seconds = item[key]
                 if type(seconds) not in (int, float) or not (0 < seconds < math.inf):
-                    raise RegistryError(f"{key} 必须是有限正数")
+                    raise RegistryError(f"{key} must be a finite positive number")
                 argv.extend(("--" + key.replace("_", "-"), str(seconds)))
         if "duration" not in item and "idle_timeout" not in item:
             argv.extend(("--idle-timeout", "60"))

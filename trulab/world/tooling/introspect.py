@@ -27,13 +27,13 @@ def _assert_regular_file(path: Path) -> None:
     cursor = absolute
     while True:
         if cursor.is_symlink() and cursor.parent != anchor:
-            raise RegistryError(f"数据库路径不能包含符号链接: {cursor}")
+            raise RegistryError(f"Database path must not contain symbolic links: {cursor}")
         parent = cursor.parent
         if parent == cursor:
             break
         cursor = parent
     if absolute.is_symlink() or not absolute.is_file():
-        raise RegistryError(f"数据库路径必须是普通文件: {path}")
+        raise RegistryError(f"Database path must be a regular file: {path}")
 
 
 def _is_text_type(declared: str) -> bool:
@@ -59,21 +59,21 @@ def _load_sql(path: Path) -> sqlite3.Connection:
     try:
         script = path.read_text(encoding="utf-8")
     except UnicodeError as exc:
-        raise RegistryError(f"SQL 种子文件不是有效 UTF-8: {path.name}") from exc
+        raise RegistryError(f"SQL seed file is not valid UTF-8: {path.name}") from exc
     conn = sqlite3.connect(":memory:", isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
         conn.set_authorizer(_seed_authorizer)
         conn.executescript(script)
         if conn.in_transaction:
-            raise RegistryError("SQL 种子文件留下了未提交事务")
+            raise RegistryError("SQL seed file left an uncommitted transaction")
         conn.set_authorizer(_allow_all_authorizer)
     except RegistryError:
         conn.close()
         raise
     except sqlite3.Error as exc:
         conn.close()
-        raise RegistryError(f"无法加载 SQL 种子文件: {exc}") from exc
+        raise RegistryError(f"Cannot load SQL seed file: {exc}") from exc
     return conn
 
 
@@ -81,14 +81,14 @@ def _load_sqlite(path: Path) -> sqlite3.Connection:
     try:
         conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
     except sqlite3.Error as exc:
-        raise RegistryError(f"无法以只读方式打开数据库: {exc}") from exc
+        raise RegistryError(f"Cannot open database read-only: {exc}") from exc
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA trusted_schema = OFF")
         conn.execute("PRAGMA query_only = ON")
     except sqlite3.Error as exc:
         conn.close()
-        raise RegistryError(f"无法准备只读数据库连接: {exc}") from exc
+        raise RegistryError(f"Cannot prepare read-only database connection: {exc}") from exc
     return conn
 
 
@@ -199,7 +199,7 @@ def inspect_database(path: Path) -> dict[str, Any]:
     elif suffix in _SQLITE_SUFFIXES:
         conn = _load_sqlite(path)
     else:
-        raise RegistryError("仅支持 .sql、.sqlite、.db 或 .sqlite3 文件")
+        raise RegistryError("Only .sql, .sqlite, .db, or .sqlite3 files are supported")
     try:
         listed = conn.execute("PRAGMA main.table_list").fetchall()
         tables = []
@@ -212,7 +212,7 @@ def inspect_database(path: Path) -> dict[str, Any]:
     except RegistryError:
         raise
     except sqlite3.Error as exc:
-        raise RegistryError(f"无法内省数据库结构: {exc}") from exc
+        raise RegistryError(f"Cannot introspect database schema: {exc}") from exc
     finally:
         conn.close()
     return {"source": path.name, "engine": "sqlite", "tables": tables}

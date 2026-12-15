@@ -254,7 +254,7 @@ class RunEnvironment:
                     user,
                     root,
                     paths,
-                    "%s 可直接读取敏感路径 %s；请收紧权限后重试" % (name, hidden),
+                    "%s can directly read sensitive path %s; tighten permissions and retry" % (name, hidden),
                 )
 
     def _probe_batch(self, user: str, root: Path, paths: list[str], error_message: str) -> None:
@@ -291,13 +291,13 @@ class RunEnvironment:
 
     def _load_state(self) -> dict:
         if not self.state_path.is_file():
-            raise EnvError("环境用户还没有建好。执行 env 重试。")
+            raise EnvError("Environment user is not set up yet. Run env to retry.")
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise EnvError("环境账号记录无法读取") from exc
+            raise EnvError("Environment account record is unreadable") from exc
         if not isinstance(data, dict):
-            raise EnvError("环境账号记录无法读取")
+            raise EnvError("Environment account record is unreadable")
         return data
 
     def _agent_account(self, name: str) -> dict:
@@ -305,7 +305,7 @@ class RunEnvironment:
         agents = self._load_state().get("agents")
         account = agents.get(key) if isinstance(agents, dict) else None
         if not isinstance(account, dict) or not account.get("user"):
-            raise EnvError("agent %s 的系统用户还没有建好" % name)
+            raise EnvError("System user for agent %s is not set up yet" % name)
         return account
 
     def _ensure_admin(self, force: bool) -> None:
@@ -326,28 +326,28 @@ class RunEnvironment:
             self._helper_ready = True
             return
         if not force and self._admin_failed:
-            raise EnvError("管理员密码还没有设置。重新打开会话后输入。")
+            raise EnvError("Admin password is not set. Reopen the session and enter it.")
         password = saved or self._prompt_password()
         self._save_password(password)
         self._publish_askpass()
         _install_helper(password)
         if not _helper_current() or SUDOERS.exists():
-            raise EnvError("管理程序没有安装成功")
+            raise EnvError("Admin helper did not install successfully")
         self._admin_ready = True
         self._helper_ready = True
         self._admin_failed = False
 
     def _prompt_password(self) -> str:
-        prompt = "请输入本机管理员密码（只在第一次安装管理程序时需要，不会回显）: "
+        prompt = "Enter the local admin password (only needed the first time to install the helper; hidden): "
         reader = self.read_secret or getpass.getpass
         for _ in range(3):
             typed = reader(prompt)
             typed = typed.strip("\n") if typed else ""
             if typed and _password_accepted(typed):
                 return typed
-            prompt = "密码不正确，请重新输入本机管理员密码（不会回显）: "
+            prompt = "Incorrect password. Enter the local admin password again (hidden): "
         self._admin_failed = True
-        raise EnvError("管理员密码不正确")
+        raise EnvError("Incorrect admin password")
 
     def _save_password(self, password: str) -> None:
         self.password_path.parent.mkdir(parents=True, exist_ok=True)
@@ -375,7 +375,7 @@ class RunEnvironment:
         completed = _run_helper(args, self.askpass_path)
         if completed.returncode != 0:
             detail = _safe_detail(completed.stderr or completed.stdout)
-            raise EnvError(detail or "环境权限设置失败")
+            raise EnvError(detail or "Environment permission setup failed")
         return completed.stdout
 
     def stop_agent(self, agent_id: str) -> None:
@@ -425,13 +425,13 @@ class RunEnvironment:
 
 def segment_name(name: str) -> str:
     if not name or name in {".", ".."} or "/" in name or "\0" in name or name.startswith("."):
-        raise EnvError("名字不能包含斜杠，也不能以点开头")
+        raise EnvError("Name cannot contain a slash or start with a dot")
     return name
 
 
 def _hidden_probe_paths(hidden: Path) -> tuple[list[str], Path]:
     if hidden.is_symlink():
-        raise EnvError("敏感路径不能是符号链接: %s" % hidden)
+        raise EnvError("Sensitive path cannot be a symlink: %s" % hidden)
     if hidden.is_file():
         resolved = hidden.resolve()
         return [str(resolved)], resolved.parent
@@ -441,7 +441,7 @@ def _hidden_probe_paths(hidden: Path) -> tuple[list[str], Path]:
     paths = [str(resolved)]
     for path in resolved.rglob("*"):
         if path.is_symlink():
-            raise EnvError("敏感路径包含符号链接: %s" % path)
+            raise EnvError("Sensitive path contains a symlink: %s" % path)
         paths.append(str(path))
     return paths, resolved
 
@@ -453,11 +453,11 @@ def _user_name() -> str:
 def kill_privileged(pid: int) -> None:
     askpass = os.environ.get("SUDO_ASKPASS")
     if not askpass and not session_admin():
-        raise OSError("管理员密码还没有设置")
+        raise OSError("Admin password is not set")
     completed = _run_helper(("kill", "--pid", str(pid)), Path(askpass) if askpass else None)
     if completed.returncode != 0:
         detail = _safe_detail(completed.stderr or completed.stdout)
-        raise OSError(detail or "停不掉这个 Agent 的进程")
+        raise OSError(detail or "Could not stop this Agent's process")
 
 
 def _helper_current() -> bool:
@@ -495,7 +495,7 @@ def _password_accepted(password: str) -> bool:
         return False
     detail = (completed.stderr or "") + (completed.stdout or "")
     if "not in the sudoers" in detail or "not allowed to run" in detail:
-        raise EnvError("这个账户不能做本机的管理员授权")
+        raise EnvError("This account is not allowed to authorize local admin access")
     return completed.returncode == 0
 
 
@@ -548,7 +548,7 @@ install -m 755 -o root -g "$owner_group" %s /usr/local/libexec/trulab/env_admin.
 install -m 644 -o root -g "$owner_group" %s /usr/local/libexec/trulab/tool_protocol.py
 install -m 755 -o root -g "$owner_group" %s /usr/local/libexec/trulab/tools.py
 if ! cmp -s %s /usr/local/libexec/trulab/env_admin.py || ! cmp -s %s /usr/local/libexec/trulab/tools.py; then
-  echo "管理程序没有安装成功" >&2
+  echo "Admin helper did not install successfully" >&2
   exit 1
 fi
 rm -f %s
@@ -569,9 +569,9 @@ rm -f %s
         shutil.rmtree(script_dir, ignore_errors=True)
     if completed.returncode != 0:
         detail = _safe_detail(completed.stderr or completed.stdout)
-        raise EnvError(detail or "管理程序没有安装成功")
+        raise EnvError(detail or "Admin helper did not install successfully")
     installed = HELPER.read_bytes() if HELPER.is_file() else b""
     installed_tools = TOOLS_HELPER.read_bytes() if TOOLS_HELPER.is_file() else b""
     if (hashlib.sha256(installed).hexdigest() != digest or hashlib.sha256(installed_tools).hexdigest() != tools_digest
             or not PROTOCOL_HELPER.is_file() or PROTOCOL_HELPER.read_bytes() != protocol_source):
-        raise EnvError("管理程序安装后和源码不一致")
+        raise EnvError("Installed admin helper does not match the source")

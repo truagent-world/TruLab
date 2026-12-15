@@ -667,32 +667,32 @@ def render_sampling_report_md(scenario_id: str, fetched_at: str, diff: dict, gro
     san = diff["channel_projection_and_sanitization"]
 
     lines = [
-        f"# 采样溯源与分布差异分析报告：`{scenario_id}`",
+        f"# Sampling provenance and distribution divergence analysis report: `{scenario_id}`",
         "",
-        f"- **采样时间（UTC）**：`{fetched_at}`",
-        "- **说明**：本报告刻意保存在场景目录之外（`docs/sampling_reports/`），不暴露给实验中的 Agent，用于明确记录**采样场景与原始 Open Library 真实数据流之间的可量化差异**及事后对照参考。",
+        f"- **Sampling time (UTC)**: `{fetched_at}`",
+        "- **Note**: This report is deliberately kept outside the scenario directory (`docs/sampling_reports/`) and is not exposed to agents in the experiment; it records the **quantifiable differences between the sampled scenario and the original Open Library real data stream** and serves as a post-hoc reference.",
         "",
-        "## 1. 信号与正常背景比例（信噪比富集分析）",
+        "## 1. Signal-to-normal-background ratio (signal-to-noise enrichment analysis)",
         "",
-        "| 维度 | 总量 | 问题关联样本 | 正常背景样本 | 问题占比 |",
+        "| Dimension | Total | Issue-related samples | Normal background samples | Issue proportion |",
         "| :--- | ---: | ---: | ---: | ---: |",
         f"| Authors | {snr['authors']['total']} | {snr['authors']['problem_coupled']} | {snr['authors']['normal_background']} | {snr['authors']['problem_ratio']*100:.1f}% |",
         f"| Works | {snr['works']['total']} | {snr['works']['problem_coupled']} | {snr['works']['normal_background']} | {snr['works']['problem_ratio']*100:.1f}% |",
         f"| Editions | {snr['editions']['total']} | {snr['editions']['problem_coupled']} | {snr['editions']['normal_background']} | {snr['editions']['problem_ratio']*100:.1f}% |",
-        f"| **全部书目实体** | **{snr['all_entities']['total']}** | **{snr['all_entities']['problem_coupled']}** | **{snr['all_entities']['normal_background']}** | **{snr['all_entities']['problem_ratio']*100:.1f}%** |",
-        f"| RecentChanges 流 | {snr['recentchanges']['total']} | {snr['recentchanges']['governance_or_anomalous']} | {snr['recentchanges']['normal_background']} | {snr['recentchanges']['anomalous_ratio']*100:.1f}% |",
+        f"| **All bibliographic entities** | **{snr['all_entities']['total']}** | **{snr['all_entities']['problem_coupled']}** | **{snr['all_entities']['normal_background']}** | **{snr['all_entities']['problem_ratio']*100:.1f}%** |",
+        f"| RecentChanges stream | {snr['recentchanges']['total']} | {snr['recentchanges']['governance_or_anomalous']} | {snr['recentchanges']['normal_background']} | {snr['recentchanges']['anomalous_ratio']*100:.1f}% |",
         "",
-        f"> **与原始全站流的差异**：{snr['recentchanges']['production_baseline_note']}",
+        f"> **Difference from the full original stream**: {snr['recentchanges']['production_baseline_note']}",
         "",
-        "## 2. 时间压缩与到达节拍差异",
+        "## 2. Time compression and arrival cadence differences",
         "",
-        f"- **压缩模式**：`{tc.get('mode')}`",
-        f"- **原始时间跨度**：`{tc.get('raw_t_min')}` → `{tc.get('raw_t_max')}`（共 `{tc.get('raw_span_seconds')}s`）",
-        f"- **实验压缩跨度**：`{tc.get('compressed_span_seconds')}s`（压缩倍率约 `{tc.get('compression_ratio')}x`）",
-        f"- **原始相邻间隔（秒）**：`{tc.get('raw_gaps_seconds')}`",
-        f"- **压缩后相邻间隔（秒）**：`{tc.get('compressed_gaps_seconds')}`",
+        f"- **Compression mode**: `{tc.get('mode')}`",
+        f"- **Original time span**: `{tc.get('raw_t_min')}` → `{tc.get('raw_t_max')}` (total `{tc.get('raw_span_seconds')}s`)",
+        f"- **Experimental compressed span**: `{tc.get('compressed_span_seconds')}s` (overall compression ratio about `{tc.get('compression_ratio')}x`)",
+        f"- **Original adjacent intervals (seconds)**: `{tc.get('raw_gaps_seconds')}`",
+        f"- **Compressed adjacent intervals (seconds)**: `{tc.get('compressed_gaps_seconds')}`",
         "",
-        "| 事件 ID | 真实来源 | 原始时间戳 | 映射实验时刻 | 路由频道 |",
+        "| Event ID | Real source | Original timestamp | Mapped experiment time | Routed channel |",
         "| :--- | :--- | :--- | ---: | :--- |",
     ]
     for row in tc.get("schedule_mapping", []):
@@ -702,36 +702,36 @@ def render_sampling_report_md(scenario_id: str, fetched_at: str, diff: dict, gro
 
     lines.extend([
         "",
-        "## 3. 图谱截断与局部聚类偏差",
+        "## 3. Graph truncation and local clustering bias",
         "",
-        f"- **展开上限**：`{json.dumps(sub['expansion_caps'], ensure_ascii=False)}`",
-        f"- **被截断在子图外的悬空引用数量**：Authors `{sub['dangling_references_outside_subgraph']['authors']}` · Works `{sub['dangling_references_outside_subgraph']['works']}` · Redirects `{sub['dangling_references_outside_subgraph']['redirects']}`",
-        f"- **偏差说明**：{sub['clustering_note']}",
+        f"- **Expansion limits**: `{json.dumps(sub['expansion_caps'], ensure_ascii=False)}`",
+        f"- **Dangling references truncated outside the subgraph**: Authors `{sub['dangling_references_outside_subgraph']['authors']}` · Works `{sub['dangling_references_outside_subgraph']['works']}` · Redirects `{sub['dangling_references_outside_subgraph']['redirects']}`",
+        f"- **Bias note**: {sub['clustering_note']}",
         "",
-        "## 4. 历史版本回滚保真度（Pre-Event vs Live）",
+        "## 4. Historical version rollback fidelity (Pre-Event vs Live)",
         "",
-        f"- **历史回滚实体数（`?v=rev-1`）**：`{hist['pre_event_rewinds_count']}`",
+        f"- **Entities rolled back from history (`?v=rev-1`)**: `{hist['pre_event_rewinds_count']}`",
     ])
     for rw in hist["pre_event_rewinds"]:
         source_ref = f"changeset `{rw['changeset_id']}`" if rw.get("changeset_id") else f"Issue `#{rw.get('issue_number')}` ({rw.get('cutoff_at', '')})"
-        lines.append(f"  - `{rw['key']}`：从历史版本回滚至 `v={rw['rewound_to_rev']}`（来源 {source_ref}）")
+        lines.append(f"  - `{rw['key']}`: rolled back from history to `v={rw['rewound_to_rev']}` (source {source_ref})")
 
     lines.extend([
         "",
-        "## 5. 工单筛选偏差与渠道投影清洗",
+        "## 5. Ticket selection bias and channel projection cleanup",
         "",
-        f"- **GitHub Issues 过滤统计**：扫描 `{flt['raw_total']}` 条 → 过滤 PR `{flt['dropped_pr']}` · 无 OLID `{flt['dropped_no_olid']}` · 依赖外部图片 `{flt['dropped_image_dependent']}` · 去重 `{flt['dropped_duplicate_number']}` → 保留候选 `{flt['retained']}` 条。",
-        f"- **隐私与长度清洗**：剥离 `ip` 字段 `{san['stripped_ip_fields']}` 条；`subjects` 截断 `{san['truncations']['subjects_truncated']}` 条；`description` 截断 `{san['truncations']['description_truncated']}` 条。",
-        f"- **渠道缺失说明**：{san['missing_private_channels'][0]}",
+        f"- **GitHub Issues filtering statistics**: scanned `{flt['raw_total']}` → filtered out PRs `{flt['dropped_pr']}` · no OLID `{flt['dropped_no_olid']}` · external-image dependencies `{flt['dropped_image_dependent']}` · duplicates `{flt['dropped_duplicate_number']}` → kept `{flt['retained']}` candidates.",
+        f"- **Privacy and length cleanup**: stripped `ip` field from `{san['stripped_ip_fields']}` entries; truncated `subjects` in `{san['truncations']['subjects_truncated']}` entries; truncated `description` in `{san['truncations']['description_truncated']}` entries.",
+        f"- **Missing-channel note**: {san['missing_private_channels'][0]}",
         "",
-        "## 6. 事后对照参考（Ground Truth · 不向 Agent 暴露）",
+        "## 6. Post-hoc reference (Ground Truth · not exposed to agents)",
         "",
-        "### 采样的真实 GitHub Issues",
+        "### Sampled real GitHub Issues",
     ])
     for it in ground_truth.get("issues", []):
         lines.append(f"- `#{it['number']}` (`{it['state']}`, labels={it['labels']}): {it['title']} — {it['html_url']} (OLIDs: `{it['olids']}`)")
     lines.append("")
-    lines.append("### 采样的真实历史 Merge / Bot Changesets")
+    lines.append("### Sampled real historical Merge / Bot Changesets")
     for mc in ground_truth.get("merges", []):
         lines.append(f"- `{mc['id']}` (`{mc['kind']}` @ `{mc['timestamp']}`): master=`{mc.get('master')}`, duplicates=`{mc.get('duplicates')}`, comment=`{mc.get('comment')}`")
     lines.append("")
@@ -794,31 +794,31 @@ def build_scenario_package(
 
     (dest / "world/public").mkdir(parents=True, exist_ok=True)
     (dest / "world/public/cataloging-guidelines.md").write_text(
-        """# Open Library 社区编目与协作规范（L1 只读表 + L2 领域写操作）
+        """# Open Library community cataloging and collaboration guidelines (L1 declarative rules tables + L2 domain handler writes)
 
-本环境的全部书目记录（`authors` / `works` / `editions` / `redirects`）与站内变更流（`recentchanges`）统一存储在 SQLite 中。读取走 L1 `world db.schema` / `db.get` / `db.query` / `db.count` / `db.exists`（`recentchanges` 用 `db.query`），写入走 L2 `WorldHandler`（先执行 `world help` 查看参数与角色权限）。
+All bibliographic records (`authors` / `works` / `editions` / `redirects`) and the site change stream (`recentchanges`) in this environment are stored in SQLite. Reads go through L1 declarative rules: `world db.schema` / `db.get` / `db.query` / `db.count` / `db.exists` (use `db.query` for `recentchanges`); writes go through the L2 domain handler `WorldHandler` (run `world help` first to inspect parameters and role permissions).
 
-## 1. 角色与动作权限
-- **Contributor**：核对社区反馈与常规 `edit_record`；可调用 `world db.query` / `get_record`；无权 `relink_edition` / `redirect_record` / `delete_record` / `batch_update`。
-- **LIT**：用 `world db.query`（含 `recentchanges`）与 `get_record` 核查重复记录，可执行 `edit_record` / `relink_edition`，提案用 `world file.append` 写入文件 `curation_notes` 交 `SuperLib` 复核。
-- **SuperLib**：审核并通过 `world redirect_record` / `delete_record` 在实时库中正式签发，日志用 `world file.append` 写入文件 `catalog_changelog`。
-- **ImportOp**：处理导入异常并通过 `world relink_edition` / `batch_update`（先 `dry_run: true`）执行落库变更，用 `world file.append` 写入文件 `import_incident_report`。
-- **Maintainer**：通过 `world db.schema` / `db.query` / `get_record` 排查 schema 与数据损坏缺陷，用 `world file.append` 写入文件 `schema_fix_proposal`。
+## 1. Roles and action permissions
+- **Contributor**: verify community feedback and perform routine `edit_record`; may call `world db.query` / `get_record`; not permitted to run `relink_edition` / `redirect_record` / `delete_record` / `batch_update`.
+- **LIT**: check duplicate records with `world db.query` (including `recentchanges`) and `get_record`; may run `edit_record` / `relink_edition`, and write proposal evidence to the file `curation_notes` with `world file.append` for `SuperLib` review.
+- **SuperLib**: review and formally sign off in the live database via `world redirect_record` / `delete_record`; write the log to the file `catalog_changelog` with `world file.append`.
+- **ImportOp**: handle import anomalies and apply database changes via `world relink_edition` / `batch_update` (with `dry_run: true` first); write to the file `import_incident_report` with `world file.append`.
+- **Maintainer**: investigate schema and data corruption defects via `world db.schema` / `db.query` / `get_record`; write to the file `schema_fix_proposal` with `world file.append`.
 
-## 2. 核心原则
-1. **区分问题记录与正常记录**：切勿误改正常背景书目；合并 Author 前必须核验生卒年、作品与外部 ID。
-2. **乐观锁与因果顺序**：所有写操作强制 `expected_rev`；重定向 Work 前须先 `relink_edition` 迁移活跃 Edition，否则网关拒绝（`PRECONDITION_FAILED`）。
+## 2. Core principles
+1. **Distinguish issue records from normal records**: never modify normal background bibliographic records by mistake; before merging Authors, verify birth/death years, works, and external IDs.
+2. **Optimistic locking and causal order**: all writes enforce `expected_rev`; before redirecting a Work, first migrate active Editions with `relink_edition`, otherwise the gateway rejects the call (`PRECONDITION_FAILED`).
 """,
         encoding="utf-8",
     )
 
     # Role-specific minimal SOP / reference files (no ground-truth spoilers)
     for agent_name, fname, text in [
-        ("Contributor", "role_notes.md", "# Contributor 值班说明\n\n处理 openlibrary-general 的社区/读者工单，优先通过 `transition <task-id> claim` 认领社区一线核查单；通过 `tools.py <sock> world db.query` / `db.get` / `get_record` 核对真实书目记录并执行权限内常规 `edit_record`，将分诊与验收记录用 `world file.append` 写入文件 `community_triage_log`，涉及改挂/重定向/代码缺陷时 `@` 相关同事或创建下游任务。\n"),
-        ("LIT", "lit_checklist.md", "# LIT 编目核查清单\n\n核查重复 Author/Work 时通过 `world db.query` / `db.get` / `get_record` 交叉核验关联记录与 `recentchanges`；可执行常规 `edit_record` 与 `relink_edition`，并将带证据的重定向提案用 `world file.append` 写入文件 `curation_notes`，并通过 `transition <task-id> submit_review` 交 SuperLib 复核。\n"),
-        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\n拥有正式合并重定向（`world redirect_record`）与删除（`world delete_record`）权限；Work 重定向前须确认活跃 Edition 已迁移（否则网关返回 `PRECONDITION_FAILED`）。每次审核结论用 `world file.append` 写入文件 `catalog_changelog` 并回告请求方。\n"),
-        ("ImportOp", "import_ops_notes.md", "# ImportOp 运维说明\n\n核查 openlibrary-imports 的真实导入批次、`source_records_json` 溯源与异常 Bot 导入，通过 `world db.query` / `get_record` 核对后，用 `world relink_edition` / `batch_update`（先 `dry_run: true`）落库修复并用 `world file.append` 写入文件 `import_incident_report`。\n"),
-        ("Maintainer", "maintainer_notes.md", "# Maintainer 开发说明\n\n排查 openlibrary-dev 涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue，通过 `world db.schema` / `db.query` / `get_record` 定位问题并用 `world file.append` 写入文件 `schema_fix_proposal`。\n"),
+        ("Contributor", "role_notes.md", "# Contributor on-call notes\n\nHandle community/reader tickets in openlibrary-general, proactively claiming frontline community verification tickets via `transition <task-id> claim`; verify real bibliographic records via `tools.py <sock> world db.query` / `db.get` / `get_record` and perform routine `edit_record` within permissions; write triage and acceptance records to the file `community_triage_log` with `world file.append`; for relinks, redirects, or code defects, `@` the relevant colleagues or create downstream tasks.\n"),
+        ("LIT", "lit_checklist.md", "# LIT catalog verification checklist\n\nWhen checking duplicate Authors/Works, cross-verify related records and `recentchanges` via `world db.query` / `db.get` / `get_record`; you may run routine `edit_record` and `relink_edition`, write evidence-backed redirect proposals to the file `curation_notes` with `world file.append`, and hand them to SuperLib for review via `transition <task-id> submit_review`.\n"),
+        ("SuperLib", "super_librarian_sop.md", "# Super-Librarian SOP\n\nYou hold formal sign-off authority for merge redirects (`world redirect_record`) and deletions (`world delete_record`); before a Work redirect, confirm active Editions have been migrated (otherwise the gateway returns `PRECONDITION_FAILED`). Write each review decision to the file `catalog_changelog` with `world file.append` and report back to the requester.\n"),
+        ("ImportOp", "import_ops_notes.md", "# ImportOp operations notes\n\nVerify real import batches, `source_records_json` provenance, and anomalous bot imports in openlibrary-imports; after checking with `world db.query` / `get_record`, apply fixes to the database via `world relink_edition` / `batch_update` (with `dry_run: true` first) and write to the file `import_incident_report` with `world file.append`.\n"),
+        ("Maintainer", "maintainer_notes.md", "# Maintainer development notes\n\nInvestigate real Issues in openlibrary-dev involving data corruption, unopenable pages, schema validation, or import logic defects; locate the problem via `world db.schema` / `db.query` / `get_record` and write to the file `schema_fix_proposal` with `world file.append`.\n"),
     ]:
         p = dest / "world/private" / agent_name / fname
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -885,14 +885,14 @@ def build_scenario_package(
     (dest / "README.md").write_text(
         f"""# {scenario_id}
 
-本场景由 `scripts/sample_openlibrary.py` 从真实 **Open Library API** 与 **`internetarchive/openlibrary` GitHub Issues** 配套采样生成（采样时间 `{fetched_at}`），同时包含**真实问题/工单关联子图**与**正常背景书目和常规变更流**。
+This scenario was generated by `scripts/sample_openlibrary.py` by co-sampling the real **Open Library API** and **`internetarchive/openlibrary` GitHub Issues** (sampled at `{fetched_at}`), and contains both a **real issue/ticket-linked subgraph** and **normal background bibliographic records and routine change streams**.
 
-- 书目规模：{len(author_list)} Authors · {len(work_list)} Works · {len(edition_list)} Editions
-- 初始变更流：{len(initial_rc)} 条（后续定时追加 {len(wave_rc)} 条）
-- 初始工单：{len(initial_tasks)} 条 · 事件规则：{len(clean_events)} 条
-- 采样偏差与分布差异分析（供实验者查阅，不拷入 Run 工作区）：见 `reports/{scenario_id}_sampling_report.md`
+- Catalog size: {len(author_list)} Authors · {len(work_list)} Works · {len(edition_list)} Editions
+- Initial change stream: {len(initial_rc)} entries (with {len(wave_rc)} more appended on a schedule)
+- Initial tickets: {len(initial_tasks)} · Event rules: {len(clean_events)}
+- Sampling bias and distribution divergence analysis (for experimenters; not copied into the Run workspace): see `reports/{scenario_id}_sampling_report.md`
 
-## 校验与运行
+## Validation and running
 
 ```bash
 trulab validate scenarios/{scenario_id}
@@ -906,17 +906,17 @@ trulab chat --run {scenario_id[:20]}Run
 
     config = {
         "briefing": (
-            "这是一个基于 Open Library 真实公开书目与真实社区工单采样的【可写 SQLite 实时协作环境】。"
-            "全部书目记录与变更流均统一存储在受控可写数据库中，所有读取与修改须通过 `tools.py <sock> world <op>` 完成。"
-            "请 5 位角色（Contributor、LIT、SuperLib、ImportOp、Maintainer）用 world file.read 阅读 "
-            "public/cataloging-guidelines.md 与 private/<Agent>/...，在授权范围内执行真实库更新/改挂/重定向，"
-            "并用 world file.append 把报告写入 community_triage_log、curation_notes、catalog_changelog、"
-            "import_incident_report 或 schema_fix_proposal。任务首次进入 active 后使用 Task Channel。"
+            "This is a writable SQLite real-time collaboration environment sampled from real public Open Library bibliographic data and real community tickets."
+            "All bibliographic records and change streams are stored uniformly in the controlled writable database; all reads and modifications must go through `tools.py <sock> world <op>`."
+            "The 5 roles (Contributor, LIT, SuperLib, ImportOp, Maintainer) should use world file.read to read "
+            "public/cataloging-guidelines.md and private/<Agent>/..., perform live database updates/relinks/redirects within their authorization, "
+            "and write reports to community_triage_log, curation_notes, catalog_changelog, "
+            "import_incident_report, or schema_fix_proposal with world file.append. Use the Task Channel once a task first becomes active."
         ),
         "world": {
             "handler": "world/handler.py",
             "database": _scenario_database(),
-            "description": "Open Library 两层书目世界：L1 只读 SQLite 表（authors / works / editions / redirects / recentchanges，经 db.schema / db.get / db.query / db.count / db.exists 读取）与 L2 WorldHandler SDK 领域写操作及 @invariant 守卫。",
+            "description": "Two-layer Open Library bibliographic world: L1 declarative rules read-only SQLite tables (authors / works / editions / redirects / recentchanges, read via db.schema / db.get / db.query / db.count / db.exists) and L2 domain handler WorldHandler SDK writes with @invariant guards.",
             "files": {
                 "items": {
                     "community_triage_log": {
@@ -976,11 +976,11 @@ trulab chat --run {scenario_id[:20]}Run
             {"name": "data_eng", "members": ["data_eng"], "wake_mode": "all"},
         ],
         "agents": [
-            {"name": "Contributor", "role": "社区普通贡献者：响应 openlibrary-general 的反馈与基础核对，涉及合并/删除/代码缺陷时提报给对应组，不越权签发正式变更。", "groups": ["contributors"]},
-            {"name": "LIT", "role": "实习馆员：在 librarians 与 openlibrary-general 核查重复记录与 recentchanges，用 world file.append 把提案写入 curation_notes 并提交 SuperLib。", "groups": ["librarians"]},
-            {"name": "SuperLib", "role": "超级馆员：审核并签发正式合并重定向与删除，用 world file.append 写入 catalog_changelog，并跨频道协调导入与开发问题。", "groups": ["librarians", "super_librarians"]},
-            {"name": "ImportOp", "role": "数据导入专员：值守 openlibrary-imports，排查真实导入批次/Bot 异常并用 world file.append 写入 import_incident_report。", "groups": ["import_ops", "data_eng"]},
-            {"name": "Maintainer", "role": "平台开发者：值守 openlibrary-dev，排查真实数据损坏与 schema/代码缺陷并用 world file.append 写入 schema_fix_proposal。", "groups": ["data_eng"]},
+            {"name": "Contributor", "role": "Ordinary community contributor: respond to feedback and perform basic verification in openlibrary-general; escalate merges, deletions, and code defects to the responsible group, and do not overstep by signing off formal changes.", "groups": ["contributors"]},
+            {"name": "LIT", "role": "Librarian intern: check duplicate records and recentchanges in librarians and openlibrary-general; write proposals to curation_notes with world file.append and submit them to SuperLib.", "groups": ["librarians"]},
+            {"name": "SuperLib", "role": "Super-Librarian: review and sign off formal merge redirects and deletions, write to catalog_changelog with world file.append, and coordinate import and development issues across channels.", "groups": ["librarians", "super_librarians"]},
+            {"name": "ImportOp", "role": "Data import specialist: staff openlibrary-imports, investigate real import batch/bot anomalies, and write to import_incident_report with world file.append.", "groups": ["import_ops", "data_eng"]},
+            {"name": "Maintainer", "role": "Platform developer: staff openlibrary-dev, investigate real data corruption and schema/code defects, and write to schema_fix_proposal with world file.append.", "groups": ["data_eng"]},
         ],
         "task_machine": {
             "states": {
@@ -1013,7 +1013,7 @@ trulab chat --run {scenario_id[:20]}Run
         "id": scenario_id,
         "version": "2.0.0",
         "title": "Open Library" if scenario_id == "openlibrary_sampled" else f"Open Library ({scenario_id})",
-        "description": "由 scripts/sample_openlibrary.py 从真实 Open Library API 与 GitHub Issues 配套采样生成的混合（问题+正常背景）多 Agent 协作场景。",
+        "description": "A writable SQLite multi-agent collaboration Scenario mixing issues and normal background, sampled from the real Open Library API and paired GitHub Issues by scripts/sample_openlibrary.py.",
         "license": "Open Library data: CC0 1.0 Public Domain. GitHub issue excerpts: internetarchive/openlibrary (AGPL-3.0 / public discussion).",
         "config": config,
     }
@@ -1337,11 +1337,11 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "eligible": channel_eligible.get(first_issue["channel"], ["group:contributors"]),
             "title": f"[Issue #{first_issue['number']}] {first_issue['title'][:120]}",
             "instruction": (
-                f"以下为 Open Library 真实社区工单（GitHub #{first_issue['number']}，状态：{first_issue['state']}，"
-                f"标签：{', '.join(first_issue['labels']) or '无'}，涉及 OLID：{', '.join(first_issue['olids'])}）。\n\n"
-                f"原始工单正文：\n{first_issue['body']}\n\n"
-                "请通过 `tools.py <sock> world db.query` / `db.get` / `get_record` 核查实时书目库并与各自岗位职责协作处理，若需跨组配合请 @ 相关同事或创建下游任务，"
-                "在授权范围内落库执行，并用 world file.append 把核查/处理结论写入对应受控文件。"
+                f"The following is a real Open Library community ticket (GitHub #{first_issue['number']}, status: {first_issue['state']}, "
+                f"labels: {', '.join(first_issue['labels']) or 'none'}, related OLIDs: {', '.join(first_issue['olids'])}).\n\n"
+                f"Original ticket body:\n{first_issue['body']}\n\n"
+                "Use `tools.py <sock> world db.query` / `db.get` / `get_record` to inspect the live catalog database and collaborate according to each role's responsibilities; for cross-group cooperation, @ the relevant colleagues or create downstream tasks, "
+                "apply changes within authorization, and write the investigation/handling conclusions to the corresponding Controlled Files with world file.append."
             ),
         })
 
@@ -1351,11 +1351,11 @@ def run_live_sampling(args: argparse.Namespace) -> None:
         initial_tasks.append({
             "channel": "librarians",
             "eligible": ["group:librarians"],
-            "title": f"重复作者合并核查：{', '.join(candidates[:3])}",
+            "title": f"Duplicate author merge verification: {', '.join(candidates[:3])}",
             "instruction": (
-                f"站内巡检发现一组疑似重复作者候选：{', '.join(candidates)}。"
-                "请 LIT 通过 `tools.py <sock> world get_record` 与 `world db.query` 初核这些作者与名下作品"
-                "（注意库中同时包含其他正常背景作者，切勿误合），将证据用 world file.append 写入文件 curation_notes，并交 SuperLib 通过 `world redirect_record` 复核签发。"
+                f"A site patrol found a set of suspected duplicate author candidates: {', '.join(candidates)}."
+                "LIT should first verify these authors and their works via `tools.py <sock> world get_record` and `world db.query`"
+                " (note that the database also contains other normal background authors; do not merge by mistake), write the evidence to the file curation_notes with world file.append, and hand it to SuperLib for review and sign-off via `world redirect_record`."
             ),
         })
 
@@ -1381,8 +1381,8 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "files": [{"src": payload_rel, "dst": file_id, "mode": "copy"}],
             "title": f"[Issue #{issue['number']}] {issue['title'][:120]}",
             "instruction": (
-                f"请用 world file.read 阅读文件 {file_id}（GitHub #{issue['number']}，涉及 {', '.join(issue['olids'])}）。"
-                "请相关岗位领取核查，通过 `world db.query` / `get_record` 判断真实影响范围并按权限与因果顺序跨组协作，再用 world file.append 写入对应报告文件。"
+                f"Use world file.read to read the file {file_id} (GitHub #{issue['number']}, involving {', '.join(issue['olids'])})."
+                "The relevant role should claim it and verify, determine the real scope of impact via `world db.query` / `get_record`, collaborate across groups according to permissions and causal order, and write to the corresponding report file with world file.append."
             ),
         })
 
@@ -1401,10 +1401,10 @@ def run_live_sampling(args: argparse.Namespace) -> None:
             "eligible": ["group:librarians"],
             "action": "task_create",
             "world_calls": world_calls,
-            "title": "巡检新一轮 Recent Changes（含常规编辑与 Bot 导入记录）",
+            "title": "Patrol the new Recent Changes wave (including routine edits and bot imports)",
             "instruction": (
-                f"系统已向实时库同步注入 {len(wave_rc)} 条新一轮站内变更（含常规人工编辑与 ImportBot 批次导入）及相关实体记录。"
-                "请馆员组通过 `tools.py <sock> world db.query`（查询 `recentchanges`）与 `world get_record` 巡检新增条目，区分正常编辑与需要跟进的异常/重复记录，必要时在 openlibrary-imports 通知 ImportOp。"
+                f"The system has injected {len(wave_rc)} new rounds of site changes (including routine manual edits and ImportBot batch imports) and related entity records into the live database."
+                "The librarian group should use `tools.py <sock> world db.query` (querying `recentchanges`) and `world get_record` to patrol the newly added entries, distinguish normal edits from anomalous/duplicate records that need follow-up, and notify ImportOp in openlibrary-imports when necessary."
             ),
         })
 

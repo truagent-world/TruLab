@@ -20,7 +20,7 @@ def service_op(event):
 def read_trace(path: Path, *, strict=False):
     """Read complete records; reports never repair their source."""
     if not path.exists():
-        return [], ["事件日志缺失；活动未采集"], b""
+        return [], ["Event log is missing; activity was not collected"], b""
     raw = path.read_bytes()
     boundary = raw.rfind(b"\n") + 1
     tail = raw[boundary:]
@@ -34,16 +34,16 @@ def read_trace(path: Path, *, strict=False):
                 raise ValueError("event must be an object")
             events.append(event)
         except (ValueError, UnicodeError):
-            message = f"事件日志第 {number} 行损坏"
+            message = f"Event log line {number} is corrupted"
             if strict:
                 raise ValueError(message) from None
-            notes.append(message + "；已跳过，统计不完整")
+            notes.append(message + "; skipped, so counts are incomplete")
     if tail:
-        notes.append("日志末尾存在未完成片段；不计入统计")
+        notes.append("The log ends with an incomplete fragment; it is excluded from counts")
     if not events:
-        notes.append("没有完整事件记录；活动未采集")
+        notes.append("No complete event records; activity was not collected")
     if any(not e.get("timestamp") for e in events):
-        notes.append("包含无时间戳的旧事件；无法据此计算运行时长")
+        notes.append("Includes legacy events without timestamps; runtime duration cannot be computed")
     return events, notes, tail
 
 
@@ -72,7 +72,7 @@ class Trace:
         line = json.dumps(event, ensure_ascii=False) + "\n"
         with self._lock:
             if self._incomplete:
-                raise ValueError("日志尾行未完成；需要持有 Run 控制器锁后恢复")
+                raise ValueError("Log tail is incomplete; acquire the Run controller lock to recover")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as handle:
@@ -81,4 +81,3 @@ class Trace:
                 handle.flush()
             self.events.append(event)
         if getattr(self,"on_append",None):self.on_append(event)
-

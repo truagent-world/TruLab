@@ -170,7 +170,7 @@ class Actor:
     def from_dict(cls, raw: dict[str, Any]) -> Actor:
         """Build an actor from the controller dict (``name``, ``agent_id``, ``group_names``, ``is_system``)."""
         if not isinstance(raw, dict):
-            raise WorldError("BAD_REQUEST", "actor 必须是对象")
+            raise WorldError("BAD_REQUEST", "actor must be an object")
         is_system = bool(raw.get("is_system"))
         name = raw.get("name")
         if not isinstance(name, str) or not name:
@@ -224,7 +224,7 @@ def _coerce_actor(actor: Actor | dict[str, Any]) -> Actor:
         return actor
     if isinstance(actor, dict):
         return Actor.from_dict(actor)
-    raise WorldError("BAD_REQUEST", "actor 必须是对象")
+    raise WorldError("BAD_REQUEST", "actor must be an object")
 
 
 def _roles_are_system_only(roles: tuple[str, ...] | None) -> bool:
@@ -235,18 +235,18 @@ def _normalize_roles(roles: Any) -> tuple[str, ...] | None:
     if roles is None:
         return None
     if isinstance(roles, str) or not isinstance(roles, (list, tuple)):
-        raise RegistryError("roles 必须是字符串列表或 None")
+        raise RegistryError("roles must be a list of strings or None")
     normalized: list[str] = []
     for role in roles:
         if not isinstance(role, str) or not role:
-            raise RegistryError("roles 必须是字符串列表或 None")
+            raise RegistryError("roles must be a list of strings or None")
         normalized.append(role)
     return tuple(normalized)
 
 
 def _validate_op_name(name: str) -> str:
     if not isinstance(name, str) or name == "help" or not _OP_NAME_RE.fullmatch(name):
-        raise RegistryError(f"world 操作名不合法: {name}")
+        raise RegistryError(f"Invalid world operation name: {name}")
     return name
 
 
@@ -526,7 +526,7 @@ def _from_name(name: str) -> _Ann:
         return _Ann(kind="list", label="list", item=_ANY)
     if kind == "dict":
         return _Ann(kind="dict", label="dict", key=_STR, val=_ANY)
-    raise RegistryError(f"不支持的类型注解: {name}")
+    raise RegistryError(f"Unsupported type annotation: {name}")
 
 
 def _base_name(node: ast.AST) -> str:
@@ -534,7 +534,7 @@ def _base_name(node: ast.AST) -> str:
         return node.id
     if isinstance(node, ast.Attribute):
         return node.attr
-    raise RegistryError("不支持的类型注解")
+    raise RegistryError("Unsupported type annotation")
 
 
 def _slice_args(node: ast.AST) -> list[ast.AST]:
@@ -553,45 +553,45 @@ def _literal_value(node: ast.AST) -> Any:
             return value
         if isinstance(value, float):
             if not math.isfinite(value):
-                raise RegistryError("Literal 不能包含 NaN 或 Infinity")
+                raise RegistryError("Literal must not contain NaN or Infinity")
             return value
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)) and isinstance(node.operand, ast.Constant):
         value = node.operand.value
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise RegistryError("Literal 只支持标量")
+            raise RegistryError("Literal only supports scalars")
         if isinstance(value, float) and not math.isfinite(value):
-            raise RegistryError("Literal 不能包含 NaN 或 Infinity")
+            raise RegistryError("Literal must not contain NaN or Infinity")
         return value if isinstance(node.op, ast.UAdd) else -value
-    raise RegistryError("Literal 只支持标量")
+    raise RegistryError("Literal only supports scalars")
 
 
 def _parse_subscript(base: str, slice_node: ast.AST) -> _Ann:
     args = _slice_args(slice_node)
     if base == "Optional":
         if len(args) != 1:
-            raise RegistryError("Optional 需要一个类型参数")
+            raise RegistryError("Optional requires one type argument")
         return _flatten_union([_parse_ast(args[0]), _Ann(kind="none", label="None")])
     if base == "Union":
         if not args:
-            raise RegistryError("Union 需要类型参数")
+            raise RegistryError("Union requires type arguments")
         return _flatten_union([_parse_ast(arg) for arg in args])
     if base == "Literal":
         if not args:
-            raise RegistryError("Literal 需要至少一个值")
+            raise RegistryError("Literal requires at least one value")
         options = tuple(_literal_value(arg) for arg in args)
         return _Ann(kind="literal", label=_literal_label(options), options=options)
     if base in _LIST_BASES:
         if len(args) != 1:
-            raise RegistryError(f"{base} 需要一个类型参数")
+            raise RegistryError(f"{base} requires one type argument")
         item = _parse_ast(args[0])
         return _Ann(kind="list", label=f"list[{item.label}]", item=item)
     if base in _DICT_BASES:
         if len(args) != 2:
-            raise RegistryError(f"{base} 需要键和值两个类型参数")
+            raise RegistryError(f"{base} requires two type arguments (key and value)")
         key = _parse_ast(args[0])
         val = _parse_ast(args[1])
         return _Ann(kind="dict", label=f"dict[{key.label}, {val.label}]", key=key, val=val)
-    raise RegistryError(f"不支持的类型注解: {base}")
+    raise RegistryError(f"Unsupported type annotation: {base}")
 
 
 def _parse_ast(node: ast.AST) -> _Ann:
@@ -605,7 +605,7 @@ def _parse_ast(node: ast.AST) -> _Ann:
         return _flatten_union([_parse_ast(node.left), _parse_ast(node.right)])
     if isinstance(node, ast.Subscript):
         return _parse_subscript(_base_name(node.value), node.slice)
-    raise RegistryError("不支持的类型注解")
+    raise RegistryError("Unsupported type annotation")
 
 
 def _parse_runtime(annotation: Any) -> _Ann:
@@ -631,13 +631,13 @@ def _parse_runtime(annotation: Any) -> _Ann:
             origin = typing.get_origin(annotation)
             args = typing.get_args(annotation)
         except Exception as exc:
-            raise RegistryError(f"不支持的类型注解: {annotation!r}") from exc
+            raise RegistryError(f"Unsupported type annotation: {annotation!r}") from exc
     else:
         import typing
 
         args = typing.get_args(annotation)
     if origin is None:
-        raise RegistryError(f"不支持的类型注解: {annotation!r}")
+        raise RegistryError(f"Unsupported type annotation: {annotation!r}")
     import typing
 
     union_type = getattr(types, "UnionType", None)
@@ -650,7 +650,7 @@ def _parse_runtime(annotation: Any) -> _Ann:
                 continue
             if isinstance(option, float) and math.isfinite(option):
                 continue
-            raise RegistryError("Literal 只支持标量")
+            raise RegistryError("Literal only supports scalars")
         return _Ann(kind="literal", label=_literal_label(options), options=options)
     mapping_origins = {dict, typing.Dict, typing.Mapping, typing.MutableMapping}
     sequence_origins = {list, typing.List, typing.Sequence, typing.MutableSequence}
@@ -675,7 +675,7 @@ def _parse_runtime(annotation: Any) -> _Ann:
         else:
             key, val = _STR, _ANY
         return _Ann(kind="dict", label=f"dict[{key.label}, {val.label}]", key=key, val=val)
-    raise RegistryError(f"不支持的类型注解: {annotation!r}")
+    raise RegistryError(f"Unsupported type annotation: {annotation!r}")
 
 
 def _parse_annotation(annotation: Any, *, op_name: str, param: str) -> _Ann:
@@ -687,11 +687,11 @@ def _parse_annotation(annotation: Any, *, op_name: str, param: str) -> _Ann:
             try:
                 tree = ast.parse(annotation, mode="eval")
             except SyntaxError as exc:
-                raise RegistryError(f"无法解析类型注解: {annotation}") from exc
+                raise RegistryError(f"Cannot parse type annotation: {annotation}") from exc
             return _parse_ast(tree.body)
         return _parse_runtime(annotation)
     except RegistryError as exc:
-        raise RegistryError(f"操作 {op_name} 的参数 {param} 类型注解无效: {exc}") from exc
+        raise RegistryError(f"Invalid type annotation for parameter {param} of operation {op_name}: {exc}") from exc
 
 
 def _non_finite(value: Any) -> bool:
@@ -701,7 +701,7 @@ def _non_finite(value: Any) -> bool:
 def _type_error(annotation: _Ann, *, param: str, op: str) -> WorldError:
     return WorldError(
         "VALIDATION_ERROR",
-        f"参数 {param} 类型不匹配，期望 {annotation.label}",
+        f"Parameter {param} has the wrong type; expected {annotation.label}",
         details={"op": op, "param": param, "expected": annotation.label},
     )
 
@@ -709,7 +709,7 @@ def _type_error(annotation: _Ann, *, param: str, op: str) -> WorldError:
 def _finite_error(*, param: str, op: str) -> WorldError:
     return WorldError(
         "VALIDATION_ERROR",
-        f"参数 {param} 不能是 NaN 或 Infinity",
+        f"Parameter {param} must not be NaN or Infinity",
         details={"op": op, "param": param, "expected": "finite number"},
     )
 
@@ -731,14 +731,14 @@ def _copy_jsonable(value: Any, *, param: str, op: str) -> Any:
             if not isinstance(key, str):
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"参数 {param} 的对象键必须是字符串",
+                    f"Object keys for parameter {param} must be strings",
                     details={"op": op, "param": param, "expected": "JSON object with string keys"},
                 )
             copied[key] = _copy_jsonable(item, param=param, op=op)
         return copied
     raise WorldError(
         "VALIDATION_ERROR",
-        f"参数 {param} 必须是合法 JSON 值",
+        f"Parameter {param} must be a valid JSON value",
         details={"op": op, "param": param, "expected": "JSON value"},
     )
 
@@ -773,7 +773,7 @@ def _check_value(annotation: _Ann, value: Any, *, param: str, op: str) -> Any:
                 return value
         raise WorldError(
             "VALIDATION_ERROR",
-            f"参数 {param} 不在允许范围内",
+            f"Parameter {param} is not an allowed value",
             details={"param": param, "allowed": list(annotation.options), "op": op},
         )
     if annotation.kind == "str":

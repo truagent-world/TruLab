@@ -43,7 +43,7 @@ class ProcessRuntime:
         if run is None:
             home.mkdir(parents=True, exist_ok=True, mode=0o700)
         if session_id and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', session_id):
-            raise HarnessError('无效的 runtime 会话标识')
+            raise HarnessError('Invalid runtime session ID')
         sid = session_id or uuid4().hex
         command = list(self.config['command'])
         if self.kind == 'pi':
@@ -86,36 +86,36 @@ class ProcessRuntime:
                              harness=self, event_sink=observe, process_env=env)
         except HarnessError as exc:
             # Provider stderr can contain arbitrary secrets; do not echo it into UI/logs.
-            raise HarnessError(f'{self.kind} 执行失败（{exc.reason}）', reason=exc.reason,
+            raise HarnessError(f'{self.kind} execution failed ({exc.reason})', reason=exc.reason,
                                session_id=sid if self.kind == 'pi' else session_id,
                                returncode=exc.returncode, stream_complete=exc.stream_complete) from None
         finally:
             if key_file:
                 key_file.unlink(missing_ok=True)
         if not transport.get('complete'):
-            raise HarnessError('runtime JSONL 输出不完整', reason='incomplete', session_id=sid if self.kind == 'pi' else session_id)
+            raise HarnessError('Incomplete runtime JSONL output', reason='incomplete', session_id=sid if self.kind == 'pi' else session_id)
         if self.kind == 'pi':
             settled = [r for r in rows if r.get('type') == 'agent_settled']
             messages = [r['message'] for r in rows if r.get('type') == 'message_end'
                         and isinstance(r.get('message'), dict) and r['message'].get('role') == 'assistant']
             if not settled or settled[-1].get('aborted') or not messages:
-                raise HarnessError('Pi 未确认本轮执行完整结束', session_id=sid, reason='incomplete')
+                raise HarnessError('Pi did not confirm this turn ended cleanly', session_id=sid, reason='incomplete')
             message = messages[-1]
             if message.get('stopReason') in ('error', 'aborted', 'length', 'toolUse'):
-                raise HarnessError('Pi 未产生完整最终回答', session_id=sid, reason='incomplete')
+                raise HarnessError('Pi did not produce a complete final answer', session_id=sid, reason='incomplete')
             text = '\n'.join(block['text'] for block in message.get('content', [])
                              if block.get('type') == 'text' and isinstance(block.get('text'), str))
         else:
             finals = [r for r in rows if r.get('type') == 'result']
             if len(finals) != 1 or rows[-1] is not finals[0]:
-                raise HarnessError('自有 Agent 必须以唯一 result 记录结束', reason='incomplete', session_id=session_id)
+                raise HarnessError('Custom Agent must end with a single result record', reason='incomplete', session_id=session_id)
             result = finals[0]
             if result.get('status') != 'completed' or not isinstance(result.get('text'), str):
-                raise HarnessError('自有 Agent 未完成本轮执行', reason='incomplete', session_id=session_id)
+                raise HarnessError('Custom Agent did not complete this turn', reason='incomplete', session_id=session_id)
             text = result['text']
             sid = result.get('session_id')
             if sid is not None and (not isinstance(sid, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', sid)):
-                raise HarnessError('自有 Agent 返回了无效会话标识')
+                raise HarnessError('Custom Agent returned an invalid session ID')
         if not text.strip():
-            raise HarnessError('runtime 未返回回答；无发言请显式返回 NO_REPLY', session_id=sid)
+            raise HarnessError('Runtime returned no answer; to stay silent, explicitly return NO_REPLY', session_id=sid)
         return HarnessResult(text=text, raw=completed.stdout, session_id=sid)

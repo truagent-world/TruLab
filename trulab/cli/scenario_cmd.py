@@ -143,7 +143,7 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
         if args.case_action == "save":
             scenario_name, case_name = parse_scenario_ref(args.as_ref)
             if case_name is None:
-                raise RegistryError("--as 必须是 <scenario>/<case>")
+                raise RegistryError("--as must be <scenario>/<case>")
             result = save_case(
                 args.path,
                 scenario_name,
@@ -157,13 +157,13 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
         if args.case_action == "delete":
             scenario_name, case_name = parse_scenario_ref(args.ref)
             if case_name is None:
-                raise RegistryError("Case 引用必须是 <scenario>/<case>")
+                raise RegistryError("Case reference must be <scenario>/<case>")
             if not args.yes:
-                raise RegistryError("删除 Case 需要 --yes")
+                raise RegistryError("Deleting a Case requires --yes")
             delete_case(scenario_name, case_name, root=args.root)
             print(f"DELETED {scenario_name}/{case_name}")
             return
-        parser.error("未知 scenario 子命令")
+        parser.error("Unknown scenario subcommand")
     except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
         parser.error(str(exc))
 
@@ -179,31 +179,31 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         if args.command == "scenario" and args.scenario_action == "import":
             if not args.path.is_dir() and args.path.suffix.lower() == ".json":
                 if _contains_user_symlink(args.path):
-                    raise RegistryError("场景包路径不能是符号链接")
+                    raise RegistryError("Scenario package path cannot be a symlink")
                 print("IMPORTED " + str(import_files(args.path, args.destination, db_path=args.db)))
             else:
                 if args.db is not None:
-                    raise RegistryError("ZIP 场景包不支持与 --db 同用")
+                    raise RegistryError("ZIP scenario packages cannot be used with --db")
                 print("IMPORTED " + str(import_zip(args.path, args.destination)))
             return
         path, case_name = _resolve_validate_target(args.path)
         if _contains_user_symlink(path):
-            raise RegistryError("场景包路径不能是符号链接")
+            raise RegistryError("Scenario package path cannot be a symlink")
         if case_name is not None:
             if args.db is not None:
-                raise RegistryError("Case 场景包不支持与 --db 同用")
+                raise RegistryError("Case scenario packages cannot be used with --db")
             config, fingerprint, manifest = load_template(path, allow_cases_dir=False)
         elif not path.is_dir() and path.suffix.lower() == ".json":
             with tempfile.TemporaryDirectory(prefix="trulab-validate-") as temp:
                 config, fingerprint, manifest = load_template(import_files(path, Path(temp), db_path=args.db))
         elif path.is_file():
             if args.db is not None:
-                raise RegistryError("ZIP 场景包不支持与 --db 同用")
+                raise RegistryError("ZIP scenario packages cannot be used with --db")
             with tempfile.TemporaryDirectory(prefix="trulab-validate-") as temp:
                 config, fingerprint, manifest = load_template(import_zip(path, Path(temp)))
         else:
             if args.db is not None:
-                raise RegistryError("目录场景包不支持与 --db 同用")
+                raise RegistryError("Directory scenario packages cannot be used with --db")
             config, fingerprint, manifest = load_template(path)
         print(f"VALID {catalog_key(manifest)}; fingerprint={fingerprint}")
         world = config.get("world") or {}
@@ -240,7 +240,7 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         if getattr(args, "resolved", False):
             ir = config.get("ir")
             if ir is None or not hasattr(ir, "to_dict"):
-                raise RegistryError("resolved CoreIR 缺失")
+                raise RegistryError("resolved Core IR is missing")
             print(json.dumps(ir.to_dict(), ensure_ascii=False, indent=2))
     except (RegistryError, OSError, ValueError, zipfile.BadZipFile) as exc:
         parser.error(str(exc))

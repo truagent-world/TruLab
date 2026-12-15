@@ -71,10 +71,10 @@ class Handler(socketserver.StreamRequestHandler):
             agent_id = self.server.identify(uid)
             raw = self.rfile.readline(LIMIT + 1)
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
-                raise ValueError("请求过长或不完整")
+                raise ValueError("Request is too long or incomplete")
             request = json.loads(raw)
             if not isinstance(request, dict) or set(request) - tool_protocol.REQUEST_FIELDS:
-                raise ValueError("不支持的请求字段（身份由进程 UID 决定）")
+                raise ValueError("Unsupported request fields (identity is derived from the process UID)")
             result = self.server.dispatch(agent_id, request)
             response = {"ok": True, "result": result}
         except Exception as exc:
@@ -102,7 +102,7 @@ def request(path, payload):
         with client.makefile("rb") as reader:
             raw = reader.readline(limit + 1)
             if len(raw) > limit or not raw.endswith(b"\n"):
-                raise ValueError("响应过长或不完整")
+                raise ValueError("Response is too long or incomplete")
             return json.loads(raw)
 
 

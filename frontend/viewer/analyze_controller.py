@@ -49,18 +49,18 @@ def main():
     parser.add_argument('--out',type=Path,default=Path('trace-exports/warehouse-v2-analysis'))
     args=parser.parse_args();result=analyze(load(args.input));args.out.parent.mkdir(parents=True,exist_ok=True)
     args.out.with_suffix('.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
-    lines=['# 新版仓储实验控制器 Trace 分析','',f'事件：{result["event_count"]}；调用：{len(result["invocations"])}；观测到的最大 dsh 调用并发：{result["harness_peak_concurrency"]}。','',
-        '| Agent | 开始时间（上海） | dsh 调用耗时 | 结果 | 触发方式 | 续接 |','| --- | --- | ---: | --- | --- | --- |']
+    lines=['# Updated Warehouse Experiment Controller Trace Analysis','',f'Events: {result["event_count"]}; calls: {len(result["invocations"])}; observed peak dsh call concurrency: {result["harness_peak_concurrency"]}.','',
+        '| Agent | Start time (Shanghai) | dsh call duration | Outcome | Trigger | Resumed |','| --- | --- | ---: | --- | --- | --- |']
     for r in result['invocations']:
         local=datetime.fromisoformat(r['start']).astimezone(ZoneInfo('Asia/Shanghai')).strftime('%H:%M:%S')
         lines.append(f'| {r["agent"]} | {local} | {r["duration_s"]} s | {r["outcome"]} | {r["trigger"]} | {r["resumed"]} |')
-    lines+=['','## 解释','',
-        '各次调用均需按终止事件判断，不能用是否发言代替是否执行。no_reply 是完成调用后不发言，不等于失败。',
-        '这些耗时是 harness 适配器调用的整体区间，包含模型、工具和启动等开销，不能当作纯模型响应耗时。',
-        '本快照中最大并发为1，证明这些调用的记录区间没有重叠；不能只据此推断系统不支持并行。',
-        '没有 run.ended 表示控制台会话尚未记录结束，不代表业务交付尚未生成。','',
-        '本次前两次执行由 manual_run 触发，其余由 unseen_messages 触发；manual_run 与自动执行目前采用不同的正文提取逻辑，早期频道内容可能包含 raft-send/raft-steps 标记。','',
-        '本文件只含控制器事件。工具、token、费用及具体文件读取顺序需要合并对应 dsh session 日志，未在这里推测。']
+    lines+=['','## Notes','',
+        'Judge each call by its terminal event; whether it spoke cannot substitute for whether it ran. no_reply means the call completed without posting a message, not that it failed.',
+        'These durations cover the entire harness adapter call, including model, tool, and startup overhead; they are not pure model response time.',
+        'The maximum concurrency in this snapshot is 1, showing that these recorded call intervals did not overlap; this alone does not prove the system cannot run in parallel.',
+        'A missing run.ended means the console session has not recorded an end; it does not mean the business deliverable has not been produced.','',
+        'The first two executions in this run were triggered by manual_run and the rest by unseen_messages; manual_run and automatic execution currently use different body-extraction logic, so early Channel content may contain raft-send/raft-steps markers.','',
+        'This file contains controller events only. Tools, tokens, cost, and the exact file-read order require merging the corresponding dsh session logs and are not inferred here.']
     args.out.with_suffix('.md').write_text('\n'.join(lines)+'\n')
     print(json.dumps({k:v for k,v in result.items() if k not in ('invocations','event_types')},ensure_ascii=False,indent=2))
 

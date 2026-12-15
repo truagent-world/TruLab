@@ -47,8 +47,8 @@ body{overflow-anchor:none}
 .record-card{margin:8px 0;border:1px solid var(--line);border-radius:6px;background:white;min-width:0}
 .record-card>summary,.record-fold>summary{padding:10px 12px;color:var(--text);font-size:15px;font-weight:600;overflow-wrap:anywhere;cursor:pointer}
 .record-card>summary:hover,.record-fold>summary:hover{background:var(--soft)}
-.record-card>summary::after,.record-fold>summary::after{content:'展开';float:right;margin-left:12px;color:var(--muted);font-size:13px;font-weight:400}
-.record-card[open]>summary::after,.record-fold[open]>summary::after{content:'收起'}
+.record-card>summary::after,.record-fold>summary::after{content:'Expand';float:right;margin-left:12px;color:var(--muted);font-size:13px;font-weight:400}
+.record-card[open]>summary::after,.record-fold[open]>summary::after{content:'Collapse'}
 .record-card>summary:focus-visible,.record-fold>summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .record-card>.record-content{padding:0 14px 14px;max-height:72vh;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .record-card[open]>summary{border-bottom:1px solid var(--line)}

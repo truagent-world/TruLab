@@ -81,13 +81,13 @@ def _fail(code: str, message: str, **details: Any) -> None:
 
 def _text(name: str, value: str, *, max_length: int, not_blank: bool) -> str:
     if not isinstance(value, str):
-        _fail("VALIDATION_ERROR", f"参数 {name} 必须是字符串", param=name, rule="type")
+        _fail("VALIDATION_ERROR", f"parameter {name} must be a string", param=name, rule="type")
     if not_blank and not value.strip():
-        _fail("VALIDATION_ERROR", f"参数 {name} 不能为空", param=name, rule="not_blank", max_length=max_length)
+        _fail("VALIDATION_ERROR", f"parameter {name} must not be blank", param=name, rule="not_blank", max_length=max_length)
     if len(value) > max_length:
         _fail(
             "VALIDATION_ERROR",
-            f"参数 {name} 长度超过上限（最多 {max_length} 字符，当前 {len(value)}）",
+            f"parameter {name} exceeds the maximum length (at most {max_length} characters, currently {len(value)})",
             param=name,
             rule="max_length",
             max_length=max_length,
@@ -99,7 +99,7 @@ def _ident(name: str, value: str, pattern: re.Pattern[str]) -> str:
     if not isinstance(value, str) or pattern.fullmatch(value) is None:
         _fail(
             "VALIDATION_ERROR",
-            f"参数 {name} 格式不合法（须匹配 {pattern.pattern}）",
+            f"parameter {name} has an invalid format (must match {pattern.pattern})",
             param=name,
             rule="regex",
             pattern=pattern.pattern,
@@ -112,7 +112,7 @@ def _int_range(name: str, value: int, *, minimum: int, maximum: int | None = Non
         bound = f"{minimum}..{maximum}" if maximum is not None else f">={minimum}"
         _fail(
             "VALIDATION_ERROR",
-            f"参数 {name} 超出允许范围（允许 {bound}）",
+            f"parameter {name} is out of the allowed range (allowed {bound})",
             param=name,
             rule="range",
             minimum=minimum,
@@ -124,13 +124,13 @@ def _int_range(name: str, value: int, *, minimum: int, maximum: int | None = Non
 class ScenarioTemplateHandler(WorldHandler):
     """L2 allocation ledger: reserve, decide, and system restock."""
 
-    description = "资源占位、审签与系统补货"
+    description = "Resource holds, review decisions, and system restocking"
 
-    @invariant(id="non_negative_balances", message="资源 available 与 reserved 不能为负数")
+    @invariant(id="non_negative_balances", message="resource available and reserved must not be negative")
     def non_negative_balances(self, conn) -> bool:
         return not self.exists_in(conn, "SELECT 1 FROM resources WHERE available < 0 OR reserved < 0")
 
-    @invariant(id="valid_allocations", message="分配记录 units 须为正且 status 仅允许 HOLD/APPROVED/REJECTED")
+    @invariant(id="valid_allocations", message="allocation units must be positive and status must be HOLD/APPROVED/REJECTED")
     def valid_allocations(self, conn) -> bool:
         bad_row = self.exists_in(
             conn,
@@ -142,17 +142,17 @@ class ScenarioTemplateHandler(WorldHandler):
         )
         return not bad_row and not bad_fk
 
-    @guard(summary="检查是否存在待审 HOLD 分配记录")
+    @guard(summary="Check whether any pending HOLD allocation exists")
     def has_pending_holds(self) -> bool:
         return self.exists("SELECT 1 FROM allocations WHERE status = 'HOLD' LIMIT 1")
 
-    @guard(summary="检查是否存在已完成审批（APPROVED 或 REJECTED）的分配记录")
+    @guard(summary="Check whether any decided allocation (APPROVED or REJECTED) exists")
     def has_decided_allocation(self) -> bool:
         return self.exists("SELECT 1 FROM allocations WHERE status IN ('APPROVED', 'REJECTED') LIMIT 1")
 
     @action(
         roles=[Groups.OPERATORS],
-        summary="申请方占位：校验资源 rev 并原子扣减 available、增加 reserved，登记 HOLD 分配单",
+        summary="Requester hold: validate the resource rev, atomically decrement available and increment reserved, and register a HOLD allocation",
     )
     def reserve_resource(
         self,
@@ -173,9 +173,9 @@ class ScenarioTemplateHandler(WorldHandler):
         with self.tx(tables=[Tables.RESOURCES, Tables.ALLOCATIONS, Tables.AUDIT_LOG]) as tx:
             resource, next_rev = tx.guard(Tables.RESOURCES, {"id": resource_id}, expected_rev)
             if int(resource["available"]) < units:
-                _fail("INSUFFICIENT_CAPACITY", "可用资源不足，无法完成本次 HOLD 占位", resource_id=resource_id, units=units)
+                _fail("INSUFFICIENT_CAPACITY", "Insufficient available capacity to complete this HOLD reservation", resource_id=resource_id, units=units)
             if tx.exists("SELECT 1 FROM allocations WHERE id = ?", (alloc_id,)):
-                _fail("ALREADY_EXISTS", "该分配单编号已存在", alloc_id=alloc_id)
+                _fail("ALREADY_EXISTS", "This allocation ID already exists", alloc_id=alloc_id)
             now = self.now_iso()
             tx.execute(
                 "UPDATE resources SET available = available - ?, reserved = reserved + ?, rev = ? WHERE id = ?",
@@ -198,12 +198,12 @@ class ScenarioTemplateHandler(WorldHandler):
                 (alloc_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "占位后未能读回分配单", alloc_id=alloc_id)
+            _fail("INTERNAL_ERROR", "Could not read back the allocation after placing the hold", alloc_id=alloc_id)
         return row
 
     @action(
         roles=[Groups.REVIEWERS],
-        summary="审签方裁决 HOLD 分配单（APPROVED 保持占位，REJECTED 自动退回资源余量）",
+        summary="Reviewer decision on a HOLD allocation (APPROVED keeps the hold, REJECTED returns capacity automatically)",
     )
     def decide_allocation(
         self,
@@ -220,7 +220,7 @@ class ScenarioTemplateHandler(WorldHandler):
         with self.tx(tables=[Tables.RESOURCES, Tables.ALLOCATIONS, Tables.AUDIT_LOG]) as tx:
             alloc, next_rev = tx.guard(Tables.ALLOCATIONS, {"id": alloc_id}, expected_rev)
             if alloc["status"] != "HOLD":
-                _fail("PRECONDITION_FAILED", "仅处于 HOLD 状态的分配单可被审签裁决", alloc_id=alloc_id, status=alloc["status"])
+                _fail("PRECONDITION_FAILED", "Only allocations in HOLD status can be decided", alloc_id=alloc_id, status=alloc["status"])
             resource_id = str(alloc["resource_id"])
             units = int(alloc["units"])
             if decision == "REJECTED":
@@ -247,10 +247,10 @@ class ScenarioTemplateHandler(WorldHandler):
                 (alloc_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "裁决后未能读回分配单", alloc_id=alloc_id)
+            _fail("INTERNAL_ERROR", "Could not read back the allocation after the decision", alloc_id=alloc_id)
         return row
 
-    @action(roles=["system"], summary="系统后台定时补货（仅系统事件触发）")
+    @action(roles=["system"], summary="Scheduled system restock (triggered only by system events)")
     def system_restock(
         self,
         actor: Actor,
@@ -261,11 +261,11 @@ class ScenarioTemplateHandler(WorldHandler):
         resource_id = _ident("resource_id", resource_id, _RESOURCE_ID)
         note = _text("note", note, max_length=200, not_blank=True)
         if type(delta) is not int:
-            _fail("VALIDATION_ERROR", "参数 delta 必须是整数", param="delta", rule="type")
+            _fail("VALIDATION_ERROR", "parameter delta must be an integer", param="delta", rule="type")
         with self.tx(tables=[Tables.RESOURCES, Tables.AUDIT_LOG]) as tx:
             current = tx.one("SELECT id FROM resources WHERE id = ?", (resource_id,))
             if current is None:
-                _fail("NOT_FOUND", "未找到指定资源池", resource_id=resource_id)
+                _fail("NOT_FOUND", "Resource pool not found", resource_id=resource_id)
             now = self.now_iso()
             tx.execute(
                 "UPDATE resources SET available = available + ?, rev = rev + 1 WHERE id = ?",
@@ -281,5 +281,5 @@ class ScenarioTemplateHandler(WorldHandler):
                 (resource_id,),
             )
         if row is None:
-            _fail("NOT_FOUND", "未找到指定资源池", resource_id=resource_id)
+            _fail("NOT_FOUND", "Resource pool not found", resource_id=resource_id)
         return row

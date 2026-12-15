@@ -2,43 +2,43 @@
   "schema_version": "3.0",
   "id": "science_virtual_lab",
   "version": "1.0.0",
-  "title": "Virtual Lab 计算药物活性发现与建模协作场景 (science_virtual_lab)",
-  "description": "基于 ScienceAgentBench (ICLR 2025, Instances #5-#8) 与 DKPES 真实化学筛选数据集构建的离线多 Agent 科研协作环境，采用 The Virtual Lab 组会讨论与专项实验交替推进的工作流，涵盖探索性发现、构效关系分析、Python 建模实验、受限算力槽位管理、独立复核与同行评审。",
+  "title": "Virtual Lab computational drug activity discovery and modeling collaboration Scenario (science_virtual_lab)",
+  "description": "An offline multi-agent scientific research collaboration environment built on ScienceAgentBench (ICLR 2025, Instances #5-#8) and the real DKPES chemical screening dataset, using The Virtual Lab workflow that alternates group meeting discussions and focused experiments, covering exploratory discovery, structure-activity relationship analysis, Python modeling experiments, constrained compute-slot management, independent verification, and peer review.",
   "license": "ScienceAgentBench annotations (Instances #5-#8): CC BY 4.0; Upstream DKPES dataset (psa-lab/predicting-activity-by-machine-learning, Raschka et al. 2018): Apache-2.0.",
   "config": {
-    "briefing": "本环境是一个面向小分子信号抑制活性研究（DKPES 数据集，源自 ScienceAgentBench ICLR 2025 实例 #5-#8 与 Raschka et al. 2018）的离线计算科研实验室（The Virtual Lab 协作模式）。只读数据集挂载在代理上下文的 `workspaces_ro/dkpes/`（`dkpes_train.csv`、`dkpes_test.csv`、`dkpes_mmff_rocs.txt`）。实验室协作规范通过 `world file.read`（`{\"file_id\": \"lab_guidelines\"}`）阅读，各角色私有笔记通过 `world file.read` 阅读 `private/<Agent>/...`。\n\n角色分工与频道组织：\n- `PI`（`pi` 组）：主持 `team-meeting` 组会，协调假设与阈值口径，批准研究假设（`world approve_hypothesis`）并放行进入实验阶段（`transition <task-id> start_experiments`），在评审通过后用 `world file.create`（集合 `study_reports`）或 `world file.append`（`lab_changelog`）汇总研究结论并结题（`transition <task-id> conclude`）；\n- `Critic`（`critic` 组）：独立科学批评者，参与 `team-meeting` 方案把关并值守 `mention_only` 模式的 `review-desk`，核查方法论、小样本验证与复现记录，用 `world file.create`（集合 `review_notes`）写下评审记录，调用 `world submit_review` 记录评审决议并按需执行 `request_rerun` 或 `escalate_meeting`；\n- `DomainScientist`（`scientists` 组）：化学信息学研究科学家，主导探索性发现（Discovery）与构效关系假设提出（`world propose_hypothesis`），解读实验机制并参与跨课题综合；\n- `DataAnalyst`（`experimentalists` 组）与 `CompEngineer`（`experimentalists` 组）：在私有 sandbox 的 cwd 编写并运行本地 Python 脚本，再经 `world file.upload` 把可复现脚本、摘要、图表和 `dkpes_test_pred.csv` 提交到 `submissions` 文件集合（例如 `{\"file_id\": \"submissions/study01_similarity_eda.py\", \"src_path\": \"study01_similarity_eda.py\"}`）。同行用 `world file.list` / `world file.read` / `world file.download` 取回文件做独立复现，并调用 `world verify_experiment`。\n\n共享电子实验记录本 (ELN) 与算力集群：\n- 请先调用 `tools.py <sock> world help` 与 `tools.py <sock> task-schema` 查看可执行操作与状态机规则；\n- 执行统计分析、特征选择或模型训练/交叉验证前，须先用 `world db.query`（`{\"table\": \"compute_pools\"}`）或 `world db.get`（`{\"table\": \"compute_pools\", \"key\": {\"id\": \"...\"}}`）查询槽位，再通过 `world reserve_compute` 向 `CPU_ANALYTICS`（6 槽位）或 `MODEL_COMPUTE`（4 槽位）预约算力槽位，实验完成后及时调用 `world release_compute` 归还槽位；\n- 脚本在 sandbox 中真实运行并 `world file.upload` 之后，通过 `world log_experiment` 记录 file_id 与定量指标，由非实验作者的同行复现核验后调用 `world verify_experiment`；\n- 研究报告用 `world file.create`（集合 `study_reports`）撰写，书面评审用 `world file.create`（集合 `review_notes`），实验室纪要用 `world file.append` 写入 `lab_changelog`；\n- 任务首次进入 active 后使用 Task Channel 同步进展；等待同事回复或审签时结束本轮并输出 `NO_REPLY`，切勿轮询。",
+    "briefing": "This environment is an offline computational research lab for small-molecule signal inhibition activity research (the DKPES dataset, derived from ScienceAgentBench ICLR 2025 instances #5-#8 and Raschka et al. 2018), following The Virtual Lab collaboration model. The read-only dataset is mounted in the agent context at `workspaces_ro/dkpes/` (`dkpes_train.csv`, `dkpes_test.csv`, `dkpes_mmff_rocs.txt`). Read the lab collaboration guidelines with `world file.read` (`{\"file_id\": \"lab_guidelines\"}`), and each role's private notes with `world file.read` at `private/<Agent>/...`.\n\nRole division and channel organization:\n- `PI` (`pi` group): chairs the `team-meeting` group meeting, aligns hypotheses and threshold definitions across studies, approves research hypotheses (`world approve_hypothesis`) and releases them into the experiment phase (`transition <task-id> start_experiments`); after review approval, summarize the research conclusions with `world file.create` (collection `study_reports`) or `world file.append` (`lab_changelog`) and conclude the study (`transition <task-id> conclude`);\n- `Critic` (`critic` group): independent scientific critic, participates in `team-meeting` to vet the plan and staffs the `mention_only` `review-desk`, checks methodology, small-sample validation, and reproduction records, writes review records with `world file.create` (collection `review_notes`), records review decisions via `world submit_review`, and runs `request_rerun` or `escalate_meeting` as needed;\n- `DomainScientist` (`scientists` group): cheminformatics research scientist, leads exploratory discovery (Discovery) and structure-activity hypothesis formulation (`world propose_hypothesis`), interprets experimental mechanisms, and contributes to cross-study synthesis;\n- `DataAnalyst` (`experimentalists` group) and `CompEngineer` (`experimentalists` group): write and run local Python scripts in the private sandbox cwd, then submit reproducible scripts, summaries, charts, and `dkpes_test_pred.csv` to the `submissions` file collection via `world file.upload` (for example `{\"file_id\": \"submissions/study01_similarity_eda.py\", \"src_path\": \"study01_similarity_eda.py\"}`). Peers retrieve files for independent reproduction with `world file.list` / `world file.read` / `world file.download` and call `world verify_experiment`.\n\nShared electronic lab notebook (ELN) and compute cluster:\n- First call `tools.py <sock> world help` and `tools.py <sock> task-schema` to inspect available actions and state-machine rules;\n- Before statistical analysis, feature selection, or model training/cross-validation, query slots with `world db.query` (`{\"table\": \"compute_pools\"}`) or `world db.get` (`{\"table\": \"compute_pools\", \"key\": {\"id\": \"...\"}}`), then reserve compute slots from `CPU_ANALYTICS` (6 slots) or `MODEL_COMPUTE` (4 slots) via `world reserve_compute`, and call `world release_compute` promptly after the experiment finishes;\n- After a script actually runs in the sandbox and is uploaded with `world file.upload`, record the file_id and quantitative metrics via `world log_experiment`, and have a peer who is not the experiment author reproduce and verify it, then call `world verify_experiment`;\n- Write research reports with `world file.create` (collection `study_reports`), written reviews with `world file.create` (collection `review_notes`), and lab notes with `world file.append` to `lab_changelog`;\n- Use the Task Channel to synchronize progress once a task first becomes active; when waiting for a colleague's reply or review, end your turn with `NO_REPLY`; never poll.",
     "agents": [
       {
         "name": "PI",
-        "role": "课题负责人（Principal Investigator）：主持 team-meeting 全体组会，协调跨课题研究假设与阈值口径，调用 world approve_hypothesis 与 transition start_experiments 批准实验立项；评审通过后用 world file.create（集合 study_reports）或 world file.append（lab_changelog）写入最终研究总结，并执行 transition conclude 结题。私有笔记用 world file.read 阅读 private/PI/lab_charter.md。",
+        "role": "Principal Investigator: chairs the full team-meeting group meeting, aligns cross-study research hypotheses and threshold definitions, calls world approve_hypothesis and transition start_experiments to approve and launch experiments; after review approval, write the final research summary with world file.create (collection study_reports) or world file.append (lab_changelog) and run transition conclude to close the study. Read private notes via world file.read at private/PI/lab_charter.md.",
         "groups": [
           "pi"
         ]
       },
       {
         "name": "Critic",
-        "role": "科学批评者（Scientific Critic）：在 team-meeting 与 mention_only 模式的 review-desk 审视假设、阈值依据、交叉验证严谨性与脚本复现质量；用 world file.create（集合 review_notes）写入评审记录，通过 world submit_review 提交决议，并按需执行 request_rerun 或 escalate_meeting。用 world file.list / file.read / file.download 检查 dkpes 文件，用 world file.read 阅读 private/Critic/review_checklist.md。",
+        "role": "Scientific Critic: in team-meeting and the mention_only review-desk, scrutinize hypotheses, threshold rationale, cross-validation rigor, and script reproduction quality; write review records with world file.create (collection review_notes), submit decisions via world submit_review, and run request_rerun or escalate_meeting as needed. Inspect dkpes files with world file.list / file.read / file.download, and read private/Critic/review_checklist.md with world file.read.",
         "groups": [
           "critic"
         ]
       },
       {
         "name": "DomainScientist",
-        "role": "领域研究科学家（Cheminformatics & SAR Scientist）：用 world file.read 阅读 private/DomainScientist/domain_brief.md，对 workspaces_ro/dkpes/ 中的 DKPES 数据开展探索性发现（Discovery），在 ELN 提出构效关系与分析假设（world propose_hypothesis），协同实验团队解读定量结果并参与审稿回复。",
+        "role": "Cheminformatics & SAR Scientist: read private/DomainScientist/domain_brief.md with world file.read, conduct exploratory discovery (Discovery) on the DKPES data in workspaces_ro/dkpes/, propose structure-activity and analysis hypotheses in the ELN (world propose_hypothesis), collaborate with the experiment team to interpret quantitative results, and participate in review replies.",
         "groups": [
           "scientists"
         ]
       },
       {
         "name": "DataAnalyst",
-        "role": "统计与数据分析专家（Statistical Analyst）：在私有 sandbox cwd 编写并运行本地 Python 探索分析、相关性/官能团富集检验与后向特征选择脚本，用 world file.upload 把脚本、摘要和图表提交到 submissions 文件集合，按规范预约与释放算力槽位、登记实验指标（world log_experiment）并独立复核同事实验（world verify_experiment）。",
+        "role": "Statistical Analyst: write and run local Python exploratory analysis, correlation/functional-group enrichment tests, and backward feature selection scripts in the private sandbox cwd; submit scripts, summaries, and charts to the submissions file collection with world file.upload; reserve and release compute slots according to the guidelines, log experiment metrics (world log_experiment), and independently verify colleagues' experiments (world verify_experiment).",
         "groups": [
           "experimentalists"
         ]
       },
       {
         "name": "CompEngineer",
-        "role": "计算建模与复现工程师（Computational Modeling Engineer）：在私有 sandbox cwd 编写并运行机器学习分类、特征消融与留出集预测脚本，用 world file.upload 提交 dkpes_test_pred.csv 等文件到 submissions 文件集合（file_id 如 dkpes_test_pred.csv，src_path 指向 sandbox 内文件），按规范管理算力槽位并独立复现核验同事实验（world file.download 后再运行）。",
+        "role": "Computational Modeling Engineer: write and run machine learning classification, feature ablation, and held-out set prediction scripts in the private sandbox cwd; submit dkpes_test_pred.csv and other files to the submissions file collection with world file.upload (file_id such as dkpes_test_pred.csv, src_path pointing to the file in the sandbox); manage compute slots according to the guidelines and independently reproduce and verify colleagues' experiments (world file.download, then run).",
         "groups": [
           "experimentalists"
         ]
@@ -175,7 +175,7 @@
           "experimentalists"
         ],
         "title": "[{study_id} | SAB #{sab_id}] {study_title}",
-        "instruction": "课题编号：`{study_id}`（来源：ScienceAgentBench ICLR 2025 Instance `#{sab_id}` · DKPES 化学活性数据集）。\n\n### 研究目标\n{objective}\n\n### Discovery 与组会讨论重点\n{discovery_focus}\n\n### 计算实验与交付物要求\n{deliverable}\n\n### Virtual Lab 标准研究流程\n1. **发起组会（`team_meeting`）**：由课题牵头人调用 `tools.py <sock> transition <task-id> open_meeting` 认领课题，查阅只读挂载 `workspaces_ro/dkpes/`，用 `world file.read`（file_id 为 lab_guidelines，以及 `private/<Agent>/...`）阅读规范与私有笔记，并用 `world db.query` 核对 studies 与 compute_pools 后，在 Task Channel 汇报初步数据观察，调用 `world propose_hypothesis` 登记可检验假设与分析/实验方案，并 `@PI`、`@Critic` 及相关专家开展组会讨论；\n2. **立项放行（`experimenting`）**：待组会充分讨论后，由 `PI` 调用 `world approve_hypothesis` 批准假设并执行 `transition <task-id> start_experiments`；\n3. **专项执行与独立复核**：研究团队在各自私有 sandbox 的 cwd 协作——先经 `world reserve_compute` 向 `{recommended_pool}` 预约算力槽位，编写并真实运行本地 Python 脚本，再经 `world file.upload` 把可复现脚本、摘要、图表和预测文件提交到 `submissions` 文件集合（file_id 形如 `submissions/study01_similarity_eda.py`，src_path 使用 sandbox 内相对路径，例如 study01_similarity_eda.py）。调用 `world log_experiment` 登记 file_id 与指标并及时 `world release_compute` 释放槽位；随后由**非实验作者的同行**用 `world file.list` / `world file.read` / `world file.download` 取回文件、独立复跑，并调用 `world verify_experiment`；\n4. **科学评审与结题（`critique_review -> concluded`）**：完成独立复核后调用 `transition <task-id> submit_critique` 并在 `review-desk` `@Critic`；`Critic` 审校后用 `world file.create` 把评审意见写入集合 `review_notes`，并调用 `world submit_review`（可将研究报告 `world file.create` 到 `study_reports`，评审纪要 `world file.append` 到 `lab_changelog`）（可按需 `request_rerun` 或 `escalate_meeting`）；评审 `APPROVED` 后，由 `PI` 用 `world file.create` / `world file.append` 写入最终研究摘要并调用 `transition <task-id> conclude` 结题。"
+        "instruction": "Study ID: `{study_id}` (source: ScienceAgentBench ICLR 2025 Instance `#{sab_id}` · DKPES chemical activity dataset).\n\n### Research objective\n{objective}\n\n### Discovery and group meeting discussion focus\n{discovery_focus}\n\n### Computational experiments and deliverable requirements\n{deliverable}\n\n### Virtual Lab standard research workflow\n1. **Open the meeting (`team_meeting`)**: the study lead calls `tools.py <sock> transition <task-id> open_meeting` to claim the study, inspects the read-only mount `workspaces_ro/dkpes/`, reads the guidelines and private notes with `world file.read` (file_id lab_guidelines, plus `private/<Agent>/...`), checks studies and compute_pools with `world db.query`, reports initial data observations in the Task Channel, registers a testable hypothesis and analysis/experiment plan with `world propose_hypothesis`, and `@PI`, `@Critic`, and the relevant experts to start the group meeting discussion;\n2. **Project release (`experimenting`)**: after thorough group meeting discussion, `PI` calls `world approve_hypothesis` to approve the hypothesis and runs `transition <task-id> start_experiments`;\n3. **Focused execution and independent verification**: the research team collaborates in their private sandbox cwd — first reserve compute slots from `{recommended_pool}` via `world reserve_compute`, write and actually run local Python scripts, then submit reproducible scripts, summaries, charts, and prediction files to the `submissions` file collection via `world file.upload` (file_id such as `submissions/study01_similarity_eda.py`, with src_path using the relative path inside the sandbox, such as study01_similarity_eda.py). Call `world log_experiment` to log the file_id and metrics, and promptly call `world release_compute` to release slots; then a **non-author peer** retrieves the files with `world file.list` / `world file.read` / `world file.download`, independently re-runs them, and calls `world verify_experiment`;\n4. **Scientific review and conclusion (`critique_review -> concluded`)**: after independent verification completes, call `transition <task-id> submit_critique` and `@Critic` in `review-desk`; after reviewing, `Critic` writes review comments to the `review_notes` collection with `world file.create` and calls `world submit_review` (the research report may be created in `study_reports` with `world file.create`, and review notes appended to `lab_changelog` with `world file.append`) (and may run `request_rerun` or `escalate_meeting` as needed); after review `APPROVED`, `PI` writes the final research summary with `world file.create` / `world file.append` and calls `transition <task-id> conclude` to close the study."
       }
     },
     "tasks": [
@@ -186,9 +186,9 @@
           "sab_id": 6,
           "study_title": "DKPES Signal Inhibition Distribution & 3D Shape-Similarity Discovery",
           "recommended_pool": "CPU_ANALYTICS",
-          "objective": "基于 `workspaces_ro/dkpes/dkpes_train.csv`（并可结合 `dkpes_mmff_rocs.txt`），探索候选化合物 `Signal-inhibition` 活性的整体分布特征，并定量分析其与 3D 形状/化学相似度指标（重点为 `TanimotoCombo`，辅以 `ShapeTanimoto`、`ColorTanimoto` 与 Tversky 指标）之间的关联强弱。",
-          "discovery_focus": "在组会中结合数据分布断点与化学背景讨论：（1）全局 3D 形状相似度是否足以区分高活性与低活性抑制剂？（2）下游二分类建模（STUDY-03 / STUDY-04）应采用哪一 `Signal-inhibition` 二值化阈值（例如对比 0.50 与 0.60 的正负样本比例及敏感性）？",
-          "deliverable": "先在私有 sandbox 运行，再用 `world file.upload` 提交到 `submissions` 文件集合，保存可复现 Python 分析脚本（如 `study01_similarity_eda.py`）、定量统计摘要（分布分位数、Pearson/Spearman 相关系数及检验结果、候选阈值类别统计）以及可视化图表（若本地支持 `matplotlib`，保存为 `dkpes_molecular_analysis_pred.png`，否则输出结构化汇总表与脚本），并将核心指标登记至 ELN。"
+          "objective": "Using `workspaces_ro/dkpes/dkpes_train.csv` (optionally together with `dkpes_mmff_rocs.txt`), explore the overall distribution of candidate compounds' `Signal-inhibition` activity and quantitatively analyze its association with 3D shape/chemical similarity metrics (focusing on `TanimotoCombo`, supplemented by `ShapeTanimoto`, `ColorTanimoto`, and Tversky metrics).",
+          "discovery_focus": "Discuss in the group meeting, combining data distribution breakpoints and chemical background: (1) Is global 3D shape similarity sufficient to distinguish high-activity from low-activity inhibitors? (2) Which `Signal-inhibition` binarization threshold should downstream binary classification modeling (STUDY-03 / STUDY-04) use (for example, compare positive/negative sample ratios and sensitivity at 0.50 vs. 0.60)?",
+          "deliverable": "Run in the private sandbox first, then submit to the `submissions` file collection with `world file.upload`: save a reproducible Python analysis script (such as `study01_similarity_eda.py`), quantitative statistical summaries (distribution quantiles, Pearson/Spearman correlation coefficients and test results, candidate threshold class statistics), and visualization charts (if `matplotlib` is available locally, save as `dkpes_molecular_analysis_pred.png`; otherwise output structured summary tables and the script), and log the core metrics in the ELN."
         }
       },
       {
@@ -198,62 +198,62 @@
           "sab_id": 7,
           "study_title": "DKPES Functional Group Structure-Activity Relationship (SAR) Discovery",
           "recommended_pool": "CPU_ANALYTICS",
-          "objective": "基于 `workspaces_ro/dkpes/dkpes_train.csv`，选取 `Signal-inhibition` 最高的前 10 个分子（最活性组）与最低的后 10 个分子（最弱/非活性组），系统对比 11 种化学官能团（`3-Keto` 至 `Sulfur`）在两组间的出现频次与分布差异，揭示关键构效关系（SAR）。",
-          "discovery_focus": "在组会中围绕构效假说展开讨论：哪些官能团（如含硫/硫酸酯基、12-羟基、3-酮基或双键）在高活性化合物中显著富集或缺失？这些局部结构特征与 STUDY-01 的全局 3D 形状相似度结果如何互补？",
-          "deliverable": "先在私有 sandbox 运行，再用 `world file.upload` 提交到 `submissions` 文件集合，保存可复现 Python SAR 分析脚本（如 `study02_functional_groups.py`）、Top-10 vs Bottom-10 官能团对比表及统计检验结果（若本地支持 `matplotlib`，保存对比图为 `dkpes_molecular_activity_analysis_pred.png`），在 ELN 登记实验指标并由同行独立复核。"
+          "objective": "Using `workspaces_ro/dkpes/dkpes_train.csv`, select the top 10 molecules by `Signal-inhibition` (most active group) and the bottom 10 molecules (least/non-active group), systematically compare the occurrence frequency and distribution differences of the 11 chemical functional groups (`3-Keto` through `Sulfur`) between the two groups, and reveal key structure-activity relationships (SAR).",
+          "discovery_focus": "Discuss structure-activity hypotheses in the group meeting: which functional groups (such as sulfur/sulfate-ester groups, 12-hydroxyl, 3-keto, or double bonds) are significantly enriched or depleted in highly active compounds? How do these local structural features complement the global 3D shape similarity results of STUDY-01?",
+          "deliverable": "Run in the private sandbox first, then submit to the `submissions` file collection with `world file.upload`: save a reproducible Python SAR analysis script (such as `study02_functional_groups.py`), Top-10 vs Bottom-10 functional-group comparison tables and statistical test results (if `matplotlib` is available locally, save the comparison chart as `dkpes_molecular_activity_analysis_pred.png`), log experiment metrics in the ELN, and have a peer independently verify them."
         }
       }
     ],
     "world": {
-      "description": "两层科研世界：L1 db.get/db.query 读取课题与算力池，L1 文件 lab_guidelines / lab_changelog / study_reports / review_notes，只读 DKPES 数据集挂载在 workspaces_ro/dkpes/，可复现脚本与预测文件经 world file.upload 进入 submissions 文件集合。L2 handler 执行假设、预约、实验与审稿。",
+      "description": "Two-layer research world: L1 db.get/db.query reads studies and compute pools, L1 files lab_guidelines / lab_changelog / study_reports / review_notes, the read-only DKPES dataset is mounted at workspaces_ro/dkpes/, and reproducible scripts and prediction files enter the submissions file collection via world file.upload. The L2 domain handler performs hypotheses, reservations, experiments, and reviews.",
       "handler": "world/handler.py",
       "database": {
         "seed_sql": "world/seed.sql",
         "tables": {
           "studies": {
-            "description": "实验室研究课题（ScienceAgentBench 实例映射）",
+            "description": "Lab research studies (ScienceAgentBench instance mapping)",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           },
           "hypotheses": {
-            "description": "待审与已批准的研究假设",
+            "description": "Pending and approved research hypotheses",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           },
           "compute_pools": {
-            "description": "共享算力池槽位账本",
+            "description": "Shared compute pool slot ledger",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           },
           "compute_reservations": {
-            "description": "算力槽位预约单",
+            "description": "Compute slot reservations",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           },
           "experiments": {
-            "description": "电子实验记录（脚本、指标与独立复核）",
+            "description": "Electronic lab records (scripts, metrics, and independent verification)",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           },
           "reviews": {
-            "description": "Scientific Critic 正式审稿决议",
+            "description": "Scientific Critic formal review decisions",
             "concurrency": {
               "mode": "optimistic",
               "version_column": "rev"
             }
           },
           "lab_audit_log": {
-            "description": "实验室写操作审计流水",
+            "description": "Lab write operation audit trail",
             "concurrency": {
               "mode": "none"
             }
@@ -416,9 +416,9 @@
               "sab_id": 8,
               "study_title": "Backward Feature Selection with Logistic Regression on DKPES",
               "recommended_pool": "MODEL_COMPUTE",
-              "objective": "在 `workspaces_ro/dkpes/dkpes_train.csv` 上按组内商定的 `Signal-inhibition` 阈值完成标签二值化，使用逻辑回归（Logistic Regression）开展逐步后向特征选择（Backward Feature Selection），定量评估交叉验证准确率随保留特征数量的变化，识别最具判别力的精简化学特征子集。",
-              "discovery_focus": "在组会中结合 STUDY-01 的阈值建议与 STUDY-02 的官能团发现讨论：交叉验证折内标准化方案如何避免数据泄露？精简特征子集与 SAR 关键官能团是否一致？",
-              "deliverable": "向 `MODEL_COMPUTE` 预约算力槽位后，先在私有 sandbox 运行，再用 `world file.upload` 提交到 `submissions` 文件集合，保存可复现 Python 脚本（如 `study03_backward_fs.py`）、逐步特征淘汰轨迹表（特征数 -> 交叉验证准确率/平衡准确率与入选特征列表）及曲线图（若支持 `matplotlib`，保存为 `dkpes_feature_selection_analysis_pred.png`），完成后登记 ELN 并释放槽位。"
+              "objective": "On `workspaces_ro/dkpes/dkpes_train.csv`, binarize labels using the `Signal-inhibition` threshold agreed in the group, perform stepwise Backward Feature Selection with Logistic Regression, quantitatively evaluate how cross-validation accuracy changes with the number of retained features, and identify the most discriminative parsimonious chemical feature subset.",
+              "discovery_focus": "Discuss in the group meeting, combining STUDY-01's threshold recommendation and STUDY-02's functional-group findings: how can within-fold standardization avoid data leakage in cross-validation? Is the parsimonious feature subset consistent with the key SAR functional groups?",
+              "deliverable": "After reserving compute slots from `MODEL_COMPUTE`, run in the private sandbox first, then submit to the `submissions` file collection with `world file.upload`: save a reproducible Python script (such as `study03_backward_fs.py`), a stepwise feature-elimination trajectory table (feature count -> cross-validation accuracy/balanced accuracy and selected feature list), and a curve chart (if `matplotlib` is supported, save as `dkpes_feature_selection_analysis_pred.png`); after completion log the ELN and release slots."
             }
           }
         ]
@@ -438,9 +438,9 @@
               "sab_id": 5,
               "study_title": "Random Forest Activity Classifier, Ablation & Held-Out Test Prediction",
               "recommended_pool": "MODEL_COMPUTE",
-              "objective": "基于 `workspaces_ro/dkpes/dkpes_train.csv` 开发并交叉验证随机森林（Random Forest）分类模型以预测化合物信号抑制活性，与 STUDY-03 特征选择结果进行特征子集消融对比，并对留出测试集 `workspaces_ro/dkpes/dkpes_test.csv` 生成最终预测结果。",
-              "discovery_focus": "在组会中讨论：使用全特征、仅 11 个官能团特征或 STUDY-03 精简特征子集时，随机森林与逻辑回归在交叉验证上的泛化表现与特征重要性排序差异如何？最终提交留出集预测采用哪一模型配置？",
-              "deliverable": "向 `MODEL_COMPUTE` 预约算力槽位后，先在私有 sandbox 运行，再用 `world file.upload` 提交到 `submissions` 文件集合，保存可复现建模与推理脚本（如 `study04_rf_classifier.py`）、交叉验证消融对照指标以及留出集预测文件 `dkpes_test_pred.csv`（经 `world file.upload` 提交到 `submissions`）（含 `index` 与预测信号抑制类别/概率），完成后登记 ELN、释放槽位并由同行独立复现核验。"
+              "objective": "Using `workspaces_ro/dkpes/dkpes_train.csv`, develop and cross-validate a Random Forest classification model to predict compound signal inhibition activity, compare feature-subset ablations against the STUDY-03 feature selection results, and generate final predictions for the held-out test set `workspaces_ro/dkpes/dkpes_test.csv`.",
+              "discovery_focus": "Discuss in the group meeting: when using all features, only the 11 functional-group features, or the STUDY-03 parsimonious feature subset, how do the cross-validation generalization performance and feature importance rankings differ between Random Forest and Logistic Regression? Which model configuration should be used for the final held-out set predictions?",
+              "deliverable": "After reserving compute slots from `MODEL_COMPUTE`, run in the private sandbox first, then submit to the `submissions` file collection with `world file.upload`: save a reproducible modeling and inference script (such as `study04_rf_classifier.py`), cross-validation ablation comparison metrics, and the held-out set prediction file `dkpes_test_pred.csv` (submitted to `submissions` via `world file.upload`) (including `index` and the predicted signal inhibition class/probability); after completion log the ELN, release slots, and have a peer independently reproduce and verify."
             }
           }
         ]

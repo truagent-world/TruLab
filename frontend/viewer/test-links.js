@@ -20,7 +20,7 @@ g=await extractMessageLinks([observed,context]);assert.equal(g.links.length,1);a
 const saved={...send,event_id:'saved',type:'result.saved',data:{result_id:'result'}};
 const receipt={result_id:'result',server_message_id:'m',thread_id:'c',agent_id:'a',content_sha256:await digest('report')};
 g=await extractMessageLinks([saved,observed,context],[{source_file:'review-release.json',receipt}]);
-assert.equal(g.messages[0].status,'恢复送达');assert.equal(g.links[0].source_invocation_id,'i1');
+assert.equal(g.messages[0].status,'Recovered');assert.equal(g.links[0].source_invocation_id,'i1');
 g=await extractMessageLinks([saved,observed,context],[{receipt:{...receipt,content_sha256:'wrong'}}]);
 assert.equal(g.links[0].source_invocation_id,null);
 console.log('PASS: 3-agent contexts, cross-session identity, body hashes, ambiguity, legacy isolation, recovery evidence');

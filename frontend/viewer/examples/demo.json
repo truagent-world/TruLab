@@ -1,5 +1,5 @@
 {
-  "label": "虚构演示 · 非真实实验",
+  "label": "Synthetic demo · not a real experiment",
   "synthetic": true,
   "events": [
     {
@@ -32,7 +32,7 @@
       "turn_id": null,
       "data": {
         "sender": "human",
-        "content": "请协作核对演示库存并给出建议。",
+        "content": "Please collaboratively verify the demo inventory and provide recommendations.",
         "receipt": {
           "messageId": "msg-1"
         }
@@ -53,7 +53,7 @@
       "session_id": "demo-planner",
       "turn_id": null,
       "data": {
-        "prompt": "虚构示例上下文",
+        "prompt": "Synthetic example context",
         "message_slice": {
           "included": [
             {
@@ -123,7 +123,7 @@
           "content": [
             {
               "type": "text",
-              "text": "检查演示数据。"
+              "text": "Check the demo data."
             }
           ]
         }
@@ -174,7 +174,7 @@
           "content": [
             {
               "type": "text",
-              "text": "文件不存在"
+              "text": "File not found"
             }
           ]
         }
@@ -225,7 +225,7 @@
           "content": [
             {
               "type": "text",
-              "text": "演示操作成功"
+              "text": "Demo operation succeeded"
             }
           ]
         }
@@ -276,7 +276,7 @@
           "content": [
             {
               "type": "text",
-              "text": "演示操作成功"
+              "text": "Demo operation succeeded"
             }
           ]
         }
@@ -298,7 +298,7 @@
       "session_id": "demo-planner",
       "turn_id": null,
       "data": {
-        "content": "planner：演示检查完成。",
+        "content": "planner: Demo check complete.",
         "receipt": {
           "messageId": "msg-2"
         }
@@ -358,7 +358,7 @@
       "session_id": "demo-stock",
       "turn_id": null,
       "data": {
-        "prompt": "虚构示例上下文",
+        "prompt": "Synthetic example context",
         "message_slice": {
           "included": [
             {
@@ -428,7 +428,7 @@
           "content": [
             {
               "type": "text",
-              "text": "检查演示数据。"
+              "text": "Check the demo data."
             }
           ]
         }
@@ -479,7 +479,7 @@
           "content": [
             {
               "type": "text",
-              "text": "文件不存在"
+              "text": "File not found"
             }
           ]
         }
@@ -530,7 +530,7 @@
           "content": [
             {
               "type": "text",
-              "text": "演示操作成功"
+              "text": "Demo operation succeeded"
             }
           ]
         }
@@ -581,7 +581,7 @@
           "content": [
             {
               "type": "text",
-              "text": "演示操作成功"
+              "text": "Demo operation succeeded"
             }
           ]
         }
@@ -603,7 +603,7 @@
       "session_id": "demo-stock",
       "turn_id": null,
       "data": {
-        "content": "stock：演示检查完成。",
+        "content": "stock: Demo check complete.",
         "receipt": {
           "messageId": "msg-3"
         }

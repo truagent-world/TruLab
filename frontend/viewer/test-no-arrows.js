@@ -11,8 +11,8 @@ class Element{
 global.document={createElementNS:(_,tag)=>new Element(tag)};
 global.MazeCore=require('./vendor/dsh-maze-core.js');global.TraceModel=require('./trace-model.js');
 const R=require('./maze-renderer.js'),container=new Element('div');
-const call=(agent,inv,start,stop)=>({e:{agent_id:agent,run_id:'r',invocation_id:inv,data:{}},track:'execution',cat:'execute',label:'Agent 执行',start,stop,tools:[],nativeSteps:[],statuses:[],events:[]});
-const msg={e:{agent_id:'a',run_id:'r',event_id:'m',data:{}},track:'message',cat:'message_send',label:'消息',start:25,stop:25,message:{key:'m'},statuses:[]};
+const call=(agent,inv,start,stop)=>({e:{agent_id:agent,run_id:'r',invocation_id:inv,data:{}},track:'execution',cat:'execute',label:'Agent execution',start,stop,tools:[],nativeSteps:[],statuses:[],events:[]});
+const msg={e:{agent_id:'a',run_id:'r',event_id:'m',data:{}},track:'message',cat:'message_send',label:'Message',start:25,stop:25,message:{key:'m'},statuses:[]};
 const items=[call('a','a',0,20),msg,call('b','b',30,45),call('c','c',40,55)];
 const links=['b','c'].map(t=>({link_id:t,message_key:'m',message_id:'m',source_run_id:'r',source_invocation_id:'a',target_run_id:'r',target_invocation_id:t}));
 const render=list=>R.render({container,items:list,expanded:new Set(),origin:0,end:100,names:{a:'A',b:'B',c:'C'},onSelect(){},onGroup(){},onExpand(){},showSystem:true});
@@ -55,7 +55,7 @@ const rawDense=JSON.stringify(denseCalls),axis=R.timelineAxis(denseCalls,denseCa
 for(let n=1;n<denseCalls.length;n++)assert((axis.fraction(denseCalls[n].start)-axis.fraction(denseCalls[n-1].start))*axis.span>=144-.001,'dense calls retain card width plus 44px space');
 for(const t of [0,1000,1001,1002,1005,2000])assert(Math.abs(axis.at(axis.fraction(t))-t)<.001);
 assert.equal(JSON.stringify(denseCalls),rawDense);
-const parent=call('a','parent',0,10000),children=Array.from({length:20},(_,n)=>({...call('a','parent',n*2+1,n*2+2),track:'action',label:'读取 · file'+n}));
+const parent=call('a','parent',0,10000),children=Array.from({length:20},(_,n)=>({...call('a','parent',n*2+1,n*2+2),track:'action',label:'Read · file'+n}));
 const collapsed=R.timelineAxis([parent,...children],[parent,...children],new Set(),0,10000,true,1200);
 const expandedAxis=R.timelineAxis([parent,...children],[parent,...children],new Set([JSON.stringify(['r','parent'])]),0,10000,true,1200);
 assert(expandedAxis.width>collapsed.width+2000,'expanding many tools lengthens the axis instead of squeezing cards');
@@ -82,7 +82,7 @@ console.log('PASS: side-by-side and vertical ports, skipped rows and multi-agent
 
 // One shared-file hub, with one labelled association per participating execution.
 const sharedCalls=[call('a','file-a',10,20),call('b','file-b',30,40),call('c','file-c',50,60)];
-const sharedOps=sharedCalls.map((parent,n)=>({...parent,e:{...parent.e,event_id:'op'+n,data:{name:['write','read','edit'][n]}},track:'action',cat:n===1?'file_read':'file_write',end:{},error:n===2,start:parent.start+1,label:['写入','读取','修改'][n]}));
+const sharedOps=sharedCalls.map((parent,n)=>({...parent,e:{...parent.e,event_id:'op'+n,data:{name:['write','read','edit'][n]}},track:'action',cat:n===1?'file_read':'file_write',end:{},error:n===2,start:parent.start+1,label:['Write','Read','Edit'][n]}));
 const sharedFile={key:'shared',path:'/shared/report.md',agents:['a','b','c'],operations:sharedOps};
 const sharedItems=[...sharedCalls,...sharedOps],original=JSON.stringify(sharedItems);
 R.render({container,items:sharedItems,expanded:new Set(),origin:0,end:100,names:{a:'A',b:'B',c:'C'},files:[sharedFile],onSelect(){},onFileSelect(){}});
@@ -90,7 +90,7 @@ assert.equal(container.querySelectorAll('.file-object-node').length,1);
 assert.equal(container.querySelectorAll('.file-link').length,3,'shared file is a hub, not an all-to-all agent mesh');
 for(const path of container.querySelectorAll('.file-link')){assert.equal(path.attrs.stroke,'#287cb9');assert.equal(path.attrs['stroke-dasharray'],'6 4');assert(!path.attrs['marker-end'],'shared paths do not imply data/version direction');}
 const fileText=container.querySelectorAll('.file-link-label').flatMap(g=>g.querySelectorAll('text').map(n=>n.textContent)).join(' ');
-assert(fileText.includes('写入')&&fileText.includes('读取')&&fileText.includes('修改失败'));
+assert(fileText.includes('Write')&&fileText.includes('Read')&&fileText.includes('Edit failed'));
 R.drawLinks([],()=>{});assert.equal(container.querySelectorAll('.file-link').length,3,'message selection does not erase file associations');
 assert.equal(JSON.stringify(sharedItems),original);
 R.render({container,items:sharedItems.filter(i=>i.e.agent_id!=='b'),origin:0,end:100,names:{},files:[sharedFile],onSelect(){},onFileSelect(){}});
@@ -122,7 +122,7 @@ R.render({container,items:sharedItems,origin:0,end:100,names:{},onSelect(){}});
 assert.equal(R.markSelection([sharedOps[0],sharedOps[0],sharedOps[1]]).length,2,'collapsed tools map to distinct containing executions, without duplicates');
 R.render({container,items:sharedItems,expanded:new Set([JSON.stringify(['r','file-a'])]),origin:0,end:100,names:{},onSelect(){}});
 assert.equal(R.markSelection([sharedOps[0]])[0].node.attrs['data-event-id'],'op0','an expanded tool is selected directly');
-const taskState={...sharedCalls[0],track:'state',cat:'state',label:'任务状态',start:18,stop:18,e:{...sharedCalls[0].e,event_id:'task-done'}};
+const taskState={...sharedCalls[0],track:'state',cat:'state',label:'Task state',start:18,stop:18,e:{...sharedCalls[0].e,event_id:'task-done'}};
 let stateScene=R.render({container,items:[...sharedItems,taskState],origin:0,end:100,names:{},onSelect(){}});assert(!stateScene.recordAnchors.has(taskState));
 stateScene=R.render({container,items:[...sharedItems,taskState],revealed:[taskState],origin:0,end:100,names:{},onSelect(){}});
 assert(stateScene.recordAnchors.has(taskState));assert.equal(R.markSelection([taskState])[0].node.attrs['data-event-id'],'task-done');

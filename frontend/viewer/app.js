@@ -30,11 +30,11 @@ Recovery here means first later successful execution, not business problem resol
 (function(root){
 function argTokens(s){
   const out = new Set()
-  for (const w of String(s).split(/[^\w一-鿿./-]+/)) if (w.length > 2) out.add(w)
+  for (const w of String(s).split(/[^\w\u4e00-\u9fff./-]+/)) if (w.length > 2) out.add(w)
   return out
 }
 
-/** 参数相似度：token 集 Jaccard，用于识别「几乎相同的重复调用」。 */
+/** Argument similarity: token-set Jaccard, used to identify nearly identical repeated calls. */
 function argSimilarity(a, b){
   const ta = argTokens(a), tb = argTokens(b)
   if (ta.size === 0 || tb.size === 0) return 0
@@ -145,8 +145,8 @@ function render(o){
   const warning=failed||i.error||i.statuses?.some(s=>s.tone==='warning'||s.tone==='error');
   const parts=String(i.label||'Record').split(' · '),kinds={model:'Model',file_read:'Read',file_list:'Search',file_write:'Write',file_delete:'Delete',execute:'Command',message_send:'Message',agent_delegate:'Delegate',wait:'Wait'};
   const title=i.cardTitle||(i.message?'Message '+(i.message.seq??i.message.id?.slice(0,4)??''):isCall?'Run '+(calls.indexOf(i)+1):kinds[i.cat]||parts[0]);
-  const middle=i.message?(i.message.status==='频道已观测'?'Observed':i.message.status==='已发送'?'Sent':i.message.status||'Unknown'):isCall?(i.tools?.length||0)+(i.tools?.length===1?' tool':' tools'):parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
-  const status=i.message?((i.message.consumers?.length||0)+(i.message.consumers?.length===1?' recipient':' recipients')):failed?failed+(failed===1?' failure':' failures'):i.error?'Tool failed':statuses.includes('模型输出截断')?'Truncated':statuses.includes('执行已中断')?'Interrupted':statuses.includes('消息后来恢复送达')?'Restored':statuses.includes('执行完成')?'Completed':statuses[0]||'Unknown';
+  const middle=i.message?(i.message.status||'Unknown'):isCall?(i.tools?.length||0)+(i.tools?.length===1?' tool':' tools'):parts.slice(1).join(' · ')||kinds[i.cat]||'Record';
+  const status=i.message?((i.message.consumers?.length||0)+(i.message.consumers?.length===1?' recipient':' recipients')):failed?failed+(failed===1?' failure':' failures'):i.error?'Tool failed':statuses.includes('Model output truncated')?'Truncated':statuses.includes('Execution interrupted')?'Interrupted':statuses.includes('Message delivered after recovery')?'Recovered':statuses.includes('Completed')?'Completed':statuses[0]||'Unknown';
   const g=el('g',{'class':'record-node overview-node','data-event-id':i.e.event_id||'','aria-pressed':'false'});
   g.append(el('rect',{x:cx,y:cy,width:w,height:h,rx:6,fill:failed||i.error?'#fff0ee':warning?'#fff8e9':i.message?'#edf8f3':'white',stroke:failed||i.error?'#c5716b':warning?'#c79740':'#c9c4bb','stroke-width':1.2}));
   for(const [line,text]of [title,middle,status].entries())g.append(el('text',{x:cx+w/2,y:cy+16+line*18,'text-anchor':'middle','class':line===0?'overview-title':'overview-label',fill:line===2&&warning?'#a04a35':'#37352f'},lines(text,w-6,1)[0]||''));
@@ -246,7 +246,7 @@ function drawFileLinks(onSelect){
  const rects=[...scene.recordAnchors.values()].map(a=>a.rect).concat(scene.fileEntries.map(f=>f.anchor.rect)),badges=[],badgeNodes=[];
  for(const {file,groups,anchor:hub}of scene.fileEntries)for(const {anchor,operations}of groups){
   const counts=new Map();for(const op of operations){const label=TraceModel.fileOperationLabel(op);counts.set(label,(counts.get(label)||0)+1);}
-  const label=[...counts].map(([name,count])=>name+(count>1?' ×'+count:'')).join(' / '),title=label+' · '+file.path+'（同路径关联，未验证文件版本）';
+  const label=[...counts].map(([name,count])=>name+(count>1?' ×'+count:'')).join(' / '),title=label+' · '+file.path+' (same-path association, file version not verified)';
   const points=messageRoute(anchor.rect,hub.rect,rects),d=roundedRoute(points);
   const path=el('path',{d,fill:'none',stroke:'#287cb9','stroke-width':1.8,'stroke-dasharray':'6 4','stroke-linecap':'round','class':'file-link'});path.append(el('title',{},title));scene.fileLayer.append(path);anchor.node.setAttribute('data-file-linked','true');
   const hit=el('path',{d,fill:'none',stroke:'transparent','stroke-width':12,role:'button',tabindex:0,'aria-label':title,'class':'file-link-hit'});
@@ -367,7 +367,7 @@ async function extractMessageLinks(events,recoveries=[]){
    source_run_id:uncertain?null:origin?.run||null,source_invocation_id:uncertain?null:origin?.inv||null,
    start:time(first),sent_at:sent[0]?.occurred_at||null,server_created_at:observed?.data.server_created_at||null,
    seq:first.data.seq||first.data.receipt?.messageSeq||first.data.receipt?.seq||observed?.data.seq,
-   status:uncertain?'消息版本或来源冲突':recovery?'恢复送达':sent.length?'已发送':'频道已观测',
+   status:uncertain?'Version/source conflict':recovery?'Recovered':sent.length?'Sent':'Observed',
    ambiguous:uncertain,recovery,consumers:[]};
   messages.push(message);if(uncertain)ambiguous++;
  }
@@ -396,12 +396,12 @@ async function extractMessageLinks(events,recoveries=[]){
     target_agent_id:context.agent_id,target_invocation_id:context.invocation_id,sent_at:m.sent_at,
     context_prepared_at:context.occurred_at,partial:record.partial===true,source_event_id:m.event.event_id,context_event_id:context.event_id,
     evidence:{included_record:record,message_slice:manifest,resumed:!!context.data.resumed},
-    semantics:'该消息已进入本次提交的上下文；不证明模型采用，也不代表错误责任。'};
+    semantics:'This message was included in the submitted context; this does not prove model adoption or assign fault.'};
    links.push(link);m.consumers.push(link);
   }
  }
  return{schema_version:'trulab-message-links-v2',messages,links,stats:{confirmed:links.length,ambiguous_matches:ambiguous,body_mismatches:mismatched},
-  limitations:['跨控制器会话仅在同一 experiment 内关联；旧日志缺 experiment 时维持 run 隔离。','仅按明确消息 ID 和上下文清单连线；消息正文版本不匹配时不连线。','共同文件仅按已记录路径关联，不提供已验证的版本传递或因果依赖。']};
+  limitations:['Cross-controller sessions are linked only within the same experiment; legacy logs without an experiment remain isolated by run.','Links require an explicit message ID and context manifest; messages with mismatched body versions are not linked.','Shared files are associated by recorded path only, without verified version transfer or causal dependency.']};
 }
 root.MessageLinks={messageId,extractMessageLinks,digest};if(typeof module!=='undefined')module.exports=root.MessageLinks;
 })(typeof globalThis!=='undefined'?globalThis:this);
@@ -653,8 +653,8 @@ let trace,projection,selected=null,origin=0,last=1,currentItems=[],loadVersion=0
 let highlightMetro=null;
 const detailCards=new Map();let timelineScene=null,selectionAnchors=[];
 const agentName=id=>agentNames[id]||id||'User / external';
-const senderName=m=>m?.sender_type==='system'?'系统':agentName(m?.sender_agent_id);
-const recordAgent=i=>i.track==='file-association'?'文件':i.track==='dependency'?'消息关联':i.message?senderName(i.message):agentName(i.agentId||i.e.agent_id);
+const senderName=m=>m?.sender_type==='system'?'System':agentName(m?.sender_agent_id);
+const recordAgent=i=>i.track==='file-association'?'File':i.track==='dependency'?'Message link':i.message?senderName(i.message):agentName(i.agentId||i.e.agent_id);
 const sourceName=l=>senderName(linkData.messages.find(m=>m.key===l.message_key)||{sender_agent_id:l.source_agent_id});
 const invocationKey=i=>JSON.stringify([i.e.run_id,i.e.invocation_id]);
 const stamp=ms=>'T+'+((ms-origin)/1000).toFixed(3)+'s';
@@ -674,7 +674,7 @@ function disclosure(label,populate,cls='record-card'){
  summary.append(node('span',label,'record-summary-label'));panel.append(summary,body);
  let ready=false;
  panel.setOpen=open=>preserveViewport(()=>{
-  if(open&&!ready){populate(body);body.append(button('收起此块',()=>{panel.setOpen(false);summary.focus({preventScroll:true});},'btn close-record'));ready=true;}
+  if(open&&!ready){populate(body);body.append(button('Collapse this block',()=>{panel.setOpen(false);summary.focus({preventScroll:true});},'btn close-record'));ready=true;}
   panel.open=open;
  },summary);
  summary.addEventListener('click',event=>{event.preventDefault();panel.setOpen(!panel.open);});
@@ -701,10 +701,10 @@ function normalize(p){
  if(Array.isArray(p))p={events:p};if(p.event_id)p={events:[p]};
  if(p.sessions){const events=[],types={'turn/start':'agent.turn_started','turn/end':'agent.turn_ended','step/start':'step.started','step/end':'step.ended','tool/call':'tool.called','tool/result':'tool.returned','job/registered':'job.started','job/settled':'job.ended','user/message':'message.input','assistant/message':'message.output'};
   for(const s of p.sessions)for(const e of s.events)events.push({event_id:s.agent+':'+s.session_id+':'+e.seq,run_id:'import-local',type:types[e.type]||e.type,occurred_at:Number.isFinite(e.time)?new Date(e.time).toISOString():null,source:'dsh',source_seq:e.seq,agent_id:s.agent,channel_id:null,session_id:s.session_id,turn_id:e.data?.turn==null?null:String(e.data.turn),data:e.data||{}});
-  p={events,warnings:['旧日志没有控制器上下文与频道记录，关联保持未知。']};
+  p={events,warnings:['Legacy logs have no controller context or Channel records; associations remain unknown.']};
  }
- if(!p.events?.length)throw Error('没有找到事件');
- const seen=new Set();for(const e of p.events){if(!e.event_id||!e.type)throw Error('事件缺少 event_id / type');const k=JSON.stringify([e.run_id,e.event_id]);if(seen.has(k))throw Error('重复 event_id');seen.add(k);for(const k of ['occurred_at','observed_at'])if(e[k]!=null&&(!/(Z|[+-]\d{2}:\d{2})$/.test(e[k])||!Number.isFinite(Date.parse(e[k]))))throw Error('时间必须为带时区的 ISO 格式');}
+ if(!p.events?.length)throw Error('No events found');
+ const seen=new Set();for(const e of p.events){if(!e.event_id||!e.type)throw Error('Event is missing event_id / type');const k=JSON.stringify([e.run_id,e.event_id]);if(seen.has(k))throw Error('Duplicate event_id');seen.add(k);for(const k of ['occurred_at','observed_at'])if(e[k]!=null&&(!/(Z|[+-]\d{2}:\d{2})$/.test(e[k])||!Number.isFinite(Date.parse(e[k]))))throw Error('Timestamp must be timezone-aware ISO format');}
  return p;
 }
 function option(id,values,title){const e=$(id);e.replaceChildren(new Option(title,''));for(const v of [...new Set(values)].sort())e.add(new Option((id==='agent'?(v==='environment'?'Human / system':agentNames[v]):id==='channel'?channelNames[v]:null)||v,v));}
@@ -712,15 +712,15 @@ function channelDisplay(id,name,kind,task){
  if(!id)return;
  const base=name||channelNames[id]||id;
  let label=base;
- if(kind==='task')label=base+' · 任务频道'+(task?' '+task:'');
- else if(kind==='collab')label=base+' · 协作频道';
+ if(kind==='task')label=base+' · Task Channel'+(task?' '+task:'');
+ else if(kind==='collab')label=base+' · Collaboration Channel';
  else if(name)label=name;
  channelNames[id]=label;
 }
 function channelKindText(e){
  const d=e.data||{},kind=e.channel_kind||d.channel_kind||(d.after&&d.after.kind);
- if(kind==='task')return '任务频道';
- if(kind==='collab')return '协作频道';
+ if(kind==='task')return 'Task Channel';
+ if(kind==='collab')return 'Collaboration Channel';
  return null;
 }
 function boundTask(e){
@@ -729,13 +729,13 @@ function boundTask(e){
 }
 function resourceForm(d){
  const kind=d.resource_kind,op=String(d.op||'');
- if(kind==='file'||op.startsWith('file.'))return '受控文件 (file.*)';
- if(kind==='document'||op.startsWith('doc.'))return '文档 (doc.*)';
- if(kind==='workspace'||op.startsWith('ws.'))return '工作区 (ws.*)';
- if(kind==='database'||op.startsWith('db.'))return '数据库 (db.*)';
- if(kind==='mount'||op.startsWith('mount.')||op.startsWith('mounts.'))return '挂载 (mounts)';
- if(kind==='handler')return '领域处理器 (L2)';
- return '服务型资源 (Service Resource)';
+ if(kind==='file'||op.startsWith('file.'))return 'Controlled Files (file.*)';
+ if(kind==='document'||op.startsWith('doc.'))return 'Documents (doc.*)';
+ if(kind==='workspace'||op.startsWith('ws.'))return 'Controlled Workspaces (ws.*)';
+ if(kind==='database'||op.startsWith('db.'))return 'Structured Database (db.*)';
+ if(kind==='mount'||op.startsWith('mount.')||op.startsWith('mounts.'))return 'Read-Only External Mounts (mounts)';
+ if(kind==='handler')return 'Domain handler (L2)';
+ return 'Service resource';
 }
 async function load(p){
  const version=++loadVersion,normalized=normalize(p),graph=await MessageLinks.extractMessageLinks(normalized.events,normalized.recovery_receipts||[]);
@@ -754,7 +754,7 @@ async function load(p){
  const events=trace.events.filter(e=>e.type!=='runtime.event');
  projection=M.decorate(M.project(events.length?events:trace.events),graph);
  projection.stats.raw=trace.events.length;
- const es=projection.events;if(!es.length)throw Error('事件没有有效时间戳');
+ const es=projection.events;if(!es.length)throw Error('Events have no valid timestamps');
  origin=M.time(es.find(e=>e.type==='run.started')||es[0]);last=projection.items.reduce((t,i)=>Math.max(t,i.stop??i.start),M.time(es[es.length-1]));if(last<=origin)last=origin+1000;
  option('agent',projection.items.map(i=>i.agentId||i.e.agent_id||'environment'),'All agents');
  option('channel',es.map(e=>e.channel_id||'unknown'),'All channels');option('run',es.map(e=>e.run_id||'unknown'),'All runs');
@@ -762,12 +762,12 @@ async function load(p){
  const s=projection.stats;
  $('view-title').textContent='Trace';document.title='Trace · TruLab';
  $('summary').textContent=(trace.synthetic?'Demo trace · ':'')+new Set(es.map(e=>e.agent_id).filter(Boolean)).size+' agents · '+s.invocations+' executions · '+s.actions+' tool calls · '+s.steps+' model steps';
- $('merge-note').textContent='执行、消息发布和任务状态分别展示。点击执行查看内容，点击消息查看实际接收者。';
+ $('merge-note').textContent='Executions, message publication, and task state are shown separately. Select an execution to inspect its content, or a message to see its recorded recipients.';
  const uncertain=TraceIntegrity.audit(trace.events).filter(r=>r.status!=='closed');
- $('integrity-note').textContent=uncertain.length?uncertain.length+' 个控制器会话缺少完整结束记录；这不等于业务任务未完成。':'';
- $('extraction').textContent=s.raw+' 条原始事件 · 已归并 '+s.deduplicatedReceipts+' 条重复消息记录 · 紫线：消息上下文；蓝线：同文件操作。';
- $('warnings').replaceChildren();for(const w of [...(trace.warnings||[]),...graph.limitations,...(graph.stats.ambiguous_matches?['存在消息版本或来源冲突，未绘制其传递关系。']:[]),...(graph.stats.body_mismatches?['部分消息正文与上下文摘要不匹配，未连接。']:[])])$('warnings').append(node('li',w));
- $('detail-body').replaceChildren(node('p','选择记录后在这里展开；切换记录会收起上一条详情，内部子项可独立展开。','empty'));$('error').textContent='';
+ $('integrity-note').textContent=uncertain.length?uncertain.length+(uncertain.length===1?' controller session is':' controller sessions are')+' missing complete end records; this does not mean the task is unfinished.':'';
+ $('extraction').textContent=s.raw+' raw events · '+s.deduplicatedReceipts+' duplicate message receipts merged · Purple: message context; blue: same-file operations.';
+ $('warnings').replaceChildren();for(const w of [...(trace.warnings||[]),...graph.limitations,...(graph.stats.ambiguous_matches?['Message version or source conflicts exist; their links were not drawn.']:[]),...(graph.stats.body_mismatches?['Some message bodies do not match context digests; they were not linked.']:[])])$('warnings').append(node('li',w));
+ $('detail-body').replaceChildren(node('p','Select a record to expand it here; switching records collapses the previous detail while nested items expand independently.','empty'));$('error').textContent='';
  renderFiles();render();
 }
 function matches(i){const e=i.e;return(!$('task').value||(e.task_id||e.platform_task_id||'unknown')===$('task').value)&&(!$('experiment').value||(e.experiment_id||'unknown')===$('experiment').value)&&(!$('agent').value||(i.agentId||e.agent_id||'environment')===$('agent').value)&&(!$('channel').value||(e.channel_id||'unknown')===$('channel').value)&&(!$('run').value||(e.run_id||'unknown')===$('run').value);}
@@ -789,7 +789,7 @@ function render(){
  drawDependencies();renderOutcomes();
  for(const [mode,id]of [['timeline','view-timeline'],['metro','view-metro']])$(id).setAttribute('aria-pressed',String(viewMode===mode));
  $('time-note').textContent=viewMode==='timeline'?'Recorded event order and handoffs. Blue dashed lines link shared files; one violet pulse travels each recorded message path.':'Select a bar or marker to see details below.';
- for(const b of document.querySelectorAll('[data-invocation-toggle]')){const open=expanded.has(b.dataset.invocationToggle);b.textContent=open?'收起时间轴内步骤':'展开时间轴内步骤';b.setAttribute('aria-expanded',String(open));}
+ for(const b of document.querySelectorAll('[data-invocation-toggle]')){const open=expanded.has(b.dataset.invocationToggle);b.textContent=open?'Collapse steps in timeline':'Expand steps in timeline';b.setAttribute('aria-expanded',String(open));}
 }
 for(const [mode,id]of [['timeline','view-timeline'],['metro','view-metro']])$(id).addEventListener('click',()=>{viewMode=mode;render();});
 function fields(target,rows){
@@ -807,7 +807,7 @@ function badges(target,statuses){const box=node('div',null,'status-badges');for(
 function recordLabel(i){
  if(i.track!=='execution'||i.terminal)return i.label;
  const calls=projection.items.filter(c=>c.track==='execution'&&!c.terminal&&(c.agentId||c.e.agent_id)===(i.agentId||i.e.agent_id)).sort((a,b)=>a.start-b.start);
- const index=calls.indexOf(i);return index<0?i.label:'执行 '+(index+1);
+ const index=calls.indexOf(i);return index<0?i.label:'Execution '+(index+1);
 }
 function actionList(target,items,title){
  if(!items?.length)return;const section=node('section',null,'record-section');section.append(node('h3',title));
@@ -816,98 +816,98 @@ function actionList(target,items,title){
 }
 function messageDetail(target,m){
 
- fields(target,[['发送者',senderName(m)],['频道',channelNames[m.channel_id]||m.channel_id],['消息 ID',m.id],['消息序号',m.seq],
-  ['发送确认时间',m.sent_at],['服务端时间',m.server_created_at],['首次展示记录时间',m.event.occurred_at||m.event.observed_at]]);
- block(target,'消息正文',m.body??'正文存在多个版本，请检查原始记录。');
- const receivers=node('section',null,'record-section');receivers.append(node('h3','已记录的上下文接收'));
- if(!m.consumers.length)receivers.append(node('p','没有后续上下文接收记录；不代表群成员一定没有看到。','note'));
- for(const l of m.consumers)receivers.append(recordDisclosure(dependencyRecord(l),agentName(l.target_agent_id)+' · '+stamp(Date.parse(l.context_prepared_at))+(l.partial?' · 部分消息':'')));
+ fields(target,[['Sender',senderName(m)],['Channel',channelNames[m.channel_id]||m.channel_id],['Message ID',m.id],['Message sequence',m.seq],
+  ['Send confirmed at',m.sent_at],['Server timestamp',m.server_created_at],['First observed at',m.event.occurred_at||m.event.observed_at]]);
+ block(target,'Message body',m.body??'Multiple body versions exist; check the raw record.');
+ const receivers=node('section',null,'record-section');receivers.append(node('h3','Recorded context recipients'));
+ if(!m.consumers.length)receivers.append(node('p','No later context inclusion records; this does not mean Channel members did not see it.','note'));
+ for(const l of m.consumers)receivers.append(recordDisclosure(dependencyRecord(l),agentName(l.target_agent_id)+' · '+stamp(Date.parse(l.context_prepared_at))+(l.partial?' · Partial message':'')));
  target.append(receivers);
- if(m.recovery){block(target,'恢复送达依据',m.recovery,true);target.append(node('p','保留原执行的发布失败记录；此处单独展示后续恢复送达。','note'));}
+ if(m.recovery){block(target,'Recovery evidence',m.recovery,true);target.append(node('p','The original execution\'s publication failure is retained; the later recovered delivery is shown separately here.','note'));}
 }
 function renderDetail(i,target){
  badges(target,i.statuses);
- if(!['file-association','dependency'].includes(i.track))fields(target,[['Agent',recordAgent(i)],['类型',(M.categories[i.cat]||M.categories.other).label],['频道',channelNames[i.e.channel_id]||i.e.channel_id],['频道形态',channelKindText(i.e)],['绑定任务',boundTask(i.e)],['实验',i.e.experiment_id],['发生时间',i.e.occurred_at||i.e.observed_at],['相对时间',stamp(i.start)],
-  ['耗时',i.stop!==null&&i.stop!==undefined?((i.stop-i.start)/1000).toFixed(3)+' 秒':null],['操作说明',i.description]]);
+ if(!['file-association','dependency'].includes(i.track))fields(target,[['Agent',recordAgent(i)],['Type',(M.categories[i.cat]||M.categories.other).label],['Channel',channelNames[i.e.channel_id]||i.e.channel_id],['Channel kind',channelKindText(i.e)],['Bound task',boundTask(i.e)],['Experiment',i.e.experiment_id],['Timestamp',i.e.occurred_at||i.e.observed_at],['Relative time',stamp(i.start)],
+  ['Duration',i.stop!==null&&i.stop!==undefined?((i.stop-i.start)/1000).toFixed(3)+' s':null],['Description',i.description]]);
  if(i.track==='execution'){
-  const toggle=button(expanded.has(invocationKey(i))?'收起时间轴内步骤':'展开时间轴内步骤',()=>toggleInvocation(i,toggle));toggle.dataset.invocationToggle=invocationKey(i);toggle.setAttribute('aria-expanded',String(expanded.has(invocationKey(i))));target.append(toggle);
+  const toggle=button(expanded.has(invocationKey(i))?'Collapse steps in timeline':'Expand steps in timeline',()=>toggleInvocation(i,toggle));toggle.dataset.invocationToggle=invocationKey(i);toggle.setAttribute('aria-expanded',String(expanded.has(invocationKey(i))));target.append(toggle);
   const context=i.events.find(e=>e.type==='context.prepared');
-  fields(target,[['工具操作',i.tools?.length||0],['模型步骤',i.nativeSteps?.length||0],['会话恢复',context?.data.resumed?'是':'否'],['历史执行结果',i.outcome],['关联频道消息',i.messages?.length||0]]);
+  fields(target,[['Tool operations',i.tools?.length||0],['Model steps',i.nativeSteps?.length||0],['Session resumed',context?.data.resumed?'Yes':'No'],['Historical outcome',i.outcome],['Linked Channel messages',i.messages?.length||0]]);
   const incoming=linkData.links.filter(l=>l.target_run_id===i.e.run_id&&l.target_invocation_id===i.e.invocation_id);
-  const section=node('section',null,'record-section');section.append(node('h3','进入本次执行的消息'));
-  if(!incoming.length)section.append(node('p','没有可连接的新消息；任务根消息和保留会话上下文请展开完整输入。','note'));
-  for(const l of incoming)section.append(recordDisclosure(dependencyRecord(l),sourceName(l)+' → '+agentName(l.target_agent_id)+' · 消息 #'+(l.evidence.included_record.seq??l.message_id.slice(0,8))));
+  const section=node('section',null,'record-section');section.append(node('h3','Messages entering this execution'));
+  if(!incoming.length)section.append(node('p','No new messages to link; expand the full input for the task root message and retained session context.','note'));
+  for(const l of incoming)section.append(recordDisclosure(dependencyRecord(l),sourceName(l)+' → '+agentName(l.target_agent_id)+' · Message #'+(l.evidence.included_record.seq??l.message_id.slice(0,8))));
   target.append(section);
-  for(const m of i.messages||[]){const message=projection.items.find(item=>item.message?.key===m.key);if(message)target.append(recordDisclosure(message,'消息 #'+(m.seq??m.id.slice(0,8))+' · '+m.status));}
-  actionList(target,i.tools,'工具操作（按发生时间）');actionList(target,i.nativeSteps,'模型调用');
-  block(target,'完整执行输入（含任务根消息）',context?.data.prompt,true);
+  for(const m of i.messages||[]){const message=projection.items.find(item=>item.message?.key===m.key);if(message)target.append(recordDisclosure(message,'Message #'+(m.seq??m.id.slice(0,8))+' · '+m.status));}
+  actionList(target,i.tools,'Tool operations (chronological)');actionList(target,i.nativeSteps,'Model calls');
+  block(target,'Full execution input (including task root message)',context?.data.prompt,true);
  }else if(i.message){messageDetail(target,i.message);}
  else if(i.track==='dependency'){
   const l=i.link,m=linkData.messages.find(m=>m.key===l.message_key);
    const times=dependencyTimes(l,i.edgeLeg);
-   fields(target,[['关系',i.edgeLeg==='publication'?'执行产生并发布消息':'消息进入上下文'],[times.leftLabel,formatEndpoint(times.left)],[times.rightLabel,formatEndpoint(times.right)],['两端时间差',formatDelta(times.delta)],['消息发送确认',m?.sent_at||'未单独记录'],['进入上下文时间',l.context_prepared_at],['注入范围',l.partial?'部分消息':'完整消息']]);
-   target.append(node('p','两端时间取图中块的记录时间；差值包含执行、等待或调度过程，不等同于网络传输耗时。','note'));
-  target.append(node('p',l.semantics,'note'));block(target,'消息正文',m?.body);
-  block(target,'上下文包含记录',l.evidence.included_record,true);
+   fields(target,[['Relation',i.edgeLeg==='publication'?'Execution produced and published message':'Message entered context'],[times.leftLabel,formatEndpoint(times.left)],[times.rightLabel,formatEndpoint(times.right)],['Time between endpoints',formatDelta(times.delta)],['Send confirmation',m?.sent_at||'Not recorded separately'],['Context inclusion time',l.context_prepared_at],['Included scope',l.partial?'Partial message':'Full message']]);
+   target.append(node('p','Endpoint times are the record times shown on the graph; the delta includes execution, waiting, or scheduling and is not network transfer latency.','note'));
+  target.append(node('p',l.semantics,'note'));block(target,'Message body',m?.body);
+  block(target,'Context inclusion record',l.evidence.included_record,true);
   const call=projection.items.find(c=>c.track==='execution'&&c.e.run_id===l.target_run_id&&c.e.invocation_id===l.target_invocation_id);
-  if(call)target.append(recordDisclosure(call,'接收执行 · '+agentName(call.agentId||call.e.agent_id)+' · '+stamp(call.start)));
+  if(call)target.append(recordDisclosure(call,'Receiving execution · '+agentName(call.agentId||call.e.agent_id)+' · '+stamp(call.start)));
  }else if(i.track==='file-association'){
-   fields(target,[['关联文件',i.file.path],['关系','同一路径的操作关联（未验证版本传递）']]);
-   actionList(target,i.operations,'这条蓝线包含的读写操作');
-   actionList(target,i.file.operations,'该文件的全部已记录操作');
+   fields(target,[['Associated file',i.file.path],['Relation','Same-path operation association (version transfer not verified)']]);
+   actionList(target,i.operations,'Read/write operations in this blue link');
+   actionList(target,i.file.operations,'All recorded operations on this file');
   }else if(i.result){
   const a=i.input;
-  if(i.filePath){fields(target,[['文件路径',i.filePath],['版本关系','本批次未采集，不推断版本传递']]);const file=projection.files.find(f=>f.key===i.fileKey);if(file)target.append(disclosure('同文件操作',body=>fileOperations(file,body)));}
-  if(a.command)block(target,'执行命令',a.command);
+  if(i.filePath){fields(target,[['File path',i.filePath],['Version relation','Not captured in this batch; version transfer is not inferred']]);const file=projection.files.find(f=>f.key===i.fileKey);if(file)target.append(disclosure('Same-file operations',body=>fileOperations(file,body)));}
+  if(a.command)block(target,'Executed command',a.command);
   const rest=Object.entries(a).filter(([k])=>!['command','content','description','path','file_path','filePath'].includes(k));
   if(rest.length)fields(target,rest.map(([k,v])=>[k,typeof v==='object'?fmt(v):v]));
-  if(a.content!==undefined)block(target,'写入内容',a.content);
-  if(a.old_string!==undefined||a.new_string!==undefined){block(target,'替换前',a.old_string);block(target,'替换后',a.new_string);}
-  if(i.result.diffs.length)block(target,'工具记录的修改差异',i.result.diffs);
-  fields(target,[['退出码',i.result.exitCode],['工具操作',i.result.operation]]);
+  if(a.content!==undefined)block(target,'Written content',a.content);
+  if(a.old_string!==undefined||a.new_string!==undefined){block(target,'Before replacement',a.old_string);block(target,'After replacement',a.new_string);}
+  if(i.result.diffs.length)block(target,'Tool-recorded diffs',i.result.diffs);
+  fields(target,[['Exit code',i.result.exitCode],['Tool operation',i.result.operation]]);
   const text=i.result.stdout;
   const body=i.cat==='file_read'?text.match(/<content>\n([\s\S]*?)\n<\/content>/)?.[1]||text:text;
-  block(target,i.cat==='file_read'?'读取结果':'工具输出',body);
-  block(target,'错误输出',i.result.stderr);
+  block(target,i.cat==='file_read'?'Read result':'Tool output',body);
+  block(target,'Error output',i.result.stderr);
  }else if(i.track==='model'){
   const response=i.response?.data?.message;
-  fields(target,[['模型',response?.source?.model],['结束原因',i.stopReason],['输入 token',i.usage?.inputTokens],['输出 token',i.usage?.outputTokens],['缓存读取 token',i.usage?.cacheReadTokens]]);
-  const text=M.messageText(response);block(target,'模型输出',text||'没有文本回复；查看工具请求或原始记录。');
-  actionList(target,i.tools,'本次模型请求的工具');
+  fields(target,[['Model',response?.source?.model],['Stop reason',i.stopReason],['Input tokens',i.usage?.inputTokens],['Output tokens',i.usage?.outputTokens],['Cache read tokens',i.usage?.cacheReadTokens]]);
+  const text=M.messageText(response);block(target,'Model output',text||'No text reply; check tool requests or the raw record.');
+  actionList(target,i.tools,'Tools requested by this model call');
   const extra=response?.content?.filter(c=>!['text','tool-call'].includes(c.type));
-  if(extra?.length)block(target,'其他模型内容（原记录）',extra,true);
-  for(const [n,m]of(i.context||[]).entries())block(target,'已记录的模型输入 '+(n+1),M.messageText(m.data.message),true);
+  if(extra?.length)block(target,'Other model content (raw record)',extra,true);
+  for(const [n,m]of(i.context||[]).entries())block(target,'Recorded model input '+(n+1),M.messageText(m.data.message),true);
  }else if(i.e.type==='task.state_changed'){
-  const d=i.e.data;fields(target,[['任务',d.task_id||i.e.platform_task_id],['操作',d.action],['原状态',d.from_status],['新状态',d.to_status]]);
+  const d=i.e.data;fields(target,[['Task',d.task_id||i.e.platform_task_id],['Action',d.action],['From state',d.from_status],['To state',d.to_status]]);
  }else if(i.e.type==='resource.service_called'||i.e.type==='world.tool_called'){
   const d=i.e.data||{};
-  fields(target,[['资源形态',resourceForm(d)],['操作',d.op],['结果',d.ok===false?'失败':'成功'],['是否变更状态',d.mutated?'是':'否'],['错误码',d.error_code],['目标对象',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
+  fields(target,[['Resource type',resourceForm(d)],['Action',d.op],['Result',d.ok===false?'Failed':'Succeeded'],['State changed',d.mutated?'Yes':'No'],['Error code',d.error_code],['Target objects',Array.isArray(d.target_keys)&&d.target_keys.length?d.target_keys.join(', '):null]]);
   if(d.ok && Array.isArray(d.revisions))for(const r of d.revisions){
    if(!r?.resource_key)continue;
-   if(Number.isSafeInteger(r.read_rev))fields(target,[['读取版本',r.resource_key+' · rev '+r.read_rev]]);
+   if(Number.isSafeInteger(r.read_rev))fields(target,[['Read revision',r.resource_key+' · rev '+r.read_rev]]);
    else if(Number.isSafeInteger(r.before_rev)&&Number.isSafeInteger(r.after_rev))
-    fields(target,[['提交版本',r.resource_key+' · rev '+r.before_rev+' → '+r.after_rev]]);
+    fields(target,[['Committed revision',r.resource_key+' · rev '+r.before_rev+' → '+r.after_rev]]);
   }
   if(d.error_code==='CONFLICT'&&d.details?.expected_rev!=null&&d.details.current_rev!=null)
-   fields(target,[['版本冲突','提交基于第 '+d.details.expected_rev+' 版，当前为第 '+d.details.current_rev+' 版']]);
-  if(d.error)block(target,'错误信息',d.error);
-  if(d.details)block(target,'结构化详情',d.details,true);
-  if(Array.isArray(d.concurrency_signals)&&d.concurrency_signals.length)block(target,'并发信号',d.concurrency_signals,true);
+   fields(target,[['Version conflict','Submitted against rev '+d.details.expected_rev+'; current rev is '+d.details.current_rev]]);
+  if(d.error)block(target,'Error message',d.error);
+  if(d.details)block(target,'Structured details',d.details,true);
+  if(Array.isArray(d.concurrency_signals)&&d.concurrency_signals.length)block(target,'Concurrency signals',d.concurrency_signals,true);
  }else if(i.e.type==='workspace.fs_changed'){
   const d=i.e.data||{},signals=Array.isArray(d.concurrency_signals)?d.concurrency_signals:[];
-  fields(target,[['工作区',d.workspace],['Actor',d.actor],['新建',(d.created||[]).length],['修改',(d.modified||[]).length],['删除',(d.deleted||[]).length]]);
-  if((d.created||[]).length)block(target,'新建路径',d.created);
-  if((d.modified||[]).length)block(target,'修改路径',d.modified);
-  if((d.deleted||[]).length)block(target,'删除路径',d.deleted);
-  if((d.changes||[]).length)block(target,'逐文件变化',d.changes,true);
-  if(signals.length)block(target,'并发信号',signals,true);
+  fields(target,[['Workspace',d.workspace],['Actor',d.actor],['Created',(d.created||[]).length],['Modified',(d.modified||[]).length],['Deleted',(d.deleted||[]).length]]);
+  if((d.created||[]).length)block(target,'Created paths',d.created);
+  if((d.modified||[]).length)block(target,'Modified paths',d.modified);
+  if((d.deleted||[]).length)block(target,'Deleted paths',d.deleted);
+  if((d.changes||[]).length)block(target,'Per-file changes',d.changes,true);
+  if(signals.length)block(target,'Concurrency signals',signals,true);
  }else if(i.e.type==='scenario.event_fired'){
-  const d=i.e.data||{},trigLabels={at:'定时 (at)',task:'任务状态 (task)',file:'文件条件 (file)',observer:'事件观测器 (observer)',world:'服务资源条件 (world)'};
-  fields(target,[['事件 ID',d.event_id],['触发类型',trigLabels[d.trigger]||d.trigger],['触发次数',d.fire_no],['实验活跃时钟',d.fired_at_elapsed!==undefined?'T+'+d.fired_at_elapsed+'s':null]]);
-  if(d.actions)block(target,'执行动作',d.actions);
+  const d=i.e.data||{},trigLabels={at:'Scheduled (at)',task:'Task state (task)',file:'File condition (file)',observer:'Event observer (observer)',world:'Service resource condition (world)'};
+  fields(target,[['Event ID',d.event_id],['Trigger type',trigLabels[d.trigger]||d.trigger],['Fire count',d.fire_no],['Experiment active clock',d.fired_at_elapsed!==undefined?'T+'+d.fired_at_elapsed+'s':null]]);
+  if(d.actions)block(target,'Executed actions',d.actions);
  }else{fields(target,Object.entries(i.e.data||{}).filter(([,v])=>v===null||typeof v!=='object'));for(const[k,v]of Object.entries(i.e.data||{}))if(v&&typeof v==='object')block(target,k,v,true);}
  for(const note of i.notes||[])target.append(node('p',note,'note'));
- block(target,'原始 JSON · 保留原事件与 ID',i.events,true);
+ block(target,'Raw JSON · original events and IDs preserved',i.events,true);
 }
 function updateDetailVisibility(){
  for(const id of ['selection-preview','record-detail','file-browser'])$(id).hidden=!selected;
@@ -915,7 +915,7 @@ function updateDetailVisibility(){
 function selectRecords(items){
  const previous=edgeSelection?.items||[];selected=items[0]||null;edgeSelection=items.length?{items}:null;edgeMode='both';updateDetailVisibility();
  if(viewMode==='timeline'&&[...previous,...items].some(i=>i.track==='state'))render();else drawDependencies();
- const i=selected;$('selection-preview').textContent=items.length>1?'已选 '+items.length+' 条记录：'+items.map(item=>recordAgent(item)+' · '+recordLabel(item)).join('；'):i?(recordAgent(i)+' · '+i.label+'：'+(i.message?(i.preview||M.preview(i.message.body)):i.description||(i.tools||[]).map(t=>t.label).join('；')||(i.statuses||[]).map(s=>s.label).join(' / '))):'点击节点查看摘要与关联；完整记录在下方详情中展开。';
+ const i=selected;$('selection-preview').textContent=items.length>1?'Selected '+items.length+' records: '+items.map(item=>recordAgent(item)+' · '+recordLabel(item)).join('; '):i?(recordAgent(i)+' · '+i.label+': '+(i.message?(i.preview||M.preview(i.message.body)):i.description||(i.tools||[]).map(t=>t.label).join('; ')||(i.statuses||[]).map(s=>s.label).join(' / '))):'Select a node to preview its summary and links; full records expand in the detail panel below.';
 }
 function sameSelection(items){
  const current=edgeSelection?.items||[];return items.length===current.length&&items.every((i,n)=>recordKey(i)===recordKey(current[n]));
@@ -929,7 +929,7 @@ function show(i,toggle=false){
 function showGroup(items,toggle=false,title=''){preserveViewport(()=>{
  if(toggle&&sameSelection(items)){selectRecords([]);return;}
  selectRecords(items);openCard('group:'+JSON.stringify([title,items.map(recordKey)]),()=>{
- const panel=disclosure(title||items.length+' 条记录',target=>actionList(target,items,'对应记录 · '+items.length+' 条'));
+ const panel=disclosure(title||items.length+' records',target=>actionList(target,items,'Matching records · '+items.length));
  panel.querySelector('summary').addEventListener('click',()=>selectRecords(items));return panel;
 });
 },document.querySelector('.board'));}
@@ -941,24 +941,24 @@ function dependencyTimes(link,leg='context'){
  const target=projection.items.find(i=>i.track==='execution'&&i.e.run_id===link.target_run_id&&i.e.invocation_id===link.target_invocation_id);
  const messageTime=item?.start??message?.start??Date.parse(message?.event?.occurred_at||message?.event?.observed_at);
  const left=leg==='publication'?source?.start:messageTime,right=leg==='publication'?messageTime:target?.start??Date.parse(link.context_prepared_at);
- const messageLabel='消息 #'+(message?.seq??link.message_id)+' · '+(message?.sent_at?'发送确认':'首次观测');
- return{left,right,delta:Number.isFinite(left)&&Number.isFinite(right)?right-left:null,leftLabel:leg==='publication'?sourceName(link)+' · 发送执行开始':messageLabel,rightLabel:leg==='publication'?messageLabel:agentName(link.target_agent_id)+(target?' · 接收执行开始':' · 上下文准备')};
+ const messageLabel='Message #'+(message?.seq??link.message_id)+' · '+(message?.sent_at?'Send confirmed':'First observed');
+ return{left,right,delta:Number.isFinite(left)&&Number.isFinite(right)?right-left:null,leftLabel:leg==='publication'?sourceName(link)+' · Sending execution start':messageLabel,rightLabel:leg==='publication'?messageLabel:agentName(link.target_agent_id)+(target?' · Receiving execution start':' · Context prepared')};
 }
-function formatEndpoint(time){return Number.isFinite(time)?stamp(time)+' · '+new Date(time).toISOString():'未记录';}
-function formatDelta(delta){return delta===null?'无法计算（时间未记录）':(delta/1000).toFixed(3)+' 秒'+(delta<0?'（接收记录早于消息观测，按原记录展示）':'');}
+function formatEndpoint(time){return Number.isFinite(time)?stamp(time)+' · '+new Date(time).toISOString():'Not recorded';}
+function formatDelta(delta){return delta===null?'Cannot compute (time not recorded)':(delta/1000).toFixed(3)+' s'+(delta<0?' (receipt recorded before message observation; shown as recorded)':'');}
 function dependencyRecord(link,leg='context'){
  const m=linkData.messages.find(m=>m.key===link.message_key),context=trace.events.find(e=>e.event_id===link.context_event_id&&e.run_id===link.target_run_id),times=dependencyTimes(link,leg);
  const endpoint=projection.items.find(i=>i.track==='execution'&&i.e.run_id===(leg==='publication'?link.source_run_id:link.target_run_id)&&i.e.invocation_id===(leg==='publication'?link.source_invocation_id:link.target_invocation_id));
  const e=context||m?.event;
- return{e,track:'dependency',cat:'message_send',label:leg==='publication'?sourceName(link)+' · 执行产生消息':sourceName(link)+' → '+agentName(link.target_agent_id)+' · 消息进入上下文',
-  description:times.leftLabel+' '+(Number.isFinite(times.left)?stamp(times.left):'未记录')+' → '+times.rightLabel+' '+(Number.isFinite(times.right)?stamp(times.right):'未记录')+'；相差 '+formatDelta(times.delta),
+ return{e,track:'dependency',cat:'message_send',label:leg==='publication'?sourceName(link)+' · Execution produced message':sourceName(link)+' → '+agentName(link.target_agent_id)+' · Message entered context',
+  description:times.leftLabel+' '+(Number.isFinite(times.left)?stamp(times.left):'Not recorded')+' → '+times.rightLabel+' '+(Number.isFinite(times.right)?stamp(times.right):'Not recorded')+'; delta '+formatDelta(times.delta),
   link,edgeLeg:leg,start:Number.isFinite(times.right)?times.right:Date.parse(link.context_prepared_at),stop:null,events:[endpoint?.e,...(m?.events||[]),context].filter(Boolean),notes:[],statuses:[]};
 }
 function showDependency(link,leg='context',toggle=false){show(dependencyRecord(link,leg),toggle);}
 function showFileAssociation(file,operations,toggle=false){
  const first=operations[0];if(!first)return;
- const i={e:first.e,track:'file-association',cat:'file_read',file,operations,associationKey:JSON.stringify([file.key,operations.map(recordKey)]),label:'关联文件 · '+file.path.split('/').pop(),start:first.start,stop:null,
-  description:operations.map(op=>recordAgent(op)+' '+M.fileOperationLabel(op)+' '+stamp(op.start)).join('；')+'；同路径关联，未验证版本传递',
+ const i={e:first.e,track:'file-association',cat:'file_read',file,operations,associationKey:JSON.stringify([file.key,operations.map(recordKey)]),label:'Associated file · '+file.path.split('/').pop(),start:first.start,stop:null,
+  description:operations.map(op=>recordAgent(op)+' '+M.fileOperationLabel(op)+' '+stamp(op.start)).join('; ')+'; same-path association; version transfer not verified',
   events:operations.flatMap(op=>op.events||[op.e]),notes:[],statuses:[]};
  show(i,toggle);
 }
@@ -980,14 +980,14 @@ function drawDependencies(){
  for(const [id,mode]of [['both-links','both'],['incoming','incoming'],['outgoing','outgoing']]){
   $(id).hidden=all||items.every(i=>i.message||i.link);$(id).setAttribute('aria-pressed',String(edgeMode===mode));
  }
- $('clear-links').textContent=all?'隐藏消息连线':'清除选择';
- $('dependency-selection').textContent=all?'全部已记录的消息关联':items.length>1?'所选 '+items.length+' 条记录':items[0]?agentName(items[0].agentId||items[0].e.agent_id)+' · '+items[0].label:'';
+ $('clear-links').textContent=all?'Hide message links':'Clear selection';
+ $('dependency-selection').textContent=all?'All recorded message links':items.length>1?'Selected '+items.length+' records':items[0]?agentName(items[0].agentId||items[0].e.agent_id)+' · '+items[0].label:'';
  for(const l of links)$('dependency-list').append(button(sourceName(l)+' → '+agentName(l.target_agent_id)+' · #'+(l.evidence.included_record.seq??l.message_id.slice(0,8)),()=>showDependency(l),'link-choice'));
  const activeLinkIds=all?new Set(linksForSelection(items).map(l=>l.link_id)):null;
  const drawn=viewMode==='metro'?(highlightMetro?.(items,links,activeLinkIds)||{hidden:links.length}):MazeTimeline.drawLinks(links,(link,leg)=>showDependency(link,leg,true),activeLinkIds);
  selectionAnchors=viewMode==='metro'?[]:MazeTimeline.markSelection(items);
  const key=JSON.stringify(items.map(recordKey));for(const b of document.querySelectorAll('.outcome'))b.setAttribute('aria-pressed',String(b.dataset.selectionKey===key));
- $('dependency-count').textContent=links.length?links.length+' 条上下文关联'+(drawn.hidden?'；'+drawn.hidden+' 条因筛选隐藏端点':''):'没有已记录的上下文关联';
+ $('dependency-count').textContent=links.length?links.length+(links.length===1?' context link':' context links')+(drawn.hidden?'; '+drawn.hidden+' hidden by endpoint filters':''):'No recorded context links';
 }
 function renderOutcomes(){
  const target=$('outcome-strip');target.replaceChildren();const states=new Map();
@@ -1010,21 +1010,21 @@ function renderOutcomes(){
   for(const [status,items] of groups)add(items.length+' '+(items.length===1?'task':'tasks')+' '+status,items,status==='done'?'ok':'');
   if(failures.length)add(failures.length+' unsuccessful '+(failures.length===1?'action':'actions'),failures,'error');
  }else{
-  for(const i of states.values())add(i.label+' · '+(i.e.task_id||i.e.platform_task_id||'任务'),[i],i.e.data.to_status==='done'?'ok':'');
-  if(failures.length)add(failures.length+' 次工具失败 · 查看命令与退出码',failures,'error');
+  for(const i of states.values())add(i.label+' · '+(i.e.task_id||i.e.platform_task_id||'Task'),[i],i.e.data.to_status==='done'?'ok':'');
+  if(failures.length)add(failures.length+(failures.length===1?' tool failure':' tool failures')+' · view commands and exit codes',failures,'error');
  }
- const clipped=currentItems.filter(i=>i.track==='execution'&&i.statuses?.some(s=>s.label==='模型输出截断'));
- if(clipped.length)add(clipped.length+' 次执行出现模型截断',clipped,'warning');
+ const clipped=currentItems.filter(i=>i.track==='execution'&&i.statuses?.some(s=>s.label==='Model output truncated'));
+ if(clipped.length)add(clipped.length+(clipped.length===1?' execution':' executions')+' with model truncation',clipped,'warning');
  const restored=currentItems.filter(i=>i.message?.recovery);
- if(restored.length)add(restored.length+' 条消息恢复送达',restored,'ok');
+ if(restored.length)add(restored.length+(restored.length===1?' recovered delivery':' recovered deliveries'),restored,'ok');
 }
 
 function renderFiles(){
- const select=$('file-object');select.replaceChildren(new Option('选择文件，查看共同操作',''));
- for(const f of projection.files)select.add(new Option(f.path.split('/').pop()+' · '+f.agents.length+' 个 Agent / '+f.operations.length+' 次操作',f.key));
+ const select=$('file-object');select.replaceChildren(new Option('Select a file to view shared operations',''));
+ for(const f of projection.files)select.add(new Option(f.path.split('/').pop()+' · '+f.agents.length+' agent'+(f.agents.length===1?'':'s')+' / '+f.operations.length+' operation'+(f.operations.length===1?'':'s'),f.key));
  if(projection.files.some(f=>f.key===selectedFile))select.value=selectedFile;
- const graphSelect=$('graph-file');graphSelect.replaceChildren(new Option('不显示文件连线',''));for(const f of projection.files)graphSelect.add(new Option(f.path.split('/').pop(),f.key));graphSelect.value=projection.files.some(f=>f.key===selectedFile&&f.agents.length>1)?selectedFile:'';graphSelect.disabled=$('all-file-links').checked;
- $('file-count').textContent=projection.files.length+' 个已记录路径；只列明确的文件工具操作，命令内部读写可能未采集。';
+ const graphSelect=$('graph-file');graphSelect.replaceChildren(new Option('No file links',''));for(const f of projection.files)graphSelect.add(new Option(f.path.split('/').pop(),f.key));graphSelect.value=projection.files.some(f=>f.key===selectedFile&&f.agents.length>1)?selectedFile:'';graphSelect.disabled=$('all-file-links').checked;
+ $('file-count').textContent=projection.files.length+' recorded path'+(projection.files.length===1?'':'s')+'; only explicit file tool operations are listed; reads and writes inside commands may not be captured.';
  renderFileOperations();
 }
 function renderFileOperations(){
@@ -1032,7 +1032,7 @@ function renderFileOperations(){
  const file=projection.files.find(f=>f.key===selectedFile);if(!file)return;
  fileOperations(file,target);
 }
-function fileOperations(file,target){target.append(node('p',file.path,'file-path'),node('p','同路径操作列表，不表示已验证的版本传递；范围为该实验中的全部已记录操作。','note'));actionList(target,file.operations,'文件操作');}
+function fileOperations(file,target){target.append(node('p',file.path,'file-path'),node('p','Same-path operation list; does not imply verified version transfer; covers all recorded operations in this experiment.','note'));actionList(target,file.operations,'File operations');}
 function setZoom(value,pointerX){
  if(viewMode==='metro'){
   const before=$('metro-board').querySelector('.metro-scroll');
@@ -1076,8 +1076,8 @@ $('board-scroll').addEventListener('pointerdown',e=>{if(e.button!==0||e.target.c
 $('board-scroll').addEventListener('pointermove',e=>{if(pan){$('board-scroll').scrollLeft=pan.left-(e.clientX-pan.x);$('board-scroll').scrollTop=pan.top-(e.clientY-pan.y);updateTimelinePosition();}});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])$('board-scroll').addEventListener(event,()=>{pan=null;$('board-scroll').classList.remove('panning')});
 $('board-scroll').addEventListener('dblclick',e=>{if(!e.target.closest('[role=button],button'))fitCanvas()});
-$('fullscreen-canvas').addEventListener('click',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.querySelector('.board').requestFullscreen()}catch(e){$('error').textContent='全屏未开启，可继续使用缩放与拖动画布。'}});
-document.addEventListener('fullscreenchange',()=>{$('fullscreen-canvas').textContent=document.fullscreenElement?'退出全屏':'全屏画布';requestAnimationFrame(render)});
+$('fullscreen-canvas').addEventListener('click',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.querySelector('.board').requestFullscreen()}catch(e){$('error').textContent='Fullscreen could not be enabled; zooming and dragging the canvas still work.'}});
+document.addEventListener('fullscreenchange',()=>{$('fullscreen-canvas').textContent=document.fullscreenElement?'Exit fullscreen':'Fullscreen canvas';requestAnimationFrame(render)});
 
 
 $('both-links').addEventListener('click',()=>{edgeMode='both';drawDependencies()});
@@ -1086,7 +1086,7 @@ $('outgoing').addEventListener('click',()=>{edgeMode='outgoing';drawDependencies
 $('all-links').addEventListener('change',()=>preserveViewport(drawDependencies,document.querySelector('.board')));
 $('clear-links').addEventListener('click',()=>preserveViewport(()=>{$('all-links').checked=false;selectRecords([]);},document.querySelector('.board')));
 for(const [key,cat]of Object.entries(M.categories)){const span=node('span'),dot=node('i');dot.style.background=cat.color;span.append(dot,document.createTextNode(cat.label));$('legend').append(span);$('category').add(new Option(cat.label,key));}
-$('legend').append(node('span','紫色箭头 = 消息进入上下文；蓝色虚线 = 同文件操作，不证明版本传递'));
+$('legend').append(node('span','Purple arrows = message entered context; blue dashed lines = same-file operations, not verified version transfer'));
 $('system-toggle').addEventListener('change',render);
 $('compact-time').addEventListener('change',()=>{render();$('board-scroll').scrollLeft=0;});
 for(const id of ['agent','channel','run','task','experiment'])$(id).addEventListener('change',render);
@@ -1098,7 +1098,7 @@ $('graph-file').addEventListener('change',()=>chooseFile($('graph-file').value))
 $('all-file-links').addEventListener('change',()=>preserveViewport(()=>{renderFiles();render();},document.querySelector('.board')));
 $('clear-all-links').addEventListener('click',()=>preserveViewport(()=>{$('all-links').checked=false;$('all-file-links').checked=false;selectedFile='';selectRecords([]);if(projection){renderFiles();render();}},document.querySelector('.board')));
 $('upload').addEventListener('click',()=>$('file').click());
-$('file').addEventListener('change',async()=>{try{await load(TraceIntegrity.parse(await $('file').files[0].text()));}catch(e){$('error').textContent='导入失败：'+e.message;}finally{$('file').value='';}});
+$('file').addEventListener('change',async()=>{try{await load(TraceIntegrity.parse(await $('file').files[0].text()));}catch(e){$('error').textContent='Import failed: '+e.message;}finally{$('file').value='';}});
 $('download').addEventListener('click',()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(trace,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='trace-events.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);});
 (async()=>{try{
  const params=new URLSearchParams(location.search);
@@ -1112,11 +1112,11 @@ $('download').addEventListener('click',()=>{const u=URL.createObjectURL(new Blob
  if(params.get('demo')==='library')url='./examples/library.json';
  if(params.get('demo')==='1')url='./examples/demo.json';
  if(rid){
-  if(!/^web_[a-f0-9]{16}$/.test(rid))throw new Error('无效的运行编号');
+  if(!/^web_[a-f0-9]{16}$/.test(rid))throw new Error('Invalid run ID');
   url='/runs/'+rid+'/view/trace.json';
  }
  if(!url)return;
  const response=await fetch(url);
- if(!response.ok)throw new Error('无法读取运行轨迹');
+ if(!response.ok)throw new Error('Could not load Run trace');
  await load(await response.json());
 }catch(e){$('error').textContent=e.message;}})();

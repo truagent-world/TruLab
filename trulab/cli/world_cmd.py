@@ -58,13 +58,13 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 return
             out_path = Path(args.out) if args.out else scenario / "world" / "handler.py"
             if out_path.is_symlink():
-                raise RegistryError("输出路径不能是符号链接")
+                raise RegistryError("Output path cannot be a symlink")
             existing = None
             if out_path.exists():
                 if not args.sync:
-                    raise RegistryError(f"拒绝覆盖已存在的 handler: {out_path}（使用 --sync 更新上下文块）")
+                    raise RegistryError(f"Refusing to overwrite existing handler: {out_path} (use --sync to update the context block)")
                 if not out_path.is_file():
-                    raise RegistryError("输出路径必须是文件")
+                    raise RegistryError("Output path must be a file")
                 existing = out_path.read_text(encoding="utf-8")
             source, context_hash = generate_handler_scaffold(scenario, existing_code=existing)
             out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,9 +81,9 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 allow_cases_dir=allow_cases_dir,
             )
             if not reports:
-                raise RegistryError("场景未配置 world.handler")
+                raise RegistryError("Scenario does not configure world.handler")
             print(json.dumps(reports[0], ensure_ascii=False, indent=2))
             return
-        parser.error("未知 world 子命令")
+        parser.error("Unknown world subcommand")
     except (RegistryError, OSError, ValueError) as exc:
         parser.error(str(exc))

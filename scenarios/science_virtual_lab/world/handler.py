@@ -135,13 +135,13 @@ def _fail(code: str, message: str, **details: Any) -> None:
 
 def _text(name: str, value: str, *, max_length: int, not_blank: bool) -> str:
     if not isinstance(value, str):
-        _fail("VALIDATION_ERROR", f"参数 {name} 必须是字符串", param=name, rule="type")
+        _fail("VALIDATION_ERROR", f"parameter {name} must be a string", param=name, rule="type")
     if not_blank and not value.strip():
-        _fail("VALIDATION_ERROR", f"参数 {name} 不能为空", param=name, rule="not_blank", max_length=max_length)
+        _fail("VALIDATION_ERROR", f"parameter {name} must not be blank", param=name, rule="not_blank", max_length=max_length)
     if len(value) > max_length:
         _fail(
             "VALIDATION_ERROR",
-            f"参数 {name} 长度超过上限（最多 {max_length} 字符，当前 {len(value)}）",
+            f"parameter {name} exceeds the maximum length (at most {max_length} characters, currently {len(value)})",
             param=name,
             rule="max_length",
             max_length=max_length,
@@ -153,7 +153,7 @@ def _ident(name: str, value: str, pattern: re.Pattern[str]) -> str:
     if not isinstance(value, str) or pattern.fullmatch(value) is None:
         _fail(
             "VALIDATION_ERROR",
-            f"参数 {name} 格式不合法（须匹配 {pattern.pattern}）",
+            f"parameter {name} has an invalid format (must match {pattern.pattern})",
             param=name,
             rule="regex",
             pattern=pattern.pattern,
@@ -166,7 +166,7 @@ def _int_range(name: str, value: int, *, minimum: int, maximum: int | None = Non
         bound = f"{minimum}..{maximum}" if maximum is not None else f">={minimum}"
         _fail(
             "VALIDATION_ERROR",
-            f"参数 {name} 超出允许范围（允许 {bound}）",
+            f"parameter {name} is out of the allowed range (allowed {bound})",
             param=name,
             rule="range",
             minimum=minimum,
@@ -197,11 +197,11 @@ def _submission_file_id(path: str) -> str | None:
 class ScienceVirtualLabHandler(WorldHandler):
     """Virtual Lab ELN: hypotheses, compute slots, experiments, and reviews."""
 
-    description = "虚拟实验室电子记录本与算力槽位"
+    description = "Virtual Lab electronic lab notebook and compute slots"
 
     @invariant(
         id="compute_pool_slot_conservation",
-        message="算力池 available_slots 与 reserved_slots 非负，且二者之和等于 total_slots",
+        message="compute pool available_slots and reserved_slots must be non-negative and sum to total_slots",
     )
     def compute_pool_slot_conservation(self, conn) -> bool:
         return not self.exists_in(
@@ -210,7 +210,7 @@ class ScienceVirtualLabHandler(WorldHandler):
             "OR available_slots + reserved_slots != total_slots",
         )
 
-    @invariant(id="valid_reservations", message="预约 slots 为正、status 仅为 ACTIVE/RELEASED，且引用有效的池与课题")
+    @invariant(id="valid_reservations", message="reservation slots must be positive, status must be ACTIVE/RELEASED, and references must point to valid pools and studies")
     def valid_reservations(self, conn) -> bool:
         return not self.exists_in(
             conn,
@@ -220,7 +220,7 @@ class ScienceVirtualLabHandler(WorldHandler):
             "WHERE r.slots <= 0 OR r.status NOT IN ('ACTIVE', 'RELEASED') OR p.id IS NULL OR s.id IS NULL",
         )
 
-    @invariant(id="valid_hypotheses", message="假设 status 合法且 study_id 必须引用已有课题")
+    @invariant(id="valid_hypotheses", message="hypothesis status must be valid and study_id must reference an existing study")
     def valid_hypotheses(self, conn) -> bool:
         return not self.exists_in(
             conn,
@@ -230,7 +230,7 @@ class ScienceVirtualLabHandler(WorldHandler):
 
     @invariant(
         id="valid_experiments_and_independent_verification",
-        message="实验 status 合法、引用有效，且 verified_by 不能等于 author",
+        message="experiment status must be valid, references must be valid, and verified_by must not equal author",
     )
     def valid_experiments_and_independent_verification(self, conn) -> bool:
         return not self.exists_in(
@@ -243,7 +243,7 @@ class ScienceVirtualLabHandler(WorldHandler):
             "OR s.id IS NULL OR h.id IS NULL",
         )
 
-    @invariant(id="valid_reviews", message="审稿 decision 合法且 study_id 必须引用已有课题")
+    @invariant(id="valid_reviews", message="review decision must be valid and study_id must reference an existing study")
     def valid_reviews(self, conn) -> bool:
         return not self.exists_in(
             conn,
@@ -251,7 +251,7 @@ class ScienceVirtualLabHandler(WorldHandler):
             "WHERE r.decision NOT IN ('APPROVED', 'REVISION_REQUESTED', 'ESCALATE_MEETING') OR s.id IS NULL",
         )
 
-    @invariant(id="positive_revisions", message="业务表 rev 必须大于等于 1")
+    @invariant(id="positive_revisions", message="business table rev must be at least 1")
     def positive_revisions(self, conn) -> bool:
         return not self.exists_in(
             conn,
@@ -263,15 +263,15 @@ class ScienceVirtualLabHandler(WorldHandler):
             "UNION ALL SELECT 1 FROM reviews WHERE rev < 1",
         )
 
-    @guard(summary="是否存在已批准或已有结论的研究假设")
+    @guard(summary="Whether any approved or concluded research hypothesis exists")
     def has_approved_hypothesis(self) -> bool:
         return self.exists("SELECT 1 FROM hypotheses WHERE status IN ('APPROVED', 'SUPPORTED', 'REFUTED') LIMIT 1")
 
-    @guard(summary="是否存在已独立复核的实验记录")
+    @guard(summary="Whether any independently verified experiment record exists")
     def has_verified_experiment(self) -> bool:
         return self.exists("SELECT 1 FROM experiments WHERE status = 'VERIFIED' LIMIT 1")
 
-    @guard(summary="是否存在 Critic 已批准的审稿决议")
+    @guard(summary="Whether any Critic-approved review decision exists")
     def has_approved_review(self) -> bool:
         return self.exists("SELECT 1 FROM reviews WHERE decision = 'APPROVED' LIMIT 1")
 
@@ -283,7 +283,7 @@ class ScienceVirtualLabHandler(WorldHandler):
 
     @action(
         roles=[Groups.SCIENTISTS, Groups.EXPERIMENTALISTS, Groups.PI],
-        summary="登记一条 PROPOSED 研究假设（hyp_id 须以 HYP- 开头，如 HYP-0101）",
+        summary="Register a PROPOSED research hypothesis (hyp_id must start with HYP-, e.g. HYP-0101)",
     )
     def propose_hypothesis(
         self,
@@ -299,9 +299,9 @@ class ScienceVirtualLabHandler(WorldHandler):
         plan_summary = _text("plan_summary", plan_summary, max_length=800, not_blank=True)
         with self.tx(tables=[Tables.HYPOTHESES, Tables.LAB_AUDIT_LOG]) as tx:
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
-                _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)
+                _fail("NOT_FOUND", "The specified study study_id does not exist", study_id=study_id)
             if tx.exists("SELECT 1 FROM hypotheses WHERE id = ?", (hyp_id,)):
-                _fail("ALREADY_EXISTS", "该假设编号 hyp_id 已存在", hyp_id=hyp_id)
+                _fail("ALREADY_EXISTS", "This hypothesis ID hyp_id already exists", hyp_id=hyp_id)
             now = self.now_iso()
             tx.execute(
                 "INSERT INTO hypotheses (id, study_id, proposer, statement, plan_summary, status, rev, created_at) "
@@ -316,10 +316,10 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (hyp_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "登记假设后未能读回", hyp_id=hyp_id)
+            _fail("INTERNAL_ERROR", "Could not read back the hypothesis after registration", hyp_id=hyp_id)
         return row
 
-    @action(roles=[Groups.PI], summary="PI 批准 PROPOSED 或 REVISED 假设")
+    @action(roles=[Groups.PI], summary="PI approves a PROPOSED or REVISED hypothesis")
     def approve_hypothesis(
         self,
         actor: Actor,
@@ -333,7 +333,7 @@ class ScienceVirtualLabHandler(WorldHandler):
         with self.tx(tables=[Tables.HYPOTHESES, Tables.LAB_AUDIT_LOG]) as tx:
             hyp, next_rev = tx.guard(Tables.HYPOTHESES, {"id": hyp_id}, expected_rev)
             if hyp["status"] not in ("PROPOSED", "REVISED"):
-                _fail("PRECONDITION_FAILED", "仅 PROPOSED 或 REVISED 状态的假设可由 PI 批准", hyp_id=hyp_id, status=hyp["status"])
+                _fail("PRECONDITION_FAILED", "Only hypotheses in PROPOSED or REVISED status can be approved by PI", hyp_id=hyp_id, status=hyp["status"])
             now = self.now_iso()
             tx.execute(
                 "UPDATE hypotheses SET status = 'APPROVED', approved_by = ?, rev = ? WHERE id = ?",
@@ -345,10 +345,10 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (hyp_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "批准假设后未能读回", hyp_id=hyp_id)
+            _fail("INTERNAL_ERROR", "Could not read back the hypothesis after approval", hyp_id=hyp_id)
         return row
 
-    @action(roles=[Groups.SCIENTISTS, Groups.PI], summary="根据实验结果更新假设状态")
+    @action(roles=[Groups.SCIENTISTS, Groups.PI], summary="Update hypothesis status based on experimental results")
     def update_hypothesis_status(
         self,
         actor: Actor,
@@ -377,12 +377,12 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (hyp_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "更新假设后未能读回", hyp_id=hyp_id)
+            _fail("INTERNAL_ERROR", "Could not read back the hypothesis after update", hyp_id=hyp_id)
         return row
 
     @action(
         roles=[Groups.SCIENTISTS, Groups.EXPERIMENTALISTS],
-        summary="预约算力池槽位并登记 ACTIVE 预约单（res_id 须以 RESV- 开头，如 RESV-0101）",
+        summary="Reserve compute pool slots and register an ACTIVE reservation (res_id must start with RESV-, e.g. RESV-0101)",
     )
     def reserve_compute(
         self,
@@ -400,20 +400,20 @@ class ScienceVirtualLabHandler(WorldHandler):
         slots = _int_range("slots", slots, minimum=1, maximum=6)
         expected_rev = _int_range("expected_rev", expected_rev, minimum=1)
         if pool_id not in _POOLS:
-            _fail("VALIDATION_ERROR", "参数 pool_id 不在允许取值内", param="pool_id", rule="enum")
+            _fail("VALIDATION_ERROR", "parameter pool_id is not an allowed value", param="pool_id", rule="enum")
         with self.tx(tables=[Tables.COMPUTE_POOLS, Tables.COMPUTE_RESERVATIONS, Tables.LAB_AUDIT_LOG]) as tx:
             pool, next_rev = tx.guard(Tables.COMPUTE_POOLS, {"id": pool_id}, expected_rev)
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
-                _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)
+                _fail("NOT_FOUND", "The specified study study_id does not exist", study_id=study_id)
             if int(pool["available_slots"]) < slots:
                 _fail(
                     "INSUFFICIENT_COMPUTE_SLOTS",
-                    "该算力池当前可用槽位不足，请等待已完成的任务释放槽位或降低单次预约槽位数",
+                    "The compute pool does not have enough available slots; wait for completed tasks to release slots or reduce the slots per reservation",
                     pool_id=pool_id,
                     slots=slots,
                 )
             if tx.exists("SELECT 1 FROM compute_reservations WHERE id = ?", (res_id,)):
-                _fail("ALREADY_EXISTS", "该算力预约编号 res_id 已存在", res_id=res_id)
+                _fail("ALREADY_EXISTS", "This compute reservation ID res_id already exists", res_id=res_id)
             now = self.now_iso()
             tx.execute(
                 "UPDATE compute_pools SET available_slots = available_slots - ?, reserved_slots = reserved_slots + ?, rev = ? WHERE id = ?",
@@ -433,12 +433,12 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (res_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "预约后未能读回", res_id=res_id)
+            _fail("INTERNAL_ERROR", "Could not read back the reservation after reserving", res_id=res_id)
         return row
 
     @action(
         roles=[Groups.SCIENTISTS, Groups.EXPERIMENTALISTS, Groups.PI],
-        summary="释放 ACTIVE 算力预约（本人或 PI；res_id 须以 RESV- 开头）",
+        summary="Release an ACTIVE compute reservation (owner or PI; res_id must start with RESV-)",
     )
     def release_compute(
         self,
@@ -453,9 +453,9 @@ class ScienceVirtualLabHandler(WorldHandler):
         with self.tx(tables=[Tables.COMPUTE_POOLS, Tables.COMPUTE_RESERVATIONS, Tables.LAB_AUDIT_LOG]) as tx:
             resv, next_rev = tx.guard(Tables.COMPUTE_RESERVATIONS, {"id": res_id}, expected_rev)
             if resv["status"] != "ACTIVE":
-                _fail("PRECONDITION_FAILED", "仅处于 ACTIVE 状态的算力预约可被释放", res_id=res_id, status=resv["status"])
+                _fail("PRECONDITION_FAILED", "Only compute reservations in ACTIVE status can be released", res_id=res_id, status=resv["status"])
             if resv["owner"] != actor.name and not actor.in_group("pi"):
-                _fail("FORBIDDEN", "仅预约本人或 PI 可释放该算力槽位", res_id=res_id, owner=resv["owner"])
+                _fail("FORBIDDEN", "Only the reservation owner or PI can release these compute slots", res_id=res_id, owner=resv["owner"])
             pool_id = str(resv["pool_id"])
             slots = int(resv["slots"])
             now = self.now_iso()
@@ -476,12 +476,12 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (res_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "释放后未能读回", res_id=res_id)
+            _fail("INTERNAL_ERROR", "Could not read back after release", res_id=res_id)
         return row
 
     @action(
         roles=[Groups.SCIENTISTS, Groups.EXPERIMENTALISTS],
-        summary="登记已运行实验的脚本路径与指标（exp_id 须以 EXP- 开头，如 EXP-0101）",
+        summary="Register the script path and metrics of a completed experiment (exp_id must start with EXP-, e.g. EXP-0101)",
     )
     def log_experiment(
         self,
@@ -502,25 +502,25 @@ class ScienceVirtualLabHandler(WorldHandler):
         if reservation_id is not None:
             reservation_id = _ident("reservation_id", reservation_id, _RESV_ID)
         if not isinstance(metrics, dict):
-            _fail("VALIDATION_ERROR", "参数 metrics 必须是对象", param="metrics", rule="type")
+            _fail("VALIDATION_ERROR", "parameter metrics must be an object", param="metrics", rule="type")
         metrics_json = json.dumps(metrics, ensure_ascii=False)
         submission_id = _submission_file_id(script_path)
         script_exists = self.files.exists(submission_id) if submission_id else False
         with self.tx(tables=[Tables.EXPERIMENTS, Tables.LAB_AUDIT_LOG]) as tx:
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
-                _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)
+                _fail("NOT_FOUND", "The specified study study_id does not exist", study_id=study_id)
             if not tx.exists(
                 "SELECT 1 FROM hypotheses WHERE id = ? AND study_id = ? AND status IN ('APPROVED', 'SUPPORTED', 'REFUTED')",
                 (hyp_id, study_id),
             ):
-                _fail("PRECONDITION_FAILED", "登记实验前须先由 PI 批准对应课题下的研究假设", hyp_id=hyp_id, study_id=study_id)
+                _fail("PRECONDITION_FAILED", "Before registering an experiment, PI must first approve a research hypothesis under the study", hyp_id=hyp_id, study_id=study_id)
             if reservation_id is not None and not tx.exists(
                 "SELECT 1 FROM compute_reservations WHERE id = ? AND study_id = ?",
                 (reservation_id, study_id),
             ):
-                _fail("NOT_FOUND", "引用的算力预约 reservation_id 不存在或不属于该课题", reservation_id=reservation_id)
+                _fail("NOT_FOUND", "The referenced compute reservation reservation_id does not exist or does not belong to this study", reservation_id=reservation_id)
             if tx.exists("SELECT 1 FROM experiments WHERE id = ?", (exp_id,)):
-                _fail("ALREADY_EXISTS", "该实验编号 exp_id 已存在", exp_id=exp_id)
+                _fail("ALREADY_EXISTS", "This experiment ID exp_id already exists", exp_id=exp_id)
             now = self.now_iso()
             tx.execute(
                 "INSERT INTO experiments (id, study_id, hyp_id, author, reservation_id, script_path, metrics_json, summary, status, rev, created_at) "
@@ -535,13 +535,13 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (exp_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "登记实验后未能读回", exp_id=exp_id)
+            _fail("INTERNAL_ERROR", "Could not read back the experiment after registration", exp_id=exp_id)
         row["script_exists"] = script_exists
         return row
 
     @action(
         roles=[Groups.SCIENTISTS, Groups.EXPERIMENTALISTS, Groups.CRITIC],
-        summary="由非作者同行独立复核 LOGGED 实验",
+        summary="Independently verify a LOGGED experiment by a non-author peer",
     )
     def verify_experiment(
         self,
@@ -556,9 +556,9 @@ class ScienceVirtualLabHandler(WorldHandler):
         with self.tx(tables=[Tables.EXPERIMENTS, Tables.LAB_AUDIT_LOG]) as tx:
             exp, next_rev = tx.guard(Tables.EXPERIMENTS, {"id": exp_id}, expected_rev)
             if exp["status"] != "LOGGED":
-                _fail("PRECONDITION_FAILED", "仅处于 LOGGED 状态的实验记录可执行独立复核", exp_id=exp_id, status=exp["status"])
+                _fail("PRECONDITION_FAILED", "Only experiment records in LOGGED status can be independently verified", exp_id=exp_id, status=exp["status"])
             if exp["author"] == actor.name:
-                _fail("FORBIDDEN_SELF_VERIFICATION", "实验须由非作者的同行独立复现核验，不允许自写自核", exp_id=exp_id)
+                _fail("FORBIDDEN_SELF_VERIFICATION", "Experiments must be independently reproduced and verified by a non-author peer; self-verification is not allowed", exp_id=exp_id)
             now = self.now_iso()
             tx.execute(
                 "UPDATE experiments SET status = 'VERIFIED', verified_by = ?, verification_note = ?, rev = ? WHERE id = ?",
@@ -570,12 +570,12 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (exp_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "复核后未能读回", exp_id=exp_id)
+            _fail("INTERNAL_ERROR", "Could not read back after verification", exp_id=exp_id)
         return row
 
     @action(
         roles=[Groups.CRITIC],
-        summary="提交审稿决议，并在批准时可选登记研究报告（review_id 须以 REV- 开头，如 REV-0101）",
+        summary="Submit a review decision and, when approved, optionally register a research report (review_id must start with REV-, e.g. REV-0101)",
     )
     def submit_review(
         self,
@@ -592,12 +592,12 @@ class ScienceVirtualLabHandler(WorldHandler):
         if report_file_id is not None:
             report_file_id = _text("report_file_id", report_file_id, max_length=200, not_blank=True)
         if decision == "APPROVED" and report_file_id and not self.files.exists(report_file_id):
-            _fail("NOT_FOUND", "审稿引用的报告文件不存在", file_id=report_file_id)
+            _fail("NOT_FOUND", "The report file referenced by the review does not exist", file_id=report_file_id)
         with self.tx(tables=[Tables.REVIEWS, Tables.LAB_AUDIT_LOG]) as tx:
             if not tx.exists("SELECT 1 FROM studies WHERE id = ?", (study_id,)):
-                _fail("NOT_FOUND", "指定的课题 study_id 不存在", study_id=study_id)
+                _fail("NOT_FOUND", "The specified study study_id does not exist", study_id=study_id)
             if tx.exists("SELECT 1 FROM reviews WHERE id = ?", (review_id,)):
-                _fail("ALREADY_EXISTS", "该审稿编号 review_id 已存在", review_id=review_id)
+                _fail("ALREADY_EXISTS", "This review ID review_id already exists", review_id=review_id)
             now = self.now_iso()
             tx.execute(
                 "INSERT INTO reviews (id, study_id, reviewer, decision, comments, rev, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
@@ -610,7 +610,7 @@ class ScienceVirtualLabHandler(WorldHandler):
                 (review_id,),
             )
         if row is None:
-            _fail("INTERNAL_ERROR", "提交审稿后未能读回", review_id=review_id)
+            _fail("INTERNAL_ERROR", "Could not read back after submitting the review", review_id=review_id)
         self.files.append(
             Files.LAB_CHANGELOG,
             f"- [{study_id}] Review `{review_id}` ({decision}): {comments}\n",

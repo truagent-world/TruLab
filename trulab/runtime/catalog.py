@@ -31,20 +31,20 @@ def options():
 def selection(value=None):
     value = {} if value is None else value
     if not isinstance(value, dict) or value.keys() - {'harness', 'provider', 'model'}:
-        raise ValueError('仅支持选择 harness、模型服务商和模型名称')
+        raise ValueError('Only harness, provider, and model selection are supported')
     kind = value.get('harness', 'dsh')
     provider = value.get('provider', 'deepseek')
     if not isinstance(kind, str) or kind not in ('dsh', 'pi'):
-        raise ValueError('请选择 Pi 或 dsh')
+        raise ValueError('Choose Pi or dsh')
     if not isinstance(provider, str) or provider not in PROVIDERS:
-        raise ValueError('请选择支持的模型服务商')
+        raise ValueError('Choose a supported model provider')
     model = value.get('model', '' if kind == 'dsh' else PROVIDERS[provider]['model'])
     if kind == 'dsh':
         if provider != 'deepseek' or model not in ('', None, *DSH_MODELS):
             raise ValueError('Choose a supported DeepSeek model for dsh.')
         model = model or ''
     elif not isinstance(model, str) or model not in PROVIDERS[provider]['models']:
-        raise ValueError('请选择该服务商支持的模型')
+        raise ValueError('Choose a model supported by this provider')
     return {'harness': kind, 'provider': provider, 'model': model}
 
 
@@ -61,13 +61,13 @@ def bindings(value):
 
 def normalize_key(value, provider):
     if not isinstance(value, str):
-        raise ValueError('请输入模型 API Key')
+        raise ValueError('Enter a model API key')
     if provider == 'deepseek':
         try:
             return normalize_api_key(value)
         except CredentialError:
-            raise ValueError('请输入有效的 DeepSeek API Key') from None
+            raise ValueError('Enter a valid DeepSeek API key') from None
     key = value.strip()
     if not 10 <= len(key) <= 4096 or any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in key):
-        raise ValueError('请输入有效的模型 API Key')
+        raise ValueError('Enter a valid model API key')
     return key

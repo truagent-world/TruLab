@@ -34,26 +34,26 @@ FIELDS = {
 def validate(task: dict, machine: TaskStateMachine | None = None) -> None:
     """Reject a task record that is not the v3 canonical shape."""
     if not isinstance(task, dict) or set(task) != FIELDS:
-        raise RegistryError("Task 必须包含规范字段且不能包含旧字段")
+        raise RegistryError("Task must contain the canonical fields and no legacy fields")
     if not isinstance(task["id"], str) or not task["id"].startswith("K") or not task["id"][1:]:
-        raise RegistryError("Task ID 不合法")
+        raise RegistryError("Invalid Task ID")
     if any(not isinstance(task[key], str) or not task[key].strip() for key in ("title", "instruction")):
-        raise RegistryError("Task 标题和说明不能为空")
+        raise RegistryError("Task title and instruction cannot be empty")
     fsm = machine or TaskStateMachine()
     if not isinstance(task["status"], str) or not task["status"]:
-        raise RegistryError("Task 状态不合法")
+        raise RegistryError("Invalid Task status")
     expected_phase = fsm.phase_of(task["status"])
     if task["phase"] != expected_phase:
-        raise RegistryError(f"Task phase {task['phase']} 与状态 {task['status']} 不一致")
+        raise RegistryError(f"Task phase {task['phase']} does not match status {task['status']}")
     owner = task["assignee_agent_id"]
     if expected_phase == "unassigned":
         if owner is not None:
-            raise RegistryError("unassigned 相位 Task 不能有负责人")
+            raise RegistryError("An unassigned-phase Task cannot have an assignee")
     elif expected_phase == "active":
         if not isinstance(owner, str) or not owner:
-            raise RegistryError(f"Task 状态 {task['status']} 必须有负责人")
+            raise RegistryError(f"Task status {task['status']} requires an assignee")
     elif owner is not None and (not isinstance(owner, str) or not owner):
-        raise RegistryError("terminal 相位 Task 的负责人必须是非空字符串或 null")
+        raise RegistryError("A terminal-phase Task assignee must be a non-empty string or null")
     eligible = task["eligible"]
     if eligible is not None:
         if (
@@ -61,24 +61,24 @@ def validate(task: dict, machine: TaskStateMachine | None = None) -> None:
             or not eligible
             or not all(isinstance(item, str) and item.strip() for item in eligible)
         ):
-            raise RegistryError("Task eligible 必须是 null 或非空选择器列表")
+            raise RegistryError("Task eligible must be null or a non-empty selector list")
     template = task["template"]
     if template is not None and (not isinstance(template, str) or not template.strip()):
-        raise RegistryError("Task template 必须是非空字符串或 null")
+        raise RegistryError("Task template must be a non-empty string or null")
     tags = task["tags"]
     if not isinstance(tags, list) or not all(isinstance(item, str) for item in tags):
-        raise RegistryError("Task tags 必须是字符串列表")
+        raise RegistryError("Task tags must be a list of strings")
     channel_id = task["channel_id"]
     if channel_id is not None and (not isinstance(channel_id, str) or not channel_id):
-        raise RegistryError("Task channel_id 必须是非空字符串或 null")
+        raise RegistryError("Task channel_id must be a non-empty string or null")
     if task["member_policy"] not in ("retain", "strict_replace"):
-        raise RegistryError("Task member_policy 仅支持 retain 或 strict_replace")
+        raise RegistryError("Task member_policy supports only retain or strict_replace")
     for key in ("active_members", "silent_members"):
         members = task[key]
         if not isinstance(members, list) or not all(isinstance(item, str) and item for item in members):
-            raise RegistryError(f"Task {key} 必须是 Agent ID 列表")
+            raise RegistryError(f"Task {key} must be a list of Agent IDs")
     if set(task["active_members"]) & set(task["silent_members"]):
-        raise RegistryError("Task active_members 与 silent_members 不能重叠")
+        raise RegistryError("Task active_members and silent_members cannot overlap")
 
 
 def _root_body(task: dict) -> str:
@@ -115,7 +115,7 @@ def _default_actor(state: dict, aid: str | None, *, is_system: bool = False) -> 
         }
     agent = (state.get("agents") or {}).get(aid)
     if not agent:
-        raise RegistryError("Agent 不属于本 Run")
+        raise RegistryError("Agent does not belong to this Run")
     groups = list(agent.get("groups") or [])
     group_names = []
     known = state.get("groups") or {}
@@ -205,24 +205,24 @@ class Tasks:
         requester_agent_id=None,
     ) -> dict:
         if assignee_agent_id is not None and eligible is not None:
-            raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+            raise RegistryError("Task cannot specify both assignee and eligible")
         if assignee_agent_id is None and eligible is None:
-            raise RegistryError("Task 必须指定 assignee 或 eligible")
+            raise RegistryError("Task must specify assignee or eligible")
         if not isinstance(title, str) or not title.strip() or not isinstance(instruction, str) or not instruction.strip():
-            raise RegistryError("标题和任务说明不能为空")
+            raise RegistryError("Title and Task instruction cannot be empty")
         if template is not None and (not isinstance(template, str) or not template.strip()):
-            raise RegistryError("Task template 不合法")
+            raise RegistryError("Task template is invalid")
         if isinstance(tags, tuple):
             tags = list(tags)
         if not isinstance(tags, list) or not all(isinstance(item, str) and item.strip() for item in tags):
-            raise RegistryError("Task tags 必须是字符串列表")
+            raise RegistryError("Task tags must be a list of strings")
         request_id = request_id or str(uuid4())
         publications: list = []
         with self.registry.transaction() as state:
             if assignee_agent_id is not None and assignee_agent_id not in (state.get("agents") or {}):
-                raise RegistryError("负责人不属于本 Run")
+                raise RegistryError("Assignee does not belong to this Run")
             if requester_agent_id is not None and requester_agent_id not in (state.get("agents") or {}):
-                raise RegistryError("请求者不存在")
+                raise RegistryError("Requester does not exist")
             norm_eligible = None
             if eligible is not None:
                 norm_eligible = normalize_selectors(
@@ -251,7 +251,7 @@ class Tasks:
                 operations[request_id] = op
             else:
                 if any(existing.get(key) != value for key, value in snapshot.items()):
-                    raise RegistryError("创建请求 ID 已用于不同内容")
+                    raise RegistryError("Create request ID was already used for different content")
                 op = existing
                 if op["id"] in state.get("tasks", {}):
                     return deepcopy(state["tasks"][op["id"]])
@@ -294,7 +294,7 @@ class Tasks:
         if task.get("phase") != "active":
             return
         if not task.get("assignee_agent_id"):
-            raise RegistryError("active 相位 Task 必须有负责人")
+            raise RegistryError("Active-phase Task requires an assignee")
         self._ensure_channel(state, task, publications=publications)
         self._sync_active_members(state, task, fsm)
 
@@ -487,23 +487,23 @@ class Tasks:
         if isinstance(guard, str):
             guard = {"type": "world", "op": guard, "params": {}}
         if not isinstance(guard, dict):
-            raise RegistryError(f"任务状态转换 {action} 的守卫不合法")
+            raise RegistryError(f"Invalid guard for Task transition {action}")
         if "all_of" in guard:
             items = guard.get("all_of")
             if not isinstance(items, list) or not items:
-                raise RegistryError(f"任务状态转换 {action} 的 all_of 守卫不合法")
+                raise RegistryError(f"Invalid all_of guard for Task transition {action}")
             return all(self._eval_guard(state, task, action, item, actor) for item in items)
         if "any_of" in guard:
             items = guard.get("any_of")
             if not isinstance(items, list) or not items:
-                raise RegistryError(f"任务状态转换 {action} 的 any_of 守卫不合法")
+                raise RegistryError(f"Invalid any_of guard for Task transition {action}")
             return any(self._eval_guard(state, task, action, item, actor) for item in items)
         gtype = guard.get("type")
         if gtype == "file":
-            raise RegistryError(f"任务状态转换 {action} 不再支持 file guard")
+            raise RegistryError(f"Task transition {action} no longer supports file guards")
         if gtype == "world":
             if self._world_checker is None:
-                raise RegistryError("当前环境未挂载 World，无法校验状态转换守卫")
+                raise RegistryError("World is not mounted in this environment; cannot evaluate transition guards")
             params = guard.get("params") or {}
             bound = bind_guard_params(
                 params,
@@ -515,7 +515,7 @@ class Tasks:
             return bool(self._world_checker(guard.get("op"), bound, actor=actor))
         if gtype == "task":
             return self._task_guard_ok(state, guard)
-        raise RegistryError(f"任务状态转换 {action} 的守卫类型不支持: {gtype!r}")
+        raise RegistryError(f"Unsupported guard type for Task transition {action}: {gtype!r}")
 
     def _reserve_claim(self, state: dict, aid: str, task_id: str, claim_slot, limit) -> None:
         if limit is None or not aid:
@@ -527,7 +527,7 @@ class Tasks:
         if task_id in claimed:
             return
         if len(claimed) >= int(limit):
-            raise RegistryError(f"本轮最多认领 {limit} 个任务")
+            raise RegistryError(f"At most {limit} Tasks can be claimed this turn")
         claimed.append(task_id)
 
     def _bump_recheck(self, state: dict, aid: str | None, cid: str | None, fsm: TaskStateMachine) -> None:
@@ -565,19 +565,19 @@ class Tasks:
 
     def _transition(self, task_id, aid, action, *, note=None, is_system=False, claim_slot=None):
         if note is not None and not isinstance(note, str):
-            raise RegistryError("Task note 必须是字符串")
+            raise RegistryError("Task note must be a string")
         note_text = note.strip() if isinstance(note, str) and note.strip() else None
         publications: list = []
         # Take the channel lock first so a slow send never holds up unrelated state.
         with self.registry.channel_lock(task_id=task_id), self.registry.transaction() as state:
             task = (state.get("tasks") or {}).get(task_id)
             if task is None:
-                raise RegistryError("没有这个 Task")
+                raise RegistryError("No such Task")
             fsm = self.machine(state)
             validate(task, fsm)
             trans = fsm.transitions.get(action)
             if trans is None:
-                raise RegistryError(f"未知 Task 转换动作: {action}")
+                raise RegistryError(f"Unknown Task transition action: {action}")
             rule = fsm.assignee_rule_for(action)
             last = (state.get("task_last_transitions") or {}).get(task_id)
             if (
@@ -596,22 +596,22 @@ class Tasks:
                     return deepcopy(task), None
             if is_system:
                 if task["status"] not in trans["from"]:
-                    raise RegistryError(f"任务当前状态 {task['status']} 不允许执行 {action}")
+                    raise RegistryError(f"Task status {task['status']} does not allow {action}")
                 actor = self._actor(state, None, is_system=True)
                 if rule == "set_caller" and (not aid or aid not in (state.get("agents") or {})):
-                    raise RegistryError("系统不能在没有明确负责人的情况下认领任务")
+                    raise RegistryError("System cannot claim a Task without a concrete assignee")
             else:
                 if not aid:
-                    raise RegistryError("缺少操作 Agent ID")
+                    raise RegistryError("Missing acting Agent ID")
                 actor = self._actor(state, aid, is_system=False)
                 ok, reason = fsm.can_transition(action, actor=actor, task=task, is_member=True)
                 if not ok:
                     raise RegistryError(reason)
                 if rule == "set_caller" and aid not in (state.get("agents") or {}):
-                    raise RegistryError("认领必须由具体 Agent 执行")
+                    raise RegistryError("Claims must be performed by a concrete Agent")
             guard = trans.get("guard")
             if guard is not None and not self._eval_guard(state, task, action, guard, actor):
-                raise RegistryError(f"任务状态转换 {action} 未满足前置条件")
+                raise RegistryError(f"Task transition {action} did not meet its preconditions")
             prev_status = task["status"]
             prev_phase = task["phase"]
             prev_owner = task.get("assignee_agent_id")

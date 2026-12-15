@@ -97,7 +97,7 @@ def export_snapshot(directory, *, sudo_read=False, collector=collect_native, cac
     output['auto_merge']={'enabled':True,'state':'partial' if error else 'ready',
         'error':error,'semantics':'completed_mapped_attempts_only',
         'raw_operational_log':'events.jsonl','canonical_log':'trace/controller.events.jsonl'}
-    if error:output['warnings'].append('原生日志暂不可读；当前含控制器事件和已读取的原生记录，自动重试。'+error)
+    if error:output['warnings'].append('Native logs are not readable yet; the controller events and readable native records are included, and reading will be retried automatically. '+error)
     atomic_json(native_path,redact(native))
     atomic_json(directory/'trace/merged.json',output)
     from trulab.observability.usage import save_usage

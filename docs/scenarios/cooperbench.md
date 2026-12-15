@@ -1,37 +1,37 @@
 # cooperbench: CooperBench
 
-A pure-L1 dual-developer coding environment where two agents implement separate features from one Git baseline, coordinate shared code boundaries in chat, and integrate via Git sync and merge.
+A **pure-L1** coding benchmark (zero custom Python handler) where two developers start from the same `pallets/jinja` commit, receive separate private feature specs whose edits naturally overlap, coordinate in `#engineering`, and integrate their branches via Git.
 
 ![CooperBench Scenario Diagram](../assets/scenario-cooperbench.svg)
 
-## Data & Architecture Source
+## Provenance
 
-- **Data source**: Feature briefs and repository baseline come from CooperBench (MIT), pairing two internationalization features on the same `pallets/jinja` commit whose edits naturally overlap and risk merge conflicts.
-- **Architecture source**: Models real multi-developer Git branch integration (isolated local clones → `#engineering` interface alignment → `ws.sync` / `ws.merge` conflict resolution → formal test-report delivery) without any custom L2 handler.
+- **Data**: Feature briefs and Git baseline come from CooperBench (MIT), pairing two Jinja internationalization features likely to collide in shared files.
+- **Workflow**: Mirrors real multi-developer Git collaboration — isolated clones → `#engineering` interface alignment → `ws.sync` / `ws.merge` conflict resolution → formal test report upload.
 
-## Agent Setup
+## Agents
 
-Two developers with isolated private feature briefs (no extra groups declared):
+Two developers with separate private briefs (no extra groups):
 
-| Agent | Private Brief | Responsibilities |
+| Agent | Private Brief | Role |
 | --- | --- | --- |
-| `DevA` | `private/DevA/feature.md` | Implement LRU caching for Jinja translations, coordinate shared edits, merge via Git, and upload test results |
-| `DevB` | `private/DevB/feature.md` | Implement translation message versioning, coordinate shared edits, merge via Git, and upload test results |
+| `DevA` | `private/DevA/feature.md` | Implement LRU caching for Jinja translations, coordinate shared edits, merge via Git, upload test report |
+| `DevB` | `private/DevB/feature.md` | Implement translation message versioning, coordinate shared edits, merge via Git, upload test report |
 
-**Collaboration Channel (1)**: `#engineering` (`members: ["*"]`, `wake_mode: "all"`) for agreeing on shared interfaces, edit boundaries, and merge ordering. Each task also opens a dedicated Task Channel.
+**Collaboration Channel (1)**: `#engineering` (`*`, `all`) for agreeing on shared interfaces and merge order, plus one Task Channel per task.
 
-## Task Setup
+## Tasks
 
-- **Task machine & assignment**: Uses the default 3-state machine (`open → claimed → done`). Both initial tasks use direct `assignee` (`DevA` and `DevB`), entering `active` immediately with no scheduled events.
-- **Completion**: Agents resolve any merge conflicts in the canonical Git workspace, upload test reports (`submissions/DevA.md`, `submissions/DevB.md`) and optional `.patch` files via `file.upload`, and transition their task to `complete`.
+- **State machine**: Default 3-state machine (`open → claimed → done`). Both tasks start assigned directly (`DevA`, `DevB`) with no scheduled events.
+- **Done criteria**: Resolve any Git merge conflicts against canonical `main`, upload test reports (`submissions/DevA.md`, `submissions/DevB.md`) and optional `.patch` files via `file.upload`, and call `complete`.
 
-## World Setup
+## World (Pure L1)
 
-This scenario is **pure L1** (no `world/handler.py`):
+No `world/handler.py` is used:
 
-- **L1 Git Workspace**: `world.workspaces.jinja` (`mode: "git"`, `branch: "main"`, `access_by: ["*"]`). The controller maintains a canonical bare repository while each developer works in an isolated sandbox clone and integrates via `ws.list`, `ws.status`, `ws.diff`, `ws.sync`, and `ws.merge` (returns `CONFLICT` with details if dirty or conflicting).
-- **L1 Controlled Files**: Public read-only `public/repository.md` (baseline and patch conventions), private `private/DevA/feature.md` and `private/DevB/feature.md`, and the shared read/write `submissions/` collection (`.md` and `.patch` files).
+- **Git Workspace**: `world.workspaces.jinja` (`mode: "git"`, `branch: "main"`, `access_by: ["*"]`). The controller owns a canonical bare repo while each developer works in an isolated clone using `ws.list`, `ws.status`, `ws.diff`, `ws.sync`, and `ws.merge` (returns `CONFLICT` with details if dirty or conflicting).
+- **Controlled Files**: Read-only `public/repository.md`, private `private/DevA/feature.md` and `private/DevB/feature.md`, and shared read/write `submissions/` (`.md` and `.patch`).
 
 ---
 
-[Back to Scenarios](README.md) · [04 Scenario Protocol](../concepts/04-scenario-protocol.md) · [Scenario Contract](../reference/scenario-contract.md)
+[Scenarios Index](README.md) · [04 Scenario Protocol](../concepts/04-scenario-protocol.md) · [Scenario Contract](../reference/scenario-contract.md)

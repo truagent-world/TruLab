@@ -102,7 +102,7 @@ def _public_files(template: Path) -> list[str]:
     if not root.exists():
         return []
     if root.is_symlink() or not root.is_dir():
-        raise RegistryError("world/public 必须是目录且不能是符号链接")
+        raise RegistryError("world/public must be a directory and must not be a symbolic link")
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
@@ -111,7 +111,7 @@ def _public_files(template: Path) -> list[str]:
             path = current / dirname
             rel = path.relative_to(root).as_posix()
             if path.is_symlink():
-                raise RegistryError(f"world/public 不允许符号链接: {rel}")
+                raise RegistryError(f"world/public must not contain symbolic links: {rel}")
             if dirname.startswith("."):
                 continue
             kept.append(dirname)
@@ -122,11 +122,11 @@ def _public_files(template: Path) -> list[str]:
             if filename.startswith(".") or any(part.startswith(".") for part in Path(rel).parts):
                 continue
             if path.is_symlink():
-                raise RegistryError(f"world/public 不允许符号链接: {rel}")
+                raise RegistryError(f"world/public must not contain symbolic links: {rel}")
             try:
                 info = path.lstat()
             except OSError as exc:
-                raise RegistryError(f"无法读取 world/public 文件: {rel}") from exc
+                raise RegistryError(f"Cannot read world/public file: {rel}") from exc
             if stat.S_ISREG(info.st_mode):
                 found.append("public/" + rel)
     found.sort()
@@ -136,7 +136,7 @@ def _public_files(template: Path) -> list[str]:
 def _expanded_agents_and_groups(config: dict[str, Any]) -> tuple[list[str], list[str]]:
     raw_agents = config.get("agents") or []
     if not isinstance(raw_agents, list):
-        raise RegistryError("agents 必须是列表")
+        raise RegistryError("agents must be a list")
     expanded, _agent_names, _pool_names, all_groups = collect_and_expand_agents(raw_agents)
     return [agent["name"] for agent in expanded], sorted(all_groups)
 
@@ -355,13 +355,13 @@ def _read_scenario_manifest(template: Path) -> dict[str, Any]:
     """Read ``scenario.json`` with a JSON load and a dict check."""
     path = Path(template) / "scenario.json"
     if not path.is_file():
-        raise RegistryError("场景包根目录缺少 scenario.json")
+        raise RegistryError("Scenario package root is missing scenario.json")
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError) as exc:
-        raise RegistryError("场景清单不是有效 UTF-8 JSON") from exc
+        raise RegistryError("Scenario manifest is not valid UTF-8 JSON") from exc
     if not isinstance(loaded, dict):
-        raise RegistryError("场景清单必须是对象")
+        raise RegistryError("Scenario manifest must be an object")
     return loaded
 
 
@@ -369,10 +369,10 @@ def _load_config(template: Path, manifest: dict[str, Any] | None) -> tuple[dict[
     if manifest is None:
         manifest = _read_scenario_manifest(template)
     if not isinstance(manifest, dict):
-        raise RegistryError("场景清单必须是对象")
+        raise RegistryError("Scenario manifest must be an object")
     config = manifest.get("config")
     if not isinstance(config, dict):
-        raise RegistryError("config 必须是对象")
+        raise RegistryError("config must be an object")
     return manifest, config
 
 

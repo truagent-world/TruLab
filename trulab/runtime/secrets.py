@@ -13,7 +13,7 @@ def normalize_api_key(value: str) -> str:
     """Accept a key typed by the user. The error text never includes the value."""
     key = value.strip()
     if not key:
-        raise CredentialError("没有输入 API key")
+        raise CredentialError("No API key entered")
     if not key.startswith("sk-") or len(key) < 10 or any(character.isspace() for character in key):
-        raise CredentialError("这不是可用的 DeepSeek API key")
+        raise CredentialError("This is not a valid DeepSeek API key")
     return key

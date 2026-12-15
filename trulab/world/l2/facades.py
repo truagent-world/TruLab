@@ -45,7 +45,7 @@ def _execute_sql(conn: sqlite3.Connection, sql: str, params: Any) -> sqlite3.Cur
         if is_sqlite_auth_error(exc):
             raise WorldError(
                 "FORBIDDEN",
-                f"SQL 越权操作: {exc}",
+                f"Unauthorized SQL operation: {exc}",
                 details={"reason": "sql_authorizer_denied"},
             ) from exc
         raise
@@ -76,7 +76,7 @@ class TxContext:
         """Lock a row, enforce optimistic revision checks, and record ``target_keys``."""
         store = self._handler.store
         if store is None:
-            raise WorldError("CONFIG_ERROR", "当前场景未配置 world.database")
+            raise WorldError("CONFIG_ERROR", "world.database is not configured for this Scenario")
         row, next_rev = store.guard_write(self.conn, table, key, expected_rev, target_key=target_key)
         token = target_key or format_target_key(table, key)
         self._handler.track(token)
@@ -163,7 +163,7 @@ class FilesFacade:
     def _store(self) -> Any:
         store = self._handler._file_store
         if store is None:
-            raise WorldError("BAD_REQUEST", "当前场景未启用受控文件存储 (world.files)")
+            raise WorldError("BAD_REQUEST", "Controlled Files storage (world.files) is not enabled for this Scenario")
         return store
 
     def _actor(self, enforce_l1: bool) -> dict[str, Any]:
@@ -180,7 +180,7 @@ class FilesFacade:
             if type(dry_run) is not bool:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    "dry_run 必须是布尔值",
+                    "dry_run must be a boolean",
                     details={"param": "dry_run", "expected": "boolean"},
                 )
             return dry_run
@@ -192,7 +192,7 @@ class FilesFacade:
         if state is not None and state.read_only:
             raise WorldError(
                 "FORBIDDEN",
-                "只读操作不能修改受控文件",
+                "Read-only operations cannot modify Controlled Files",
                 details={"reason": "read_only_violation"},
             )
 
@@ -444,7 +444,7 @@ class WorkspacesFacade:
         if not isinstance(ws_id, str) or not _WS_ID_RE.fullmatch(ws_id):
             raise WorldError(
                 "VALIDATION_ERROR",
-                "ws_id 不合法",
+                "Invalid ws_id",
                 details={"param": "ws_id", "workspace": ws_id},
             )
         workspaces = (self._handler.config or {}).get("workspaces") or {}
@@ -452,12 +452,12 @@ class WorkspacesFacade:
         if not isinstance(spec, dict) or spec.get("mode") != "git":
             raise WorldError(
                 "BAD_REQUEST",
-                f"工作区 {ws_id} 不是 git 模式",
+                f"Workspace {ws_id} is not in git mode",
                 details={"workspace": ws_id},
             )
         run_dir = self._handler.run_dir
         if run_dir is None:
-            raise WorldError("CONFIG_ERROR", "当前场景未配置运行目录")
+            raise WorldError("CONFIG_ERROR", "Run directory is not configured for this Scenario")
         repos_root = Path(run_dir) / "world" / "repos"
         bare = repos_root / f"{ws_id}.git"
         try:
@@ -465,11 +465,11 @@ class WorkspacesFacade:
         except RegistryError as exc:
             raise WorldError(
                 "FORBIDDEN",
-                f"工作区 {ws_id} 的 bare 仓库路径不合法",
+                f"Bare repository path for workspace {ws_id} is invalid",
                 details={"workspace": ws_id},
             ) from exc
         if bare.is_symlink() or not bare.is_dir():
-            raise WorldError("NOT_FOUND", f"工作区 {ws_id} 的 bare 仓库不存在", details={"workspace": ws_id})
+            raise WorldError("NOT_FOUND", f"Bare repository for workspace {ws_id} does not exist", details={"workspace": ws_id})
         return bare, str(spec.get("branch") or "main")
 
     @staticmethod
@@ -482,10 +482,10 @@ class WorkspacesFacade:
             or "\\" in path
             or "\x00" in path
         ):
-            raise WorldError("VALIDATION_ERROR", "path 必须是工作区内的相对路径", details={"param": "path"})
+            raise WorldError("VALIDATION_ERROR", "path must be a relative path inside the workspace", details={"param": "path"})
         parts = path.split("/")
         if any(part in {"", ".", ".."} for part in parts):
-            raise WorldError("VALIDATION_ERROR", "path 不允许空段或路径穿越", details={"param": "path"})
+            raise WorldError("VALIDATION_ERROR", "path must not contain empty segments or path traversal", details={"param": "path"})
         return path
 
     @staticmethod
@@ -493,7 +493,7 @@ class WorkspacesFacade:
         if ref is None:
             return f"refs/heads/{branch}"
         if not isinstance(ref, str) or not _WS_REF_RE.fullmatch(ref) or ".." in ref:
-            raise WorldError("VALIDATION_ERROR", "ref 不合法", details={"param": "ref"})
+            raise WorldError("VALIDATION_ERROR", "Invalid ref", details={"param": "ref"})
         return ref
 
     def _git(self, bare: Path, args: list[str]) -> subprocess.CompletedProcess:
@@ -517,7 +517,7 @@ class WorkspacesFacade:
         except (OSError, subprocess.SubprocessError) as exc:
             raise WorldError(
                 "INTERNAL_ERROR",
-                f"无法执行 git: {exc}",
+                f"Failed to run git: {exc}",
                 details={"reason": "git_failed"},
             ) from exc
 
@@ -526,20 +526,20 @@ class WorkspacesFacade:
         bare, branch = self._repo(ws_id)
         proc = self._git(bare, ["rev-parse", "--verify", f"refs/heads/{branch}"])
         if proc.returncode != 0:
-            raise WorldError("NOT_FOUND", f"工作区 {ws_id} 没有分支 {branch}", details={"workspace": ws_id})
+            raise WorldError("NOT_FOUND", f"Workspace {ws_id} has no branch {branch}", details={"workspace": ws_id})
         return proc.stdout.decode("utf-8", "replace").strip()
 
     def git_log(self, ws_id: str, limit: int = 10) -> list[dict[str, Any]]:
         """Return up to ``limit`` commit summaries on the canonical branch."""
         if type(limit) is not int or limit < 1 or limit > 50:
-            raise WorldError("VALIDATION_ERROR", "limit 必须是 1..50 的整数", details={"param": "limit"})
+            raise WorldError("VALIDATION_ERROR", "limit must be an integer in 1..50", details={"param": "limit"})
         bare, branch = self._repo(ws_id)
         proc = self._git(
             bare,
             ["log", f"--max-count={limit}", "--format=%H%x1f%an%x1f%s%x1f%aI", f"refs/heads/{branch}"],
         )
         if proc.returncode != 0:
-            raise WorldError("NOT_FOUND", f"工作区 {ws_id} 没有分支 {branch}", details={"workspace": ws_id})
+            raise WorldError("NOT_FOUND", f"Workspace {ws_id} has no branch {branch}", details={"workspace": ws_id})
         rows: list[dict[str, Any]] = []
         for line in proc.stdout.decode("utf-8", "replace").splitlines():
             parts = line.split("\x1f")
@@ -557,7 +557,7 @@ class WorkspacesFacade:
         if proc.returncode != 0:
             raise WorldError(
                 "NOT_FOUND",
-                f"工作区 {ws_id} 中不存在 {target}:{safe_path}",
+                f"{target}:{safe_path} does not exist in workspace {ws_id}",
                 details={"workspace": ws_id, "path": safe_path, "ref": target},
             )
         return proc.stdout.decode("utf-8", "replace")

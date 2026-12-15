@@ -1,21 +1,20 @@
 # Reference
 
-Objective technical specifications for TruLab's scenario schema, Agent Runtime bindings and custom protocol, and token usage accounting. Intended for scenario authors and platform engineers.
+Concise technical specs for TruLab's scenario package contract and token usage accounting — meant to be kept open as a lookup when authoring scenarios or analyzing runs.
 
-## Core Platform Specifications
+## Core Specs
 
-| Document | Coverage |
+| Document | What It Covers |
 | --- | --- |
-| [Scenario Contract Reference](scenario-contract.md) | `schema_version: "3.0"` package layout, five deterministic expansion rules, full config syntax, L2 `WorldHandler` SDK, and validation commands |
-| [Agent Runtime Integration](agent-runtime.md) | `dsh`, `pi`, and `command` runtimes, Web & CLI per-role bindings, the `trulab-runtime-v1` JSONL protocol, and credential isolation |
-| [Token Usage Specification](usage.md) | `runs/<run_id>/usage.json` schema, `partial` and coverage rules, multi-runtime deduplication, and `command` JSONL reporting contract |
+| [Scenario Contract](scenario-contract.md) | `schema_version: "3.0"` layout, five deterministic expansion rules, full `config` syntax, L2 `WorldHandler` SDK, and static validation |
+| [Token Usage](usage.md) | `runs/<run_id>/usage.json` schema, `partial` / coverage rules, multi-runtime deduplication, and custom `command` reporting |
 
-## Module-Local Interface Specs
+## Module-Local Specs
 
-Maintained alongside their corresponding frontend modules for UI development and offline trace parsing:
+Kept right next to the frontend code they describe:
 
-- [Web Backend API](../../frontend/builder/API.md): Local HTTP endpoints, Custom Code parsing, and security boundaries
-- [Trace Event Contract v1](../../frontend/viewer/docs/EVENTS.md): Canonical trace event schema and Trace viewer input formats
+- [Web Backend API](../../frontend/builder/API.md) — Local HTTP endpoints, Custom Code parsing, and security boundaries
+- [Trace Event Contract v1](../../frontend/viewer/docs/EVENTS.md) — Canonical trace event schema and Trace viewer inputs
 
 ---
 

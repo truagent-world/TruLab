@@ -56,11 +56,11 @@ def _build_op_spec(
     mutated: bool,
 ) -> _OpSpec:
     if inspect.iscoroutinefunction(func):
-        raise RegistryError(f"操作 {op_name} 不能是 async 函数")
+        raise RegistryError(f"Operation {op_name} must not be an async function")
     if not isinstance(summary, str):
-        raise RegistryError("summary 必须是字符串")
+        raise RegistryError("summary must be a string")
     if kind == "action" and type(supports_dry_run) is not bool:
-        raise RegistryError("dry_run 必须是布尔值")
+        raise RegistryError("dry_run must be a boolean")
     signature = inspect.signature(func)
     params: list[_Param] = []
     inject_actor = False
@@ -77,26 +77,26 @@ def _build_op_spec(
             skipped_self = True
             continue
         if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
-            raise RegistryError(f"操作 {op_name} 不支持 *args 或 **kwargs，以便生成确定的参数模式")
+            raise RegistryError(f"Operation {op_name} does not support *args or **kwargs so that a deterministic parameter schema can be generated")
         if _task_annotation_info(param.annotation)[0]:
-            raise RegistryError(f"操作 {op_name} 不能使用 TaskView")
+            raise RegistryError(f"Operation {op_name} cannot use TaskView")
         if kind == "action" and param.name == "dry_run":
             pass_dry_run = True
             continue
         mode = _actor_inject_mode(param) if not seen_value_param and not pass_dry_run else None
         if mode is not None:
             if inject_actor:
-                raise RegistryError(f"操作 {op_name} 不能重复注入 actor")
+                raise RegistryError(f"Operation {op_name} cannot inject actor more than once")
             inject_actor = True
             actor_param = param.name
             actor_mode = mode
             continue
         if param.name == "actor" or _is_actor_annotation(param.annotation):
-            raise RegistryError(f"操作 {op_name} 不能把 actor 声明为普通参数")
+            raise RegistryError(f"Operation {op_name} cannot declare actor as a regular parameter")
         seen_value_param = True
         annotation = _parse_annotation(param.annotation, op_name=op_name, param=param.name)
         if kind == "guard" and annotation.kind in {"list", "dict"}:
-            raise RegistryError(f"操作 {op_name} 的 @guard 只接受标量参数")
+            raise RegistryError(f"@guard on operation {op_name} accepts only scalar parameters")
         required = param.default is inspect.Parameter.empty
         params.append(
             _Param(
@@ -173,7 +173,7 @@ def action(
     if callable(fn) and not isinstance(fn, type):
         return decorate(fn)
     if fn is not None:
-        raise RegistryError("action 装饰器参数不合法")
+        raise RegistryError("Invalid arguments to the action decorator")
     return decorate
 
 
@@ -200,7 +200,7 @@ def query(
     if callable(fn) and not isinstance(fn, type):
         return decorate(fn)
     if fn is not None:
-        raise RegistryError("query 装饰器参数不合法")
+        raise RegistryError("Invalid arguments to the query decorator")
     return decorate
 
 
@@ -227,7 +227,7 @@ def guard(
     if callable(fn) and not isinstance(fn, type):
         return decorate(fn)
     if fn is not None:
-        raise RegistryError("guard 装饰器参数不合法")
+        raise RegistryError("Invalid arguments to the guard decorator")
     return decorate
 
 
@@ -240,16 +240,16 @@ def invariant(
 ) -> Any:
     """Attach an invariant checked inside every ``SqliteStore.write_tx`` commit."""
     if _fn is not None:
-        raise RegistryError("invariant 必须写成 @invariant(...)")
+        raise RegistryError("invariant must be written as @invariant(...)")
 
     def decorate(func: Any) -> Any:
         inv_id = id or func.__name__
         if not isinstance(inv_id, str) or not INVARIANT_ID_RE.fullmatch(inv_id):
-            raise RegistryError(f"Python invariant id 不合法: {inv_id!r}")
+            raise RegistryError(f"Invalid Python invariant id: {inv_id!r}")
         if not isinstance(message, str) or not message.strip():
-            raise RegistryError(f"Python invariant {inv_id} 必须提供非空 message")
+            raise RegistryError(f"Python invariant {inv_id} must provide a non-empty message")
         if not isinstance(error_code, str) or not error_code.strip():
-            raise RegistryError(f"Python invariant {inv_id} 的 error_code 必须是非空字符串")
+            raise RegistryError(f"Python invariant {inv_id} error_code must be a non-empty string")
         spec = _InvariantSpec(
             inv_id=inv_id,
             message=message.strip(),
@@ -290,13 +290,13 @@ def _collect_declarations(cls: type) -> tuple[dict[str, _OpSpec], list[_Invarian
             inv_spec = getattr(fn, "__trulab_invariant__", None)
             if isinstance(op_spec, _OpSpec):
                 if op_spec.name in ops:
-                    raise RegistryError(f"world 操作名重复: {op_spec.name}")
+                    raise RegistryError(f"Duplicate world operation name: {op_spec.name}")
                 stored = op_spec if op_spec.attr == attr else replace(op_spec, attr=attr)
                 ops[stored.name] = stored
                 op_owner[attr] = stored.name
             if isinstance(inv_spec, _InvariantSpec):
                 if inv_spec.inv_id in invariants:
-                    raise RegistryError(f"world invariant id 重复: {inv_spec.inv_id}")
+                    raise RegistryError(f"Duplicate world invariant id: {inv_spec.inv_id}")
                 stored_inv = inv_spec if inv_spec.attr == attr else replace(inv_spec, attr=attr)
                 invariants[stored_inv.inv_id] = stored_inv
                 inv_owner[attr] = stored_inv.inv_id
@@ -385,7 +385,7 @@ class WorldHandler:
 
     def track(self, target_key: str) -> str:
         if not isinstance(target_key, str) or not target_key:
-            raise WorldError("VALIDATION_ERROR", "target_key 必须是非空字符串")
+            raise WorldError("VALIDATION_ERROR", "target_key must be a non-empty string")
         state = _current_call()
         if state is not None and target_key not in state.target_keys:
             state.target_keys.append(target_key)
@@ -414,19 +414,19 @@ class WorldHandler:
     def tx(self, tables: list[str] | None = None, *, dry_run: bool | None = None) -> Iterator[TxContext]:
         """Open ``SqliteStore.write_tx``. ``tables`` installs a write allow-list authorizer."""
         if self.store is None:
-            raise WorldError("CONFIG_ERROR", "当前场景未配置 world.database")
+            raise WorldError("CONFIG_ERROR", "world.database is not configured for this Scenario")
         state = _current_call()
         if state is not None and state.read_only:
-            raise WorldError("FORBIDDEN", "只读操作不能开启写事务", details={"reason": "read_only_violation"})
+            raise WorldError("FORBIDDEN", "Read-only operations cannot open a write transaction", details={"reason": "read_only_violation"})
         if dry_run is None and state is not None:
             effective = bool(state.dry_run)
         else:
             effective = bool(dry_run)
         if tables is not None:
             if isinstance(tables, str) or not isinstance(tables, (list, tuple, set, frozenset)):
-                raise WorldError("VALIDATION_ERROR", "tables 必须是表名列表")
+                raise WorldError("VALIDATION_ERROR", "tables must be a list of table names")
             if any(not isinstance(name, str) or not name for name in tables):
-                raise WorldError("VALIDATION_ERROR", "tables 必须是表名列表")
+                raise WorldError("VALIDATION_ERROR", "tables must be a list of table names")
         with self.store.write_tx(dry_run=effective) as conn:
             if tables is not None or state is not None:
                 allowed_tables = set(tables) if tables is not None else None
@@ -436,7 +436,7 @@ class WorldHandler:
     @contextmanager
     def ro(self) -> Iterator[ReadContext]:
         if self.store is None:
-            raise WorldError("CONFIG_ERROR", "当前场景未配置 world.database")
+            raise WorldError("CONFIG_ERROR", "world.database is not configured for this Scenario")
         with self.store.read_tx() as conn:
             conn.set_authorizer(readonly_sql_authorizer)
             yield ReadContext(self, conn)
@@ -464,7 +464,7 @@ class WorldHandler:
             if is_sqlite_auth_error(exc):
                 raise WorldError(
                     "FORBIDDEN",
-                    f"SQL 越权操作: {exc}",
+                    f"Unauthorized SQL operation: {exc}",
                     details={"reason": "sql_authorizer_denied"},
                 ) from exc
             raise
@@ -517,7 +517,7 @@ class WorldHandler:
                 ]
         if not visible:
             return ""
-        return "可用领域操作: " + ", ".join(visible)
+        return "Available domain operations: " + ", ".join(visible)
 
     def _bind(
         self,
@@ -532,7 +532,7 @@ class WorldHandler:
         elif isinstance(params, dict):
             raw = dict(params)
         else:
-            raise WorldError("BAD_REQUEST", "world 参数必须是 JSON 对象", details={"op": spec.name})
+            raise WorldError("BAD_REQUEST", "world params must be a JSON object", details={"op": spec.name})
         effective_dry_run = False
         if spec.kind == "action" and (spec.supports_dry_run or spec.pass_dry_run):
             if "dry_run" in raw:
@@ -540,7 +540,7 @@ class WorldHandler:
                 if type(flag) is not bool:
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        "dry_run 必须是布尔值",
+                        "dry_run must be a boolean",
                         details={"op": spec.name, "param": "dry_run", "expected": "boolean"},
                     )
                 effective_dry_run = flag
@@ -550,7 +550,7 @@ class WorldHandler:
             labels = sorted(str(key) for key in unknown)
             raise WorldError(
                 "BAD_REQUEST",
-                "未知参数: " + ", ".join(labels),
+                "Unknown parameters: " + ", ".join(labels),
                 details={"op": spec.name, "unknown_params": labels},
             )
         kwargs: dict[str, Any] = {}
@@ -568,7 +568,7 @@ class WorldHandler:
             elif param.required:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    f"缺少必填参数: {param.name}",
+                    f"Missing required parameter: {param.name}",
                     details={"op": spec.name, "param": param.name, "rule": "required"},
                 )
         if spec.pass_dry_run:
@@ -587,7 +587,7 @@ class WorldHandler:
         if not isinstance(op, str) or op not in self._ops:
             raise WorldError(
                 "UNKNOWN_OP",
-                f"未知 world 操作: {op}",
+                f"Unknown world operation: {op}",
                 details={"op": op, "available_ops": list(self.op_names)},
             )
         spec = self._ops[op]
@@ -595,7 +595,7 @@ class WorldHandler:
         if spec.roles is not None and not actor_obj.matches(spec.roles):
             raise WorldError(
                 "FORBIDDEN",
-                f"角色 {actor_obj.name} 无权调用 {op}",
+                f"Actor {actor_obj.name} is not allowed to call {op}",
                 details={
                     "reason": "role_denied",
                     "op": op,
@@ -606,13 +606,13 @@ class WorldHandler:
         if spec.kind == "guard" and not read_only_check and not actor_obj.is_system:
             raise WorldError(
                 "FORBIDDEN",
-                f"守卫操作 {op} 仅限系统/状态机内部校验使用",
+                f"Guard operation {op} is reserved for internal system/state-machine checks",
                 details={"reason": "guard_internal_only", "op": op},
             )
         if read_only_check and spec.kind == "action":
             raise WorldError(
                 "FORBIDDEN",
-                f"只读世界检查不能执行写操作: {op}",
+                f"Read-only world check cannot execute a write operation: {op}",
                 details={"reason": "read_only_violation", "op": op},
             )
         kwargs, effective_dry_run = self._bind(spec, actor_obj, params, task=task)
@@ -632,7 +632,7 @@ class WorldHandler:
                 try:
                     fitted = fit_world_response(data)
                 except (TypeError, ValueError) as exc:
-                    raise WorldError("INTERNAL_ERROR", f"操作 {op} 返回了不可 JSON 序列化的结果: {exc}") from exc
+                    raise WorldError("INTERNAL_ERROR", f"Operation {op} returned a result that is not JSON-serializable: {exc}") from exc
                 mutated = spec.kind == "action" and not effective_dry_run
                 # Failed handlers and rolled-back previews never publish revision evidence.
                 audit = {"revisions": state.revisions} if state.revisions and not effective_dry_run else {}

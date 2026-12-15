@@ -70,8 +70,8 @@ class UsageTests(unittest.TestCase):
         self.assertIn('usage.json', [f['name'] for f in info['files']])
         report = generate_report(self.root).read_text()
         self.assertIn('openai/mini', report)
-        self.assertIn('总 Token', report)
-        self.assertNotRegex(report, r'账单|费用|USD')
+        self.assertIn('Total Tokens', report)
+        self.assertNotRegex(report, r'bill|cost|USD|charge|price')
         self.assertEqual(json.loads((self.root / 'usage.json').read_text()), usage)
         resumed = EventTrace(self.trace.path)
         resumed.emit('message.output', source='pi', agent_id='a',

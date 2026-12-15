@@ -1,84 +1,62 @@
 # 04 Scenario Protocol
 
-Quick Start, local file editing, and the CLI share a single **Scenario package** format. The loader deterministically compiles declarations and seed resources into **Core IR**, and the runtime projects scoped interfaces to each agent based on identity, permissions, and live state. Inspect a complete example from the repository root:
+Quick Start, local files, and the CLI all speak one **Scenario package** format. When you load or validate a package, TruLab deterministically compiles it into **Core IR** and projects only authorized tools and context to each agent. Try it on the starter template:
 
 ```bash
 trulab validate scenarios/scenario_template --resolved
 trulab world validate-handler scenarios/scenario_template
 ```
 
-## Declarative Model & Deterministic Compilation
+## Declarative Config → Core IR
 
-`config` in `scenario.json` mirrors the [kernel's three orthogonal primitives](03-kernel-design.md). All paths in the table below are relative to `config`; see [Scenario Contract Reference](../reference/scenario-contract.md) for full syntax, types, and defaults.
+`config` inside `scenario.json` mirrors the [kernel's three primitives](03-kernel-design.md). For full types and defaults, see [Scenario Contract](../reference/scenario-contract.md).
 
-| Kernel Abstraction | Declaration | Example Use |
+| Area | `config` Field | Typical Use |
 | --- | --- | --- |
-| `Agent` & `Group` | `agents` declares name, role, pool `count`, and groups (`count > 1` expands a homogeneous pool) | Specialized roles, support queues |
-| Controlled Files | `world.files` declares named `items` and dynamic `collections` | Public policies, private briefs, deliveries |
-| Structured Database | `world.database` declares table/row/column RBAC, constraints, and locking | Order ledgers, approval tables |
-| Controlled Workspaces | `world.workspaces` chooses `readonly`, `shared`, `isolated`, or `git` | Reference datasets, shared folders, Git repos |
-| Read-Only Mounts | `world.mounts` allowlists domains or read-only MCP tools | Public docs, read-only knowledge bases |
-| `Task` & State Machine | `tasks`, `task_templates`, and `task_machine` define work, transitions, and guards | Ticket queues, reviews, sign-offs |
-| Events | `events` triggers actions on `at`, `task`, or `world` conditions | Staggered injections, new tickets, wake/suspend |
-| L2 Domain Handler | `world.handler` points to a `WorldHandler` module | Atomic multi-table updates, guards, invariants |
+| Agents & Groups | `agents` | Named roles, groups, and homogeneous pools (`count > 1`) |
+| Controlled Files | `world.files` | Public guides, private notes, dynamic delivery collections |
+| Structured Database | `world.database` | Table/row/column RBAC, constraints, optimistic locking |
+| Workspaces | `world.workspaces` | `readonly`, `shared`, `isolated`, or `git` repos |
+| External Mounts | `world.mounts` | Allowlisted read-only web docs or read-only MCP tools |
+| Tasks & Workflow | `tasks`, `task_templates`, `task_machine` | Work items, custom state machines, transition guards |
+| Events | `events` | `at`, `task`, or `world` triggers (delayed tickets, wake/suspend) |
+| L2 Handler | `world.handler` | Optional `WorldHandler` for atomic transactions & invariants |
 
-### From Three Orthogonal Primitives to Two Symmetric Pipes
+### Wiring the Two Pipes
 
-**Channels (`Channel`)**
-
-The loader collects groups and resolves member selectors. Single-agent scenarios default to zero collaboration channels. Multi-agent scenarios derive a `#general` channel (`members: ["*"]`, `wake_mode: "all"`) unless one already exists, another channel covers everyone, or `default_channel: false` is set. Collaboration channels support `wake_mode` values `all`, `mention_only`, and `none`. Task Channels are created on demand when a task first enters `active`.
-
-**WorldGateway**
-
-The loader resolves resources and authorization rules. At runtime, `WorldGateway` exposes only authorized tools for each actor and enforces access control on every call. Joining a channel never elevates world permissions.
-
-**Cross-Plane Static Validation**
-
-`trulab validate` checks transition guards, reviewer read permissions, and private-file exposure. Structural errors block loading; [cross-plane warnings](../reference/scenario-contract.md#cross-plane-static-consistency) alert authors without blocking intentional stress tests.
+- **Channels**: Single-agent scenarios default to zero collaboration channels. Multi-agent scenarios automatically get `#general` (`members: ["*"]`, `wake_mode: "all"`) unless one already exists, another channel covers everyone, or `default_channel: false` is set. Task Channels open automatically when a task first becomes `active`.
+- **WorldGateway**: Resolves resources and permissions up front, then enforces them on every tool call. Joining a channel never elevates World permissions.
+- **Static checks**: `trulab validate` blocks structural errors and surfaces non-blocking [cross-plane warnings](../reference/scenario-contract.md#cross-plane-static-consistency) (like deadlock or blind-review risks) without stopping intentional stress tests.
 
 ## Five Scenario Inputs
 
-| Input | Source & Processing |
-| --- | --- |
-| Explicit manifest | `scenario.json` declares Agents, World, Tasks, channels, task machines, and events. |
-| Directory conventions | Files in `world/public/` auto-register as read-only for `*`; files in `world/private/<Owner>/` auto-register for that Agent, Group, or pool. Explicit `world.files.items` policies take precedence. |
-| Database introspection | When `world.database.defaults` is set, the loader introspects SQLite user tables to apply baseline read access and locking. Write access must be granted per table or through L2 actions. |
-| Event payloads | `payload_src` references files inside `events/`. The Control Plane reads them only when events fire; future payloads are never copied into agent sandboxes. |
-| Code extensions | Quick Start statically parses `scenario_custom_code.py` via AST for L1 `OVERRIDES` and L2 handler summaries without executing code. CLI `validate-handler` validates handlers in an isolated subprocess. |
+A package pulls together five inputs during compilation (see [Five Deterministic Expansion Rules](../reference/scenario-contract.md#five-deterministic-expansion-rules) for the exact resolution rules):
 
-These five inputs describe where scenario assets originate. See [Five Deterministic Expansion Rules](../reference/scenario-contract.md#five-deterministic-expansion-rules) for how the loader resolves groups, channels, selectors, directories, and tables.
+| Input | How TruLab Reads It |
+| --- | --- |
+| Manifest (`scenario.json`) | Declares Agents, World, Tasks, channels, task machines, and events |
+| Directory conventions | `world/public/` auto-registers read-only for `*`; `world/private/<Owner>/` auto-registers for that Agent, Group, or pool |
+| SQLite introspection | With `world.database.defaults`, user tables inherit read access and locking automatically (writes must still be granted explicitly) |
+| Event payloads (`events/`) | Referenced via `payload_src` and read by the Control Plane only when fired — never pre-copied into agent sandboxes |
+| Custom Code (`.py`) | Quick Start parses `OVERRIDES` and handler summaries via AST without running user Python; CLI checks handlers in a subprocess |
 
 ### Where Scenario Prompts Live
 
-Claiming preferences, coordination order, review habits, and conflict-handling guidance belong to the scenario author. When left blank, the platform does not inject hidden policy prompts.
+TruLab never injects hidden workflow advice — claiming habits, review expectations, and handoff rules are entirely yours to set (or leave blank):
 
-| Field | Visibility | Intended Content |
+| Field | Who Sees It | Good For |
 | --- | --- | --- |
-| `config.briefing` | Every agent's claim turns and channel turns | Shared domain context, team conventions, cross-role experiment conditions |
-| `config.agents[].role` | The agent itself (including claim turns) and peers sharing a channel | Role responsibilities and claiming preferences |
-| `config.tasks[].instruction` | Task details and initial Task Channel message (claim listings show summaries; `list` fetches full text) | Per-task requirements and deliverables |
+| `config.briefing` | Every agent (claim + channel turns) | Shared domain background, team conventions, experiment conditions |
+| `config.agents[].role` | The agent itself and peers sharing a channel | Role responsibilities and claiming focus |
+| `config.tasks[].instruction` | Task details and initial Task Channel post | Specific deliverables and requirements |
 
-For example, to observe whether agents spontaneously organize peer review, configure only roles, actions, and permissions. To run a controlled variant with explicit handoff instructions, add "have another team member review before closing" to `briefing` in that Case while keeping permissions and state-machine rules identical.
+> Because peers in the same channel can see each other's `role`, put role-private clues in `world/private/<Agent>/` instead.
 
-Because `role` text is visible to channel peers, keep role-private clues in `world/private/<Agent>/` instead.
+## One Package Across Web & CLI
 
-## Shared Packages Across Entrypoints
-
-### Single-Source Sync Between Forms and Custom Code
-
-1. Download `scenario_custom_code.py` from Quick Start's **Code** modal. It includes non-form L1 rules and any existing L2 `WorldHandler`.
-2. Edit locally and upload back. Pure additions or identical values merge directly; conflicting overrides prompt you to choose **Apply & Merge** or **Cancel**.
-3. Form-editable L1 fields hydrate back into UI controls; remaining rules and handler summaries appear under **Defined in Code**. Subsequent form edits continue modifying the same draft.
-4. Saving or exporting writes all merged L1 config into `scenario.json` and stores any L2 `WorldHandler` in `world/handler.py`.
-
-### Launching Runs from a Scenario or Case
-
-Saving as a **Scenario** creates a standalone package; saving as a **Case** creates an independent variant under `scenarios/<scenario>/cases/<case>/`. Both use identical package layout, validation, and execution. Duplicate-content warnings alert authors without blocking controlled baselines.
-
-Locally edited packages can be validated with `trulab validate`, managed with `trulab scenario`, and executed with `trulab run` or `trulab batch`. `--scenario` accepts either `<scenario>` or `<scenario>/<case>` directly.
-
-Whether started from Quick Start or the CLI, every new Run writes to `runs/<run_id>/` with standalone offline `artifacts/chat.html` and `artifacts/trace.html`. When reviewing [how a Run ended](03-kernel-design.md#how-a-run-ends), evaluate exit reasons and task outcomes separately.
+- **Forms ↔ Custom Code**: Download `scenario_custom_code.py` from Quick Start's **Code** modal, edit locally, and re-upload. Form-backed keys hydrate right back into UI controls; extra L1 rules and handler summaries stay intact under **Defined in Code**. Saving writes merged L1 config to `scenario.json` and any L2 handler to `world/handler.py`.
+- **Scenarios & Cases**: Save as a standalone **Scenario** or an independent **Case** (`scenarios/<scenario>/cases/<case>/`). Both validate with `trulab validate`, run with `trulab run --scenario <ref>` or `trulab batch`, and output standalone offline `artifacts/chat.html` and `artifacts/trace.html` under `runs/<run_id>/`.
 
 ---
 
-[Previous · 03 Kernel Design](03-kernel-design.md) · [Back to Documentation Index](../README.md) · [Scenarios & Template](../scenarios/README.md)
+[Previous · 03 Kernel Design](03-kernel-design.md) · [Concepts Index](README.md) · [Browse Scenarios](../scenarios/README.md)

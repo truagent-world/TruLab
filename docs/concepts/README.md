@@ -1,21 +1,19 @@
 # Concepts
 
-This section introduces **TruLab itself**: why multi-agent systems need a dedicated environment layer, how the platform is layered, how the kernel schedules and isolates execution, and how scenario packages compile into runnable environments. Reading chapters `01` through `04` in order is recommended.
+Four short chapters explaining **why TruLab exists** and **how it works under the hood**. They read best in order from `01` to `04`.
 
-## Chapters
-
-| Chapter | Document | Focus |
+| # | Chapter | What It Covers |
 | --- | --- | --- |
-| 01 | [Design Philosophy](01-design-philosophy.md) | Controlled experiments for simulation and decision-making; Realism, Reliability, and Scalability |
-| 02 | [Overall Architecture](02-overall-architecture.md) | How the interactive layer, scenario assets, platform kernel, and run artifacts connect via packages and Core IR |
-| 03 | [Kernel Design](03-kernel-design.md) | Three orthogonal primitives, two symmetric pipes, context boundaries, L1/L2 worlds, and Run convergence |
-| 04 | [Scenario Protocol](04-scenario-protocol.md) | Five scenario inputs, deterministic Core IR compilation, and shared packages across Quick Start, Custom Code, and CLI |
+| 01 | [Design Philosophy](01-design-philosophy.md) | Why multi-agent collaboration needs a dedicated environment layer — Realism, Reliability, and Scalability |
+| 02 | [Overall Architecture](02-overall-architecture.md) | How Quick Start, the CLI, Scenario packages, the kernel, and Run artifacts connect |
+| 03 | [Kernel Design](03-kernel-design.md) | Three primitives (`Agent`, `World`, `Task`), two pipes (`WorldGateway`, `Channel`), L1/L2 worlds, and convergence |
+| 04 | [Scenario Protocol](04-scenario-protocol.md) | How scenario packages and inputs compile deterministically into Core IR |
 
-## Next Steps
+## Continue Exploring
 
-- Run your first controlled experiment → [Guide](../guide/README.md)
-- Browse built-in environments and the reference template → [Scenarios](../scenarios/README.md)
-- Look up schema fields, runtime bindings, or token accounting → [Reference](../reference/README.md)
+- Ready to run experiments? → [Guide](../guide/README.md)
+- Want concrete built-in worlds? → [Scenarios](../scenarios/README.md)
+- Need exact schema fields or `usage.json` rules? → [Reference](../reference/README.md)
 
 ---
 

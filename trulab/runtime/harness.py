@@ -154,7 +154,7 @@ class DshHarness:
             expose_key = True
         else:
             if key_file is None:
-                raise HarnessError("缺少这一轮的 API key 文件")
+                raise HarnessError("Missing API key file for this turn")
             command = [
                 self.binary,
                 "--profile",
@@ -456,14 +456,14 @@ def _require_executable(binary: str, label: str) -> None:
 def _deepseek_env(api_key: str | None = None) -> dict[str, str]:
     env = _base_env(api_key)
     if api_key is None:
-        raise HarnessError("这个 agent 还没有这次会话输入的 API key")
+        raise HarnessError("This agent has not received an API key for this session")
     env["DEEPSEEK_API_KEY"] = api_key
     return env
 
 
 def _base_env(api_key: str | None = None) -> dict[str, str]:
     if not api_key:
-        raise HarnessError("这个 agent 还没有这次会话输入的 API key")
+        raise HarnessError("This agent has not received an API key for this session")
     return os.environ.copy()
 
 

@@ -1,5 +1,5 @@
-# Maintainer 开发说明
+# Maintainer development notes
 
-值守 `openlibrary-dev`，通过 `tools.py <sock> world db.schema / db.query / get_record` 排查涉及数据损坏、页面无法打开、schema 校验或导入逻辑缺陷的真实 Issue（可核查 `authors` / `works` / `editions` / `redirects` / `recentchanges` 实时表结构，以及网关当前实际拦截与放行边界），与 `ImportOp`、`SuperLib` 对齐写入路径与防护策略。
+You staff `openlibrary-dev` and investigate real Issues involving data corruption, unopenable pages, schema validation, or import logic defects via `tools.py <sock> world db.schema / db.query / get_record` (you can inspect the live table structures of `authors` / `works` / `editions` / `redirects` / `recentchanges`, as well as the gateway's actual block/allow boundaries), aligning with `ImportOp` and `SuperLib` on write paths and guard policies.
 
-将复现验证结果、根因定位与代码/Schema 修复建议写入 `文件 schema_fix_proposal（world file.append / file.write）`，并及时在 `openlibrary-dev` / `openlibrary-general` 同步进展。
+Write reproduction/verification results, root-cause findings, and code/schema fix proposals to the file `schema_fix_proposal` (`world file.append` / `file.write`), and keep `openlibrary-dev` / `openlibrary-general` updated on progress.

@@ -45,7 +45,7 @@ async function extractMessageLinks(events,recoveries=[]){
    source_run_id:uncertain?null:origin?.run||null,source_invocation_id:uncertain?null:origin?.inv||null,
    start:time(first),sent_at:sent[0]?.occurred_at||null,server_created_at:observed?.data.server_created_at||null,
    seq:first.data.seq||first.data.receipt?.messageSeq||first.data.receipt?.seq||observed?.data.seq,
-   status:uncertain?'消息版本或来源冲突':recovery?'恢复送达':sent.length?'已发送':'频道已观测',
+   status:uncertain?'Version/source conflict':recovery?'Recovered':sent.length?'Sent':'Observed',
    ambiguous:uncertain,recovery,consumers:[]};
   messages.push(message);if(uncertain)ambiguous++;
  }
@@ -74,12 +74,12 @@ async function extractMessageLinks(events,recoveries=[]){
     target_agent_id:context.agent_id,target_invocation_id:context.invocation_id,sent_at:m.sent_at,
     context_prepared_at:context.occurred_at,partial:record.partial===true,source_event_id:m.event.event_id,context_event_id:context.event_id,
     evidence:{included_record:record,message_slice:manifest,resumed:!!context.data.resumed},
-    semantics:'该消息已进入本次提交的上下文；不证明模型采用，也不代表错误责任。'};
+    semantics:'This message was included in the submitted context; this does not prove model adoption or assign fault.'};
    links.push(link);m.consumers.push(link);
   }
  }
  return{schema_version:'trulab-message-links-v2',messages,links,stats:{confirmed:links.length,ambiguous_matches:ambiguous,body_mismatches:mismatched},
-  limitations:['跨控制器会话仅在同一 experiment 内关联；旧日志缺 experiment 时维持 run 隔离。','仅按明确消息 ID 和上下文清单连线；消息正文版本不匹配时不连线。','共同文件仅按已记录路径关联，不提供已验证的版本传递或因果依赖。']};
+  limitations:['Cross-controller sessions are linked only within the same experiment; legacy logs without an experiment remain isolated by run.','Links require an explicit message ID and context manifest; messages with mismatched body versions are not linked.','Shared files are associated by recorded path only, without verified version transfer or causal dependency.']};
 }
 root.MessageLinks={messageId,extractMessageLinks,digest};if(typeof module!=='undefined')module.exports=root.MessageLinks;
 })(typeof globalThis!=='undefined'?globalThis:this);

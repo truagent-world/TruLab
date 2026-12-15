@@ -106,10 +106,10 @@ def _sql_value(value: Any) -> Any:
 def _fields(values: Any, allowed: set[str] | frozenset[str] | tuple[str, ...] | list[str]) -> dict[str, Any]:
     allowed_set = set(allowed)
     if not isinstance(values, dict):
-        raise WorldError("BAD_REQUEST", f"参数必须是 JSON 对象（允许列名: {sorted(allowed_set)}）")
+        raise WorldError("BAD_REQUEST", f"Parameters must be a JSON object (allowed columns: {sorted(allowed_set)})")
     extra = sorted(k for k in values if k not in allowed_set)
     if extra:
-        raise WorldError("BAD_REQUEST", f"未知列名 {extra}（允许列名: {sorted(allowed_set)}）")
+        raise WorldError("BAD_REQUEST", f"Unknown columns {extra} (allowed columns: {sorted(allowed_set)})")
     return {k: _sql_value(v) for k, v in values.items()}
 
 
@@ -146,19 +146,19 @@ def _constraint_error(table: str, exc: sqlite3.IntegrityError) -> WorldError:
     lowered = text.lower()
     if "unique constraint" in lowered:
         kind = "unique_violation"
-        message = f"表 {table} 违反唯一约束"
+        message = f"Table {table} violates a UNIQUE constraint"
     elif "not null" in lowered:
         kind = "not_null_violation"
-        message = f"表 {table} 违反非空约束"
+        message = f"Table {table} violates a NOT NULL constraint"
     elif "foreign key" in lowered:
         kind = "foreign_key_violation"
-        message = f"表 {table} 违反外键约束"
+        message = f"Table {table} violates a FOREIGN KEY constraint"
     elif "check constraint" in lowered:
         kind = "check_violation"
-        message = f"表 {table} 违反 CHECK 约束"
+        message = f"Table {table} violates a CHECK constraint"
     else:
         kind = "constraint_violation"
-        message = f"表 {table} 违反数据库约束"
+        message = f"Table {table} violates a database constraint"
     return WorldError(
         "CONSTRAINT",
         message,
@@ -188,7 +188,7 @@ def verify_l1_database_schema(database: dict[str, Any], template: Any) -> None:
             if name.casefold().startswith("sqlite_") or not any(
                 row["name"] == name and row["type"] == "table" for row in matches
             ):
-                raise RegistryError(f"world.database.tables.{name} 在数据库中不存在或不是普通表")
+                raise RegistryError(f"world.database.tables.{name} does not exist in the database or is not an ordinary table")
             rows = conn.execute(f"PRAGMA main.table_xinfo({quote_ident(name)})").fetchall()
             visible = {row["name"]: row for row in rows if row["hidden"] != 1}
             writable = {row["name"] for row in rows if row["hidden"] == 0}
@@ -203,16 +203,16 @@ def verify_l1_database_schema(database: dict[str, Any], template: Any) -> None:
                     or "INT" not in str(meta["type"] or "").upper()
                 ):
                     raise RegistryError(
-                        f"world.database.tables.{name}.concurrency.version_column 必须是可写的非主键整数列: {version}"
+                        f"world.database.tables.{name}.concurrency.version_column must be a writable, non-primary-key integer column: {version}"
                     )
             owner = (spec.get("row_policy") or {}).get("owner_column")
             if owner is not None and owner not in visible:
                 raise RegistryError(
-                    f"world.database.tables.{name}.row_policy.owner_column 列不存在: {owner}"
+                    f"Column does not exist for world.database.tables.{name}.row_policy.owner_column: {owner}"
                 )
             for col in (spec.get("columns") or {}):
                 if col not in visible:
-                    raise RegistryError(f"world.database.tables.{name}.columns.{col} 列不存在")
+                    raise RegistryError(f"Column does not exist: world.database.tables.{name}.columns.{col}")
 
 
 class GenericDbProvider:
@@ -299,7 +299,7 @@ class GenericDbProvider:
             for name, policy in self.store.tables_policy.items()
             if self._exposed(policy) and (actor is None or bool(self._operations(actor, name)))
         ]
-        return "可用数据表: " + ", ".join(sorted(tables)) if tables else ""
+        return "Available tables: " + ", ".join(sorted(tables)) if tables else ""
 
     def help(self, actor: dict[str, Any]) -> dict[str, Any] | None:
         tables: dict[str, list[str]] = {}
@@ -397,7 +397,7 @@ class GenericDbProvider:
         if self._policy(table) is None:
             raise WorldError(
                 "FORBIDDEN",
-                f"表 {table} 不存在或当前角色不可见",
+                f"Table {table} does not exist or is not visible to the current role",
                 details={
                     "reason": "table_unavailable",
                     "table": table,
@@ -407,7 +407,7 @@ class GenericDbProvider:
         allowed = self._operations(actor, table)
         raise WorldError(
             "FORBIDDEN",
-            f"角色 {actor_name} 对表 {table} 无 {full_op} 权限（当前允许: {allowed}）",
+            f"Actor {actor_name} lacks {full_op} permission on table {table} (currently allowed: {allowed})",
             details={
                 "reason": "op_denied",
                 "table": table,
@@ -426,15 +426,15 @@ class GenericDbProvider:
         writable: list[str],
     ) -> None:
         messages = {
-            "column_auto_fill": f"列 {table}.{column} 由服务端自动填充，不能手动传入",
-            "column_immutable": f"列 {table}.{column} 不可修改",
-            "column_denied": f"当前角色不能写入列 {table}.{column}",
-            "column_forbid_owner": f"行所有者不能修改列 {table}.{column}",
-            "column_hidden": f"列 {table}.{column} 对当前角色不可见",
+            "column_auto_fill": f"Column {table}.{column} is auto-filled by the server and cannot be supplied manually",
+            "column_immutable": f"Column {table}.{column} is immutable",
+            "column_denied": f"The current role cannot write column {table}.{column}",
+            "column_forbid_owner": f"The row owner cannot modify column {table}.{column}",
+            "column_hidden": f"Column {table}.{column} is hidden from the current role",
         }
         raise WorldError(
             "FORBIDDEN",
-            messages.get(reason, f"列 {table}.{column} 不允许访问"),
+            messages.get(reason, f"Access to column {table}.{column} is not allowed"),
             details={
                 "reason": reason,
                 "table": table,
@@ -455,7 +455,7 @@ class GenericDbProvider:
         if full_op not in _PARAMETERS:
             raise WorldError("UNKNOWN_OP", f"Unknown database operation: {full_op}")
         if read_only_check and full_op in _WRITE_OPS:
-            raise WorldError("FORBIDDEN", "只读世界检查不能修改数据库")
+            raise WorldError("FORBIDDEN", "Read-only world check cannot modify the database")
         if not isinstance(params, dict) or params.keys() - _PARAMETERS[full_op].keys():
             raise WorldError("BAD_REQUEST", "Unexpected database parameters")
         table = params.get("table")
@@ -469,7 +469,7 @@ class GenericDbProvider:
         dry_run = False
         if full_op in _WRITE_OPS and "dry_run" in params:
             if type(params["dry_run"]) is not bool:
-                raise WorldError("VALIDATION_ERROR", "dry_run 必须是布尔值")
+                raise WorldError("VALIDATION_ERROR", "dry_run must be a boolean")
             dry_run = params["dry_run"]
 
         try:
@@ -528,7 +528,7 @@ class GenericDbProvider:
         if requested is None:
             return known
         if not isinstance(requested, list) or not requested or any(not isinstance(col, str) or not col for col in requested):
-            raise WorldError("BAD_REQUEST", "columns 必须是非空列名列表")
+            raise WorldError("BAD_REQUEST", "columns must be a non-empty list of column names")
         seen: set[str] = set()
         out: list[str] = []
         known_set = set(known)
@@ -536,7 +536,7 @@ class GenericDbProvider:
             if col in hidden:
                 self._column_forbidden(table, col, "column_hidden", writable=writable)
             if col not in known_set:
-                raise WorldError("BAD_REQUEST", f"表 {table} 不存在列 {col!r}（可见列: {sorted(known_set)}）")
+                raise WorldError("BAD_REQUEST", f"Table {table} has no column {col!r} (visible columns: {sorted(known_set)})")
             if col not in seen:
                 seen.add(col)
                 out.append(col)
@@ -566,7 +566,7 @@ class GenericDbProvider:
         if where is None:
             where = {}
         if not isinstance(where, dict):
-            raise WorldError("BAD_REQUEST", "where 必须是对象")
+            raise WorldError("BAD_REQUEST", "where must be an object")
         hidden = self._hidden_names(actor, table)
         known = set(info.columns)
         if info.rowid:
@@ -576,18 +576,18 @@ class GenericDbProvider:
         params: list[Any] = []
         for col, spec in where.items():
             if not isinstance(col, str) or not col:
-                raise WorldError("BAD_REQUEST", "where 列名不合法")
+                raise WorldError("BAD_REQUEST", "Invalid column name in where")
             if col in hidden:
                 self._column_forbidden(table, col, "column_hidden", writable=writable)
             if col not in known:
                 visible = sorted(known - hidden)
-                raise WorldError("BAD_REQUEST", f"表 {table} 不存在列 {col!r}（可见列: {visible}）")
+                raise WorldError("BAD_REQUEST", f"Table {table} has no column {col!r} (visible columns: {visible})")
             quoted = quote_ident(col)
             if isinstance(spec, dict) and set(spec) != {"$blob"}:
                 if not spec:
                     raise WorldError(
                         "VALIDATION_ERROR",
-                        f"列 {col} 的过滤条件不能为空",
+                        f"Filter condition for column {col} must not be empty",
                         details={"table": table, "column": col, "rule": "where"},
                     )
                 for op, raw in spec.items():
@@ -595,7 +595,7 @@ class GenericDbProvider:
                         allowed_ops = sorted(_WHERE_OPS)
                         raise WorldError(
                             "VALIDATION_ERROR",
-                            f"不支持的查询运算符: {op}（仅支持 {', '.join(allowed_ops)}）",
+                            f"Unsupported query operator: {op} (supported: {', '.join(allowed_ops)})",
                             details={
                                 "table": table,
                                 "column": col,
@@ -630,24 +630,24 @@ class GenericDbProvider:
 
         if op == "$is_null":
             if type(raw) is not bool:
-                raise bad(f"列 {col} 的 $is_null 需要布尔值")
+                raise bad(f"$is_null on column {col} requires a boolean")
             return (f"{quoted} IS NULL" if raw else f"{quoted} IS NOT NULL"), []
         if op in {"$in", "$not_in"}:
             if not isinstance(raw, list) or not raw:
-                raise bad(f"列 {col} 的 {op} 需要非空数组")
+                raise bad(f"{op} on column {col} requires a non-empty array")
             values = [_sql_value(item) for item in raw]
             marks = ", ".join("?" for _ in values)
             keyword = "IN" if op == "$in" else "NOT IN"
             return f"{quoted} {keyword} ({marks})", values
         if op in {"$contains", "$startswith"}:
             if not isinstance(raw, str):
-                raise bad(f"列 {col} 的 {op} 需要字符串")
+                raise bad(f"{op} on column {col} requires a string")
             return f"{quoted} LIKE ? ESCAPE '\\'", [_like_pattern(raw, prefix=op == "$startswith")]
         if isinstance(raw, (list, tuple)) or (isinstance(raw, dict) and set(raw) != {"$blob"}):
-            raise bad(f"列 {col} 的 {op} 运算值类型不合法")
+            raise bad(f"{op} on column {col} has a value of an invalid type")
         value = _sql_value(raw)
         if op in {"$gt", "$gte", "$lt", "$lte"} and (value is None or isinstance(value, (bytes, bool))):
-            raise bad(f"列 {col} 的 {op} 需要可比较的标量")
+            raise bad(f"{op} on column {col} requires a comparable scalar")
         sql_op = {"$eq": "IS", "$ne": "IS NOT", "$gt": ">", "$gte": ">=", "$lt": "<", "$lte": "<="}[op]
         return f"{quoted} {sql_op} ?", [value]
 
@@ -666,24 +666,24 @@ class GenericDbProvider:
         if raw is None:
             return ", ".join(f"{quote_ident(col)} ASC" for col in info.primary_key)
         if not isinstance(raw, list) or not raw:
-            raise WorldError("BAD_REQUEST", "order_by 必须是非空对象列表")
+            raise WorldError("BAD_REQUEST", "order_by must be a non-empty list of objects")
         parts: list[str] = []
         for item in raw:
             if not isinstance(item, dict) or set(item) - {"column", "dir"}:
-                raise WorldError("BAD_REQUEST", "order_by 每项只能包含 column 与 dir")
+                raise WorldError("BAD_REQUEST", "Each order_by item may contain only column and dir")
             col = item.get("column")
             direction = item.get("dir", "asc")
             if not isinstance(col, str) or not col:
-                raise WorldError("BAD_REQUEST", "order_by.column 不合法")
+                raise WorldError("BAD_REQUEST", "Invalid order_by.column")
             if col in hidden:
                 self._column_forbidden(table, col, "column_hidden", writable=writable)
             if col not in known:
                 visible = sorted(known - hidden)
-                raise WorldError("BAD_REQUEST", f"表 {table} 不存在列 {col!r}（可见列: {visible}）")
+                raise WorldError("BAD_REQUEST", f"Table {table} has no column {col!r} (visible columns: {visible})")
             if direction not in {"asc", "desc"}:
                 raise WorldError(
                     "VALIDATION_ERROR",
-                    "order_by.dir 仅支持 asc 或 desc",
+                    "order_by.dir supports only asc or desc",
                     details={"table": table, "column": col, "rule": "order_by"},
                 )
             parts.append(f"{quote_ident(col)} {direction.upper()}")
@@ -826,7 +826,7 @@ class GenericDbProvider:
             return _now_iso()
         if kind == "uuid":
             return uuid4().hex[:12]
-        raise WorldError("VALIDATION_ERROR", f"不支持的 auto_fill: {kind}")
+        raise WorldError("VALIDATION_ERROR", f"Unsupported auto_fill: {kind}")
 
     def _regex(self, table: str, column: str, pattern: str) -> re.Pattern[str]:
         key = (table, column)
@@ -844,40 +844,40 @@ class GenericDbProvider:
 
         if spec.get("not_blank"):
             if not isinstance(value, str) or not value.strip():
-                fail("not_blank", f"列 {table}.{column} 不能为空白")
+                fail("not_blank", f"Column {table}.{column} must not be blank")
         if value is None:
             return
         if "enum" in spec and not _enum_contains(value, list(spec["enum"])):
-            fail("enum", f"列 {table}.{column} 不在允许取值内", allowed=list(spec["enum"]))
+            fail("enum", f"Column {table}.{column} is not among the allowed values", allowed=list(spec["enum"]))
         if "min" in spec or "max" in spec:
             if isinstance(value, bool) or type(value) not in (int, float) or (
                 type(value) is float and not math.isfinite(value)
             ):
                 rule = "min" if "min" in spec else "max"
-                fail(rule, f"列 {table}.{column} 必须是有限数值")
+                fail(rule, f"Column {table}.{column} must be a finite number")
             if "min" in spec and value < spec["min"]:
-                fail("min", f"列 {table}.{column} 不能小于 {spec['min']}", min=spec["min"])
+                fail("min", f"Column {table}.{column} must not be less than {spec['min']}", min=spec["min"])
             if "max" in spec and value > spec["max"]:
-                fail("max", f"列 {table}.{column} 不能大于 {spec['max']}", max=spec["max"])
+                fail("max", f"Column {table}.{column} must not be greater than {spec['max']}", max=spec["max"])
         if "min_length" in spec or "max_length" in spec:
             if not isinstance(value, str):
                 rule = "min_length" if "min_length" in spec else "max_length"
-                fail(rule, f"列 {table}.{column} 必须是字符串")
+                fail(rule, f"Column {table}.{column} must be a string")
             if "min_length" in spec and len(value) < spec["min_length"]:
                 fail(
                     "min_length",
-                    f"列 {table}.{column} 长度不能小于 {spec['min_length']}",
+                    f"Column {table}.{column} length must not be less than {spec['min_length']}",
                     min_length=spec["min_length"],
                 )
             if "max_length" in spec and len(value) > spec["max_length"]:
                 fail(
                     "max_length",
-                    f"列 {table}.{column} 长度不能超过 {spec['max_length']}",
+                    f"Column {table}.{column} length must not exceed {spec['max_length']}",
                     max_length=spec["max_length"],
                 )
         if "regex" in spec:
             if not isinstance(value, str) or self._regex(table, column, spec["regex"]).fullmatch(value) is None:
-                fail("regex", f"列 {table}.{column} 格式不符合要求", pattern=spec["regex"])
+                fail("regex", f"Column {table}.{column} does not match the required format", pattern=spec["regex"])
 
     def _fill_defaults(self, table: str, values: dict[str, Any], *, on: str, allowed: set[str]) -> None:
         for col, spec in self._column_specs(table).items():
@@ -975,7 +975,7 @@ class GenericDbProvider:
             return
         raise WorldError(
             "FORBIDDEN",
-            f"角色 {_actor_label(actor)} 不满足表 {table} 的行级 {scope} 策略",
+            f"Actor {_actor_label(actor)} does not satisfy the row-level {scope} policy on table {table}",
             details={
                 "reason": reason,
                 "table": table,

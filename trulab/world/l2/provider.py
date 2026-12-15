@@ -44,10 +44,10 @@ _REMOVED_BUILTINS = frozenset(
 def _restricted_import(name: str, globals: Any = None, locals: Any = None, fromlist: Any = (), level: int = 0) -> Any:
     """Import hook that allows only the handler allow-list and rejects relative imports."""
     if level != 0:
-        raise ImportError(f"禁止在 world/handler.py 中导入模块: {name}")
+        raise ImportError(f"Importing module {name} is not allowed in world/handler.py")
     module_name = name if isinstance(name, str) else ""
     if not module_name or not (module_name in STRICT_ALLOWED_IMPORTS or world_import_allowed(module_name)):
-        raise ImportError(f"禁止在 world/handler.py 中导入模块: {name}")
+        raise ImportError(f"Importing module {name} is not allowed in world/handler.py")
     return _REAL_IMPORT(name, globals, locals, fromlist, level)
 
 
@@ -88,7 +88,7 @@ class CustomHandlerProvider:
 
     def __init__(self, handler: Any) -> None:
         if not _is_sdk_handler(handler):
-            raise RegistryError("world handler 必须是 trulab.world_sdk.WorldHandler 的实例")
+            raise RegistryError("world handler must be an instance of trulab.world_sdk.WorldHandler")
         self.handler = handler
         self.op_names: tuple[str, ...] = tuple(handler.op_names)
 
@@ -105,7 +105,7 @@ class CustomHandlerProvider:
         mod_name = f"_trulab_world_{uuid4().hex}"
         spec = importlib.util.spec_from_file_location(mod_name, handler_path)
         if spec is None or spec.loader is None:
-            raise RegistryError(f"无法加载 world handler: {handler_path}")
+            raise RegistryError(f"Cannot load world handler: {handler_path}")
         module = importlib.util.module_from_spec(spec)
         module.__dict__["__builtins__"] = dict(_RESTRICTED_BUILTINS)
         sys.modules[mod_name] = module
@@ -117,9 +117,9 @@ class CustomHandlerProvider:
             raise
         subclasses = _handler_subclasses(module)
         if not subclasses:
-            raise RegistryError("world/handler.py 必须定义继承自 trulab.world_sdk.WorldHandler 的子类")
+            raise RegistryError("world/handler.py must define a subclass of trulab.world_sdk.WorldHandler")
         if len(subclasses) > 1:
-            raise RegistryError("world/handler.py 只能定义一个 WorldHandler 子类")
+            raise RegistryError("world/handler.py may define only one WorldHandler subclass")
         handler = subclasses[0](
             store=store,
             files=files,

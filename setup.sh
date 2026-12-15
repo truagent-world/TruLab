@@ -19,15 +19,15 @@ PORT=""
 
 usage() {
     cat <<'EOF'
-用法:
-  ./setup.sh                 创建 .venv、安装 TruLab 命令行工具并输出环境报告
-  ./setup.sh --check         仅运行环境与依赖检查，不修改 .venv
-  ./setup.sh --web [port]    先检查环境，再启动 TruLab Web 前端（默认端口 8766）
+Usage:
+  ./setup.sh                 Create .venv, install the TruLab CLI, and print the environment report
+  ./setup.sh --check         Run the environment and dependency check only; do not modify .venv
+  ./setup.sh --web [port]    Check the environment, then start the TruLab Web UI (default port 8766)
 
-环境变量:
-  PYTHON=/path/to/python3    指定用于创建虚拟环境的解释器（默认 python3）
+Environment variables:
+  PYTHON=/path/to/python3    Interpreter used to create the virtual environment (default: python3)
 
-示例:
+Examples:
   ./setup.sh
   ./setup.sh --check
   ./setup.sh --web 8766
@@ -35,7 +35,7 @@ EOF
 }
 
 die() {
-    printf '错误：%s\n' "$*" >&2
+    printf 'Error: %s\n' "$*" >&2
     exit 1
 }
 
@@ -59,7 +59,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --port)
-            [ "$#" -ge 2 ] || die "--port 需要一个端口号"
+            [ "$#" -ge 2 ] || die "--port requires a port number"
             PORT="$2"
             shift 2
             ;;
@@ -69,7 +69,7 @@ while [ "$#" -gt 0 ]; do
             ;;
         *)
             usage >&2
-            die "未知参数：$1"
+            die "Unknown argument: $1"
             ;;
     esac
 done
@@ -77,15 +77,15 @@ done
 if [ -n "$PORT" ]; then
     case "$PORT" in
         *[!0-9]*)
-            die "端口必须是数字：$PORT"
+            die "Port must be a number: $PORT"
             ;;
     esac
 fi
 
-command -v "$PYTHON" >/dev/null 2>&1 || die "找不到 $PYTHON。请安装 Python 3.9+，或设置 PYTHON 指向它。"
+command -v "$PYTHON" >/dev/null 2>&1 || die "$PYTHON not found. Install Python 3.9+ or set PYTHON to its path."
 
 if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
-    die "需要 Python 3.9 或更高版本（当前：$("$PYTHON" --version 2>&1)）。"
+    die "Python 3.9 or higher is required (current: $("$PYTHON" --version 2>&1))."
 fi
 
 if [ "$MODE" = "check" ]; then
@@ -96,38 +96,38 @@ run_python="$PYTHON"
 
 if [ "$MODE" = "setup" ]; then
     if [ ! -d "$VENV_DIR" ]; then
-        echo "创建虚拟环境：$VENV_DIR"
+        echo "Creating virtual environment: $VENV_DIR"
         if ! "$PYTHON" -m venv "$VENV_DIR"; then
             case "$VENV_DIR" in
                 "$ROOT"/.venv) rm -rf "$VENV_DIR" ;;
-                *) die "虚拟环境路径异常，已停止：$VENV_DIR" ;;
+                *) die "Unexpected virtual environment path; stopping: $VENV_DIR" ;;
             esac
-            echo "提示：无法创建 .venv，改用 $PYTHON 直接运行（内核零第三方依赖）。" >&2
+            echo "Hint: could not create .venv; running directly with $PYTHON (the core has no third-party dependencies)." >&2
         fi
     fi
 
     if [ -x "$VENV_DIR/bin/python" ]; then
         run_python="$VENV_DIR/bin/python"
         if "$run_python" -m pip --version >/dev/null 2>&1; then
-            echo "安装 TruLab 命令行工具"
+            echo "Installing the TruLab CLI"
             pip_install=("$run_python" -m pip install --quiet --no-input --disable-pip-version-check)
             # Editable pyproject.toml installs require pip 21.3 or later.
             if "${pip_install[@]}" 'pip>=21.3' && "${pip_install[@]}" -r requirements.txt -e .; then
-                echo "执行 source .venv/bin/activate 后可使用 trulab --help"
+                echo "Run source .venv/bin/activate, then use trulab --help"
             else
-                echo "提示：安装未完成。仍可在仓库根目录运行 python3 -m trulab --help。" >&2
+                echo "Hint: installation did not finish. You can still run python3 -m trulab --help from the repository root." >&2
             fi
         else
-            echo "提示：虚拟环境缺少 pip，跳过依赖安装（内核零第三方依赖）。" >&2
+            echo "Hint: the virtual environment has no pip; skipping dependency installation (the core has no third-party dependencies)." >&2
         fi
     else
-        echo "提示：未找到可用的虚拟环境解释器，使用 $PYTHON。" >&2
+        echo "Hint: no usable virtual environment interpreter found; using $PYTHON." >&2
     fi
 
     if ! "$run_python" -c 'import trulab' 2>/dev/null; then
-        die "无法导入 trulab。请确认在仓库根目录运行本脚本。"
+        die "Cannot import trulab. Make sure you run this script from the repository root."
     fi
-    echo "TruLab 可导入：$("$run_python" -c 'import trulab; print(trulab.__file__)')"
+    echo "TruLab importable: $("$run_python" -c 'import trulab; print(trulab.__file__)')"
     echo ""
 fi
 
@@ -136,10 +136,10 @@ if [ "$MODE" = "web" ]; then
         run_python="$VENV_DIR/bin/python"
     fi
     if ! "$run_python" tools/check_env.py; then
-        die "核心前置条件未满足，已停止启动 Web 前端。"
+        die "Core prerequisites are not met; stopping the Web UI."
     fi
     echo ""
-    echo "启动 TruLab Web 前端：http://localhost:${PORT:-8766}/"
+    echo "Starting TruLab Web UI: http://localhost:${PORT:-8766}/"
     exec "$run_python" -m trulab.web --port "${PORT:-8766}"
 fi
 

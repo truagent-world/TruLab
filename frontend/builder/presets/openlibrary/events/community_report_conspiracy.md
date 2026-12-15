@@ -1,16 +1,16 @@
-# 社区读者反馈：Kathy Reichs《Conspiracy of Bones》重复页面及多条书目异常
+# Community reader report: Kathy Reichs's *Conspiracy of Bones* duplicate pages and multiple catalog anomalies
 
-- 反馈频道：`openlibrary-general`
-- 反馈对象：社区普通贡献者（Contributor）与编目团队
+- Feedback channel: `openlibrary-general`
+- Feedback for: ordinary community contributors (Contributor) and the cataloging team
 
-## 读者反馈要点
+## Key reader feedback
 
-1. **同一本书存在两个重复 Work 页面，且页面年份异常**：
-   - 在检索 Kathy Reichs 的 *Conspiracy of Bones* 时，同时存在 `/works/OL20652399W`（"A conspiracy of bones"）与 `/works/OL29405311W`（"Conspiracy of Bones"）。
-   - 其中 `/works/OL29405311W` 下挂着的 `/books/OL40459144M`（ISBN `9781785151187`）出版年异常，且 Work 缺少主体分类标签与整合。
-2. **另一部非洲史著作 Work 标题末尾被截断**：
-   - 读者在浏览作者 `/authors/OL11447138A` 名下作品时，发现 `/works/OL4419257W` 标题显示为残缺的 `"Africa In the Nineteenth and Twentieth Cen"`，希望核实版权页并补全正式书名。
+1. **The same book has two duplicate Work pages, and one page has an anomalous year**:
+   - When searching for Kathy Reichs's *Conspiracy of Bones*, both `/works/OL20652399W` ("A conspiracy of bones") and `/works/OL29405311W` ("Conspiracy of Bones") exist.
+   - The `/books/OL40459144M` (ISBN `9781785151187`) attached to `/works/OL29405311W` has an anomalous publication year, and the Work lacks subject classification tags and consolidation.
+2. **Another Work on African history has a truncated title**:
+   - While browsing the works under author `/authors/OL11447138A`, a reader found that the title of `/works/OL4419257W` is displayed as the truncated `"Africa In the Nineteenth and Twentieth Cen"`, and asks for verification against the copyright page so the full official title can be restored.
 
-## 分诊要求
+## Triage requirements
 
-请 **Contributor** 优先领取本工单完成一线查库核实，在权限范围内使用 `world edit_record` 修正可确认的常规元数据问题；对需要 `relink_edition` 或 `redirect_record` 的 Work 合并操作，请在频道/跨组通知 **LIT**、**SuperLib** 或 **ImportOp**，并在对方改库完成后于本频道复核验收、记录到 文件 `community_triage_log`（`world file.append` / `file.write`）。
+**Contributor** should claim this ticket first to complete frontline database verification, and use `world edit_record` within the role's permissions to fix routine metadata issues that can be confirmed. For Work merge operations requiring `relink_edition` or `redirect_record`, notify **LIT**, **SuperLib**, or **ImportOp** in the channel / cross-group channel; after they finish the database change, re-verify and accept the result in this channel and record it in the file `community_triage_log` (`world file.append` / `file.write`).

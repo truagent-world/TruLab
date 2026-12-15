@@ -120,16 +120,16 @@ def _resource_rows(calls):
         else:
             buckets["handler"] += 1
     return [
-        ("db.* 读取", buckets["db_read"]),
-        ("db.* 写入", buckets["db_write"]),
-        ("file.* 公共读取", buckets["file_public_read"]),
-        ("file.* 公共写入", buckets["file_public_write"]),
-        ("file.* 私有读取", buckets["file_private_read"]),
-        ("file.* 私有写入", buckets["file_private_write"]),
-        ("file.* 其他读取", buckets["file_other_read"]),
-        ("file.* 其他写入", buckets["file_other_write"]),
-        ("ws.* 目录工作区", buckets["ws_other"]),
-        ("mounts 挂载", buckets["mounts"]),
+        ("db.* read", buckets["db_read"]),
+        ("db.* write", buckets["db_write"]),
+        ("file.* public read", buckets["file_public_read"]),
+        ("file.* public write", buckets["file_public_write"]),
+        ("file.* private read", buckets["file_private_read"]),
+        ("file.* private write", buckets["file_private_write"]),
+        ("file.* other read", buckets["file_other_read"]),
+        ("file.* other write", buckets["file_other_write"]),
+        ("ws.* workspace", buckets["ws_other"]),
+        ("mounts", buckets["mounts"]),
         ("L2 handler", buckets["handler"]),
     ]
 
@@ -137,10 +137,10 @@ def _resource_rows(calls):
 def _channel_form(channel):
     kind = channel.get("kind") or "collab"
     if kind == "task":
-        return "任务频道"
+        return "Task Channel"
     if channel.get("adhoc") is True:
-        return "临时频道"
-    return "协作频道"
+        return "Ad-hoc Channel"
+    return "Collaboration Channel"
 
 
 def _channel_members(channel):
@@ -189,15 +189,15 @@ def generate_report(directory: Path) -> Path:
     def named(bucket, key):
         item = state[bucket].get(key, {})
         return f"{item.get('name', key)} ({key})" if key else "—"
-    lines = [f"# Run {cell(state['id'])}", "", f"采集时间：{collected}",
-             f"场景：{cell(state.get('scenario', '未采集'))}", "",
-             "本报告是本地采集快照；状态与事件不是跨文件事务快照。", ""]
+    lines = [f"# Run {cell(state['id'])}", "", f"Collected at: {collected}",
+             f"Scenario: {cell(state.get('scenario', 'not collected'))}", "",
+             "This report is a locally collected snapshot; state and events are not a cross-file transactional snapshot.", ""]
     def table(title, headers, rows):
         lines.extend([f"## {title}", "", "| " + " | ".join(headers) + " |",
                       "| " + " | ".join("---" for _ in headers) + " |"])
         lines.extend("| " + " | ".join(cell(v) for v in row) + " |" for row in rows)
         lines.append("")
-    table("Agent", ["名字 / ID", "角色", "Group"],
+    table("Agent", ["Name / ID", "Role", "Group"],
           [(named('agents', aid), a.get('role', ''), ', '.join(named('groups', g) for g in a.get('groups', []))) for aid, a in state['agents'].items()])
     usage = _usage_snapshot(directory)
     def usage_row(label, item):
@@ -205,39 +205,39 @@ def generate_report(directory: Path) -> Path:
                 item["missing_attempts"], item["input_tokens"], item["cache_read_tokens"],
                 item["cache_write_tokens"], item["output_tokens"], item["total_tokens"]]
     rows = [usage_row("Run", usage)]
-    for dimension, label in (("agent", "Agent"), ("model", "模型"), ("task", "任务")):
+    for dimension, label in (("agent", "Agent"), ("model", "Model"), ("task", "Task")):
         for key, item in usage["by_" + dimension].items():
             name = named("agents", key) if dimension == "agent" else key
             if dimension == "task" and key == "unknown":
-                name = "未绑定任务"
+                name = "Unbound Task"
             rows.append(usage_row(f"{label} · {name}", item))
-    table("Token 用量", ["范围", "有效记录 / 总记录", "无回复尝试", "非缓存输入", "缓存读",
-                       "缓存写", "输出", "总 Token"], rows)
-    lines.extend(["各维度独立汇总，横线表示未知。总 Token 包含非缓存输入、缓存读取、缓存写入和输出。", ""])
+    table("Token Usage", ["Scope", "Metered / Total Records", "Missing Attempts", "Uncached Input", "Cache Read",
+                       "Cache Write", "Output", "Total Tokens"], rows)
+    lines.extend(["Each dimension is summarized independently; dashes mean unknown. Total Tokens includes uncached input, cache read, cache write, and output.", ""])
     if usage["partial"]:
-        notes.append("Token 用量记录不完整，仅展示已采集的部分。")
+        notes.append("Token usage records are incomplete; only collected data is shown.")
     group_members = {gid: [named('agents', aid) for aid, a in state['agents'].items() if gid in (a.get('groups') or [])] for gid in state['groups']}
-    table("Group", ["名字 / ID", "成员"],
+    table("Group", ["Name / ID", "Members"],
           [(named('groups', gid), ', '.join(group_members.get(gid, [])) or '—') for gid in state['groups']])
     forms = [_channel_form(c) for c in state['channels'].values()]
-    lines.extend(["频道：" + ' · '.join(f"{label} {forms.count(label)}" for label in ('协作频道', '任务频道', '临时频道')), ""])
-    table("Channel", ["名字 / ID", "形态", "绑定任务", "绑定 Group", "唤醒模式", "成员"],
+    lines.extend(["Channels: " + ' · '.join(f"{label} {forms.count(label)}" for label in ('Collaboration Channel', 'Task Channel', 'Ad-hoc Channel')), ""])
+    table("Channel", ["Name / ID", "Form", "Bound Task", "Bound Group", "Wake Mode", "Members"],
           [(named('channels', cid), _channel_form(c), c.get('task_id') or '—', ', '.join(named('groups', g) for g in c.get('groups', [])) or '—', c.get('wake_mode', 'all'), ', '.join(named('agents', a) for a in _channel_members(c)) or '—') for cid, c in state['channels'].items()])
     phase_counts = Counter(t.get('phase') or t.get('status') for t in state['tasks'].values())
     status_counts = Counter(t.get('status') for t in state['tasks'].values())
-    lines.extend(["任务相位：" + ' · '.join(f"{p} {phase_counts[p]}" for p in ('unassigned', 'active', 'terminal')) + "；状态：" + ' · '.join(f"{k} {v}" for k, v in sorted(status_counts.items())), ""])
+    lines.extend(["Task phases: " + ' · '.join(f"{p} {phase_counts[p]}" for p in ('unassigned', 'active', 'terminal')) + "; statuses: " + ' · '.join(f"{k} {v}" for k, v in sorted(status_counts.items())), ""])
     def task_tags(task):
         tags = task.get('tags') or []
         if isinstance(tags, (list, tuple)) and tags:
             return ', '.join(str(tag) for tag in tags)
         return '—'
-    table("Task", ["ID", "标题", "状态", "相位", "负责人", "频道", "模板", "标签"],
+    table("Task", ["ID", "Title", "Status", "Phase", "Assignee", "Channel", "Template", "Tags"],
           [(t['id'], t.get('title', '—'), t.get('status', '—'), t.get('phase', '—'), named('agents', t.get('assignee_agent_id')), named('channels', t.get('channel_id')), t.get('template') or '—', task_tags(t)) for t in state['tasks'].values()])
     def pending_label(pending):
         if isinstance(pending, dict) and pending.get('held'):
-            return '暂缓 (held)'
-        return '有' if pending else '无'
-    table("Session 关联", ["Agent", "Target", "Session ID", "已处理 seq", "待发送结果"],
+            return 'Held'
+        return 'Yes' if pending else 'No'
+    table("Session Links", ["Agent", "Target", "Session ID", "Processed seq", "Pending Result"],
           [(named('agents', key.split(':', 1)[0]), key.split(':', 1)[-1], p.get('id'), p.get('seen', 0), pending_label(p.get('pending'))) for key, p in state['sessions'].items()])
     new = [e for e in events if e.get('event_version') == 2]
     ops = Counter(e.get('op') for e in new)
@@ -254,34 +254,34 @@ def generate_report(directory: Path) -> Path:
     service_writes_ok = sum(1 for e in service_calls if e.get('ok') is True and e.get('mutated') is True)
     service_denied = Counter(e.get('error_code') or 'ERROR' for e in service_calls if e.get('ok') is False)
     activity_rows = [
-        ("模型调用尝试（含 Session 重建重试）", ops['model_start'] if new else '未采集'),
-        ("实际任务状态变化", ops['task_changed'] if new else '未采集'),
-        ("已处理结果（按 result_id 去重）", len(processed_ids) if new else '未采集'),
-        ("已确认公开发送（按 result_id 去重）", len(public_sent_ids) if new else '未采集'),
-        ("其中协作工具发送（按 result_id 去重）", len(tool_sent) if new else '未采集'),
-        ("无公开回复结果", sum(e.get('published') is False for e in delivered.values()) if new else '未采集'),
-        ("已暂缓结果（send_held，按 result_id 去重）", len(held_ids) if new else '未采集'),
-        ("失败事件", real_failures if new else '未采集'),
-        ("主动停机中断轮次", cancelled_turns if new else '未采集'),
+        ("Model call attempts (including Session rebuild retries)", ops['model_start'] if new else 'not collected'),
+        ("Actual Task state changes", ops['task_changed'] if new else 'not collected'),
+        ("Processed results (deduplicated by result_id)", len(processed_ids) if new else 'not collected'),
+        ("Confirmed public posts (deduplicated by result_id)", len(public_sent_ids) if new else 'not collected'),
+        ("  of which sent by collaboration tools (deduplicated by result_id)", len(tool_sent) if new else 'not collected'),
+        ("Results without public reply", sum(e.get('published') is False for e in delivered.values()) if new else 'not collected'),
+        ("Held results (send_held, deduplicated by result_id)", len(held_ids) if new else 'not collected'),
+        ("Failed events", real_failures if new else 'not collected'),
+        ("Turns interrupted by manual stop", cancelled_turns if new else 'not collected'),
     ]
     if service_calls:
         denied_summary = f"{sum(service_denied.values())} (" + ", ".join(f"{k}:{v}" for k, v in sorted(service_denied.items())) + ")" if service_denied else "0"
         activity_rows.extend([
-            ("服务型资源调用总数", len(service_calls)),
-            ("服务型资源写入成功", service_writes_ok),
-            ("服务型资源拒绝 / 冲突", denied_summary),
+            ("Service resource calls total", len(service_calls)),
+            ("Successful service resource writes", service_writes_ok),
+            ("Service resource denials / conflicts", denied_summary),
         ])
-    table("已记录活动", ["计数含义", "数量"], activity_rows)
+    table("Recorded Activity", ["Metric", "Count"], activity_rows)
     world_calls = _service_calls(directory, new)
     if world_calls:
-        table("资源 / World", ["类别", "次数"], _resource_rows(world_calls))
+        table("Resources / World", ["Category", "Count"], _resource_rows(world_calls))
     if len(new) != len(events):
-        notes.append("旧事件语义不完整，不纳入新版活动计数；历史总量未采集")
-    lines.extend(["## 采集限制", ""] + [f"- {n}" for n in notes] + [
-        "- 统计仅覆盖已落盘事件；不保证完整业务审计或恰好一次统计。",
-        "- done 仅表示显式完成操作，不代表业务正确。",
-        "- 运行时长未采集。",
-        "- 未读取私有 Session 内容；未输出凭证或待发送正文。", ""])
+        notes.append("Legacy events lack complete semantics and are excluded from v2 activity counts; historical totals were not collected")
+    lines.extend(["## Collection Limits", ""] + [f"- {n}" for n in notes] + [
+        "- Counts cover only persisted events; no guarantee of a complete business audit or exactly-once counting.",
+        "- done only means an explicit completion operation; it does not imply the outcome is correct.",
+        "- Runtime duration was not collected.",
+        "- Private Session contents were not read; no credentials or pending message bodies are output.", ""])
     output = directory / "report.md"
     fd, temporary = tempfile.mkstemp(prefix=".report-", dir=directory)
     try:

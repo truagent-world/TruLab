@@ -40,44 +40,44 @@ def _as_list(value: object, label: str) -> list:
     if isinstance(value, tuple):
         value = list(value)
     if not isinstance(value, list):
-        raise RegistryError(f"{label} 必须是列表")
+        raise RegistryError(f"{label} must be a list")
     return value
 
 
 def _ident(value: object, label: str) -> str:
     if not isinstance(value, str) or not _IDENT_RE.fullmatch(value):
-        raise RegistryError(f"{label} 不合法: {value!r}")
+        raise RegistryError(f"{label} is invalid: {value!r}")
     return value
 
 
 def _normalize_agents(raw: object) -> tuple[list[dict], set[str]]:
     items = _as_list(raw, "agents")
     if not items:
-        raise RegistryError("agents 不能为空")
+        raise RegistryError("agents cannot be empty")
     agents: list[dict] = []
     names: list[str] = []
     for item in items:
         if not isinstance(item, dict):
-            raise RegistryError("agent 必须是对象")
+            raise RegistryError("agent must be an object")
         unknown = set(item) - _AGENT_FIELDS
         if unknown:
-            raise RegistryError(f"agent 包含未知字段: {sorted(unknown)}")
-        name = _ident(item.get("name"), "Agent 名称")
+            raise RegistryError(f"agent contains unknown fields: {sorted(unknown)}")
+        name = _ident(item.get("name"), "Agent name")
         base_name = _ident(item.get("base_name", name), "Agent base_name")
         role = item.get("role", "")
         if not isinstance(role, str):
-            raise RegistryError("Agent role 必须是字符串")
+            raise RegistryError("Agent role must be a string")
         memberships = item.get("groups", [])
         if not isinstance(memberships, list):
-            raise RegistryError(f"Agent {name} 的 groups 必须是列表")
+            raise RegistryError(f"Agent {name} groups must be a list")
         groups: list[str] = []
         for group_name in memberships:
-            checked = _ident(group_name, "Group 名称")
+            checked = _ident(group_name, "Group name")
             if checked not in groups:
                 groups.append(checked)
         agent = {"name": name, "base_name": base_name, "role": role, "groups": groups}
         if not isinstance(item.get("enabled", True), bool):
-            raise RegistryError("Agent enabled 必须是布尔值")
+            raise RegistryError("Agent enabled must be a boolean")
         if item.get("enabled") is False:
             agent["enabled"] = False
         agents.append(agent)
@@ -89,7 +89,7 @@ def _normalize_groups(raw: object, agents: list[dict], agent_names: set[str]) ->
     declared = [] if raw is None else _as_list(raw, "groups")
     ordered: list[str] = []
     for name in declared:
-        checked = _ident(name, "Group 名称")
+        checked = _ident(name, "Group name")
         if checked not in ordered:
             ordered.append(checked)
     for agent in agents:
@@ -98,7 +98,7 @@ def _normalize_groups(raw: object, agents: list[dict], agent_names: set[str]) ->
                 ordered.append(group_name)
     collided = sorted(set(ordered) & set(agent_names))
     if collided:
-        raise RegistryError("Group 与 Agent 名称冲突: %s" % ", ".join(collided))
+        raise RegistryError("Group name conflicts with an Agent name: %s" % ", ".join(collided))
     return ordered, set(ordered)
 
 
@@ -107,18 +107,18 @@ def _normalize_channels(raw: object, groups: set[str], agent_names: set[str]) ->
     seen: list[str] = []
     for item in _as_list([] if raw is None else raw, "channels"):
         if not isinstance(item, dict):
-            raise RegistryError("Channel 必须是对象")
+            raise RegistryError("Channel must be an object")
         if "task_id" in item and item["task_id"] is not None:
-            raise RegistryError("Core IR channels 只收录协作频道（task_id 必须为 null）")
+            raise RegistryError("Core IR channels include only Collaboration Channels (task_id must be null)")
         unknown = set(item) - _CHANNEL_FIELDS
         if unknown:
-            raise RegistryError(f"Channel 包含未知字段: {sorted(unknown)}")
-        name = _ident(item.get("name"), "Channel 名称")
+            raise RegistryError(f"Channel contains unknown fields: {sorted(unknown)}")
+        name = _ident(item.get("name"), "Channel name")
         if name in seen:
-            raise RegistryError(f"Channel 名称重复: {name}")
+            raise RegistryError(f"Duplicate Channel name: {name}")
         wake_mode = item.get("wake_mode", "all")
         if wake_mode not in WAKE_MODES:
-            raise RegistryError(f"Channel wake_mode 仅支持 {sorted(WAKE_MODES)}")
+            raise RegistryError(f"Channel wake_mode supports only {sorted(WAKE_MODES)}")
         members = normalize_selectors(
             item.get("members"),
             groups=groups,
@@ -130,7 +130,7 @@ def _normalize_channels(raw: object, groups: set[str], agent_names: set[str]) ->
         if "description" in item:
             description = item["description"]
             if not isinstance(description, str):
-                raise RegistryError(f"Channel {name} 的 description 必须是字符串")
+                raise RegistryError(f"Channel {name} description must be a string")
             channel["description"] = description
         channels.append(channel)
         seen.append(name)
@@ -141,13 +141,13 @@ def _normalize_warnings(raw: object) -> list[dict]:
     warnings: list[dict] = []
     for item in _as_list([] if raw is None else raw, "warnings"):
         if not isinstance(item, dict):
-            raise RegistryError("warning 必须是对象")
+            raise RegistryError("warning must be an object")
         code = item.get("code")
         message = item.get("message")
         if not isinstance(code, str) or not code.strip():
-            raise RegistryError("warning.code 必须是非空字符串")
+            raise RegistryError("warning.code must be a non-empty string")
         if not isinstance(message, str) or not message.strip():
-            raise RegistryError("warning.message 必须是非空字符串")
+            raise RegistryError("warning.message must be a non-empty string")
         warnings.append(copy.deepcopy(item))
     return warnings
 
@@ -156,7 +156,7 @@ def _normalize_events(raw: object) -> list[dict]:
     events: list[dict] = []
     for item in _as_list([] if raw is None else raw, "events"):
         if not isinstance(item, dict):
-            raise RegistryError("event 必须是对象")
+            raise RegistryError("event must be an object")
         events.append(copy.deepcopy(item))
     return events
 
@@ -177,17 +177,17 @@ def _canonicalize(
     warnings: object,
 ) -> dict:
     if schema_version != SCHEMA_VERSION:
-        raise RegistryError(f"schema_version 必须是 {SCHEMA_VERSION!r}")
+        raise RegistryError(f"schema_version must be {SCHEMA_VERSION!r}")
     if not isinstance(briefing, str):
-        raise RegistryError("briefing 必须是字符串")
+        raise RegistryError("briefing must be a string")
     if not isinstance(adhoc_channels, str) or adhoc_channels not in ADHOC_CHANNEL_MODES:
-        raise RegistryError("adhoc_channels 仅支持 off、shared_peers、any")
+        raise RegistryError("adhoc_channels supports only off, shared_peers, any")
     if world is None:
         world_value = None
     elif isinstance(world, dict):
         world_value = copy.deepcopy(world)
     else:
-        raise RegistryError("world 必须是对象或 null")
+        raise RegistryError("world must be an object or null")
 
     agent_rows, agent_names = _normalize_agents(agents)
     group_rows, group_names = _normalize_groups(groups, agent_rows, agent_names)
@@ -199,7 +199,7 @@ def _canonicalize(
         has_world=world_value is not None,
     )
     if machine.get("member_policy") not in MEMBER_POLICIES:
-        raise RegistryError("task_machine.member_policy 不在 Core IR 允许范围内")
+        raise RegistryError("task_machine.member_policy is not allowed in Core IR")
     templates = copy.deepcopy(task_templates if task_templates is not None else {})
     validate_template_definitions(templates, groups=group_names, agent_names=agent_names)
     task_rows = []
@@ -282,14 +282,14 @@ class CoreIR:
     @classmethod
     def from_dict(cls, data: dict) -> "CoreIR":
         if not isinstance(data, dict):
-            raise RegistryError("Core IR 必须是对象")
+            raise RegistryError("Core IR must be an object")
         unknown = set(data) - _TOP_FIELDS
         if unknown:
-            raise RegistryError(f"Core IR 包含未知字段: {sorted(unknown)}")
+            raise RegistryError(f"Core IR contains unknown fields: {sorted(unknown)}")
         if "schema_version" not in data:
-            raise RegistryError("Core IR 缺少 schema_version")
+            raise RegistryError("Core IR is missing schema_version")
         if "agents" not in data:
-            raise RegistryError("Core IR 缺少 agents")
+            raise RegistryError("Core IR is missing agents")
         return cls(
             schema_version=data["schema_version"],
             briefing=data.get("briefing", ""),

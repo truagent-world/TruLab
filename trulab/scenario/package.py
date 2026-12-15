@@ -53,7 +53,7 @@ def read_input_json(source: Path, label: str, *, private_outside_home=False):
     """Read a bounded JSON file, opening every path component without following links."""
     path = Path(source).absolute()
     if ".." in path.parts or not path.name:
-        raise RegistryError(f"{label} 不允许路径穿越")
+        raise RegistryError(f"{label} must not contain path traversal")
     limit = 1024 * 1024
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
     try:
@@ -71,32 +71,32 @@ def read_input_json(source: Path, label: str, *, private_outside_home=False):
             with os.fdopen(fd, "rb") as stream:
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-                    raise RegistryError(f"{label} 必须是最多 1 MiB 的普通文件")
+                    raise RegistryError(f"{label} must be a regular file of at most 1 MiB")
                 if private_outside_home and not under_operator_home(path):
                     private_file = info.st_uid == os.getuid() and not info.st_mode & 0o077
                     if not (private_file or (private_parent and info.st_nlink == 1)):
-                        raise RegistryError(f"{label} 位于家目录外时，原件须仅操作者可读")
+                        raise RegistryError(f"{label} is outside the home directory; the original file must be readable only by the operator")
                 raw = stream.read(limit + 1)
         finally:
             os.close(parent)
         if len(raw) > limit:
-            raise RegistryError(f"{label} 不能超过 1 MiB")
+            raise RegistryError(f"{label} must not exceed 1 MiB")
         return json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
-        raise RegistryError(f"{label} 无法读取或不是有效 UTF-8 JSON") from exc
+        raise RegistryError(f"Cannot read {label} or it is not valid UTF-8 JSON") from exc
 
 
 def safe_path(value: str) -> PurePosixPath:
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value or ":" in value or len(value) > 1024:
-        raise RegistryError("文件路径必须是包内的相对 POSIX 路径")
+        raise RegistryError("File path must be a relative POSIX path inside the package")
     parts = value.split("/")
     if any(p in ("", ".", "..") or (p.startswith(".") and p != ".keep") for p in parts):
-        raise RegistryError("不允许绝对路径、隐藏文件或路径穿越: " + value)
+        raise RegistryError("Absolute paths, hidden files, and path traversal are not allowed: " + value)
     path = PurePosixPath(value)
     if path.is_absolute() or path.as_posix() != value:
-        raise RegistryError("不规范的包内路径: " + value)
+        raise RegistryError("Non-canonical package path: " + value)
     if path.name.lower() in FORBIDDEN_NAMES:
-        raise RegistryError("不允许上传凭据或运行态文件: " + value)
+        raise RegistryError("Uploading credentials or runtime files is not allowed: " + value)
     return path
 
 
@@ -109,65 +109,65 @@ def _allowed_top_file(name: str) -> bool:
 def _reject_legacy_top(name: str) -> None:
     if name in _LEGACY_TOP:
         raise RegistryError(
-            "v3 不再支持顶层 public/、channels/、sources/ 目录；"
-            "请将公共文档、私有文档和工作区放在 world/ 下"
+            "v3 no longer supports top-level public/, channels/, or sources/ directories; "
+            "place public documents, private documents, and workspaces under world/"
         )
 
 
 def load_manifest(template: Path) -> dict:
     path = template / "scenario.json"
     if not path.is_file():
-        raise RegistryError("场景包根目录缺少 scenario.json")
+        raise RegistryError("Scenario package root is missing scenario.json")
     if path.is_symlink():
-        raise RegistryError("场景包不允许符号链接")
+        raise RegistryError("Scenario package must not contain symbolic links")
     if path.stat().st_size > 1024 * 1024:
-        raise RegistryError("场景清单不能超过 1 MiB")
+        raise RegistryError("Scenario manifest must not exceed 1 MiB")
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, UnicodeError) as exc:
-        raise RegistryError("场景清单不是有效 UTF-8 JSON") from exc
+        raise RegistryError("Scenario manifest is not valid UTF-8 JSON") from exc
     if not isinstance(manifest, dict):
-        raise RegistryError("场景清单必须是 JSON 对象")
+        raise RegistryError("Scenario manifest must be a JSON object")
     if "outputs" in manifest:
-        raise RegistryError("v3 不再支持顶层 outputs；请将产物放入 world/ 下的文档或工作区")
+        raise RegistryError("v3 no longer supports top-level outputs; place artifacts in documents or workspaces under world/")
     if set(manifest) - _MANIFEST_KEYS:
-        raise RegistryError("场景清单存在未知字段")
+        raise RegistryError("Scenario manifest has unknown fields")
     version = manifest.get("schema_version")
     if version != SCHEMA_VERSION:
         raise RegistryError(
-            '场景包 schema_version 必须是 "3.0"（v3）。v2（"2.0"）已不再支持，收到 %r' % (version,)
+            'Scenario package schema_version must be "3.0" (v3). v2 ("2.0") is no longer supported; got %r' % (version,)
         )
     if not isinstance(manifest.get("id"), str) or not _ID_RE.fullmatch(manifest["id"]):
-        raise RegistryError("场景 id 必须为 1–40 位小写字母、数字、下划线或短横线，以字母开头")
+        raise RegistryError("Scenario id must be 1–40 lowercase letters, digits, underscores, or hyphens, starting with a letter")
     if not isinstance(manifest.get("version"), str) or not _VERSION_RE.fullmatch(manifest["version"]):
-        raise RegistryError("version 必须为 major.minor.patch，每段 0–999")
+        raise RegistryError("version must be major.minor.patch with each part in 0–999")
     for key in ("title", "description", "license"):
         if not isinstance(manifest.get(key), str) or not manifest[key].strip():
-            raise RegistryError(f"{key} 必须是非空文本")
+            raise RegistryError(f"{key} must be non-empty text")
     config = manifest.get("config")
     if not isinstance(config, dict):
-        raise RegistryError("config 必须是对象")
+        raise RegistryError("config must be an object")
     if "groups" in config:
         raise RegistryError(
-            "v3 不再支持 config.groups（D3.1）；Group 由 agents[].groups 与 count > 1 的同质池自动衍生"
+            "v3 no longer supports config.groups (D3.1); Groups are derived automatically from agents[].groups and homogeneous pools with count > 1"
         )
     if "workflow" in config:
-        raise RegistryError("v3 不再支持 config.workflow（D3.3）；请只声明 task_machine")
+        raise RegistryError("v3 no longer supports config.workflow (D3.3); declare only task_machine")
     unknown = set(config) - ALLOWED_CONFIG_KEYS
     if unknown:
-        raise RegistryError("config 存在未知字段: " + ", ".join(sorted(unknown)))
+        raise RegistryError("config has unknown fields: " + ", ".join(sorted(unknown)))
     for key in ("agents", "channels", "tasks", "events"):
         if not isinstance(config.get(key, []), list):
-            raise RegistryError(f"config.{key} 必须是列表")
+            raise RegistryError(f"config.{key} must be a list")
     for key in ("world", "task_machine", "task_templates"):
         if key in config and not isinstance(config[key], dict):
-            raise RegistryError(f"config.{key} 必须是对象")
+            raise RegistryError(f"config.{key} must be an object")
     if "briefing" in config and not isinstance(config["briefing"], str):
-        raise RegistryError("briefing 必须是字符串")
+        raise RegistryError("briefing must be a string")
     if "default_channel" in config and not isinstance(config["default_channel"], bool):
-        raise RegistryError("default_channel 必须是布尔值")
+        raise RegistryError("default_channel must be a boolean")
     if "adhoc_channels" in config and not isinstance(config["adhoc_channels"], str):
-        raise RegistryError("adhoc_channels 必须是字符串")
+        raise RegistryError("adhoc_channels must be a string")
     return manifest
 
 
@@ -176,7 +176,7 @@ def _check_top_level(template: Path, *, allow_cases_dir: bool = True) -> None:
         if entry.name in {"__pycache__", ".DS_Store"} or entry.name.endswith(".pyc"):
             continue
         if entry.is_symlink():
-            raise RegistryError("场景包不允许符号链接")
+            raise RegistryError("Scenario package must not contain symbolic links")
         _reject_legacy_top(entry.name)
         if entry.is_dir():
             if entry.name == "cases":
@@ -185,18 +185,18 @@ def _check_top_level(template: Path, *, allow_cases_dir: bool = True) -> None:
                 raise RegistryError("Nested cases/ inside a Case is not allowed.")
             if entry.name not in _ALLOWED_TOP_DIRS:
                 raise RegistryError(
-                    f"场景包不允许顶层目录 {entry.name}/；"
-                    "允许 world/、events/、cases/，以及开发用的 scripts/、reports/、tests/"
+                    f"Scenario package does not allow top-level directory {entry.name}/; "
+                    "allowed: world/, events/, cases/, and development directories scripts/, reports/, tests/"
                 )
             continue
         if entry.is_file():
             if not _allowed_top_file(entry.name):
                 raise RegistryError(
-                    f"场景包不允许顶层文件 {entry.name}；"
-                    "允许 scenario.json、README.md 与 LICENSE*"
+                    f"Scenario package does not allow top-level file {entry.name}; "
+                    "allowed: scenario.json, README.md, and LICENSE*"
                 )
             continue
-        raise RegistryError("场景包不允许特殊文件")
+        raise RegistryError("Scenario package must not contain special files")
 
 
 def validate_package(template: Path, *, allow_cases_dir: bool = True) -> dict:
@@ -209,9 +209,9 @@ def validate_package(template: Path, *, allow_cases_dir: bool = True) -> dict:
     """
     template = Path(template)
     if template.is_symlink():
-        raise RegistryError("场景包不允许符号链接")
+        raise RegistryError("Scenario package must not contain symbolic links")
     if not template.is_dir():
-        raise RegistryError("场景包必须是目录")
+        raise RegistryError("Scenario package must be a directory")
     manifest = load_manifest(template)
     _check_top_level(template, allow_cases_dir=allow_cases_dir)
 
@@ -222,30 +222,30 @@ def validate_package(template: Path, *, allow_cases_dir: bool = True) -> dict:
         if allow_cases_dir and rel.parts and rel.parts[0] == "cases":
             continue
         if path.is_symlink():
-            raise RegistryError("场景包不允许符号链接")
+            raise RegistryError("Scenario package must not contain symbolic links")
         if "__pycache__" in rel.parts or path.suffix == ".pyc" or path.name == ".DS_Store":
             continue
         safe_path(rel.as_posix())
         if not path.is_dir() and not path.is_file():
-            raise RegistryError("场景包不允许特殊文件")
+            raise RegistryError("Scenario package must not contain special files")
         if path.is_file() and rel.as_posix() != "scenario.json":
             file_count += 1
             total += path.stat().st_size
             if file_count > MAX_FILES or total > MAX_BYTES:
-                raise RegistryError("场景文件数量或总大小超过上限")
+                raise RegistryError("Scenario file count or total size exceeds the limit")
 
     config = manifest["config"]
     templates = config.get("task_templates", {})
     validate_template_definitions(templates)
     agents = config.get("agents", [])
     if not agents:
-        raise RegistryError("场景包至少需要一个 Agent")
+        raise RegistryError("Scenario package requires at least one Agent")
     if len(config.get("channels", [])) > 64 or len(config.get("tasks", [])) > 256 or len(config.get("events", [])) > 256:
-        raise RegistryError("场景超过 v3 Channel/Task/Event 数量限制")
+        raise RegistryError("Scenario exceeds v3 Channel/Task/Event count limits")
     names = []
     for agent in agents:
         if not isinstance(agent, dict):
-            raise RegistryError("Agent 字段不合法")
+            raise RegistryError("Invalid Agent fields")
         names.append(agent.get("name"))
         for group_name in agent.get("groups", []) if isinstance(agent.get("groups", []), list) else []:
             names.append(group_name)
@@ -253,17 +253,17 @@ def validate_package(template: Path, *, allow_cases_dir: bool = True) -> dict:
         if isinstance(channel, dict):
             names.append(channel.get("name"))
     if any(not isinstance(value, str) or not _NAME_RE.fullmatch(value) for value in names):
-        raise RegistryError("Group/Agent/Channel 名称必须为 1–32 位字母、数字、下划线或短横线，以字母开头")
+        raise RegistryError("Group/Agent/Channel names must be 1–32 letters, digits, underscores, or hyphens, starting with a letter")
     for agent in agents:
         role = agent.get("role", "")
         if isinstance(role, str) and len(role.encode()) > 4096:
-            raise RegistryError("单个 Agent 角色说明不能超过 4 KiB")
+            raise RegistryError("An Agent role description must not exceed 4 KiB")
     for declaration in config.get("tasks", []):
         task = expand_task(declaration, templates)
         for field, limit in TEXT_LIMITS.items():
             value = task.get(field)
             if isinstance(value, str) and len(value.encode()) > limit:
-                raise RegistryError(f"Task {field} 不能超过 {limit} 字节")
+                raise RegistryError(f"Task {field} must not exceed {limit} bytes")
     return manifest
 
 

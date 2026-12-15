@@ -35,7 +35,7 @@ def _lsof_path() -> str:
     for candidate in ("/usr/sbin/lsof", "/usr/bin/lsof"):
         if Path(candidate).is_file():
             return candidate
-    raise RaftError("找不到 lsof")
+    raise RaftError("lsof not found")
 
 
 def local_server_generation(port: int = 13051) -> str:
@@ -47,7 +47,7 @@ def local_server_generation(port: int = 13051) -> str:
     )
     pids = sorted({line.strip() for line in listed.stdout.splitlines() if line.strip()})
     if not pids:
-        raise RaftError("本机 Raft server 没有在监听")
+        raise RaftError("Local Raft server is not listening")
     stamps = []
     for pid in pids:
         started = subprocess.run(
@@ -60,7 +60,7 @@ def local_server_generation(port: int = 13051) -> str:
         if stamp:
             stamps.append(f"{pid}:{stamp}")
     if not stamps:
-        raise RaftError("读不到 Raft server 的启动时间")
+        raise RaftError("Cannot read Raft server start time")
     return "|".join(stamps)
 
 
@@ -88,9 +88,9 @@ def _loop(
     non_interactive: bool = False,
 ) -> str:
     if duration is not None and duration <= 0:
-        raise ValueError("duration 必须大于 0")
+        raise ValueError("duration must be greater than 0")
     if idle_timeout is not None and idle_timeout <= 0:
-        raise ValueError("idle_timeout 必须大于 0")
+        raise ValueError("idle_timeout must be greater than 0")
     reader = sys.stdin if stdin is None else stdin
     writer = sys.stdout if stdout is None else stdout
     headless = duration is not None or idle_timeout is not None or non_interactive
@@ -103,19 +103,19 @@ def _loop(
             writer.write(HELP)
         names = " ".join(str(agent.get("name")) for agent in session.agents)
         if names:
-            writer.write("服务器上的 agent: " + names + "\n")
+            writer.write("Agents on the server: " + names + "\n")
         else:
-            writer.write("服务器上还没有 agent 和需要使用的频道。用 create 建频道，用 agent <名字> dsh 创建 agent 并输入 API key。\n")
+            writer.write("No Agents or channels on the server yet. Use create to make a channel, and agent <name> dsh to create an Agent and enter its API key.\n")
         if interactive:
-            writer.write("自动回复默认打开。别人的新消息会直接进入每个相关 agent 的引导思考，由它自己决定发不发。\n")
+            writer.write("Auto-reply is on by default. New messages from others go straight into each relevant Agent's guided thinking, and it decides whether to reply.\n")
         else:
             if idle_timeout is not None:
-                suffix = f"（自然收敛退出阈值 {idle_timeout:.1f}s" + (f"，上限 {duration:.1f}s" if duration is not None else "") + "）"
+                suffix = f" (convergence exit threshold {idle_timeout:.1f}s" + (f", limit {duration:.1f}s" if duration is not None else "") + ")"
             elif duration is not None:
-                suffix = f"（计划运行 {duration:.1f}s）"
+                suffix = f" (planned runtime {duration:.1f}s)"
             else:
-                suffix = "（按 Ctrl+C 停止）"
-            writer.write(f"已进入非交互自动调度模式{suffix}。\n")
+                suffix = " (press Ctrl+C to stop)"
+            writer.write(f"Entered non-interactive auto-scheduling mode{suffix}.\n")
         admin_note = session.prepare_admin()
         if admin_note:
             writer.write(admin_note + "\n")
@@ -180,7 +180,7 @@ def _loop(
                                 "elapsed_seconds": getattr(session, "_schedule_elapsed", None),
                                 "tasks": status_counts,
                             })
-                        writer.write(f"实验已自然收敛并安全退出（空闲静默 {idle_timeout:.1f}s，任务统计：{status_counts}）。\n")
+                        writer.write(f"Experiment converged and exited cleanly (idle for {idle_timeout:.1f}s; task counts: {status_counts}).\n")
             except KeyboardInterrupt:
                 reason = "manual_stop"
                 writer.write("\n")
@@ -271,24 +271,24 @@ def _watch(session, writer, stop: threading.Event, show_prompt: bool = True) -> 
         writer.flush()
 
 HELP = """
-Run 命令:
-  group <名字>                           创建纯角色标签 Group
-  agent <名字> dsh                       创建 Run Agent（模型 key 仅保存在本机）
-  key <agent>                            绑定/更新已有 Agent 的本机模型 key
-  create <频道> [group...]               创建协作频道，可绑定多个 Group
+Run commands:
+  group <name>                           Create a role-label Group
+  agent <name> dsh                       Create a Run Agent (model keys stay local)
+  key <agent>                            Bind/update a local model key for an existing Agent
+  create <channel> [group...]            Create a Collaboration Channel bound to one or more Groups
   join <agent> <group> / leave <agent> <group>
-  allow <agent> / deny <agent>           当前频道的显式成员
+  allow <agent> / deny <agent>           Explicit members of the current channel
   channels / groups / agents / who
-  use <频道名或ID>
-  task create "标题" "说明" (--assignee <Agent> | --eligible <选择器>)
-  tasks                                 全局任务板
-  task schema [agent]                   查看当前 Task 状态机定义
-  task transition <K-ID> <动作> <agent>
-  task retry <创建请求 ID>               恢复中断的创建
-  send <文本> / log / run / auto on|off
-  flush <agent> <target-id>              明确发送已保存结果（即使期间有新消息）
+  use <channel name or ID>
+  task create "title" "instruction" (--assignee <Agent> | --eligible <selector>)
+  tasks                                  Global Task board
+  task schema [agent]                    Show the current Task state machine definition
+  task transition <K-ID> <action> <agent>
+  task retry <create request ID>         Resume an interrupted create
+  send <text> / log / run / auto on|off
+  flush <agent> <target-id>              Explicitly send a saved result even if new messages arrived
   env / events
-  quit                                  保留 Run、文件和私有 Session
+  quit                                  Keep the Run, files, and private Sessions
 """
 
 
@@ -310,16 +310,16 @@ def execute_command(controller, line):
             if cmd == "group" and len(args) == 1:
                 return controller.create_group(args[0])
             if cmd == "agent" and len(args) == 2 and args[1] == "dsh":
-                key = normalize_api_key(controller._prompt_secret("请输入模型 API key（不会回显）: "))
+                key = normalize_api_key(controller._prompt_secret("Model API key (hidden): "))
                 return controller.create_agent(args[0], api_key=key)
             if cmd == "key" and len(args) == 1:
                 aid = controller._named("agents", args[0])
-                controller.bind_key(aid, normalize_api_key(controller._prompt_secret("请输入模型 API key（不会回显）: ")))
-                return "模型 key 已绑定在本机"
+                controller.bind_key(aid, normalize_api_key(controller._prompt_secret("Model API key (hidden): ")))
+                return "Model key bound locally"
             if cmd == "create" and args:
                 group_ids = [controller._named("groups", g) for g in args[1:]]
                 controller.current = controller.create_channel(args[0], groups=group_ids)
-                return f"当前 Channel: {controller.current}"
+                return f"Current Channel: {controller.current}"
             if cmd in {"agents", "groups", "channels"}:
                 return json.dumps(controller.registry.read()[cmd], ensure_ascii=False, indent=2)
             if cmd == "events":
@@ -327,7 +327,7 @@ def execute_command(controller, line):
             if cmd in {"join", "leave"} and len(args) == 2:
                 aid, gid = controller._named("agents", args[0]), controller._named("groups", args[1])
                 (controller.join_group if cmd == "join" else controller.leave_group)(aid, gid)
-                return "成员已同步"
+                return "Membership synced"
             if cmd == "use" and len(args) == 1:
                 try:
                     tid = controller._named("channels", args[0])
@@ -335,7 +335,7 @@ def execute_command(controller, line):
                     tid = args[0]
                 info, _cid = controller.target(tid)
                 controller.current = info["id"]
-                return f"当前目标: {info['id']} ({info.get('kind') or 'collab'})"
+                return f"Current target: {info['id']} ({info.get('kind') or 'collab'})"
             if cmd == "tasks":
                 return controller.board()
             if cmd == "env":
@@ -346,12 +346,12 @@ def execute_command(controller, line):
                 except Exception:
                     gateway = getattr(controller, "world", None)
                 if gateway is None:
-                    summary = "（未启用）"
+                    summary = "(disabled)"
                 else:
                     try:
-                        summary = gateway.prompt_summary(controller._actor_for(None, is_system=True)) or "已启用"
+                        summary = gateway.prompt_summary(controller._actor_for(None, is_system=True)) or "enabled"
                     except Exception:
-                        summary = "已启用"
+                        summary = "enabled"
                 return f"sandboxes: {sandboxes}\nworld: {summary}"
             if cmd == "task" and args and args[0] == "retry" and len(args) == 2:
                 op = controller.registry.read()["operations"][args[1]]
@@ -381,17 +381,17 @@ def execute_command(controller, line):
                         index += 2
                         continue
                     if token.startswith("--"):
-                        raise RegistryError(f"无法识别的 task create 参数: {token}")
+                        raise RegistryError(f"Unrecognized task create argument: {token}")
                     if assignee is not None or eligible:
-                        raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+                        raise RegistryError("Task cannot specify both assignee and eligible")
                     assignee = controller._named("agents", token)
                     index += 1
                 if assignee and eligible:
-                    raise RegistryError("Task 不能同时指定 assignee 与 eligible")
+                    raise RegistryError("Task cannot specify both assignee and eligible")
                 if not assignee and not eligible:
-                    raise RegistryError("Task 必须指定 assignee 或 eligible")
+                    raise RegistryError("Task must specify assignee or eligible")
                 rid = str(uuid4())
-                controller._note(f"Task 创建请求: {rid}（失败时 task retry {rid}）")
+                controller._note(f"Task create request: {rid} (on failure, run task retry {rid})")
                 return str(controller.tasks.create(
                     title,
                     instruction,
@@ -401,20 +401,20 @@ def execute_command(controller, line):
                 ))
             if cmd == "auto" and args in (["on"], ["off"]):
                 controller.auto_run = args[0] == "on"
-                return "自动调度已" + ("开启" if controller.auto_run else "关闭")
+                return "Auto-scheduling " + ("enabled" if controller.auto_run else "disabled")
             if cmd == "run":
                 controller._spawn_thinkers(force=True)
-                return "已检查待处理消息；结果会异步显示"
+                return "Checked pending messages; results appear asynchronously"
             if cmd == "flush" and len(args) == 2:
                 aid = controller._named("agents", args[0])
                 target, _ = controller.target(args[1])
                 if target.get("archived"):
-                    raise RegistryError("目标已归档，只读")
+                    raise RegistryError("Target is archived and read-only")
                 pending = controller.registry.progress(aid, target["id"]).get("pending")
                 if not pending:
-                    return "没有待发送结果"
+                    return "No saved result to send"
                 controller._deliver(aid, target, pending, continue_anyway=True)
-                return "保存的结果已发送；新消息仍会在下一轮处理"
+                return "Saved result sent; new messages will still be processed next turn"
             if cmd == "task" and args and args[0] == "schema" and len(args) in {1, 2}:
                 state = controller.registry.read()
                 actor = controller._actor_for(controller._named("agents", args[1]) if len(args) == 2 else None, state, is_system=(len(args) == 1))
@@ -426,7 +426,7 @@ def execute_command(controller, line):
             if cmd in {"allow", "deny"} and args:
                 for name in args:
                     controller.set_member(controller._named("agents", name), cid, cmd == "allow")
-                return "Channel 成员已同步"
+                return "Channel membership synced"
             if cmd == "who":
                 return str(controller.client.agent_members(cid))
             if cmd == "send" and args:

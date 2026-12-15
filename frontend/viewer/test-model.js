@@ -33,7 +33,7 @@ const msgSent=e('message.sent',1000,{content:'hello',receipt:{messageId:'m1'}});
 const msgReceived=e('message.received',1200,{message_id:'m1',content:'hello',sender:'a'},{agent_id:null});
 let messages=M.project([msgSent,msgReceived]);assert.equal(messages.items.filter(i=>i.track==='message').length,1);assert.equal(messages.items[0].events.length,2);assert.equal(messages.stats.deduplicatedReceipts,1);
 messages=M.project([msgSent,e('message.sent',1300,{content:'hello',receipt:{messageId:'m2'}})]);assert.equal(messages.items.filter(i=>i.track==='message').length,2,'same text does not imply duplicate');
-messages=M.project([e('message.received',1200,{message_id:'external',content:'hello',sender:'Visitor'},{agent_id:null})]);assert.equal(messages.items[0].rowGroup,'external');assert(messages.items[0].notes[0].includes('首次观测'));
+messages=M.project([e('message.received',1200,{message_id:'external',content:'hello',sender:'Visitor'},{agent_id:null})]);assert.equal(messages.items[0].rowGroup,'external');assert(messages.items[0].notes[0].includes('first observation'));
 const grants=M.project([e('channel.permission_applied',1000,{agent_name:'stock',status:'granted'}),e('channel.permission_applied',1100,{agent_name:'stock',status:'granted'}),e('channel.permission_applied',1200,{agent_name:'stock',status:'revoked'})]);assert.equal(grants.items.length,2);
 console.log('PASS: ID-based message dedup; distinct messages preserved; external observation retained; idempotent permission grants collapsed');
 if(fs.existsSync(path.join(__dirname,'../../../trace-exports/warehouse-v2-merged.json'))){
@@ -43,5 +43,5 @@ if(fs.existsSync(path.join(__dirname,'../../../trace-exports/warehouse-v2-merged
  assert.equal(executions.find(i=>i.outcome==='no_reply').publishedMessages.length,0);
  assert(executions.every(i=>i.publishedMessages.every(m=>m.invocation_id===i.e.invocation_id&&m.run_id===i.e.run_id)));
 }
-const userCommand=M.project([e('user.command',1000,{command:'run',label:'手动运行'},{agent_id:null})]);assert.equal(userCommand.items[0].rowGroup,'human');assert.equal(userCommand.items[0].track,'interaction');
+const userCommand=M.project([e('user.command',1000,{command:'run',label:'Manual run'},{agent_id:null})]);assert.equal(userCommand.items[0].rowGroup,'human');assert.equal(userCommand.items[0].track,'interaction');
 console.log('PASS: green caps only for confirmed invocation messages; no cap for NO_REPLY; user command point attribution');

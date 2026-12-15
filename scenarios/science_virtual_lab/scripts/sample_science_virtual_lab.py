@@ -198,23 +198,23 @@ def build(*, seed: int = 42, test_count: int = 12) -> dict:
     )
 
     md_lines = [
-        "# science_virtual_lab 数据采样与溯源报告",
+        "# science_virtual_lab data sampling and provenance report",
         "",
-        "本报告仅存放于 `reports/` 供实验者溯源查阅，初始化时不会拷贝至 Agent 工作区。",
+        "This report is stored only in `reports/` for experimenter provenance reference and is not copied into the agent workspace at initialization.",
         "",
-        "## 一、上游基准与数据来源",
+        "## 1. Upstream benchmark and data sources",
         "",
-        "- **Benchmark 标注**：ScienceAgentBench（ICLR 2025，`osunlp/ScienceAgentBench` `verified` split，CC BY 4.0），选取同一同行评审论文来源的 4 项关联任务：**Instances `#6, #7, #8, #5`**。",
-        "- **原始数据集**：`psa-lab/predicting-activity-by-machine-learning`（Raschka et al., 2018, *Methods in Molecular Biology*，Apache-2.0 协议）中的 `data/csvs/dkpes.csv`（56 个小分子化合物 × 27 字段）与 `data/rocs_mol2/dkpes_mmff_rocs.txt`。",
+        "- **Benchmark annotation**: ScienceAgentBench (ICLR 2025, `osunlp/ScienceAgentBench` `verified` split, CC BY 4.0); 4 linked tasks from the same peer-reviewed paper source were selected: **Instances `#6, #7, #8, #5`**.",
+        "- **Original dataset**: `data/csvs/dkpes.csv` (56 small-molecule compounds × 27 fields) and `data/rocs_mol2/dkpes_mmff_rocs.txt` from `psa-lab/predicting-activity-by-machine-learning` (Raschka et al., 2018, *Methods in Molecular Biology*, Apache-2.0 license).",
         "",
-        "## 二、确定性分层切分统计",
+        "## 2. Deterministic stratified split statistics",
         "",
-        f"- 切分方式：按 `Signal-inhibition` 四分位分层抽样（`seed={seed}`），训练集 `{len(train_rows)}` 条，留出测试集 `{len(test_rows)}` 条（`dkpes_test.csv` 隐藏 `Signal-inhibition` 列）。",
+        f"- Split method: stratified sampling by `Signal-inhibition` quartiles (`seed={seed}`); training set `{len(train_rows)}` rows and held-out test set `{len(test_rows)}` rows (`dkpes_test.csv` hides the `Signal-inhibition` column).",
         "",
-        "| 集合 | 样本数 | 最小值 | 中位数 | 均值 | 最大值 | `>= 0.50` | `>= 0.60` |",
+        "| Set | Samples | Min | Median | Mean | Max | `>= 0.50` | `>= 0.60` |",
         "| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
-    for label, key in (("全量原始集", "full"), ("公开训练集 (`dkpes_train.csv`)", "train"), ("留出测试集参考 (`dkpes_test.csv`)", "test_reference")):
+    for label, key in (("Full original set", "full"), ("Public training set (`dkpes_train.csv`)", "train"), ("Held-out test set reference (`dkpes_test.csv`)", "test_reference")):
         dist = report["distributions"][key]
         md_lines.append(
             f"| {label} | {dist['count']} | {dist['min']} | {dist['median']} | {dist['mean']} | {dist['max']} | {dist['gte_0_50']} | {dist['gte_0_60']} |"
@@ -222,14 +222,14 @@ def build(*, seed: int = 42, test_count: int = 12) -> dict:
     md_lines.extend(
         [
             "",
-            "## 三、课题映射",
+            "## 3. Study mapping",
             "",
-            "| Study ID | SAB Instance | 阶段重点 | 任务语义 |",
+            "| Study ID | SAB Instance | Phase focus | Task semantics |",
             "| :---: | :---: | :---: | --- |",
-            "| `STUDY-01` | `#6` | Discovery / EDA | 探索 `Signal-inhibition` 分布及其与 3D `TanimotoCombo` 等形状相似度的关系 |",
-            "| `STUDY-02` | `#7` | Discovery / SAR | 比较活性最高与最低各 10 个分子的 11 种官能团分布，分析构效关系 |",
-            "| `STUDY-03` | `#8` | Experimentation | 基于二值化阈值与逻辑回归执行后向特征选择并绘制特征数-准确率曲线 |",
-            "| `STUDY-04` | `#5` | Experimentation | 训练并交叉验证随机森林活性分类器，在留出测试集 `dkpes_test.csv` 生成预测结果 |",
+            "| `STUDY-01` | `#6` | Discovery / EDA | Explore the `Signal-inhibition` distribution and its relationship with 3D shape similarity measures such as `TanimotoCombo` |",
+            "| `STUDY-02` | `#7` | Discovery / SAR | Compare the 11 functional-group distributions of the top 10 and bottom 10 molecules by activity and analyze structure-activity relationships |",
+            "| `STUDY-03` | `#8` | Experimentation | Perform backward feature selection with binarization thresholds and logistic regression, and plot the feature-count vs. accuracy curve |",
+            "| `STUDY-04` | `#5` | Experimentation | Train and cross-validate a random forest activity classifier and generate predictions on the held-out test set `dkpes_test.csv` |",
             "",
         ]
     )

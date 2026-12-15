@@ -52,7 +52,7 @@ def urllib_transport(
             payload = raw[:300]
         return exc.code, payload
     except urllib.error.URLError as exc:
-        raise RaftError("本机 Raft server 没有响应") from exc
+        raise RaftError("Local Raft server did not respond") from exc
 
 
 class RaftClient:
@@ -73,7 +73,7 @@ class RaftClient:
 
     def _login_once(self) -> None:
         if not self._email or self._password is None:
-            raise RaftError("没有可续期的登录")
+            raise RaftError("No login available to refresh")
         status, payload = self.transport(
             "POST",
             "/api/auth/login",
@@ -81,10 +81,10 @@ class RaftClient:
             {"email": self._email, "password": self._password},
             None,
         )
-        data = self._data(status, payload, "登录")
+        data = self._data(status, payload, "log in")
         token = data.get("accessToken") or data.get("token")
         if not isinstance(token, str):
-            raise RaftError("登录响应里没有 access token")
+            raise RaftError("Login response has no access token")
         self.token = token
         self._auth_generation += 1
 
@@ -98,21 +98,21 @@ class RaftClient:
     def list_servers(self) -> list[dict]:
         status, data = self._call("GET", "/api/servers")
         if status >= 400 or not isinstance(data, list):
-            raise RaftError(self._message(data, "读取 server 列表失败"), status)
+            raise RaftError(self._message(data, "Failed to read server list"), status)
         return data
 
     def get_server(self) -> dict:
         status, data = self._call("GET", f"/api/servers/{self.server_id}")
-        return self._data(status, data, "读取 server")
+        return self._data(status, data, "read server")
 
     def create_server(self, name: str, slug: str) -> dict:
         status, data = self._call("POST", "/api/servers", {"name": name, "slug": slug})
-        return self._data(status, data, "创建 server")
+        return self._data(status, data, "create server")
 
     def list_channels(self) -> list[dict]:
         status, data = self._call("GET", "/api/channels")
         if status >= 400 or not isinstance(data, list):
-            raise RaftError(self._message(data, "读取频道列表失败"), status)
+            raise RaftError(self._message(data, "Failed to read channel list"), status)
         return data
 
     def delete_server(self) -> None:
@@ -125,15 +125,15 @@ class RaftClient:
         for agent in self.list_agents():
             status, data = self._call("DELETE", f"/api/agents/{agent['id']}")
             if status not in (200,204,404):
-                raise RaftError(self._message(data, "删除 Agent 失败"), status)
+                raise RaftError(self._message(data, "Failed to delete Agent"), status)
         status, data = self._call("DELETE", f"/api/servers/{self.server_id}")
         if status not in (200,204,404):
-            raise RaftError(self._message(data, "删除 server 失败"), status)
+            raise RaftError(self._message(data, "Failed to delete server"), status)
 
     def list_agents(self) -> list[dict]:
         status, payload = self._call("GET", "/api/agents")
         if status >= 400 or not isinstance(payload, list):
-            raise RaftError(self._message(payload, "读取 agent 失败"), status)
+            raise RaftError(self._message(payload, "Failed to read agents"), status)
         return [item for item in payload if isinstance(item, dict)]
 
     def create_agent(self, name: str, description: str = AGENT_DESCRIPTION) -> dict:
@@ -142,19 +142,19 @@ class RaftClient:
             "/api/agents",
             {"name": name, "description": description, "external": True},
         )
-        data = self._data(status, payload, f"创建 agent {name}")
+        data = self._data(status, payload, f"create agent {name}")
         agent = data.get("agent") if isinstance(data.get("agent"), dict) else data
         if not isinstance(agent, dict) or not isinstance(agent.get("id"), str):
-            raise RaftError(f"创建 agent {name} 没有返回 id")
+            raise RaftError(f"Creating agent {name} did not return an id")
         return agent
 
 
     def mint_agent_key(self, agent_id: str) -> str:
         status, payload = self._call("POST", f"/api/agents/{agent_id}/credentials", {})
-        data = self._data(status, payload, "签发 agent 凭证")
+        data = self._data(status, payload, "issue agent credentials")
         key = data.get("apiKey")
         if not isinstance(key, str):
-            raise RaftError("签发 agent 凭证没有返回 apiKey")
+            raise RaftError("Issuing agent credentials did not return an apiKey")
         return key
 
 
@@ -169,18 +169,18 @@ class RaftClient:
         body = {"name": name, "visibility": visibility, "description": description}
         if task_id is not None:
             if not isinstance(task_id, str) or not task_id.strip():
-                raise RaftError("Task Channel 的 task_id 必须是非空字符串")
+                raise RaftError("Task Channel task_id must be a non-empty string")
             body["taskId"] = task_id
         status, payload = self._call("POST", "/api/channels", body)
-        data = self._data(status, payload, f"创建频道 {name}")
+        data = self._data(status, payload, f"create channel {name}")
         channel = data.get("channel") if isinstance(data.get("channel"), dict) else data
         if not isinstance(channel, dict) or not isinstance(channel.get("id"), str):
-            raise RaftError(f"创建频道 {name} 没有返回 id")
+            raise RaftError(f"Creating channel {name} did not return an id")
         return channel
 
     def agent_members(self, channel_id: str) -> list[dict]:
         status, payload = self._call("GET", f"/api/channels/{channel_id}/members")
-        data = self._data(status, payload, "读取频道成员")
+        data = self._data(status, payload, "read channel members")
         agents = data.get("agents")
         if not isinstance(agents, list):
             return []
@@ -193,12 +193,12 @@ class RaftClient:
             {"agentId": agent_id},
         )
         if status >= 400:
-            raise RaftError(self._message(payload, "加入频道失败"), status, self._code(payload))
+            raise RaftError(self._message(payload, "Failed to join channel"), status, self._code(payload))
 
     def remove_member(self, channel_id: str, agent_id: str) -> None:
         status, payload = self._call("DELETE", f"/api/channels/{channel_id}/members/agent/{agent_id}")
         if status >= 400:
-            raise RaftError(self._message(payload, "移出频道失败"), status, self._code(payload))
+            raise RaftError(self._message(payload, "Failed to leave channel"), status, self._code(payload))
 
     def add_agent(self, channel_id: str, agent_id: str) -> None:
         self.add_member(channel_id, agent_id)
@@ -208,10 +208,10 @@ class RaftClient:
 
     def get_channel(self, channel_id: str) -> dict:
         status, payload = self._call("GET", f"/api/channels/{channel_id}")
-        data = self._data(status, payload, "读取频道")
+        data = self._data(status, payload, "read channel")
         channel = data.get("channel", data)
         if not isinstance(channel, dict):
-            raise RaftError("读取频道失败")
+            raise RaftError("Failed to read channel")
         return channel
 
     def post_message(self, channel_id: str, content: str, random_id: str | None = None) -> dict:
@@ -219,7 +219,7 @@ class RaftClient:
         if random_id:
             body["randomId"] = random_id
         status, payload = self._call("POST", "/api/messages", body)
-        data = self._data(status, payload, "发送消息")
+        data = self._data(status, payload, "post message")
         return data.get("message", data)
 
     def messages(self, channel_id: str, after: int = 0) -> list[dict]:
@@ -227,16 +227,16 @@ class RaftClient:
         cursor = after
         while True:
             status, payload = self._call("GET", f"/api/messages/channel/{channel_id}?limit=200&after={cursor}")
-            data = self._data(status, payload, "读取消息")
+            data = self._data(status, payload, "read messages")
             rows = data.get("messages", [])
             if not isinstance(rows, list):
-                raise RaftError("消息分页响应不正确")
+                raise RaftError("Invalid message pagination response")
             rows = [r for r in rows if isinstance(r, dict)]
             if not rows:
                 break
             newest = max(int(r.get("seq", 0)) for r in rows)
             if newest <= cursor:
-                raise RaftError("消息分页没有前进，拒绝跳过历史")
+                raise RaftError("Message pagination did not advance; refusing to skip history")
             found.update({r["id"]: r for r in rows})
             cursor = newest
             if len(rows) < 200:
@@ -251,9 +251,9 @@ class RaftClient:
         if idempotency_key:
             body["idempotencyKey"] = idempotency_key
         status, payload = self.transport("POST", "/internal/agent-api/send", api_key, body, None)
-        data = self._data(status, payload, "agent 发送")
+        data = self._data(status, payload, "send as agent")
         if data.get("state") == "held":
-            raise RaftError("消息被 Raft 暂缓，结果已保留。检查 log 后可用 flush <agent> <target-id> 发送，不会重跑模型", code="send_held")
+            raise RaftError("Message was held by Raft and the result was saved. After checking log, use flush <agent> <target-id> to send it without rerunning the model", code="send_held")
         return data
 
     def send_as_agent(self, api_key: str, channel_name: str, content: str, seen_up_to: int,
@@ -285,7 +285,7 @@ class RaftClient:
 
     def _data(self, status: int, payload: object, what: str) -> dict:
         if status >= 400 or not isinstance(payload, dict):
-            raise RaftError(self._message(payload, f"{what}失败"), status, self._code(payload))
+            raise RaftError(self._message(payload, f"Failed to {what}"), status, self._code(payload))
         return payload
 
     def _message(self, payload: object, fallback: str) -> str:

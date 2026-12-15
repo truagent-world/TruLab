@@ -1,20 +1,20 @@
-# Cheminformatics & DKPES 领域背景资料
+# Cheminformatics & DKPES domain background material
 
-> 整理自 Raschka et al. (2018), *"Automated Inference of Chemical Discriminants of Biological Activity"*（*Methods in Molecular Biology*）及 ScienceAgentBench 对应领域注释。
+> Compiled from Raschka et al. (2018), *"Automated Inference of Chemical Discriminants of Biological Activity"* (*Methods in Molecular Biology*) and the corresponding ScienceAgentBench domain annotations.
 
-## 1. 生物学与化学筛选背景
-- **DKPES**（3,12-diketo-4,6-petromyzonene-24-sulfate）相关研究致力于从虚拟筛选（Screenlamp / ROCS 3D 形状与静电匹配）候选小分子中识别能够抑制目标生物信号（`Signal-inhibition`）的活性抑制剂，并揭示决定活性的关键化学结构特征（Structure-Activity Relationship, SAR）。
-- 在该测定体系中，`Signal-inhibition` 衡量小分子抑制目标生物信号的效力，数值越高表示抑制活性越强；数值最高的 10 个分子与最低的 10 个分子分别代表最强活性组与最弱/无活性组。
+## 1. Biological and chemical screening background
+- **DKPES** (3,12-diketo-4,6-petromyzonene-24-sulfate) research aims to identify active inhibitors that suppress a target biological signal (`Signal-inhibition`) among candidate small molecules from virtual screening (Screenlamp / ROCS 3D shape and electrostatic matching), and to reveal key chemical structural features that determine activity (Structure-Activity Relationship, SAR).
+- In this assay system, `Signal-inhibition` measures the potency of a small molecule in inhibiting the target biological signal; higher values indicate stronger inhibitory activity. The 10 molecules with the highest values and the 10 with the lowest values represent the most active group and the least/non-active group, respectively.
 
-## 2. 3D 相似度指标含义（ROCS）
-- `TanimotoCombo` = `ShapeTanimoto`（三维体积形状相似度，上限 1.0） + `ColorTanimoto`（化学药效团/静电特征相似度，上限 1.0），两个在相同构象下完全一致的分子其 `TanimotoCombo` 理论最大值为 `2.0`。
-- `FitTversky*` 与 `RefTversky*` 反映非对称子结构/参考构象重叠度；`ComboScore`、`ColorScore`、`Overlap` 反映 3D 对齐的综合打分与体积重叠。
-- 在虚拟筛选实践中，全局 3D 形状相似度高并不必然意味着高生物活性，局部关键官能团往往对受体结合起决定作用——这一假设需要在 `STUDY-01` 与 `STUDY-02` 中结合真实数据检验。
+## 2. 3D similarity metric meanings (ROCS)
+- `TanimotoCombo` = `ShapeTanimoto` (3D volumetric shape similarity, max 1.0) + `ColorTanimoto` (chemical pharmacophore/electrostatic feature similarity, max 1.0); for two molecules that are completely identical in the same conformation, the theoretical maximum `TanimotoCombo` is `2.0`.
+- `FitTversky*` and `RefTversky*` reflect asymmetric substructure/reference conformation overlap; `ComboScore`, `ColorScore`, and `Overlap` reflect composite 3D alignment scoring and volume overlap.
+- In virtual screening practice, high global 3D shape similarity does not necessarily imply high biological activity; local key functional groups often play a decisive role in receptor binding — this hypothesis needs to be tested against real data in `STUDY-01` and `STUDY-02`.
 
-## 3. 11 种关键化学官能团特征
-数据集中 `Signal-inhibition` 之后的 11 列记录了各候选分子对应官能团的数量：
-`3-Keto`、`3-Hydroxy`、`12-Keto`、`12-Hydroxy`、`19-Methyl`、`18-Methyl`、`Sulfate-Ester`、`Sulfate-Oxygens`、`C4-C5-DB`、`C6-C7-DB`、`Sulfur`。
-含硫/硫酸酯基团（`Sulfur`、`Sulfate-Ester`、`Sulfate-Oxygens`）以及甾体骨架 3 位/12 位酮基与羟基修饰是经典构效关系重点考察对象。
+## 3. 11 key chemical functional-group features
+The 11 columns after `Signal-inhibition` in the dataset record the count of each functional group in each candidate molecule:
+`3-Keto`, `3-Hydroxy`, `12-Keto`, `12-Hydroxy`, `19-Methyl`, `18-Methyl`, `Sulfate-Ester`, `Sulfate-Oxygens`, `C4-C5-DB`, `C6-C7-DB`, `Sulfur`.
+Sulfur/sulfate-ester groups (`Sulfur`, `Sulfate-Ester`, `Sulfate-Oxygens`) and keto and hydroxyl modifications at positions 3 and 12 of the steroid skeleton are classic focuses of structure-activity relationship analysis.
 
-## 4. 建模与特征选择要点
-- 后向特征选择（Backward Feature Selection）从全部候选特征出发，每步移除对交叉验证性能贡献最小的特征并重新拟合，绘制特征数量与模型准确率的关系曲线，可用于识别最简化学判别特征集（若环境未安装 `mlxtend`，可用 `scikit-learn` 或纯 Python 交叉验证实现等价的逐步后向特征消除）。
+## 4. Modeling and feature selection points
+- Backward Feature Selection starts from all candidate features, removes the feature with the smallest contribution to cross-validation performance at each step and refits, and plots the relationship between the number of features and model accuracy; this can identify the most parsimonious set of chemical discriminant features (if `mlxtend` is not installed, use `scikit-learn` or pure-Python cross-validation to implement equivalent stepwise backward feature elimination).

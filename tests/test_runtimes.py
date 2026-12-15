@@ -88,7 +88,7 @@ class TaskUpdateTests(unittest.TestCase):
     def test_long_transition_note_reaches_channel_and_trace(self):
         self.tasks.trace = Mock()
         task = self.tasks.create("Review", "Check text", eligible=["*"])
-        note = "复核记录" * 110 + "最终结论"
+        note = "Review notes " * 110 + "Final conclusion"
         self.tasks.transition(task["id"], "a", "claim", note=note)
         self.assertEqual(self.tasks.trace.append.call_args.args[0]["note"], note)
         self.assertTrue(any(note in call.args[1] for call in self.client.post_message.call_args_list))
@@ -149,16 +149,16 @@ class TaskUpdateTests(unittest.TestCase):
         self.assertFalse(has_pending_blocking_events(self.registry.read()))
 
     def test_rejects_missing_ambiguous_and_obsolete_targets(self):
-        with self.assertRaisesRegex(RegistryError, "未声明"):
+        with self.assertRaisesRegex(RegistryError, "undeclared"):
             self.validate([timer("bad", 0, notice("Hi"))])
-        with self.assertRaisesRegex(RegistryError, "唯一"):
+        with self.assertRaisesRegex(RegistryError, "unique"):
             self.validate([timer("dup", 0, self.create)], tasks=[{"ref":"case"}])
-        with self.assertRaisesRegex(RegistryError, "重复创建"):
+        with self.assertRaisesRegex(RegistryError, "repeatedly"):
             self.validate([{"id":"loop", "trigger":{"type":"task","state":"done"}, "actions":[self.create],
                             "max_fires":None}])
-        with self.assertRaisesRegex(RegistryError, "不支持"):
+        with self.assertRaisesRegex(RegistryError, "unsupported"):
             self.validate([timer("old", 0, {"type":"channel_send","channel":"general","body":"Hi"})])
-        with self.assertRaisesRegex(RegistryError, "不能为空"):
+        with self.assertRaisesRegex(RegistryError, "cannot be empty"):
             self.validate([timer("empty", 0, notice(" "))], tasks=[{"ref":"case"}])
 
 
@@ -420,7 +420,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
             slow.result(timeout=2)
             self.assertIn('done', closing.result(timeout=2))
         self.assertEqual(order, ['fast', 'slow', 'status'])
-        with self.assertRaisesRegex(RegistryError, '只读'):
+        with self.assertRaisesRegex(RegistryError, 'read-only'):
             controller._publish('a', target, {'id': 'late', 'body': 'late', 'seen': 1})
 
     def test_slow_cli_post_allows_agent_to_send_elsewhere(self):
@@ -464,7 +464,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
         controller.client.send_as_agent.assert_not_called()
         def follow_up(aid, prompt, *args, **kwargs):
             self.assertIn('Verify figures', prompt)
-            self.assertIn('已归档，只读', prompt)
+            self.assertIn('archived and read-only', prompt)
             self.assertNotIn('raft-send', prompt)
             controller.tool_dispatch(aid, {'action': 'send', 'target': 'general',
                                            'body': 'Please check figures', 'request_id': 'follow'})
@@ -564,10 +564,10 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
             with controller.registry.transaction() as state:
                 state['channels']['c']['archived'] = local
             controller.client.get_channel.return_value = {} if local else {'archivedAt': '2026-01-01'}
-            with self.assertRaisesRegex(RegistryError, '只读'):
+            with self.assertRaisesRegex(RegistryError, 'read-only'):
                 controller.tool_dispatch('a', {'action': 'send', 'target': 'c', 'body': 'hi', 'request_id': 'n'})
-            self.assertIn('只读', controller.execute('flush a c'))
-            self.assertIn('只读', controller.execute('send hi'))
+            self.assertIn('read-only', controller.execute('flush a c'))
+            self.assertIn('read-only', controller.execute('send hi'))
             self.assertTrue(controller.is_quiescent())
         controller.client.post_message.assert_not_called()
         controller.client.send_as_agent.assert_not_called()
@@ -650,7 +650,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
             controller.reply_once('a', {'id': 'c'})
             channel = turn.call_args.args[1]
             self.assertIn('Scenario instructions.', channel)
-            self.assertIn('【频道新增消息】', channel)
+            self.assertIn('[New Channel Messages]', channel)
             self.assertIn('new message', channel)
             self.assertNotIn('earlier message', channel)
         self.assertEqual(controller.registry.progress('a', CLAIM_TARGET_ID),
@@ -680,7 +680,7 @@ print(json.dumps({'type':'result', 'status':'completed', 'text':'NO_REPLY',
                     try:
                         self.assertTrue(completed.wait(2))
                         controller.set_agent_enabled('a', False)
-                        with self.assertRaisesRegex(RegistryError, '暂停'):
+                        with self.assertRaisesRegex(RegistryError, 'paused'):
                             controller.tool_dispatch('a', {'action': 'list'})
                         controller.set_agent_enabled('a', True)
                         controller._spawn_thinkers()

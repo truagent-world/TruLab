@@ -72,19 +72,19 @@ class AdminError(RuntimeError):
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        return _fail("缺少子命令")
+        return _fail("Missing subcommand")
     command = argv[1]
     if command not in COMMANDS:
-        return _fail("未知子命令")
+        return _fail("Unknown subcommand")
     if os.geteuid() != 0:
-        return _fail("环境管理需要 root")
+        return _fail("Environment administration requires root")
     try:
         _dispatch(command, argv[2:])
     except AdminError as exc:
         return _fail(str(exc))
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
-        return _fail(detail or "命令失败: %s" % (exc.cmd[0],))
+        return _fail(detail or "Command failed: %s" % (exc.cmd[0],))
     return 0
 
 
@@ -112,7 +112,7 @@ def _dispatch(command: str, argv: list[str]) -> None:
     elif command == "probe":
         probe_paths(_probe_args(argv))
     else:
-        raise AdminError("未知子命令")
+        raise AdminError("Unknown subcommand")
 
 
 def _runtime_root(path: Path, lab: pwd.struct_passwd) -> Path:
@@ -132,7 +132,7 @@ def ensure_agent(args: argparse.Namespace) -> None:
     env_root = _runtime_root(args.env_root, lab)
     data_root = _runtime_root(args.data_root, lab)
     if env_root not in (data_root / "env", data_root):
-        raise AdminError("环境目录不在数据目录里")
+        raise AdminError("Environment directory is not inside the data directory")
     name = _segment(args.agent_name)
     with _State(args.state, lab) as state:
         account = _ensure_agent_account(state, name, lab)
@@ -187,19 +187,19 @@ def run_dsh(args: argparse.Namespace) -> None:
     data_root = _runtime_root(args.data_root, lab)
     env_root = _runtime_root(args.env_root, lab)
     if env_root not in (data_root / "env", data_root):
-        raise AdminError("环境目录不在数据目录里")
+        raise AdminError("Environment directory is not inside the data directory")
     sandbox = _leaf(env_root / "sandboxes", args.home, env_root)
     if sandbox.is_symlink():
-        raise AdminError("沙盒不能是符号链接")
+        raise AdminError("Sandbox cannot be a symlink")
     cwd = _existing_dir(args.cwd, env_root)
     if cwd != sandbox:
-        raise AdminError("工作目录必须是 Agent 沙盒")
+        raise AdminError("Working directory must be the Agent sandbox")
     tmpdir = _existing_dir(args.tmpdir, env_root)
     dsh_home = _under(sandbox / "sessions", Path(args.dsh_home))
     if tmpdir != sandbox / "tmp" or dsh_home.parent != (sandbox / "sessions").resolve():
-        raise AdminError("Run 会话路径不正确")
+        raise AdminError("Run session path is incorrect")
     if Path(args.dsh_home).is_symlink() or tmpdir.is_symlink() or (sandbox / "sessions").is_symlink():
-        raise AdminError("Session 目录不能是符号链接")
+        raise AdminError("Session directory cannot be a symlink")
     sandbox_gid = _private_tree_gid(sandbox, user, args.lab_uid)
     _private_tree_gid(tmpdir, user, args.lab_uid)
     _private_tree_gid(sandbox / "sessions", user, args.lab_uid)
@@ -209,34 +209,34 @@ def run_dsh(args: argparse.Namespace) -> None:
     runtime_kind = getattr(args, 'runtime_kind', 'dsh')
     key_env = getattr(args, 'key_env', 'DEEPSEEK_API_KEY')
     if runtime_kind not in ('dsh', 'pi', 'command'):
-        raise AdminError('未知 runtime')
+        raise AdminError('Unknown runtime')
     if not re.fullmatch(r'[A-Z][A-Z0-9_]*_API_KEY', key_env):
-        raise AdminError('凭据环境变量必须以 _API_KEY 结尾')
+        raise AdminError('Credential environment variable must end with _API_KEY')
     command = _checked_command(command, env_root, sandbox) if runtime_kind == 'dsh' else command
     if not command:
-        raise AdminError("缺少 runtime 命令")
+        raise AdminError("Missing runtime command")
     disable_plugins = list(getattr(args, "disable_plugins", None) or ())
     for plugin_id in disable_plugins:
         if not PLUGIN_ID.fullmatch(plugin_id):
-            raise AdminError("不支持的 dsh 插件名")
+            raise AdminError("Unsupported dsh plugin name")
     path = _safe_path(args.path)
     binary = Path(command[0])
     if not binary.is_absolute():
         found = shutil.which(command[0], path=path)
         if not found:
-            raise AdminError("找不到 runtime 可执行程序")
+            raise AdminError("Runtime executable not found")
         binary = Path(found)
     binary = binary.resolve()
     if runtime_kind == 'dsh' and not any(root in binary.parents for root in DSH_ROOTS):
-        raise AdminError("只能启动 DeepSeek harness")
+        raise AdminError("Only the DeepSeek harness can be launched")
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise AdminError('runtime 程序不可执行')
+        raise AdminError('Runtime program is not executable')
     command[0] = str(binary)
     if not dsh_home.parent.is_dir():
-        raise AdminError("dsh 会话目录的上一级不存在")
+        raise AdminError("Parent of the dsh session directory does not exist")
     key = _read_key(Path(args.key_file), args.lab_uid) if args.key_file else None
     if runtime_kind == 'dsh' and not key:
-        raise AdminError('缺少 DeepSeek 凭据')
+        raise AdminError('Missing DeepSeek credentials')
     previous = os.umask(0o077)
     try:
         dsh_home.mkdir(exist_ok=True)
@@ -251,7 +251,7 @@ def run_dsh(args: argparse.Namespace) -> None:
     os.setgid(user.pw_gid)
     os.setuid(user.pw_uid)
     if os.geteuid() != user.pw_uid:
-        raise AdminError("没有切换到 agent 用户")
+        raise AdminError("Did not switch to the agent user")
     os.umask(0o007)
     os.chdir(cwd)
     os.execve(
@@ -282,7 +282,7 @@ def stop_user(name: str) -> None:
             except ProcessLookupError:
                 pass
         time.sleep(0.05)
-    raise AdminError("Agent 进程未停止，拒绝撤销权限")
+    raise AdminError("Agent process did not stop; refusing to revoke permissions")
 
 
 def kill_tree(args: argparse.Namespace) -> None:
@@ -320,40 +320,40 @@ def delete_run_data(args: argparse.Namespace) -> None:
     raw = args.env_root.absolute()
     root = _contained(raw, Path(lab.pw_dir))
     if root != raw or root.parent.name != "runs" or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", root.name):
-        raise AdminError("删除目标必须是 runs 下的真实 Run 目录")
+        raise AdminError("Deletion target must be a real Run directory under runs")
     expected = root.parent.parent / "state" / ("env-accounts-%s.json" % root.name)
     if args.state.absolute() != expected or args.state.is_symlink():
-        raise AdminError("账号记录与 Run 不匹配")
+        raise AdminError("Account record does not match the Run")
     run_state = root / "state.json"
     try:
         info = run_state.stat()
     except OSError as exc:
-        raise AdminError("Run 状态所有者不正确") from exc
+        raise AdminError("Run state owner is incorrect") from exc
     if run_state.is_symlink() or info.st_uid != lab.pw_uid:
-        raise AdminError("Run 状态所有者不正确")
+        raise AdminError("Run state owner is incorrect")
     state = json.loads(run_state.read_text(encoding="utf-8"))
     if state.get("id") != root.name or state.get("deleting") is not True:
-        raise AdminError("Run 尚未进入删除流程")
+        raise AdminError("Run has not entered deletion")
     if expected.exists():
         with _State(expected, lab) as accounts:
             namespace = str(expected) + ":"
             groups = {}
             agents = accounts.data.get("agents", {})
             if not isinstance(agents, dict):
-                raise AdminError("用户记录不属于这个 Run")
+                raise AdminError("User record does not belong to this Run")
             for key, record in agents.items():
                 if not isinstance(record, dict):
-                    raise AdminError("用户记录不属于这个 Run")
+                    raise AdminError("User record does not belong to this Run")
                 suffix = hashlib.sha256((namespace + key).encode()).hexdigest()[:8]
                 group = "trulabp" + suffix
                 user = "trulaba" + suffix
                 if record.get("group") != group or _group_id(group) not in (None, record.get("gid")):
-                    raise AdminError("用户组记录不属于这个 Run")
+                    raise AdminError("User group record does not belong to this Run")
                 groups[group] = record["gid"]
                 if record.get("user") != user or _user_id(user) not in (None, record.get("uid")):
-                    raise AdminError("用户记录不属于这个 Run")
+                    raise AdminError("User record does not belong to this Run")
                 if _user_id(user) is not None and pwd.getpwnam(user).pw_gid != record["gid"]:
-                    raise AdminError("Agent 主用户组不匹配")
+                    raise AdminError("Agent primary group does not match")
             for record in agents.values():
                 if _user_id(record["user"]) is not None:
                     stop_user(record["user"])
@@ -362,9 +362,9 @@ def delete_run_data(args: argparse.Namespace) -> None:
                 if _group_id(group) is None:
                     continue
                 if any(item.pw_gid == gid for item in pwd.getpwall()):
-                    raise AdminError("用户组仍被其他账号使用")
+                    raise AdminError("User group is still used by other accounts")
                 command = ["groupdel", group] if _linux() else ["dseditgroup", "-o", "delete", group]
-                _run_text(command, "删除 Run 用户组失败")
+                _run_text(command, "Failed to delete Run user group")
     for name in ("sandboxes", "workspaces_ro", "workspaces_shared"):
         path = root / name
         if path.is_symlink():
@@ -376,14 +376,14 @@ def delete_run_data(args: argparse.Namespace) -> None:
 def delete_account(args: argparse.Namespace) -> None:
     user = _require_agent_user(args.user)
     if not PRIVATE_GROUP.fullmatch(args.group):
-        raise AdminError("不是这个 agent 的私有用户组")
+        raise AdminError("Not this agent's private group")
     real = _real_name(user.pw_name)
     # Historical GECOS used a colon. useradd never receives that form.
     if not real.startswith(("trulab:", "trulab-agent:", "trulab-agent ")):
-        raise AdminError("只删除实验用户")
+        raise AdminError("Only experiment users can be deleted")
     _remove_member(user.pw_name, args.group)
     if _linux():
-        _run_text(["userdel", user.pw_name], "删除用户失败")
+        _run_text(["userdel", user.pw_name], "Failed to delete user")
     else:
         _run_bounded(["/usr/sbin/sysadminctl", "-deleteUser", user.pw_name], 20)
         if _directory_has_user(user.pw_name):
@@ -393,13 +393,13 @@ def delete_account(args: argparse.Namespace) -> None:
                 break
             time.sleep(0.1)
         if _directory_has_user(user.pw_name):
-            raise AdminError("删除用户失败")
+            raise AdminError("Failed to delete user")
     if _group_id(args.group) is None:
         return
     if _linux():
-        _run_text(["groupdel", args.group], "删除用户组失败")
+        _run_text(["groupdel", args.group], "Failed to delete user group")
         return
-    _run_text(["dseditgroup", "-o", "delete", args.group], "删除用户组失败")
+    _run_text(["dseditgroup", "-o", "delete", args.group], "Failed to delete user group")
 
 
 def probe_paths(args: argparse.Namespace) -> None:
@@ -410,7 +410,7 @@ def probe_paths(args: argparse.Namespace) -> None:
     if raw_paths and raw_paths[0] == "--":
         raw_paths = raw_paths[1:]
     if not raw_paths:
-        raise AdminError("缺少要检查的路径")
+        raise AdminError("Missing paths to check")
     checked = [_under(data_root, Path(raw)) for raw in raw_paths]
     os.initgroups(user.pw_name, user.pw_gid)
     os.setgid(user.pw_gid)
@@ -527,9 +527,9 @@ def _recorded_agent(state: "_State", name: str) -> dict:
     agents = state.data.get("agents")
     record = agents.get(name) if isinstance(agents, dict) else None
     if not isinstance(record, dict) or not USER_NAME.fullmatch(str(record.get("user") or "")):
-        raise AdminError("agent %s 的系统用户还没有建好" % name)
+        raise AdminError("System user for agent %s is not set up yet" % name)
     if not isinstance(record.get("gid"), int):
-        raise AdminError("agent %s 的系统用户还没有建好" % name)
+        raise AdminError("System user for agent %s is not set up yet" % name)
     return record
 
 
@@ -569,14 +569,14 @@ def _ensure_agent_account(state: "_State", name: str, lab: pwd.struct_passwd) ->
 def _agent_comment(name: str) -> str:
     comment = "trulab-agent %s" % name
     if ":" in comment:
-        raise AdminError("useradd 注释不能包含冒号")
+        raise AdminError("useradd comment cannot contain a colon")
     return comment
 
 
 def _useradd_argv(name: str, uid: int, gid: int, home: str, real: str) -> list[str]:
     comment = real.replace(":", " ")
     if ":" in comment:
-        raise AdminError("useradd 注释不能包含冒号")
+        raise AdminError("useradd comment cannot contain a colon")
     return [
         "useradd", "-u", str(uid), "-g", str(gid), "-d", home,
         "-s", "/usr/sbin/nologin", "-M", "-c", comment, name,
@@ -585,19 +585,19 @@ def _useradd_argv(name: str, uid: int, gid: int, home: str, real: str) -> list[s
 
 def _publish_sandbox(env_root: Path, agent_name: str, lab: pwd.struct_passwd, agent_user: str, agent_gid: int) -> Path:
     if env_root.is_symlink():
-        raise AdminError("环境目录不能是符号链接")
+        raise AdminError("Environment directory cannot be a symlink")
     _traverse_only(env_root, lab)
     sandboxes = env_root / "sandboxes"
     _traverse_only(sandboxes, lab)
     sandbox = sandboxes / agent_name
     if sandbox.is_symlink():
-        raise AdminError("沙盒不能是符号链接")
+        raise AdminError("Sandbox cannot be a symlink")
     sandbox.mkdir(mode=0o770, exist_ok=True)
     children = [sandbox]
     for name in SANDBOX_CHILDREN:
         child = sandbox / name
         if child.is_symlink():
-            raise AdminError("沙盒子目录不能是符号链接")
+            raise AdminError("Sandbox subdirectory cannot be a symlink")
         child.mkdir(mode=0o770, exist_ok=True)
         children.append(child)
     for path in children:
@@ -615,7 +615,7 @@ def _publish_readonly(
     lab: pwd.struct_passwd,
 ) -> Path:
     if env_root.is_symlink():
-        raise AdminError("环境目录不能是符号链接")
+        raise AdminError("Environment directory cannot be a symlink")
     _traverse_only(env_root, lab)
     root = env_root / "workspaces_ro"
     _traverse_only(root, lab)
@@ -639,7 +639,7 @@ def _publish_shared(
 ) -> Path:
     """Materialize a shared writable workspace with zero-polling ACL inheritance."""
     if env_root.is_symlink():
-        raise AdminError("环境目录不能是符号链接")
+        raise AdminError("Environment directory cannot be a symlink")
     _traverse_only(env_root, lab)
     root = env_root / "workspaces_shared"
     _traverse_only(root, lab)
@@ -666,7 +666,7 @@ def _publish_workspace_copy(
     sandbox = env_root / "sandboxes" / agent_name
     workspaces = sandbox / "workspaces"
     if sandbox.is_symlink() or workspaces.is_symlink() or not workspaces.is_dir():
-        raise AdminError("沙盒还没有建好")
+        raise AdminError("Sandbox is not set up yet")
     dest = workspaces / ws_id
 
     def fill(staging: Path) -> None:
@@ -679,7 +679,7 @@ def _publish_workspace_copy(
 def _replace_with_tree(dest: Path, src: Path | None, fill) -> None:
     parent = dest.parent
     if parent.is_symlink() or not parent.is_dir():
-        raise AdminError("目标父目录不能是符号链接")
+        raise AdminError("Target parent directory cannot be a symlink")
     staging = parent / (".%s.%s.staging" % (dest.name, os.getpid()))
     _remove_tree(staging)
     try:
@@ -690,7 +690,7 @@ def _replace_with_tree(dest: Path, src: Path | None, fill) -> None:
             _safe_copy_tree(src, staging)
         fill(staging)
         if dest.is_symlink():
-            raise AdminError("目标不能是符号链接")
+            raise AdminError("Target cannot be a symlink")
         if dest.exists():
             _remove_tree(dest)
         staging.rename(dest)
@@ -702,27 +702,27 @@ def _replace_with_tree(dest: Path, src: Path | None, fill) -> None:
 def _safe_copy_tree(src: Path, dst: Path) -> None:
     source = _real_dir_without_symlinks(src)
     if dst.exists() or dst.is_symlink():
-        raise AdminError("目标已存在")
+        raise AdminError("Target already exists")
     dst.mkdir(mode=0o700)
     os.chmod(dst, 0o700)
     for dirpath, dirnames, filenames in os.walk(source, followlinks=False):
         current = Path(dirpath)
         if current.is_symlink():
-            raise AdminError("拒绝符号链接")
+            raise AdminError("Refusing symlinks")
         relative = current.relative_to(source)
         if any(not _safe_component(part) for part in relative.parts):
-            raise AdminError("路径穿越")
+            raise AdminError("Path traversal")
         target_dir = dst.joinpath(*relative.parts) if relative.parts else dst
         _assert_under(dst, target_dir)
         kept = []
         for name in dirnames:
             if not _safe_component(name):
-                raise AdminError("路径穿越")
+                raise AdminError("Path traversal")
             child = current / name
             if child.is_symlink():
-                raise AdminError("拒绝符号链接")
+                raise AdminError("Refusing symlinks")
             if not child.is_dir():
-                raise AdminError("拒绝非常规目录")
+                raise AdminError("Refusing non-regular directory")
             dest_child = target_dir / name
             _assert_under(dst, dest_child)
             dest_child.mkdir(mode=0o700)
@@ -731,10 +731,10 @@ def _safe_copy_tree(src: Path, dst: Path) -> None:
         dirnames[:] = kept
         for name in filenames:
             if not _safe_component(name):
-                raise AdminError("路径穿越")
+                raise AdminError("Path traversal")
             file_path = current / name
             if file_path.is_symlink() or not stat.S_ISREG(file_path.lstat().st_mode):
-                raise AdminError("拒绝符号链接或非常规文件")
+                raise AdminError("Refusing symlinks or non-regular files")
             dest_file = target_dir / name
             _assert_under(dst, dest_file)
             _copy_regular_file(file_path, dest_file)
@@ -751,12 +751,12 @@ def _real_dir_without_symlinks(src: Path) -> Path:
     if not raw.is_absolute():
         raw = Path.cwd() / raw
     if any(part == ".." for part in raw.parts):
-        raise AdminError("路径穿越")
+        raise AdminError("Path traversal")
     if raw.is_symlink():
-        raise AdminError("拒绝符号链接")
+        raise AdminError("Refusing symlinks")
     resolved = raw.resolve()
     if resolved.is_symlink() or not resolved.is_dir():
-        raise AdminError("源路径必须是目录")
+        raise AdminError("Source path must be a directory")
     return resolved
 
 
@@ -771,25 +771,25 @@ def _assert_under(root: Path, path: Path) -> Path:
     else:
         resolved = path.parent.resolve() / path.name
     if resolved != base and base not in resolved.parents:
-        raise AdminError("路径超出目标目录")
+        raise AdminError("Path escapes target directory")
     return resolved
 
 
 def _copy_regular_file(src: Path, dst: Path) -> None:
     if dst.exists() or dst.is_symlink():
-        raise AdminError("目标已存在")
+        raise AdminError("Target already exists")
     try:
         in_fd = os.open(str(src), os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as exc:
-        raise AdminError("拒绝符号链接或非常规文件") from exc
+        raise AdminError("Refusing symlinks or non-regular files") from exc
     try:
         info = os.fstat(in_fd)
         if not stat.S_ISREG(info.st_mode):
-            raise AdminError("拒绝符号链接或非常规文件")
+            raise AdminError("Refusing symlinks or non-regular files")
         try:
             out_fd = os.open(str(dst), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except OSError as exc:
-            raise AdminError("拒绝符号链接或非常规文件") from exc
+            raise AdminError("Refusing symlinks or non-regular files") from exc
         try:
             while True:
                 chunk = os.read(in_fd, 1024 * 1024)
@@ -817,7 +817,7 @@ def _remove_tree(path: Path) -> None:
 
 def _traverse_only(path: Path, lab: pwd.struct_passwd) -> None:
     if path.is_symlink():
-        raise AdminError("目录不能是符号链接")
+        raise AdminError("Directory cannot be a symlink")
     path.mkdir(parents=True, exist_ok=True)
     os.chown(path, lab.pw_uid, lab.pw_gid)
     os.chmod(path, 0o711)
@@ -829,13 +829,13 @@ def _private_dir_mode() -> int:
 
 def _apply_private(path: Path, lab: pwd.struct_passwd, agent_user: str, agent_gid: int) -> None:
     if path.is_symlink():
-        raise AdminError("拒绝符号链接")
+        raise AdminError("Refusing symlinks")
     is_dir = path.is_dir()
     os.chown(path, lab.pw_uid, agent_gid)
     os.chmod(path, _private_dir_mode() if is_dir else 0o660)
     _clear_acl(path)
     for command in _private_acl_commands(path, lab.pw_name, agent_user, is_dir):
-        _run_text(command, "设置沙盒 ACL 失败")
+        _run_text(command, "Failed to set sandbox ACL")
 
 
 def _apply_private_tree(root: Path, lab: pwd.struct_passwd, agent_user: str, agent_gid: int) -> None:
@@ -850,17 +850,17 @@ def _apply_readonly_tree(root: Path, lab: pwd.struct_passwd, user_names: list[st
     for directory, files in _iter_tree(root):
         _own_readonly(directory, lab, True)
         for reader in readers:
-            _run_text(_readonly_acl_command(directory, reader, True), "设置只读 ACL 失败")
+            _run_text(_readonly_acl_command(directory, reader, True), "Failed to set read-only ACL")
         for name in files:
             file_path = directory / name
             _own_readonly(file_path, lab, False)
             for reader in readers:
-                _run_text(_readonly_acl_command(file_path, reader, False), "设置只读 ACL 失败")
+                _run_text(_readonly_acl_command(file_path, reader, False), "Failed to set read-only ACL")
 
 
 def _own_readonly(path: Path, lab: pwd.struct_passwd, is_dir: bool) -> None:
     if path.is_symlink():
-        raise AdminError("拒绝符号链接")
+        raise AdminError("Refusing symlinks")
     os.chown(path, lab.pw_uid, lab.pw_gid)
     os.chmod(path, 0o700 if is_dir else 0o600)
     _clear_acl(path)
@@ -878,18 +878,18 @@ def _apply_shared_tree(root: Path, lab: pwd.struct_passwd, user_names: list[str]
         _own_shared(directory, lab, True)
         for writer in writers:
             for command in _shared_acl_commands(directory, writer, True):
-                _run_text(command, "设置共享工作区 ACL 失败")
+                _run_text(command, "Failed to set shared workspace ACL")
         for name in files:
             file_path = directory / name
             _own_shared(file_path, lab, False)
             for writer in writers:
                 for command in _shared_acl_commands(file_path, writer, False):
-                    _run_text(command, "设置共享工作区 ACL 失败")
+                    _run_text(command, "Failed to set shared workspace ACL")
 
 
 def _own_shared(path: Path, lab: pwd.struct_passwd, is_dir: bool) -> None:
     if path.is_symlink():
-        raise AdminError("拒绝符号链接")
+        raise AdminError("Refusing symlinks")
     os.chown(path, lab.pw_uid, lab.pw_gid)
     os.chmod(path, 0o700 if is_dir else 0o600)
     _clear_acl(path)
@@ -948,34 +948,34 @@ def _private_acl_commands(path: Path, lab_user: str, agent_user: str, is_dir: bo
 
 def _clear_acl(path: Path) -> None:
     if _linux():
-        _run_text(["setfacl", "-b", str(path)], "清除 ACL 失败")
+        _run_text(["setfacl", "-b", str(path)], "Failed to clear ACL")
         return
-    _run_text(["chmod", "-N", str(path)], "清除 ACL 失败")
+    _run_text(["chmod", "-N", str(path)], "Failed to clear ACL")
 
 
 def _iter_tree(root: Path):
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
         if current.is_symlink():
-            raise AdminError("拒绝符号链接")
+            raise AdminError("Refusing symlinks")
         kept = []
         for name in dirnames:
             if not _safe_component(name):
-                raise AdminError("路径穿越")
+                raise AdminError("Path traversal")
             child = current / name
             if child.is_symlink():
-                raise AdminError("拒绝符号链接")
+                raise AdminError("Refusing symlinks")
             if not child.is_dir():
-                raise AdminError("拒绝非常规目录")
+                raise AdminError("Refusing non-regular directory")
             kept.append(name)
         dirnames[:] = kept
         safe_files = []
         for name in filenames:
             if not _safe_component(name):
-                raise AdminError("路径穿越")
+                raise AdminError("Path traversal")
             file_path = current / name
             if file_path.is_symlink() or not stat.S_ISREG(file_path.lstat().st_mode):
-                raise AdminError("拒绝符号链接或非常规文件")
+                raise AdminError("Refusing symlinks or non-regular files")
             safe_files.append(name)
         yield current, safe_files
 
@@ -986,7 +986,7 @@ def _lock_controller_private(env_root: Path, lab: pwd.struct_passwd) -> None:
         if not path.exists() and not path.is_symlink():
             continue
         if path.is_symlink():
-            raise AdminError("控制面目录不能是符号链接")
+            raise AdminError("Control-plane directory cannot be a symlink")
         if os.geteuid() != 0 and not _can_chmod(path, lab) and not (path.is_file() and path.stat().st_uid == lab.pw_uid):
             continue
         os.chown(path, lab.pw_uid, lab.pw_gid)
@@ -996,15 +996,15 @@ def _lock_controller_private(env_root: Path, lab: pwd.struct_passwd) -> None:
 def _private_tree_gid(path: Path, user: pwd.struct_passwd, lab_uid: int) -> int:
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-        raise AdminError("沙盒不属于这个 Agent")
+        raise AdminError("Sandbox does not belong to this Agent")
     if info.st_uid != lab_uid or stat.S_IMODE(info.st_mode) & 0o007:
-        raise AdminError("沙盒对其他用户开放")
+        raise AdminError("Sandbox is accessible to other users")
     try:
         group_name = grp.getgrgid(info.st_gid).gr_name
     except KeyError as exc:
-        raise AdminError("沙盒不属于这个 Agent") from exc
+        raise AdminError("Sandbox does not belong to this Agent") from exc
     if not PRIVATE_GROUP.fullmatch(group_name) or not _member(group_name, user.pw_name):
-        raise AdminError("沙盒不属于这个 Agent")
+        raise AdminError("Sandbox does not belong to this Agent")
     return info.st_gid
 
 
@@ -1016,11 +1016,11 @@ def _add_member(user_name: str, group: str) -> None:
     if _member(group, user_name):
         return
     if _linux():
-        _run_text(["usermod", "-aG", group, user_name], "加入用户组失败")
+        _run_text(["usermod", "-aG", group, user_name], "Failed to add user to group")
         return
     _run_text(
         ["dseditgroup", "-o", "edit", "-a", user_name, "-t", "user", group],
-        "加入用户组失败",
+        "Failed to add user to group",
     )
 
 
@@ -1028,11 +1028,11 @@ def _remove_member(user_name: str, group: str) -> None:
     if not _listed_member(group, user_name):
         return
     if _linux():
-        _run_text(["gpasswd", "-d", user_name, group], "移出用户组失败")
+        _run_text(["gpasswd", "-d", user_name, group], "Failed to remove user from group")
         return
     _run_text(
         ["dseditgroup", "-o", "edit", "-d", user_name, "-t", "user", group],
-        "移出用户组失败",
+        "Failed to remove user from group",
     )
 
 
@@ -1042,7 +1042,7 @@ def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugi
     patch = headless / "cordis.patch.yml"
     for candidate in (dsh_home, profiles, headless, patch):
         if candidate.is_symlink():
-            raise AdminError("dsh 配置路径不能是符号链接")
+            raise AdminError("dsh config path cannot be a symlink")
     for directory in (profiles, headless):
         directory.mkdir(exist_ok=True)
         os.chown(directory, user.pw_uid, user.pw_gid)
@@ -1050,7 +1050,7 @@ def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugi
     lines = ["# Managed by trulab: disable external web access and built-in dsh subagent tools."]
     for plugin_id in disable_plugins:
         if not PLUGIN_ID.fullmatch(plugin_id):
-            raise AdminError("不支持的 dsh 插件名")
+            raise AdminError("Unsupported dsh plugin name")
         lines.append("- id: %s" % plugin_id)
         lines.append("  disabled: true")
     if model:
@@ -1061,7 +1061,7 @@ def _write_headless_patch(dsh_home: Path, user: pwd.struct_passwd, disable_plugi
     content = "\n".join(lines) + "\n"
     temporary = headless / (".cordis.patch.%s.tmp" % os.getpid())
     if temporary.is_symlink():
-        raise AdminError("dsh 配置临时路径不能是符号链接")
+        raise AdminError("dsh config temporary path cannot be a symlink")
     fd = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     try:
         os.write(fd, content.encode("utf-8"))
@@ -1113,18 +1113,18 @@ def _harden_workspace_layout(env_root: Path, lab: pwd.struct_passwd) -> None:
 
 def _create_group(name: str, gid: int, real: str) -> None:
     if _linux():
-        _run_text(["groupadd", "-g", str(gid), name], "创建用户组失败")
+        _run_text(["groupadd", "-g", str(gid), name], "Failed to create user group")
         return
     _run_text(
         ["dseditgroup", "-o", "create", "-i", str(gid), "-r", real, name],
-        "创建用户组失败",
+        "Failed to create user group",
     )
 
 
 def _create_user(name: str, uid: int, gid: int, home: str, real: str) -> None:
     comment = real.replace(":", " ")
     if ":" in comment:
-        raise AdminError("useradd 注释不能包含冒号")
+        raise AdminError("useradd comment cannot contain a colon")
     password = secrets.token_urlsafe(18)
     try:
         if _linux():
@@ -1147,7 +1147,7 @@ def _create_user(name: str, uid: int, gid: int, home: str, real: str) -> None:
         time.sleep(0.1)
     if _user_id(name) is None:
         detail = _without_secrets(stderr or stdout)
-        raise AdminError(detail or "创建用户失败 (%s)" % code)
+        raise AdminError(detail or "Failed to create user (%s)" % code)
     if pwd.getpwnam(name).pw_gid != gid:
         _set_primary_group(name, gid)
 
@@ -1211,36 +1211,36 @@ def _read_key(path: Path, lab_uid: int) -> str:
     home = Path(pwd.getpwuid(lab_uid).pw_dir)
     resolved = _contained(path, home)
     if resolved.parent.name != "run-keys" or resolved.parent.parent.name != "state":
-        raise AdminError("API key 文件位置不正确")
+        raise AdminError("API key file location is incorrect")
     try:
         info = resolved.stat()
     except OSError as exc:
-        raise AdminError("读不到这一轮的 API key 文件") from exc
+        raise AdminError("Cannot read the API key file for this turn") from exc
     if not stat.S_ISREG(info.st_mode) or info.st_uid != lab_uid or info.st_mode & 0o077:
-        raise AdminError("API key 文件权限不正确")
+        raise AdminError("API key file permissions are incorrect")
     text = resolved.read_text(encoding="utf-8").strip()
     resolved.unlink()
     if not text or any(character.isspace() for character in text):
-        raise AdminError("API key 文件是空的")
+        raise AdminError("API key file is empty")
     return text
 
 
 def _require_agent_user(name: str) -> pwd.struct_passwd:
     if not USER_NAME.fullmatch(name):
-        raise AdminError("不是 agent 用户")
+        raise AdminError("Not an agent user")
     try:
         user = pwd.getpwnam(name)
     except KeyError as exc:
-        raise AdminError("agent 用户不存在") from exc
+        raise AdminError("Agent user does not exist") from exc
     if user.pw_uid < ID_START:
-        raise AdminError("agent 用户编号不在实验范围内")
+        raise AdminError("Agent user ID is outside the experiment range")
     return user
 
 
 def _safe_path(value: str) -> str:
     parts = [part for part in value.split(":") if part]
     if not parts or any(not part.startswith("/") or "\n" in part for part in parts):
-        raise AdminError("PATH 不正确")
+        raise AdminError("PATH is incorrect")
     return ":".join(parts)
 
 
@@ -1372,7 +1372,7 @@ def _used_ids() -> set[int]:
         )
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout).strip()
-            raise AdminError(detail or "读不到本机用户编号")
+            raise AdminError(detail or "Cannot read local user IDs")
         for line in completed.stdout.splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[-1].isdigit():
@@ -1384,7 +1384,7 @@ def _contained(path: Path, home: Path) -> Path:
     resolved = path.expanduser().resolve()
     base = home.expanduser().resolve()
     if resolved != base and base not in resolved.parents:
-        raise AdminError("路径必须在实验用户的主目录里")
+        raise AdminError("Path must be inside the experiment user's home directory")
     return resolved
 
 
@@ -1392,21 +1392,21 @@ def _under(root: Path, path: Path) -> Path:
     resolved = path.expanduser().resolve()
     base = root.resolve()
     if resolved != base and base not in resolved.parents:
-        raise AdminError("路径超出环境目录")
+        raise AdminError("Path escapes the environment directory")
     return resolved
 
 
 def _leaf(root: Path, path: Path, home: Path) -> Path:
     resolved = _existing_dir(path, home)
     if resolved.parent != root.resolve():
-        raise AdminError("路径超出环境目录")
+        raise AdminError("Path escapes the environment directory")
     return resolved
 
 
 def _existing_dir(path: Path, home: Path) -> Path:
     resolved = _contained(path, home)
     if not resolved.is_dir():
-        raise AdminError("目录不存在: %s" % resolved)
+        raise AdminError("Directory does not exist: %s" % resolved)
     return resolved
 
 
@@ -1422,12 +1422,12 @@ def _checked_command(command: list[str], env_root: Path, home: Path) -> list[str
         item = command[index]
         if item == "--add-dir":
             if index + 1 >= len(command):
-                raise AdminError("add-dir 缺少路径")
+                raise AdminError("add-dir is missing a path")
             target = _under(env_root, Path(command[index + 1]))
             in_workspace = any(target == root or root in target.parents for root in workspace_roots)
             in_sandbox = target == sandbox or sandbox in target.parents
             if not in_workspace and not in_sandbox:
-                raise AdminError("add-dir 只能是工作区或这个 Agent 的沙盒")
+                raise AdminError("add-dir must be a workspace or this Agent's sandbox")
             checked.extend(["--add-dir", str(target)])
             index += 2
             continue
@@ -1488,7 +1488,7 @@ def _can_open(path: Path, flags: int) -> int:
 
 def _segment(name: str) -> str:
     if not name or name in {".", ".."} or "/" in name or "\0" in name or name.startswith("."):
-        raise AdminError("目录名不能使用")
+        raise AdminError("Directory name cannot be used")
     return name
 
 
@@ -1496,7 +1496,7 @@ def _lab(name: str) -> pwd.struct_passwd:
     try:
         return pwd.getpwnam(name)
     except KeyError as exc:
-        raise AdminError("实验用户不存在") from exc
+        raise AdminError("Experiment user does not exist") from exc
 
 
 def _fail(message: str) -> int:
@@ -1508,7 +1508,7 @@ class _State:
     def __init__(self, path: Path, lab: pwd.struct_passwd) -> None:
         self.path = _contained(path.parent, Path(lab.pw_dir)) / path.name
         if not re.fullmatch(r"env-accounts(?:-[A-Za-z0-9_-]+)?\.json", self.path.name) or self.path.parent.name != "state":
-            raise AdminError("账号记录路径不正确")
+            raise AdminError("Account record path is incorrect")
         self.lab = lab
         self.lock_fd: int | None = None
         self.reserved: set[int] = set()
@@ -1526,9 +1526,9 @@ class _State:
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
-                raise AdminError("环境账号记录无法读取") from exc
+                raise AdminError("Environment account record is unreadable") from exc
             if not isinstance(loaded, dict):
-                raise AdminError("环境账号记录无法读取")
+                raise AdminError("Environment account record is unreadable")
             self.data = loaded
             if not isinstance(self.data.get("agents"), dict):
                 self.data["agents"] = {}

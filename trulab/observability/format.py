@@ -69,9 +69,9 @@ def normalize(payload, name='import'):
                     'turn_id':str(d['turn']) if 'turn' in d else None,
                     'data':d, 'original_type':raw.get('type')})
         meta = {'schema_version':'trulab-events-v1', 'label':name,
-            'warnings':['导入编号仅用于分组，不是真实实验 run_id。',
-                        '旧日志未记录 observed_at 和 channel_id，保留为空。',
-                        '事件仅代表可观测行为，不代表完整模型内部思考。'],
+            'warnings':['Import IDs are only for grouping, not real experiment run_ids.',
+                        'Legacy logs do not record observed_at or channel_id; they are left empty.',
+                        'Events represent observable behavior only, not a complete record of internal model reasoning.'],
             'limitations':payload.get('limitations',[])}
     else:
         raise ValueError('JSON must be an event, event array, events envelope or dsh export')
@@ -139,8 +139,8 @@ def load(path):
     result = normalize(value, path.name)
     result['integrity'] = {'runs':integrity(result['events']), 'truncated_final_record':truncated}
     warnings = list(result.get('warnings',[]))
-    if truncated: warnings.append('日志末尾存在不完整记录，已排除残片；完整记录保留，运行结束未知。')
+    if truncated: warnings.append('The log ends with an incomplete record; the fragment was excluded, complete records were kept, and run completion is unknown.')
     if any(r['status'] != 'closed' for r in result['integrity']['runs']):
-        warnings.append('部分运行没有完整结束或流完整性记录；不能据此认定成功、失败或仍在运行。')
+        warnings.append('Some runs lack complete end or stream integrity records; they cannot be judged succeeded, failed, or still running.')
     result['warnings'] = warnings
     return result
