@@ -37,15 +37,3 @@ Welcome to the TruLab docs. Whether you are running your first controlled experi
 - Module-local specs: [Web Backend API](../frontend/builder/API.md) · [Trace Event Contract v1](../frontend/viewer/docs/EVENTS.md)
 
 ---
-
-## Key Terms
-
-| Term | Plain-English Meaning |
-| --- | --- |
-| **Scenario** | A reusable environment package (`scenario.json` + seed data + optional `world/handler.py`). |
-| **Case** | An independent variant saved under `scenarios/<scenario>/cases/<case>/` so you can test one change cleanly. |
-| **Run** | One isolated execution stored in `runs/<run_id>/` with its own chat log, trace, world state, and `usage.json`. |
-| **Primitives & Pipes** | **Agents** work on **Tasks** inside a **World**. `WorldGateway` mediates tool access; `Channel` carries messages. |
-| **L1 / L2** | **L1** is declarative rules in `scenario.json`. **L2** is optional Python domain logic (`WorldHandler`) for atomic transactions, `@guard`s, and `@invariant`s. |
-| **Core IR** | The fully expanded internal config produced by `trulab validate <package> --resolved`. |
-| **Converged** | The Run stopped cleanly after the idle window passed with no remaining active work — check task completion separately. |

@@ -4,10 +4,6 @@
 
 Single agents can reason well and still fail when they work together — overwriting each other's edits, acting on stale records, or skipping reviews. **TruLab** gives multi-agent teams a realistic, disposable world to work in so you can change one variable at a time (roles, permissions, locking, or team structure) and verify what actually happened from chat logs, execution traces, and final world state.
 
-[Quickstart](docs/guide/01-quickstart.md) · [Custom Code](docs/guide/02-custom-code.md) · [Troubleshooting](docs/guide/03-troubleshooting.md) · [All Docs](docs/README.md)
-
-![TruLab Overall Architecture](docs/assets/platform-overall-architecture.svg)
-
 ## What You Can Do With TruLab
 
 - **Run controlled multi-agent experiments**: Clone a **Scenario** into independent **Cases**, tweak a single rule or role, and compare outcomes side by side.
