@@ -27,8 +27,12 @@ workspaces/
 /runs/
 /frontend/viewer/trace.json
 
-# Keep platform and scenario tests local (3A).
+# Keep all test scripts local.
 /tests/
+test_*.py
+*_test.py
+test-*.js
+test_*.mjs
 /scenarios/*/tests/
 
 # Keep internal evolution notes, design drafts, and doc/diagram build helpers local (3C).
@@ -68,13 +72,3 @@ workspaces/
 !/tools/
 /tools/*
 !/tools/check_env.py
-
-# Keep the core kernel test suite tracked.
-!/tests/
-/tests/*
-!/tests/test_cli_parity.py
-!/tests/test_web.py
-!/tests/test_runtimes.py
-!/tests/test_prompts.py
-!/tests/test_trace_revisions.py
-!/tests/test_usage.py
