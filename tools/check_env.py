@@ -344,7 +344,7 @@ def _next_steps(mode: str) -> List[str]:
     steps = [
         "Start the Web UI: ./setup.sh --web            # default http://localhost:8766",
         "Start Raft before live experiments: ./raftdev start trulab",
-        "Validate a Scenario: trulab validate scenarios/scenario_template --resolved",
+        "Validate a Scenario: trulab validate <path/to/scenario> --resolved",
         "Browse all commands: trulab --help",
     ]
     if mode == "cli":

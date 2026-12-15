@@ -67,15 +67,13 @@ workspaces/
 !/frontend/builder/presets/openlibrary/world/openlibrary.sqlite
 !/tools/
 /tools/*
-!/tools/build_public_viewer.py
-!/tools/build_frontend.py
 !/tools/check_env.py
 
-# Keep the web integration contract tests with its implementation.
+# Keep the core kernel test suite tracked.
 !/tests/
 /tests/*
+!/tests/test_cli_parity.py
 !/tests/test_web.py
-!/tests/test_frontend_contract.mjs
 !/tests/test_runtimes.py
 !/tests/test_prompts.py
 !/tests/test_trace_revisions.py

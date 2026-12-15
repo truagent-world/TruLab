@@ -260,11 +260,13 @@ def import_scenario(source: Path, destination: Path, *, db_path: Path | None = N
     raise RegistryError("import_scenario accepts only a Scenario directory, a ZIP file, or scenario.json")
 
 
-def list_scenarios(root: Path = Path("scenarios")) -> list:
+def list_scenarios(root: Path | None = None) -> list:
     """List validated v3 scenario packages directly under ``root``."""
-    root = Path(root)
+    from trulab.paths import missing_scenarios_guidance, scenarios_root, validate_external_scenarios_dir
+
+    root = validate_external_scenarios_dir(root) if root is not None else scenarios_root()
     if root.is_symlink() or not root.is_dir():
-        raise RegistryError("Scenario directory does not exist")
+        raise RegistryError(missing_scenarios_guidance(root))
     found = []
     for child in sorted(root.iterdir(), key=lambda item: item.name):
         if child.is_symlink() or not child.is_dir() or not (child / "scenario.json").is_file():

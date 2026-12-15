@@ -1640,7 +1640,9 @@ def generate_chat_html(run_dir: Path) -> Path:
 # Trace
 # ---------------------------------------------------------------------------
 def _default_viewer_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "frontend" / "viewer"
+    from trulab.paths import viewer_dir
+
+    return viewer_dir()
 
 
 def _copy_viewer_assets(viewer_dir: Path, destination: Path) -> None:
@@ -1753,7 +1755,7 @@ def ensure_run_html_artifacts(
         result["chat_html"] = chat
 
     merged = run_dir / "trace" / "merged.json"
-    if _regular_file(merged) or _regular_file(controller):
+    if (_regular_file(merged) or _regular_file(controller)) and _regular_file(viewer / "index.html"):
         signature = _signature(
             [merged, controller, viewer / "index.html", *(viewer / name for name in VIEWER_ASSETS)]
         )
@@ -1963,3 +1965,182 @@ def delete_run_bundle(
         shutil.rmtree(state_dir)
         removed.append(str(state_dir))
     return {"deleted": True, "run_id": run_id, "removed": removed}
+
+
+def format_run_chat_cli(
+    run_dir: Path,
+    *,
+    channel: str | None = None,
+    limit: int | None = None,
+) -> str:
+    """Format canonical Run chat history for terminal inspection (same source as artifacts/chat.html)."""
+    run_dir = Path(run_dir)
+    if not run_dir.is_dir() or run_dir.is_symlink():
+        raise FileNotFoundError(str(run_dir))
+    payload = _chat_payload(run_dir)
+    channels_by_id: dict[str, str] = {}
+    for ch in (payload.get("channels") or []) + (payload.get("task_channels") or []):
+        cid = ch.get("id")
+        cname = ch.get("name") or cid
+        if isinstance(cid, str) and isinstance(cname, str):
+            channels_by_id[cid] = cname
+
+    messages = list(payload.get("messages") or [])
+    if channel:
+        wanted = channel.lstrip("#").strip().lower()
+        messages = [
+            m for m in messages
+            if str(m.get("channel_name") or channels_by_id.get(str(m.get("channel_id") or ""), "")).lstrip("#").lower() == wanted
+            or str(m.get("channel_id") or "").lower() == wanted
+        ]
+    if limit is not None and limit > 0 and len(messages) > limit:
+        messages = messages[-limit:]
+
+    summary = payload.get("summary") or {}
+    lines = [
+        f"CHAT {payload.get('run_id')}  scenario={payload.get('scenario') or 'unknown'}  status={payload.get('status')}",
+        f"Summary: {summary.get('messages', 0)} messages across {summary.get('channels', 0)} collab + {summary.get('task_channels', 0)} task channels  "
+        f"(tasks {summary.get('tasks_done', 0)}/{summary.get('tasks_total', 0)})",
+        "-" * 72,
+    ]
+    if not messages:
+        lines.append("(no messages recorded" + (f" matching channel '{channel}'" if channel else "") + ")")
+        return "\n".join(lines)
+
+    for msg in messages:
+        ch_name = msg.get("channel_name") or channels_by_id.get(str(msg.get("channel_id") or ""), str(msg.get("channel_id") or "channel"))
+        sender = msg.get("sender_label") or msg.get("sender") or "system"
+        ts = str(msg.get("timestamp") or msg.get("ts") or "")
+        if "T" in ts:
+            ts = ts.split("T", 1)[1].rstrip("Z")[:8]
+        body = str(msg.get("content") or msg.get("body") or msg.get("text") or "").strip()
+        prefix = f"[{ts}] " if ts else ""
+        lines.append(f"{prefix}#{ch_name}  {sender}:")
+        for body_line in (body.splitlines() or ["(empty)"]):
+            lines.append(f"  {body_line}")
+    return "\n".join(lines)
+
+
+def format_run_trace_cli(
+    run_dir: Path,
+    *,
+    agent: str | None = None,
+    errors_only: bool = False,
+    limit: int | None = None,
+) -> str:
+    """Format canonical Run trace events (trace/merged.json or controller log) for terminal inspection."""
+    run_dir = Path(run_dir)
+    if not run_dir.is_dir() or run_dir.is_symlink():
+        raise FileNotFoundError(str(run_dir))
+    source = _event_source(run_dir)
+    if source is None:
+        raise FileNotFoundError(f"No trace events found under {run_dir}")
+    events = _load_events(source)
+
+    t0: float | None = None
+    for ev in events:
+        ts = _epoch(ev.get("ts") or ev.get("timestamp") or ev.get("observed_at"))
+        if ts is not None:
+            t0 = ts if t0 is None else min(t0, ts)
+
+    turns = 0
+    tool_calls = 0
+    failures = 0
+    task_changes = 0
+    rows: list[str] = []
+
+    for ev in events:
+        kind = _kind(ev)
+        data = _data(ev)
+        actor = str(
+            ev.get("actor")
+            or ev.get("agent_id")
+            or data.get("actor")
+            or data.get("agent")
+            or data.get("agent_id")
+            or "-"
+        )
+        error_code = data.get("error_code") or ev.get("error_code")
+        ok_flag = data.get("ok") if "ok" in data else ev.get("ok")
+        is_error = bool(error_code) or ok_flag is False or kind.endswith(".failed") or kind.endswith(".error")
+
+        if kind in ("harness.started", "turn.started"):
+            turns += 1
+        if kind in ("resource.service_called", "world.called", "tool.called"):
+            tool_calls += 1
+        if is_error:
+            failures += 1
+        if kind.startswith("task."):
+            task_changes += 1
+
+        if agent and actor.lower() != agent.strip().lower():
+            continue
+        if errors_only and not is_error:
+            continue
+
+        # Keep the terminal timeline focused on meaningful execution/world/task/message events.
+        if kind in ("registry.snapshot", "registry.changed") and not errors_only:
+            continue
+
+        ts_val = _epoch(ev.get("ts") or ev.get("timestamp") or ev.get("observed_at"))
+        offset = f"+{ts_val - t0:6.1f}s" if (ts_val is not None and t0 is not None) else "     - "
+
+        detail_parts: list[str] = []
+        op = data.get("op") or data.get("tool") or data.get("action")
+        if op:
+            detail_parts.append(str(op))
+        if kind.startswith("task."):
+            tid = data.get("task_id") or ev.get("platform_task_id") or ""
+            fr = data.get("from_state") or data.get("from")
+            to = data.get("to_state") or data.get("to") or data.get("state")
+            if tid:
+                detail_parts.append(str(tid))
+            if fr and to:
+                detail_parts.append(f"{fr}->{to}")
+            elif to:
+                detail_parts.append(str(to))
+        if error_code:
+            detail_parts.append(f"ERROR:{error_code}")
+        elif ok_flag is False:
+            detail_parts.append("FAILED")
+        elif kind == "resource.service_called":
+            detail_parts.append("OK")
+        revs = data.get("revisions")
+        if isinstance(revs, list) and revs:
+            rev_bits = []
+            for r in revs[:2]:
+                if not isinstance(r, dict):
+                    continue
+                rk = r.get("resource_key") or ""
+                if "before_rev" in r and "after_rev" in r:
+                    rev_bits.append(f"{rk} rev {r['before_rev']}->{r['after_rev']}")
+                elif "read_rev" in r:
+                    rev_bits.append(f"{rk} read rev {r['read_rev']}")
+            if rev_bits:
+                detail_parts.append("(" + ", ".join(rev_bits) + ")")
+        if kind in ("message.sent", "message.received", "channel.message_sent", "raft.message"):
+            ch = data.get("channel_name") or ev.get("channel_name") or ev.get("channel_id") or ""
+            body = str(data.get("content") or data.get("body") or data.get("text") or "").strip().splitlines()
+            snippet = (body[0][:60] + ("..." if len(body[0]) > 60 else "")) if body else ""
+            if ch:
+                detail_parts.append(f"#{ch}")
+            if snippet:
+                detail_parts.append(f'"{snippet}"')
+
+        detail = "  ".join(detail_parts)
+        rows.append(f"[{offset}] {actor:<14} {kind:<26} {detail}".rstrip())
+
+    if limit is not None and limit > 0 and len(rows) > limit:
+        rows = rows[-limit:]
+
+    lines = [
+        f"TRACE {run_dir.name}  source={source.relative_to(run_dir).as_posix()}",
+        f"Summary: {len(events)} events · {turns} turns · {tool_calls} world/tool calls · "
+        f"{task_changes} task events · {failures} errors/conflicts",
+        "-" * 72,
+    ]
+    if not rows:
+        lines.append("(no matching trace events)")
+    else:
+        lines.extend(rows)
+    return "\n".join(lines)

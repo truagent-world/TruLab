@@ -7,25 +7,21 @@ from unittest.mock import patch
 from trulab import web
 
 
-class WebTests(unittest.TestCase):
-    def test_frontend_payload_passes_current_loader(self):
-        import shutil
-        import subprocess
-        from trulab.scenario import load_template
-        payload = subprocess.check_output(['node', 'tests/test_frontend_contract.mjs', '--emit'], cwd=web.ROOT)
-        manifest = web.prepare_manifest(json.loads(payload))
-        with tempfile.TemporaryDirectory() as raw:
-            target = Path(raw) / 'scenario'
-            shutil.copytree(web.ROOT / 'scenarios/openlibrary_sampled', target)
-            (target / 'scenario.json').write_text(json.dumps(manifest))
-            config, _, _ = load_template(target)
-            self.assertFalse(config['agents'][0]['enabled'])
-            self.assertEqual(config['events'][-1]['actions'], [{'type':'agent_wake','agent':config['agents'][0]['name']}])
-            self.assertEqual(config['events'][-2]['actions'], [
-                {'type':'task_update','task':config['tasks'][0]['ref'],'body':'Updated guidance.'}])
-            self.assertEqual(len(config['tasks']), 2)
-            self.assertEqual(config['world']['handler'], 'world/handler.py')
+def _openlibrary_dir():
+    path = web._scenarios_root() / 'openlibrary_sampled'
+    if not (path / 'scenario.json').is_file():
+        raise unittest.SkipTest('External Scenarios repository (openlibrary_sampled) not available')
+    return path
 
+
+def _frontend_builder_dir():
+    path = web._frontend_root() / 'builder'
+    if not (path / 'custom-code.mjs').is_file():
+        raise unittest.SkipTest('External Frontend repository (builder/) not available')
+    return path
+
+
+class WebTests(unittest.TestCase):
     def test_readiness_uses_current_modules(self):
         with patch('socket.create_connection', side_effect=OSError):
             result = web.readiness()
@@ -34,6 +30,7 @@ class WebTests(unittest.TestCase):
 
     def test_preset_bundle_includes_the_openlibrary_handler_summary(self):
         from trulab.scenario.escape_hatch import extract_handler_summary
+        openlibrary = _openlibrary_dir()
         bundle = web.preset_bundle()
         summary = bundle['handler_summary']
         self.assertIsNotNone(summary)
@@ -50,25 +47,30 @@ class WebTests(unittest.TestCase):
             [invariant['id'] for invariant in summary['invariants']],
             ['positive_revisions', 'no_self_redirects'],
         )
-        source = (web.ROOT / 'scenarios/openlibrary_sampled/world/handler.py').read_text(encoding='utf-8')
+        source = (openlibrary / 'world/handler.py').read_text(encoding='utf-8')
         self.assertEqual(summary, extract_handler_summary(source))
 
     def test_static_javascript_summary_matches_python_handler_summary(self):
+        import os
         import subprocess
         from trulab.scenario.escape_hatch import extract_handler_summary
-        root = Path(web.ROOT)
-        source = (root / 'scenarios/openlibrary_sampled/world/handler.py').read_text(encoding='utf-8')
+        openlibrary = _openlibrary_dir()
+        builder = _frontend_builder_dir()
+        source = (openlibrary / 'world/handler.py').read_text(encoding='utf-8')
+        env = dict(os.environ)
+        env['CUSTOM_CODE_URL'] = (builder / 'custom-code.mjs').as_uri()
+        env['HANDLER_PATH'] = str(openlibrary / 'world/handler.py')
         script = (
-            "import {extractHandlerSummary} from './frontend/builder/custom-code.mjs';"
+            "const {extractHandlerSummary} = await import(process.env.CUSTOM_CODE_URL);"
             "import {readFileSync} from 'node:fs';"
-            "const source = readFileSync('scenarios/openlibrary_sampled/world/handler.py', 'utf8');"
+            "const source = readFileSync(process.env.HANDLER_PATH, 'utf8');"
             "process.stdout.write(JSON.stringify(extractHandlerSummary(source)));"
         )
-        output = subprocess.check_output(['node', '--input-type=module', '-e', script], cwd=root, text=True)
+        output = subprocess.check_output(['node', '--input-type=module', '-e', script], env=env, text=True)
         self.assertEqual(json.loads(output), extract_handler_summary(source))
 
     def manifest(self):
-        return json.loads((web.ROOT / 'scenarios/openlibrary_sampled/scenario.json').read_text())
+        return json.loads((_openlibrary_dir() / 'scenario.json').read_text())
 
     def test_open_library_current_custom_code_round_trips(self):
         from trulab.scenario.escape_hatch import parse_escape_hatch
@@ -95,7 +97,7 @@ class WebTests(unittest.TestCase):
 
     def test_database_upload_validation(self):
         import base64
-        raw = (web.ROOT / 'scenarios/openlibrary_sampled/world/openlibrary.sqlite').read_bytes()
+        raw = (_openlibrary_dir() / 'world/openlibrary.sqlite').read_bytes()
         upload = {'base64': base64.b64encode(raw).decode()}
         self.assertEqual(web.validate_database(upload), raw)
         self.assertIsNone(web.validate_database(None))
@@ -373,7 +375,7 @@ class RuntimeSelectionTests(unittest.TestCase):
     def test_browser_pi_key_only_enters_worker_stdin(self):
         import io
         from unittest.mock import MagicMock
-        manifest=json.loads((web.ROOT/'scenarios/openlibrary_sampled/scenario.json').read_text())
+        manifest=json.loads((_openlibrary_dir()/'scenario.json').read_text())
         key='AIza-test-only-not-real'
         stream=io.StringIO()
         process=MagicMock();process.stdin=stream
@@ -623,12 +625,12 @@ def _node_package(source=None, post_upload_briefing=None):
     import os
     import sqlite3
     import subprocess
-    root = Path(__file__).resolve().parents[1]
+    builder = _frontend_builder_dir()
     environment = dict(os.environ)
-    environment['MODEL_MODULE_URL'] = (root / 'frontend/builder/model.mjs').as_uri()
-    environment['CUSTOM_CODE_MODULE_URL'] = (root / 'frontend/builder/custom-code.mjs').as_uri()
-    environment['BUNDLE_MODULE_URL'] = (root / 'frontend/builder/bundle.mjs').as_uri()
-    environment['RESIDUAL_MODULE_URL'] = (root / 'frontend/builder/residual.mjs').as_uri()
+    environment['MODEL_MODULE_URL'] = (builder / 'model.mjs').as_uri()
+    environment['CUSTOM_CODE_MODULE_URL'] = (builder / 'custom-code.mjs').as_uri()
+    environment['BUNDLE_MODULE_URL'] = (builder / 'bundle.mjs').as_uri()
+    environment['RESIDUAL_MODULE_URL'] = (builder / 'residual.mjs').as_uri()
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'data.sqlite'
         # Two user tables and ZERO table names in the draft: only the uploaded
@@ -644,7 +646,7 @@ def _node_package(source=None, post_upload_briefing=None):
             request['post_upload_briefing'] = post_upload_briefing
         process = subprocess.run(
             ['node', '--input-type=module', '-e', _NODE_PACKAGE_SCRIPT],
-            cwd=root,
+            cwd=builder,
             env=environment,
             input=json.dumps(request),
             text=True,
@@ -688,14 +690,15 @@ def _node_current_custom_code():
     """Ask the real browser modules for the current Open Library Custom Code."""
     import os
     import subprocess
-    root = Path(__file__).resolve().parents[1]
+    builder = _frontend_builder_dir()
+    openlibrary = _openlibrary_dir()
     environment = dict(os.environ)
-    environment['BUNDLE_MODULE_URL'] = (root / 'frontend/builder/bundle.mjs').as_uri()
-    environment['CUSTOM_CODE_MODULE_URL'] = (root / 'frontend/builder/custom-code.mjs').as_uri()
-    environment['SCENARIO_DIR'] = str(root / 'scenarios/openlibrary_sampled')
+    environment['BUNDLE_MODULE_URL'] = (builder / 'bundle.mjs').as_uri()
+    environment['CUSTOM_CODE_MODULE_URL'] = (builder / 'custom-code.mjs').as_uri()
+    environment['SCENARIO_DIR'] = str(openlibrary)
     process = subprocess.run(
         ['node', '--input-type=module', '-e', _NODE_CURRENT_CUSTOM_CODE_SCRIPT],
-        cwd=root,
+        cwd=builder,
         env=environment,
         text=True,
         capture_output=True,
@@ -1584,6 +1587,15 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
                 self.assertEqual(snapshot['selected_tasks'], snapshot['task_summary'])
 
     def test_run_artifact_views_and_whole_bundle_delete(self):
+        viewer_dir = self.site / 'frontend' / 'viewer'
+        viewer_dir.mkdir(parents=True, exist_ok=True)
+        (viewer_dir / 'index.html').write_text(
+            '<!doctype html><html lang="en"><head><link rel="stylesheet" href="./styles.css"></head>'
+            '<body><header><a id="run-back" href="/quick-start.html">Back</a></header>'
+            '<script src="./trace-model.js"></script><script src="./app.js"></script></body></html>'
+        )
+        for name in ('styles.css', 'trace-model.js', 'app.js', 'message-links.js'):
+            (viewer_dir / name).write_text(f'/* {name} */\n')
         run = self.write_run()
 
         response = self.request('GET', '/api/runs?scenario=demo')
@@ -1670,37 +1682,50 @@ class ScenarioCatalogAndArtifactApiTests(WebApiTests):
         self.assertFalse((self.site / 'state' / 'web-runs' / 'AnotherRun').exists())
 
     def test_frontend_static_routing_and_legacy_paths(self):
-        quick_start = self.request('GET', '/quick-start.html')
-        self.assertEqual(quick_start['status'], 200)
-        self.assertIn('text/html', quick_start['content_type'])
-        self.assertIn(b'Quick Start', quick_start['body'])
+        import os
+        frontend_dir = self.site / 'frontend'
+        (frontend_dir / 'builder').mkdir(parents=True, exist_ok=True)
+        (frontend_dir / 'viewer').mkdir(parents=True, exist_ok=True)
+        (frontend_dir / 'assets').mkdir(parents=True, exist_ok=True)
+        (frontend_dir / 'TruLab.html').write_text('<!doctype html><title>TruLab</title><main>TruLab home</main>')
+        (frontend_dir / 'quick-start.html').write_text('<!doctype html><title>Quick Start · TruLab</title><main>Quick Start</main>')
+        (frontend_dir / 'user-guide.html').write_text('<!doctype html><title>User Guide · TruLab</title>')
+        (frontend_dir / 'case.html').write_text('<!doctype html><title>Case · TruLab</title>')
+        (frontend_dir / 'viewer' / 'index.html').write_text('<!doctype html><html lang="en"><title>Trace · TruLab</title></html>')
+        (frontend_dir / 'builder' / 'bundle.mjs').write_text('export function draftFromBundle() {}')
+        (frontend_dir / 'assets' / 'platform-kernel-architecture.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        with patch.dict(os.environ, {'TRULAB_FRONTEND_DIR': '', 'TRULAB_ASSETS_DIR': ''}):
+            quick_start = self.request('GET', '/quick-start.html')
+            self.assertEqual(quick_start['status'], 200)
+            self.assertIn('text/html', quick_start['content_type'])
+            self.assertIn(b'Quick Start', quick_start['body'])
 
-        home = self.request('GET', '/')
-        self.assertEqual(home['status'], 200)
-        self.assertEqual(home['body'], self.request('GET', '/TruLab.html')['body'])
-        self.assertIn(b'TruLab home', home['body'])
-        for route in ('/quick-start.html', '/user-guide.html', '/case.html', '/viewer/index.html'):
-            with self.subTest(route=route):
-                page = self.request('GET', route)
-                self.assertEqual(page['status'], 200)
-                self.assertRegex(page['body'], rb'<title>[^<]*TruLab[^<]*</title>')
+            home = self.request('GET', '/')
+            self.assertEqual(home['status'], 200)
+            self.assertEqual(home['body'], self.request('GET', '/TruLab.html')['body'])
+            self.assertIn(b'TruLab home', home['body'])
+            for route in ('/quick-start.html', '/user-guide.html', '/case.html', '/viewer/index.html'):
+                with self.subTest(route=route):
+                    page = self.request('GET', route)
+                    self.assertEqual(page['status'], 200)
+                    self.assertRegex(page['body'], rb'<title>[^<]*TruLab[^<]*</title>')
 
-        bundle = self.request('GET', '/builder/bundle.mjs')
-        self.assertEqual(bundle['status'], 200)
-        self.assertIn(b'draftFromBundle', bundle['body'])
+            bundle = self.request('GET', '/builder/bundle.mjs')
+            self.assertEqual(bundle['status'], 200)
+            self.assertIn(b'draftFromBundle', bundle['body'])
 
-        viewer = self.request('GET', '/viewer/index.html')
-        self.assertEqual(viewer['status'], 200)
-        self.assertIn(b'<html', viewer['body'])
+            viewer = self.request('GET', '/viewer/index.html')
+            self.assertEqual(viewer['status'], 200)
+            self.assertIn(b'<html', viewer['body'])
 
-        svg = self.request('GET', '/assets/platform-kernel-architecture.svg')
-        self.assertEqual(svg['status'], 200)
-        self.assertIn('image/svg+xml', svg['content_type'])
-        self.assertIn(b'<svg', svg['body'])
+            svg = self.request('GET', '/assets/platform-kernel-architecture.svg')
+            self.assertEqual(svg['status'], 200)
+            self.assertIn('image/svg+xml', svg['content_type'])
+            self.assertIn(b'<svg', svg['body'])
 
-        self.assertEqual(self.request('GET', '/builder/activity.mjs')['status'], 404)
-        self.assertEqual(self.request('GET', '/builder/openlibrary.mjs')['status'], 404)
-        self.assertEqual(self.request('GET', '/assets/../README.md')['status'], 404)
+            self.assertEqual(self.request('GET', '/builder/activity.mjs')['status'], 404)
+            self.assertEqual(self.request('GET', '/builder/openlibrary.mjs')['status'], 404)
+            self.assertEqual(self.request('GET', '/assets/../README.md')['status'], 404)
 
     def test_delete_active_run_is_blocked(self):
         run = self.write_run('ActiveRun', status='running')

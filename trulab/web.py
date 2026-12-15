@@ -51,23 +51,29 @@ from trulab.scenario.escape_hatch import (
 )
 from trulab.scenario.package import safe_path
 
+from trulab.paths import assets_root as _resolve_assets_root
+from trulab.paths import frontend_root as _resolve_frontend_root
+from trulab.paths import has_valid_scenarios as _has_valid_scenarios
+from trulab.paths import load_viewer_module as _load_viewer_module
+from trulab.paths import missing_frontend_guidance as _missing_frontend_guidance
+from trulab.paths import scenarios_root as _resolve_scenarios_root
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _frontend_root():
     """Absolute frontend root, resolved at call time so tests can patch ROOT."""
-    root = ROOT / 'frontend'
-    if not root.is_dir():
-        root = Path(__file__).resolve().parents[1] / 'frontend'
-    return root
+    return _resolve_frontend_root(ROOT)
 
 
 def _docs_assets_root():
-    """Absolute documentation asset root shared by the frontend pages."""
-    root = ROOT / 'docs/assets'
-    if not root.is_dir():
-        root = Path(__file__).resolve().parents[1] / 'docs/assets'
-    return root
+    """Absolute asset root shared by the frontend pages."""
+    return _resolve_assets_root(ROOT)
+
+
+def _scenarios_root():
+    """Absolute scenarios root, resolved at call time so tests can patch ROOT."""
+    return _resolve_scenarios_root(ROOT)
 
 
 JOBS = ROOT / 'state/web-runs'
@@ -145,7 +151,7 @@ def _scenario_handler_summary(target, manifest):
 def scenario_bundle(ref):
     """Full Scenario or Case bundle for the Web API."""
     scenario_name, case_name = parse_scenario_ref(ref)
-    target = scenario_path(ref, ROOT / 'scenarios')
+    target = scenario_path(ref, _scenarios_root())
     manifest = load_manifest(target)
     files = []
     for path in sorted(target.rglob('*')):
@@ -170,7 +176,7 @@ def scenario_bundle(ref):
 
 def scenario_asset(ref, relative):
     """Resolve one asset inside a Scenario or Case, with strict containment."""
-    target = scenario_path(ref, ROOT / 'scenarios')
+    target = scenario_path(ref, _scenarios_root())
     try:
         rel = safe_path(unquote(relative))
     except RegistryError:
@@ -206,7 +212,7 @@ def save_scenario_package(data):
     overwrite = bool(data.get('overwrite', False))
     origin = data.get('editing_origin') if isinstance(data.get('editing_origin'), dict) else {}
     raw = _decode_package(data.get('package_zip_base64'))
-    root = ROOT / 'scenarios'
+    root = _scenarios_root()
     editing_name = None
     editing_ref = None
     if target_kind == 'scenario':
@@ -308,8 +314,14 @@ DELIVERIES_POLICY = {
 
 
 def runtime_specs(config=None):
-    names = [a['name'] for a in preset_bundle()['manifest']['config']['agents']]
     config = config if config is not None else RUNTIME_CONFIG
+    try:
+        names = [a['name'] for a in preset_bundle()['manifest']['config']['agents']]
+    except FileNotFoundError:
+        names = sorted(config['agents'].keys()) if isinstance(config, dict) and config.get('agents') else ['default']
+        if config is None:
+            return {name: {'kind': 'dsh'} for name in names}
+        return {name: config['agents'].get(name, config['default']) for name in names}
     if config is None:
         return {name: {'kind': 'dsh'} for name in names}
     unknown = config['agents'].keys() - set(names)
@@ -331,7 +343,7 @@ def runtime_config(runtime=None):
 
 def preset_bundle():
     """The installed scenario is authoritative, including runtime rules and assets."""
-    source = ROOT / 'scenarios/openlibrary_sampled'
+    source = _scenarios_root() / 'openlibrary_sampled'
     files = sorted(path.relative_to(source).as_posix()
                    for folder in ('world', 'events')
                    for path in (source / folder).rglob('*')
@@ -363,6 +375,7 @@ def readiness(runtime=None):
         if spec.get('credential_env'):
             checks.append((name + ' · Model credential', bool(os.environ.get(spec['credential_env']))))
     checks += [
+        ('Scenario catalog', _has_valid_scenarios(_scenarios_root())),
         ('Raft config', ENV_PATH.is_file()),
         ('Sandbox helper', _helper_current() and not SUDOERS.exists()),
         ('Local admin grant', admin_ready(ROOT / 'state')),
@@ -398,7 +411,7 @@ def readiness(runtime=None):
 
 def prepare_manifest(submitted):
     """Only the installed Open Library runtime is executable through this local API."""
-    base = json.loads((ROOT / 'scenarios/openlibrary_sampled/scenario.json').read_text())
+    base = json.loads((_scenarios_root() / 'openlibrary_sampled/scenario.json').read_text())
     if not isinstance(submitted, dict) or not isinstance(submitted.get('config'), dict):
         raise ValueError('Invalid scenario format.')
     config = submitted['config']
@@ -454,7 +467,7 @@ def validate_database(upload):
         raise ValueError('The database upload is not valid base64.') from None
     if not 16 <= len(raw) <= 20 * 1024 * 1024 or not raw.startswith(b'SQLite format 3\0'):
         raise ValueError('Upload a valid SQLite database no larger than 20 MiB.')
-    reference = ROOT / 'scenarios/openlibrary_sampled/world/openlibrary.sqlite'
+    reference = _scenarios_root() / 'openlibrary_sampled/world/openlibrary.sqlite'
     def structure(conn):
         return {name: conn.execute('SELECT name, type, pk FROM pragma_table_info(?)', (name,)).fetchall()
                 for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
@@ -731,7 +744,7 @@ def create_job(manifest, key, duration, database=None, runtime=None, package_zip
                 default_ref = manifest_config.get('id') if isinstance(manifest_config.get('id'), str) else rid
             else:
                 target.mkdir()
-                source = ROOT / 'scenarios/openlibrary_sampled'
+                source = _scenarios_root() / 'openlibrary_sampled'
                 for folder in ('world', 'events'):
                     if (source / folder).is_dir():
                         shutil.copytree(source / folder, target / folder, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
@@ -953,11 +966,11 @@ class Handler(BaseHTTPRequestHandler):
                 bundle = preset_bundle()
                 if name == 'manifest.json': return self.respond(bundle)
                 if name not in bundle['files']: raise FileNotFoundError()
-                path = ROOT / 'scenarios/openlibrary_sampled' / name
+                path = _scenarios_root() / 'openlibrary_sampled' / name
                 return self.respond(path.read_bytes(), mime=mimetypes.guess_type(str(path))[0] or 'application/octet-stream')
             if route == '/api/scenarios':
                 try:
-                    return self.respond({'scenarios': list_catalog(ROOT / 'scenarios')})
+                    return self.respond({'scenarios': list_catalog(_scenarios_root())})
                 except RegistryError as exc:
                     return self.respond({'error': _english_error(exc, 'The scenario catalog is unavailable.')}, 404)
             match = re.fullmatch(r'/api/scenarios/([^/]+)/cases/([^/]+)/files/(.+)', route)
@@ -1024,7 +1037,7 @@ class Handler(BaseHTTPRequestHandler):
                 run = runs_root() / rid
                 if not run.is_dir() or run.is_symlink():
                     raise FileNotFoundError()
-                ensure_run_html_artifacts(run)
+                ensure_run_html_artifacts(run, viewer_dir=_frontend_root() / 'viewer')
                 path = run / 'artifacts' / 'chat.html'
                 if not _regular_file(path):
                     raise FileNotFoundError()
@@ -1035,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
                 run = runs_root() / rid
                 if not run.is_dir() or run.is_symlink():
                     raise FileNotFoundError()
-                ensure_run_html_artifacts(run)
+                ensure_run_html_artifacts(run, viewer_dir=_frontend_root() / 'viewer')
                 path = run / 'artifacts' / 'trace.html'
                 if not _regular_file(path):
                     raise FileNotFoundError()
@@ -1058,8 +1071,8 @@ class Handler(BaseHTTPRequestHandler):
                 rid, name = match.groups()
                 job_path(rid)
                 if name == 'trace.json':
-                    from frontend.viewer.viewer import load
-                    return self.respond(load(ROOT / 'runs' / rid / 'trace/merged.json'))
+                    viewer_mod = _load_viewer_module(ROOT)
+                    return self.respond(viewer_mod.load(ROOT / 'runs' / rid / 'trace/merged.json'))
                 if name not in ('', 'app.js', 'styles.css', 'trace-model.js', 'message-links.js'):
                     raise FileNotFoundError()
                 path = _frontend_root() / 'viewer' / (name or 'index.html')
@@ -1212,6 +1225,9 @@ def main():
     parser.add_argument('--allow-custom-handler', action='store_true',
                         help='Allow scenarios to execute their own world/handler.py (disabled by default)')
     args = parser.parse_args()
+    fe_root = _frontend_root()
+    if not fe_root.is_dir() or not (fe_root / 'TruLab.html').is_file():
+        parser.error(_missing_frontend_guidance(fe_root))
     if args.session_admin and (not sys.stdin.isatty() or sys.version_info < (3, 11)):
         parser.error('--session-admin needs an interactive terminal and Python 3.11 or later.')
     ALLOW_CUSTOM_HANDLER = bool(args.allow_custom_handler)

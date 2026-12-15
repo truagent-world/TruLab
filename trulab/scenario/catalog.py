@@ -282,11 +282,13 @@ def _scan_cases(scenario: Path) -> list[dict]:
     return found
 
 
-def list_catalog(root: Path = Path("scenarios")) -> list[dict]:
+def list_catalog(root: Path | None = None) -> list[dict]:
     """List valid Scenarios (sorted by directory name) and their Cases."""
-    root = Path(root)
+    from trulab.paths import missing_scenarios_guidance, scenarios_root, validate_external_scenarios_dir
+
+    root = validate_external_scenarios_dir(root) if root is not None else scenarios_root()
     if root.is_symlink() or not root.is_dir():
-        raise RegistryError("Scenario directory does not exist")
+        raise RegistryError(missing_scenarios_guidance(root))
     catalog = []
     for child in sorted(root.iterdir(), key=lambda item: item.name):
         if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
@@ -303,13 +305,13 @@ def list_catalog(root: Path = Path("scenarios")) -> list[dict]:
     return catalog
 
 
-def list_cases(scenario_name: str, root: Path = Path("scenarios")) -> list[dict]:
+def list_cases(scenario_name: str, root: Path | None = None) -> list[dict]:
     """List valid Cases under one parent Scenario (sorted by directory name)."""
     _require_slug(scenario_name, "Scenario")
     return _scan_cases(scenario_path(scenario_name, root))
 
 
-def clone_to_workdir(ref: str, dest: Path, root: Path = Path("scenarios")) -> Path:
+def clone_to_workdir(ref: str, dest: Path, root: Path | None = None) -> Path:
     """Copy ``<scenario>`` or ``<scenario>/<case>`` into ``dest`` for editing.
 
     Parent Scenarios are cloned without their ``cases/`` subtree so the clone
@@ -464,7 +466,7 @@ def save_scenario(
     source: Path,
     name: str,
     *,
-    root: Path = Path("scenarios"),
+    root: Path | None = None,
     overwrite: bool = False,
     editing_name: str | None = None,
 ) -> dict:
@@ -473,10 +475,12 @@ def save_scenario(
     Duplicate content is reported in ``warnings``; it never blocks the save
     because researchers retain full freedom to keep parallel experiments.
     """
+    from trulab.paths import scenarios_root, validate_external_scenarios_dir
+
     _require_slug(name, "Scenario")
     if editing_name is not None:
         _require_slug(editing_name, "Scenario")
-    root = Path(root)
+    root = validate_external_scenarios_dir(root) if root is not None else scenarios_root()
     root.mkdir(parents=True, exist_ok=True)
     dest = root / name
     if (dest.exists() or dest.is_symlink()) and not (overwrite or editing_name == name):
@@ -503,14 +507,16 @@ def save_case(
     scenario_name: str,
     case_name: str,
     *,
-    root: Path = Path("scenarios"),
+    root: Path | None = None,
     overwrite: bool = False,
     editing_ref: str | None = None,
 ) -> dict:
     """Save a Case directory or ZIP under ``<scenario>/cases/<case_name>``."""
+    from trulab.paths import scenarios_root, validate_external_scenarios_dir
+
     _require_slug(scenario_name, "Scenario")
     _require_slug(case_name, "Case")
-    root = Path(root)
+    root = validate_external_scenarios_dir(root) if root is not None else scenarios_root()
     parent = scenario_path(scenario_name, root)
     ref = f"{scenario_name}/{case_name}"
     cases_dir = parent / "cases"
@@ -553,12 +559,14 @@ def delete_case(
     scenario_name: str,
     case_name: str,
     *,
-    root: Path = Path("scenarios"),
+    root: Path | None = None,
 ) -> Path:
     """Safely delete one Case directory, then drop ``cases/`` when it is empty."""
+    from trulab.paths import scenarios_root, validate_external_scenarios_dir
+
     _require_slug(scenario_name, "Scenario")
     _require_slug(case_name, "Case")
-    root = Path(root)
+    root = validate_external_scenarios_dir(root) if root is not None else scenarios_root()
     parent = scenario_path(scenario_name, root)
     cases_dir = parent / "cases"
     if cases_dir.is_symlink():

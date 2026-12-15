@@ -52,14 +52,16 @@ def parse_scenario_ref(ref: str) -> tuple[str, str | None]:
     return parts[0], (parts[1] if len(parts) == 2 else None)
 
 
-def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
+def scenario_path(name: str, root: Path | None = None) -> Path:
     """Resolve ``<scenario>`` or ``<scenario>/<case>`` inside ``root``.
 
     Cases live at ``<root>/<scenario>/cases/<case>``. Every resolved component
     must be a real directory (no symlinks) and must stay inside ``root``.
     """
+    from trulab.paths import missing_scenarios_guidance, scenarios_root, validate_external_scenarios_dir
+
     scenario_name, case_name = parse_scenario_ref(name)
-    root = Path(root)
+    root = validate_external_scenarios_dir(root) if root is not None else scenarios_root()
     scenario = root / scenario_name
     target = scenario / "cases" / case_name if case_name is not None else scenario
     components = [scenario]
@@ -68,7 +70,7 @@ def scenario_path(name: str, root: Path = Path("scenarios")) -> Path:
     if any(component.is_symlink() for component in components):
         raise RegistryError("Scenario path must not be a symbolic link")
     if not scenario.is_dir() or not (scenario / "scenario.json").is_file():
-        raise RegistryError(f"v3 Scenario not found: {scenario_name}")
+        raise RegistryError(missing_scenarios_guidance(root, ref=scenario_name))
     if case_name is not None and (not target.is_dir() or not (target / "scenario.json").is_file()):
         raise RegistryError(f"v3 Case not found: {scenario_name}/{case_name}")
     if not target.resolve().is_relative_to(root.resolve()):

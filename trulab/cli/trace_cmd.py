@@ -43,7 +43,10 @@ def handle_trace(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
 
 
 def handle_view(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    del parser
-    from frontend.viewer.viewer import main as view_main
+    from trulab.paths import load_viewer_module
 
-    view_main(["--input", str(Path("runs") / args.id / "trace/merged.json"), "--reload-input", "--port", str(args.port)])
+    try:
+        viewer = load_viewer_module()
+    except FileNotFoundError as exc:
+        parser.error(str(exc))
+    viewer.main(["--input", str(Path("runs") / args.id / "trace/merged.json"), "--reload-input", "--port", str(args.port)])

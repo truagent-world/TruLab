@@ -56,10 +56,21 @@ def add_runs(sub: argparse._SubParsersAction) -> None:
     listing.add_argument("--scenario", help="Only Runs for this Scenario or Case (<scenario> or <scenario>/<case>)")
     listing.add_argument("--runs-dir", type=Path, default=Path("runs"))
     listing.add_argument("--state-dir", type=Path, default=None, help="Web Run status directory (default: state/web-runs)")
-    show = actions.add_parser("show", help="Show one Run summary, generate its HTML views, and list artifacts")
+    show = actions.add_parser("show", help="Show one Run summary, refresh canonical artifacts, and list files")
     show.add_argument("run_id")
     show.add_argument("--runs-dir", type=Path, default=Path("runs"))
     show.add_argument("--state-dir", type=Path, default=None, help="Web Run status directory (default: state/web-runs)")
+    chat_view = actions.add_parser("chat", help="Read Run channel conversations directly in the terminal")
+    chat_view.add_argument("run_id")
+    chat_view.add_argument("--channel", default=None, help="Filter by channel name or ID")
+    chat_view.add_argument("--limit", type=int, default=None, help="Show only the last N messages")
+    chat_view.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    trace_view = actions.add_parser("trace", help="Inspect Run turns, tool calls, conflicts, and revisions in the terminal")
+    trace_view.add_argument("run_id")
+    trace_view.add_argument("--agent", default=None, help="Filter events by agent name")
+    trace_view.add_argument("--errors-only", action="store_true", help="Show only errors, rejections, and conflicts")
+    trace_view.add_argument("--limit", type=int, default=None, help="Show only the last N matching events")
+    trace_view.add_argument("--runs-dir", type=Path, default=Path("runs"))
     deletion = actions.add_parser("delete", help="Delete one entire Run artifact bundle")
     deletion.add_argument("run_id")
     deletion.add_argument("--yes", action="store_true", help="Confirm permanent deletion of the entire bundle")
@@ -80,13 +91,15 @@ def handle_runs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
     from trulab.observability.run_artifacts import (
         delete_run_bundle,
         ensure_run_html_artifacts,
+        format_run_chat_cli,
+        format_run_trace_cli,
         inspect_run_bundle,
         list_run_files,
         list_runs,
         validate_run_id,
     )
 
-    state_root = _runs_state_root(args.runs_dir, args.state_dir)
+    state_root = _runs_state_root(args.runs_dir, getattr(args, "state_dir", None))
     try:
         if args.runs_action == "list":
             entries = list_runs(
@@ -113,6 +126,19 @@ def handle_runs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
 
         run_id = validate_run_id(args.run_id)
         run_dir = Path(args.runs_dir) / run_id
+        if args.runs_action == "chat":
+            print(format_run_chat_cli(run_dir, channel=args.channel, limit=args.limit))
+            return
+        if args.runs_action == "trace":
+            print(
+                format_run_trace_cli(
+                    run_dir,
+                    agent=args.agent,
+                    errors_only=args.errors_only,
+                    limit=args.limit,
+                )
+            )
+            return
         if args.runs_action == "show":
             generated = ensure_run_html_artifacts(run_dir)
             info = inspect_run_bundle(
@@ -135,9 +161,24 @@ def handle_runs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
             print(f"Size: {info.get('size_bytes', 0)} bytes")
             print("Agents: " + (", ".join(agent["name"] for agent in info.get("agents") or []) or "none"))
             chat = generated.get("chat")
-            trace = generated.get("trace")
-            print("Chat: " + (str(Path(chat).resolve()) if chat else "Not available"))
-            print("Trace: " + (str(Path(trace).resolve()) if trace else "Not available"))
+            trace_html = generated.get("trace")
+            merged_trace = run_dir / "trace" / "merged.json"
+            controller_trace = run_dir / "trace" / "controller.events.jsonl"
+            trace_data = merged_trace if merged_trace.is_file() else (controller_trace if controller_trace.is_file() else None)
+            report_md = run_dir / "report.md"
+            print("Chat HTML:  " + (str(Path(chat).resolve()) if chat else "Not available"))
+            print("Trace data: " + (str(trace_data.resolve()) if trace_data else "Not available"))
+            print(
+                "Trace HTML: "
+                + (
+                    str(Path(trace_html).resolve())
+                    if trace_html
+                    else f"Not generated (optional: clone truagent-world/Frontend for interactive viewer; inspect with 'trulab runs trace {run_id}')"
+                )
+            )
+            if report_md.is_file():
+                print(f"Report:     {report_md.resolve()}")
+            print(f"CLI views:  trulab runs chat {run_id}  |  trulab runs trace {run_id}")
             print("Artifacts:")
             for item in list_run_files(run_dir, run_id):
                 local = run_dir / item["name"]

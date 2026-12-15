@@ -143,8 +143,10 @@ class Observer:
         }
 
     def business(self):
+        from trulab.paths import scenarios_root
+
         state=self.registry.read();name=state.get('scenario')
-        folder=Path(__file__).resolve().parents[2]/'scenarios'/str(name)
+        folder=scenarios_root()/str(name)
         public=folder/'scenario.json'
         if public.is_file():
             manifest=json.loads(public.read_text())

@@ -36,41 +36,75 @@ def _print_save_warnings(warnings) -> None:
 
 
 def add_scenario(sub: argparse._SubParsersAction) -> None:
-    packages = sub.add_parser("scenario", help="Validate, import, save, and catalog scenarios and cases")
+    packages = sub.add_parser(
+        "scenario",
+        help="Init, inspect, validate, import, save, extend (Custom Code), and manage scenarios & cases",
+        epilog="Tip: run 'trulab guide scenario' or 'trulab guide custom-code' for detailed examples.",
+    )
     package_actions = packages.add_subparsers(dest="scenario_action", required=True)
+
+    init_p = package_actions.add_parser(
+        "init",
+        help="Create a minimal Scenario from explicit agents, tasks, optional files, and optional Custom Code escape hatch",
+        epilog=(
+            "Examples:\n"
+            "  trulab scenario init my_lab --with-agent Editor --with-agent Reviewer \\\n"
+            "    --with-task \"Review and update the draft\" --with-file ./notes.md --custom_code\n"
+            "Run 'trulab guide scenario' or 'trulab guide custom-code' for details."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    init_p.add_argument("name", help="Scenario ID/slug (1-40 lowercase letters, digits, _ or -, starting with a letter)")
+    init_p.add_argument("--with-agent", action="append", default=[], help="Agent name (repeatable; at least one required)")
+    init_p.add_argument("--with-task", action="append", default=[], help="Short task description (repeatable; at least one required)")
+    init_p.add_argument("--with-file", action="append", default=[], help="Local file path to copy into the Scenario world (repeatable)")
+    init_p.add_argument(
+        "--custom_code",
+        "--custom-code",
+        dest="custom_code",
+        action="store_true",
+        help="Generate the Custom Code escape-hatch template (scenario_custom_code.py)",
+    )
+    init_p.add_argument("--overwrite", action="store_true", help="Replace an existing Scenario with the same name")
+
+    show_p = package_actions.add_parser("show", help="Inspect a Scenario or Case (agents, channels, world, tasks, handler, cases)")
+    show_p.add_argument("ref", help="<scenario> or <scenario>/<case>")
+
+    code_p = package_actions.add_parser("code", help="Code Escape Hatch: export or statically apply Custom Code (.py) with OVERRIDES and/or WorldHandler")
+    code_actions = code_p.add_subparsers(dest="code_action", required=True)
+    code_export = code_actions.add_parser("export", help="Export scenario_custom_code.py (L1 OVERRIDES template + existing L2 WorldHandler)")
+    code_export.add_argument("ref", help="<scenario> or <scenario>/<case>")
+    code_export.add_argument("--out", type=Path, default=None, help="Output .py path (default: ./<ref>_custom_code.py)")
+    code_apply = code_actions.add_parser("apply", help="Statically parse Custom Code (.py), merge L1 OVERRIDES, attach L2 WorldHandler, and validate")
+    code_apply.add_argument("ref", help="<scenario> or <scenario>/<case>")
+    code_apply.add_argument("file", type=Path, help="Path to Custom Code .py file")
+
     check = package_actions.add_parser("validate")
     check.add_argument("path", type=Path)
     check.add_argument("--db", type=Path, default=None, help="Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json")
     check.add_argument("--resolved", action="store_true", help="Print canonical resolved v3 CoreIR JSON")
     upload = package_actions.add_parser("import")
     upload.add_argument("path", type=Path)
-    upload.add_argument("--destination", type=Path, default=Path("scenarios"))
     upload.add_argument("--db", type=Path, default=None, help="Companion SQLite (.sqlite/.db/.sqlite3) or SQL (.sql) file for a scenario.json")
-    listing = package_actions.add_parser("list", help="List scenarios and their cases")
-    listing.add_argument("--root", type=Path, default=Path("scenarios"))
+    package_actions.add_parser("list", help="List scenarios and their cases")
     save = package_actions.add_parser("save", help="Save a scenario directory or ZIP as <name>")
     save.add_argument("path", type=Path)
     save.add_argument("--name", required=True, help="Scenario name (also written to manifest.id)")
     save.add_argument("--overwrite", action="store_true", help="Replace an existing scenario while preserving its cases/ directory")
-    save.add_argument("--root", type=Path, default=Path("scenarios"))
     cases = package_actions.add_parser("case", help="List, clone, save, or delete cases under a scenario")
     case_actions = cases.add_subparsers(dest="case_action", required=True)
     case_list = case_actions.add_parser("list")
     case_list.add_argument("scenario")
-    case_list.add_argument("--root", type=Path, default=Path("scenarios"))
     case_clone = case_actions.add_parser("clone", help="Copy a scenario or case into a work directory for editing")
     case_clone.add_argument("ref")
     case_clone.add_argument("--out", type=Path, required=True)
-    case_clone.add_argument("--root", type=Path, default=Path("scenarios"))
     case_save = case_actions.add_parser("save", help="Save a case directory or ZIP as <scenario>/<case>")
     case_save.add_argument("path", type=Path)
     case_save.add_argument("--as", dest="as_ref", required=True, help="Destination reference <scenario>/<case>")
     case_save.add_argument("--overwrite", action="store_true")
-    case_save.add_argument("--root", type=Path, default=Path("scenarios"))
     case_delete = case_actions.add_parser("delete", help="Delete a case from its parent scenario")
     case_delete.add_argument("ref")
     case_delete.add_argument("--yes", action="store_true", help="Confirm deletion")
-    case_delete.add_argument("--root", type=Path, default=Path("scenarios"))
 
 
 def add_validate(sub: argparse._SubParsersAction) -> None:
@@ -108,8 +142,59 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
     )
 
     try:
+        if args.scenario_action == "init":
+            from trulab.cli.scenario_authoring import init_scenario
+
+            result = init_scenario(args)
+            print(
+                f"CREATED {result['name']} at {result['path'].resolve()} "
+                f"(agents={','.join(result['agents'])}; tasks={result['tasks']}; "
+                f"files={len(result['files'])}; fingerprint={result['fingerprint']})"
+            )
+            _print_save_warnings(result["warnings"])
+            if result["custom_code_path"]:
+                print(f"Custom Code escape hatch: {result['custom_code_path'].resolve()}")
+                print(f"Apply Custom Code:        trulab scenario code apply {result['name']} {result['custom_code_path']}")
+            else:
+                print(f"Extend via escape hatch:  trulab scenario code export {result['name']} --out ./custom_code.py")
+            print("Next steps:")
+            print(f"  trulab scenario show {result['name']}")
+            print(f"  trulab run DemoRun --scenario {result['name']} --non-interactive --idle-timeout 30 --duration 600")
+            return
+        if args.scenario_action == "show":
+            from trulab.cli.scenario_authoring import format_scenario_overview
+
+            print(format_scenario_overview(args.ref))
+            return
+        if args.scenario_action == "code":
+            from trulab.cli.scenario_authoring import apply_custom_code, export_custom_code
+
+            if args.code_action == "export":
+                out_path = export_custom_code(args.ref, out=args.out)
+                print(f"EXPORTED Custom Code template -> {out_path.resolve()}")
+                print(f"Edit OVERRIDES and/or WorldHandler, then run: trulab scenario code apply {args.ref} {out_path}")
+                return
+            if args.code_action == "apply":
+                result = apply_custom_code(args.ref, args.file)
+                keys = ", ".join(result["override_keys"]) or "(none)"
+                handler_info = result["handler_class"] if result["has_handler"] else "(none)"
+                print(
+                    f"APPLIED Custom Code to {result['ref']} "
+                    f"(overrides: {keys}; handler: {handler_info}; fingerprint={result['fingerprint']})"
+                )
+                _print_save_warnings(result["warnings"])
+                if result["has_handler"]:
+                    print(f"Validate L2 handler: trulab world validate-handler {result['path']}")
+                return
+            parser.error("Unknown scenario code subcommand")
         if args.scenario_action == "list":
-            for scenario in list_catalog(args.root):
+            scenarios = list_catalog()
+            if not scenarios:
+                from trulab.paths import missing_scenarios_guidance
+
+                print(missing_scenarios_guidance())
+                return
+            for scenario in scenarios:
                 print(
                     f"SCENARIO {scenario['name']} id={scenario['id']} "
                     f"version={scenario['version']} agents={scenario['agents_count']} "
@@ -124,12 +209,12 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
                     )
             return
         if args.scenario_action == "save":
-            result = save_scenario(args.path, args.name, root=args.root, overwrite=args.overwrite)
+            result = save_scenario(args.path, args.name, overwrite=args.overwrite)
             print("SAVED " + result["ref"])
             _print_save_warnings(result["warnings"])
             return
         if args.case_action == "list":
-            for case in list_cases(args.scenario, root=args.root):
+            for case in list_cases(args.scenario):
                 print(
                     f"CASE {case['ref']} id={case['id']} version={case['version']} "
                     f"agents={case['agents_count']} tasks={case['tasks_count']} "
@@ -137,7 +222,7 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
                 )
             return
         if args.case_action == "clone":
-            destination = clone_to_workdir(args.ref, args.out, root=args.root)
+            destination = clone_to_workdir(args.ref, args.out)
             print(f"CLONED {args.ref} -> {destination}")
             return
         if args.case_action == "save":
@@ -148,7 +233,6 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
                 args.path,
                 scenario_name,
                 case_name,
-                root=args.root,
                 overwrite=args.overwrite,
             )
             print("SAVED " + result["ref"])
@@ -160,7 +244,7 @@ def _handle_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser) -
                 raise RegistryError("Case reference must be <scenario>/<case>")
             if not args.yes:
                 raise RegistryError("Deleting a Case requires --yes")
-            delete_case(scenario_name, case_name, root=args.root)
+            delete_case(scenario_name, case_name)
             print(f"DELETED {scenario_name}/{case_name}")
             return
         parser.error("Unknown scenario subcommand")
@@ -172,19 +256,22 @@ def handle(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     from trulab.protocol.errors import RegistryError
     from trulab.scenario import catalog_key, import_files, import_zip, load_template
 
-    if args.command == "scenario" and args.scenario_action in {"list", "save", "case"}:
+    if args.command == "scenario" and args.scenario_action in {"init", "show", "code", "list", "save", "case"}:
         _handle_catalog(args, parser)
         return
     try:
         if args.command == "scenario" and args.scenario_action == "import":
+            from trulab.paths import scenarios_root
+
+            destination = scenarios_root()
             if not args.path.is_dir() and args.path.suffix.lower() == ".json":
                 if _contains_user_symlink(args.path):
                     raise RegistryError("Scenario package path cannot be a symlink")
-                print("IMPORTED " + str(import_files(args.path, args.destination, db_path=args.db)))
+                print("IMPORTED " + str(import_files(args.path, destination, db_path=args.db)))
             else:
                 if args.db is not None:
                     raise RegistryError("ZIP scenario packages cannot be used with --db")
-                print("IMPORTED " + str(import_zip(args.path, args.destination)))
+                print("IMPORTED " + str(import_zip(args.path, destination)))
             return
         path, case_name = _resolve_validate_target(args.path)
         if _contains_user_symlink(path):

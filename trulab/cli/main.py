@@ -7,6 +7,7 @@ import re
 import signal
 import threading
 
+import trulab.cli.guide_cmd as guide_cmd
 import trulab.cli.run_cmd as run_cmd
 import trulab.cli.scenario_cmd as scenario_cmd
 import trulab.cli.trace_cmd as trace_cmd
@@ -14,8 +15,16 @@ import trulab.cli.world_cmd as world_cmd
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="trulab", description="TruLab experiments on isolated Raft servers")
+    parser = argparse.ArgumentParser(
+        prog="trulab",
+        description="TruLab — Core Kernel & CLI of the TruAgent multi-agent experimentation platform",
+        epilog=(
+            "Need help? Run `trulab guide` (or `trulab guide <topic>`: quickstart, scenario, agents, "
+            "world, tasks, custom-code, runs, artifacts, troubleshooting)."
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
+    guide_cmd.add_guide(sub)
     run_cmd.add_chat(sub)
     run_cmd.add_run(sub)
     run_cmd.add_delete(sub)
@@ -34,6 +43,9 @@ def _build_parser() -> argparse.ArgumentParser:
 def _main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
+    if args.command == "guide":
+        guide_cmd.handle(args, parser)
+        return
     if args.command == "world":
         world_cmd.handle(args, parser)
         return
