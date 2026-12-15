@@ -1,48 +1,30 @@
-# 轨迹查看器
+# Trace Viewer
 
-所有 viewer 页面、脚本、样式、Python 启动器与测试统一放在本目录。入口为 `index.html`，提供详细时间轴和按实际耗时绘制的 Metro map（`#metro`）。旧链接 `#timing` 也会打开这张图。TruLab、CLI 和离线导入使用同一份实现。
+All Trace viewer pages, scripts, styles, Python launcher, and tests live in this directory. `index.html` is the single entry for both **Detailed timeline** and the time-scaled **Metro map** (`#metro`; legacy `#timing` links redirect to the same view). TruLab Web, CLI, and offline file imports share one implementation.
 
-在项目根目录使用 `trulab view` 命令并指定已有运行的名称，打开终端显示的本机查看地址。默认端口为 8771。页面刷新读取该运行最新的自动合并快照。
-
-也可独立启动：
+Launch from the repository root with `trulab view <run_id>` (default port `8771`; refreshing reads the Run's latest merged snapshot), or invoke standalone:
 
 ```bash
 python3 frontend/viewer/viewer.py --input /path/to/merged.json --port 8771
 ```
 
-点击执行块查看详情，再按“展开时间轴内步骤”查看工具与模型步骤；执行次数不是模型调用次数。点击记录先看类型化详情，原始 JSON 默认折叠。执行状态、模型截断、命令退出和消息送达分别显示。
+## Interaction & Display Semantics
 
-切换时间轴记录时，下方自动收起其他顶层详情并展开当前记录；再次选中已查看的记录会复用原详情块，保留内部子项状态。详情里的多个子项仍可同时展开，点击标题或“收起此块”只折叠当前块。展开、收起会保持当前视口和父级内容的滚动位置。
+- **Execution & detail inspection**: Click an execution block to inspect typed details (raw JSON collapsed by default), then toggle **Expand steps in timeline** to inspect individual model and tool steps (execution count ≠ model call count). Execution status, model truncation, command exit codes, and message delivery are displayed separately.
+- **Detail panel behavior**: Switching timeline selections collapses other top-level detail cards and reuses previously viewed detail blocks (preserving nested sub-item expand states and scroll position). Clicking the same block or link again deselects and hides details while keeping global link toggles intact.
+- **Message links**: Select an execution and use incoming/outgoing toggles — or enable **All message links** globally — to draw solid purple arrows. Arrows indicate strictly that a message was included in a turn's submitted context (matched within the same experiment/channel by message ID and body SHA-256), never proving model reliance or fault. Clicking a link displays timestamps, elapsed delta, and clock provenance without fabricating missing timestamps.
+- **Same-file operations & file links**: The **Shared files** picker and **All file links** toggle draw undirected dashed blue lines between executions/tools and a file summary node, labeling read/write/modify/failure outcomes. Blue lines indicate same-path access only — never inferring version transfer or causality, and excluding uncaptured in-script file I/O.
+- **Compact timeline & gap folding**: Blocks render as compact 100×60 px 3-line cards with ≥44 px spacing. Drag the canvas or scrollbar (or use buttons / `Shift`+wheel) to pan while keeping time ticks and agent lanes pinned. **Collapse long gaps** compresses idle intervals longer than 90 seconds with no active executions while keeping real timestamps in ticks and details.
+- **Outcome summary filters**: Top summary pills batch-select matching records (model truncations, tool failures, recovered deliveries, task state events) with green selection borders alongside purple message-link highlights.
+- **Read-only recovery receipts**: Local viewer sessions optionally load sibling `*release*.json` receipts matching `result_id`, sender, channel, `message_id`, and body digest as supplementary delivery evidence without modifying original files.
 
-选中执行后用“关联输入 / 关联输出”展开消息箭头；选中消息可查看多个实际接收执行。连线只表示消息进入上下文，不代表模型采用或错误责任。筛选隐藏端点会显示提示。跨控制器会话仅在同一实验内按频道与消息 ID 关联，并核对正文摘要。
+## Building & Checks
 
-勾选顶部“全部消息连线”，无需选择记录即可显示所有已记录的消息关联；点击其他记录时仍保留全部连线。取消勾选后恢复当前选中记录的关联输入或输出；“隐藏消息连线”会关闭全量显示并清除连线选择。Agent、频道等筛选仍决定画布中哪些端点可见。
+After editing `viewer-ui.js`, `maze-renderer.js`, or other sources, rebuild `app.js` and run checks:
 
-“同文件操作”按已记录的文件工具路径列出读写和操作者；不包含未捕获的脚本内部读写，不推断文件版本传递。
+```bash
+python3 frontend/viewer/build_viewer.py
+python3 frontend/viewer/check.py
+```
 
-本地查看器可只读载入输入文件旁的 `*release*.json` 恢复回执；仅接受匹配结果 ID、发送者、频道、消息 ID 和正文摘要的回执，作为附加恢复证据。原始事件和运行目录均不改写。
-
-修改 `viewer-ui.js`、`maze-renderer.js` 等源文件后，执行 `python3 frontend/viewer/build_viewer.py` 更新 app.js。使用 `python3 frontend/viewer/check.py` 检查。
-
-事件格式见 [docs/EVENTS.md](docs/EVENTS.md)。第三方代码声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，分发时保留 vendor/DSH-MAZE-LICENSE。
-
-
-主图只保留一个紧凑时间轴：执行与消息块沿用 100×60px 的三行短摘要，同排块之间至少留 44px。事件多时横向延长，不再切换总览和时间明细。真实时间显示在顶部刻度和记录详情中；密集事件会拉开间距，横向距离不等比例。
-
-拖动画布空白或底部时间轴滑杆可查看前后事件，也可用左右按钮、Shift+滚轮；顶部刻度和左侧 Agent 标签保持可见。“复位时间轴”关闭展开的步骤并回到起点与默认间距。点击执行后，在详情中“展开时间轴内步骤”可逐条查看模型与工具记录。
-
-“折叠长空白”只压缩没有记录且没有活动执行覆盖的超过 90 秒区间；阴影标出原始间隔，刻度和详情保留真实时间。关闭后保留空白区间，密集事件仍为阅读需要拉开间距。
-
-点击执行、消息、聚合记录、关联边或详情子块会选择其关联；新选择默认同时展示输入与输出，随后可单独筛选方向。“全部消息连线”仍保持全局模式。箭头只表示消息进入已记录的上下文。
-
-紫色实线箭头表示消息关联；点击连线后，图下摘要和记录详情展示两端块的时间、时间差与时间依据。发送执行到消息、消息到接收执行分别计算；差值不等于网络传输耗时。缺少时间时显示未记录，不补造；首次观测时间不会标为发送确认时间。
-
-顶部“共同文件”可切换一个由多个 Agent 操作的文件，初次打开、刷新或导入运行后默认不显示任何连线，全部连线开关关闭，记录选择与详情清空。蓝色虚线无箭头，连接执行（展开后连接具体工具操作）与文件汇总对象，线旁标明读取、写入、修改及失败状态；点击可查看对应操作与原始记录。文件汇总块没有独立事件时间。蓝线只表示同路径关联，不代表读取了哪个写入版本，也不推断因果。选择“不显示文件连线”可隐藏蓝线。
-
-界面支持“全部文件连线”：显示所有被多个 Agent 操作的已记录路径，蓝色虚线按文件汇总连接参与操作，不推断文件版本传递；取消后恢复单文件选择。点击时间轴记录或连线，其详情会移到图下详情区首位并展开，复用原详情及子项展开状态。
-
-记录详情、选中摘要和同文件操作区仅在选择具体记录或连线后显示。勾选全部连线不会自动打开详情。“清空连线”同时取消选择并隐藏详情，原详情 DOM 与子项展开状态保留，再次选择时恢复。
-
-图上的同一块或同一段连线再次点击会取消选择并隐藏详情；点击其他对象则切换详情。此操作保留“全部消息连线”“全部文件连线”和共同文件选择的设置，也保留已查看详情的子项展开状态。
-
-顶部结果汇总会成组选中对应记录：模型截断对应执行，工具失败对应失败工具（折叠时勾选所在执行），恢复送达对应消息，任务状态显示实际状态事件。绿色勾选和边框表示当前选中，紫色边框仍表示消息关联。下方分组详情列出同一组记录，重复点击汇总按钮取消选择。
+See [docs/EVENTS.md](docs/EVENTS.md) for the canonical event contract and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution (preserve `vendor/DSH-MAZE-LICENSE` when distributing).

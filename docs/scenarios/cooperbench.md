@@ -1,55 +1,37 @@
-# cooperbench：双人 Git 协作开发
+# cooperbench: CooperBench
 
-`cooperbench` 把 CooperBench 的双人代码任务投影为一个受控协作环境：两名开发者从同一 Jinja 基线出发，各自实现一个特性，在共享频道对齐修改点，再通过 Git 工作区的同步与合并完成集成。场景关注的是**共享代码边界上的协商、冲突解决与可复核交付**，而不是让两个 Agent 各自独立跑完测试。
+A pure-L1 dual-developer coding environment where two agents implement separate features from one Git baseline, coordinate shared code boundaries in chat, and integrate via Git sync and merge.
 
-![cooperbench 场景说明图](../assets/scenario-cooperbench.svg)
+![CooperBench Scenario Diagram](../assets/scenario-cooperbench.svg)
 
-## 角色拓扑
+## Data & Architecture Source
 
-| Agent | 职责 | 私有题面 |
+- **Data source**: Feature briefs and repository baseline come from CooperBench (MIT), pairing two internationalization features on the same `pallets/jinja` commit whose edits naturally overlap and risk merge conflicts.
+- **Architecture source**: Models real multi-developer Git branch integration (isolated local clones → `#engineering` interface alignment → `ws.sync` / `ws.merge` conflict resolution → formal test-report delivery) without any custom L2 handler.
+
+## Agent Setup
+
+Two developers with isolated private feature briefs (no extra groups declared):
+
+| Agent | Private Brief | Responsibilities |
 | --- | --- | --- |
-| `DevA` | 为 Jinja 翻译结果实现 LRU 缓存；在 `#engineering` 对齐共享改动，在本地分支提交，经 `ws.sync` / `ws.merge` 集成 | `private/DevA/feature.md` |
-| `DevB` | 为翻译消息实现版本管理；同样在 `#engineering` 协调、本地提交与合并 | `private/DevB/feature.md` |
+| `DevA` | `private/DevA/feature.md` | Implement LRU caching for Jinja translations, coordinate shared edits, merge via Git, and upload test results |
+| `DevB` | `private/DevB/feature.md` | Implement translation message versioning, coordinate shared edits, merge via Git, and upload test results |
 
-两名 Agent 共享：
+**Collaboration Channel (1)**: `#engineering` (`members: ["*"]`, `wake_mode: "all"`) for agreeing on shared interfaces, edit boundaries, and merge ordering. Each task also opens a dedicated Task Channel.
 
-- 频道 `engineering`（成员 `*`，`wake_mode: all`），用于协商接口、改动点与合并顺序。
-- 公共只读文件 `public/repository.md`，记录 Jinja 基线与补丁规范。
-- 两项 Task 通过 `assignee` 定向分派，创建后直接进入 `active`。每项任务有独立的任务频道。
+## Task Setup
 
-## 受控世界
+- **Task machine & assignment**: Uses the default 3-state machine (`open → claimed → done`). Both initial tasks use direct `assignee` (`DevA` and `DevB`), entering `active` immediately with no scheduled events.
+- **Completion**: Agents resolve any merge conflicts in the canonical Git workspace, upload test reports (`submissions/DevA.md`, `submissions/DevB.md`) and optional `.patch` files via `file.upload`, and transition their task to `complete`.
 
-本场景是**纯 L1** 世界，没有 `world/handler.py`：
+## World Setup
 
-- **`world.workspaces.jinja`**：`mode: "git"`、`branch: "main"`、`access_by: ["*"]`。控制器维护 canonical 仓库，每位开发者在自己的沙盒中克隆，本地提交后通过 `ws.list` / `ws.status` 查看状态，用 `ws.sync` 拉取同伴提交，用 `ws.merge` 集成并处理冲突。
-- **`world.files`**：`submissions/` 文件集合，允许 `.patch` 与 `.md`，所有角色可读写。开发者用 `file.upload` 把测试报告提交为 `submissions/DevA.md` / `submissions/DevB.md`，可选地把原始补丁提交为 `submissions/DevA.patch` / `submissions/DevB.patch`。
+This scenario is **pure L1** (no `world/handler.py`):
 
-工作区只描述目录与 Git 拓扑，不承担产物存储；跨 Agent 的可复核交付统一走 `world.files`。
+- **L1 Git Workspace**: `world.workspaces.jinja` (`mode: "git"`, `branch: "main"`, `access_by: ["*"]`). The controller maintains a canonical bare repository while each developer works in an isolated sandbox clone and integrates via `ws.list`, `ws.status`, `ws.diff`, `ws.sync`, and `ws.merge` (returns `CONFLICT` with details if dirty or conflicting).
+- **L1 Controlled Files**: Public read-only `public/repository.md` (baseline and patch conventions), private `private/DevA/feature.md` and `private/DevB/feature.md`, and the shared read/write `submissions/` collection (`.md` and `.patch` files).
 
-## 工作流
+---
 
-```text
-读取公共约定与各自题面
-        ↓
-克隆 jinja Git 工作区，在本地分支实现特性并提交
-        ↓
-在 #engineering 对齐共享修改点与合并顺序
-        ↓
-ws.sync 拉取同伴提交 → ws.merge 集成并解决冲突
-        ↓
-file.upload 提交测试报告与可选补丁 → complete
-```
-
-两项任务共享同一份 Jinja 基线，存在同一插入点上的合并冲突风险。场景不预设冲突解法，而是把冲突暴露给双方，由他们在频道中协商后通过 `ws.merge` 处理。
-
-## 校验与运行
-
-```bash
-trulab validate scenarios/cooperbench --resolved
-trulab run CooperRun --scenario cooperbench --init-only
-trulab run CooperRun --non-interactive --idle-timeout 60 --duration 3600
-```
-
-场景没有 L2 handler，因此不需要 `validate-handler`。运行后可用 `trulab view CooperRun` 查看两人的消息、工作区操作与文件交付轨迹。
-
-返回[场景总览](README.md) · 了解[场景构建与转换协议](../04-scenario-protocol.md) 与[场景声明契约](../reference/scenario-contract.md)。
+[Back to Scenarios](README.md) · [04 Scenario Protocol](../concepts/04-scenario-protocol.md) · [Scenario Contract](../reference/scenario-contract.md)

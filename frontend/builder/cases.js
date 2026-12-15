@@ -161,6 +161,6 @@ if (!Object.hasOwn(cases, id)) {
     'Retail Operations': 'scenario-tau-retail.svg',
     'Scientific Research': 'scenario-science-virtual-lab.svg'
   };
-  get('case-scenario').href = 'assets/en/' + diagrams[example.scenario];
+  get('case-scenario').href = 'assets/' + diagrams[example.scenario];
   get('example').hidden = false;
 }

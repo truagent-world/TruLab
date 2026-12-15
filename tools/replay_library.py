@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from trulab.protocol.errors import WorldError
@@ -41,38 +41,38 @@ def replay(world, actors, early_read):
 
     def move(version, expect=None):
         call("LIT", "relink_edition", edition_key=BOOK, expected_rev=version,
-             to_work_key=MAIN, comment="移至已核对的主作品页", expect=expect)
+             to_work_key=MAIN, comment="Move edition to verified canonical work", expect=expect)
 
     def redirect(version, expect=None):
         call("SuperLib", "redirect_record", from_key=OLD, to_key=MAIN,
-             expected_rev=version, reason="合并已核对的重复作品页", expect=expect)
+             expected_rev=version, reason="Merge verified duplicate work", expect=expect)
 
     original = read("Contributor", BOOK)
     other = read("ImportOp", OTHER)
     check(original["record"]["publish_date"] == other["record"]["publish_date"] == "2098",
-          "初始出版年已变更")
-    check(original["record"]["isbn_13"] == ["9781785151187"], "请重新核对 ISBN")
+          "Initial publication year changed unexpectedly")
+    check(original["record"]["isbn_13"] == ["9781785151187"], "Unexpected ISBN mismatch")
     source = read("SuperLib", OLD)
-    check(source["references"]["referenced_by_editions"] == [BOOK], "活跃引用已变更")
+    check(source["references"]["referenced_by_editions"] == [BOOK], "Active edition references changed")
     redirect(source["revision"], expect="PRECONDITION_FAILED")
     if early_read:
         stale = read("LIT", BOOK)
     call("Contributor", "edit_record", key=BOOK, expected_rev=original["revision"],
-         patch={"publish_date": "2020"}, comment="按场景内来信核验 ISBN 9781785151187")
+         patch={"publish_date": "2020"}, comment="Verified ISBN 9781785151187 from reader report")
     if early_read:
         move(stale["revision"], expect="CONFLICT")
     current = read("LIT", BOOK)
-    check(current["record"]["publish_date"] == "2020", "更正未生效")
+    check(current["record"]["publish_date"] == "2020", "Publication year fix did not persist")
     move(current["revision"])
     ready = read("SuperLib", OLD)
-    check(not ready["references"]["referenced_by_editions"], "仍有活跃版本")
+    check(not ready["references"]["referenced_by_editions"], "Active editions still linked")
     redirect(ready["revision"])
     final = read("Contributor", BOOK)
-    check(final["record"]["works"] == [{"key": MAIN}], "版本未迁移")
-    check(final["record"]["publish_date"] == "2020", "年份更正丢失")
-    check(read("Contributor", OLD)["redirect_location"] == MAIN, "旧链接去向错误")
-    check(read("ImportOp", OTHER) == other, "误改另一条记录")
-    print("验收通过 · 2020 · 版本与旧链接均指向", MAIN, "· 对照记录保持原样")
+    check(final["record"]["works"] == [{"key": MAIN}], "Edition was not moved")
+    check(final["record"]["publish_date"] == "2020", "Publication year fix was lost")
+    check(read("Contributor", OLD)["redirect_location"] == MAIN, "Old work redirect target mismatch")
+    check(read("ImportOp", OTHER) == other, "Control record was modified unexpectedly")
+    print("PASS · 2020 · Edition and old work both resolve to", MAIN, "· Control record unchanged")
 
 
 def main():
@@ -80,7 +80,7 @@ def main():
     actors = {a["name"]: {"name": a["name"], "agent_id": a["name"],
                           "group_names": a["groups"], "is_system": False} for a in ir.agents}
     for early_read in (True, False):
-        print("A · 提前读版本" if early_read else "B · 更正后再读版本")
+        print("Order A · Early Read" if early_read else "Order B · Read After Date Fix")
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             config = stage_world(SOURCE, root, ir.world, groups=set(ir.groups), agent_names=set(actors))

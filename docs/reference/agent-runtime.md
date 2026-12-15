@@ -1,40 +1,60 @@
-# Agent 运行时接入
+# Agent Runtime Integration
 
-TruLab 负责环境、权限、任务调度与交互记录。Agent 运行时（Agent Runtime）执行每个回合，并管理自己的会话与记忆。Quick Start 中的 **Harness** 对应运行时选择。
+TruLab owns the controlled world, access isolation, task scheduling, and interaction traces. The **Agent Runtime** (labeled **Harness** in Quick Start) executes each agent turn and manages model calls, tool loops, and session memory.
 
-可以在同一个场景中为各个 Agent 指定不同的运行时，也可以新建多个 Run 比较运行时对协作结果的影响。每个 Run 将不含密钥的绑定保存到 `runtime-bindings.json`，恢复时沿用原绑定。
+You can mix different runtimes across roles within a single Scenario, or launch multiple Runs from the same Scenario to compare runtimes side by side. Each Run persists its secret-free binding map to `runtime-bindings.json` and reuses it automatically on resume.
 
-## 选择运行时
+## Supported Runtime Kinds
 
-### Web 快速选择
+| `kind` | Execution Model | Credential Source | Best For |
+| --- | --- | --- | --- |
+| `dsh` | Headless DeepSeek harness, invoked per turn and resumed via session ID | Interactive `key`, Web DeepSeek key, or `--key-from` | Lightweight default path with minimal setup |
+| `pi` | Pi CLI JSON mode; Pi owns model calls, tool loops, and sessions | Web selection or binding `provider` / `model` / `key_env` | Multi-provider models and full coding-agent capabilities |
+| `command` | Any executable speaking the stdin/stdout JSONL protocol | Optional `credential_env` (injected as `TRULAB_API_KEY` by default) | Custom agent frameworks, local models, or remote wrappers |
 
-在 Quick Start 的 **Run** 步骤中选择运行时和模型。
+> `--key-from` applies to `dsh` agents only.
 
-1. 在 **Harness** 中选择 Pi 或 dsh。
-2. Pi 支持 DeepSeek、Kimi、Google Gemini 和 OpenAI。dsh 支持 DeepSeek 的 `deepseek-flash` 和 `deepseek-v4-pro`，所选模型只写入本次 Run 的 headless profile。已有环境需要更新沙盒工具才能接收 `--dsh-model` 参数。
-3. 填入所选服务商的 API Key，检查环境后启动。
+---
 
-使用页面选择时，同一 Run 的所有 Agent 共用所选运行时、模型与 API Key，各自保留独立会话。切换服务商会清空已填的 API Key。Run History 保留每次运行使用的运行时与模型。页面仅提供内置服务商的官方 API。
+## Configuring Runtime Bindings
 
-需要 Pi 时，在本机安装项目指定的版本。
+### Web Quick Selection
+
+In Quick Start's **Run** step, choose one runtime and model for all agents in the Run:
+
+| Harness | Supported Built-In Providers | Injected Env Var | Notes |
+| --- | --- | --- | --- |
+| `Pi` | DeepSeek, Kimi (China), Google Gemini, OpenAI | `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | Available models follow the server's curated Pi catalog |
+| `dsh` | DeepSeek (`deepseek-flash`, `deepseek-v4-pro`) | DeepSeek API key | Selected model writes only to this Run's headless profile (existing hosts must refresh the sandbox helper for `--dsh-model`) |
+
+- All agents in a Web-configured Run share the selected runtime, model, and API key while maintaining independent sessions and memory.
+- Switching providers clears the API key input; **Run History** records the runtime and model used for each Run.
+
+#### Pi & Temporary Admin Session Setup
+
+Install the pinned Pi version globally (requires Node `>= 22.19`, and isolated sandbox accounts must be able to access both `node` and `pi`):
 
 ```bash
 npm install -g @earendil-works/pi-coding-agent@1.8.0
 ```
 
-Pi 需要 Node >= 22.19，且隔离用户必须能够访问 `pi` 与 Node。使用 Python 3.11+ 时，在项目根目录开启临时授权会话。
+On Python 3.11+, launch the Web server in temporary admin session mode:
 
 ```bash
 python3 -m trulab.web --session-admin --port 8766
 ```
 
-按终端提示完成 sudo 验证。程序会安装或更新沙盒工具，管理员密码不会写入文件。保持终端开启，进入 [Open Library 运行页](http://localhost:8766/quick-start.html#open-library/run)，填写模型 API Key，检查通过后点击 Start。授权过期时回到同一终端按回车续期，Ctrl+C 结束服务与授权。
+- Complete the `sudo` prompt in the terminal; TruLab installs or refreshes the sandbox helper without saving your password to disk.
+- Keep the terminal open while running Web experiments. Press **Return** in the same terminal to renew an expired grant, or `Ctrl+C` to stop both server and grant.
+- Legacy `--setup` wrote the admin password in plaintext to `state/admin-password`; `--session-admin` never reads that file.
 
-旧版 `--setup` 会把管理员密码明文保存到 `state/admin-password`。临时会话不读取该文件。
+### CLI Per-Role Bindings
 
-### CLI 按角色绑定
+Pass `--agent-runtimes <file.json>` to bind distinct runtimes per agent name.
 
-使用 `--agent-runtimes` 指定绑定文件。将下面的示例保存为 `mixed.json`，并把 `/absolute/path/to/agent.py` 改为沙盒账号可读的[自定义程序](#自定义-agent-接入协议)路径。
+#### Example Binding File (`mixed.json`)
+
+Replace `/absolute/path/to/agent.py` with an absolute path readable by isolated sandbox accounts (see [Custom Agent Protocol](#custom-agent-protocol)):
 
 ```json
 {
@@ -58,36 +78,41 @@ python3 -m trulab.web --session-admin --port 8766
 }
 ```
 
-- `default` 适用于未单独列出的 Agent，`agents` 按场景中的 **Agent 名称**覆盖。
-- `kind` 取 `dsh`、`pi` 或 `command`。
-- `credential_env` 引用启动进程环境中的密钥。`key_env` 指定传给子进程的变量名（如 Pi 的 `DEEPSEEK_API_KEY`、`GEMINI_API_KEY`）。
-- `command` 指定的自定义程序使用绝对路径。隔离账号须能访问程序与对应的 Node 或 Python 依赖。
+#### Binding Schema
+
+| Field | Scope | Description |
+| --- | --- | --- |
+| `default` | Top-level | Default binding for any agent not explicitly listed under `agents` |
+| `agents.<AgentName>` | Top-level | Per-agent override keyed by the scenario's declared **Agent name** |
+| `kind` | Binding | Required: `dsh`, `pi`, or `command` |
+| `command` | Binding | Executable + argv list; `command` runtimes require an absolute path accessible to sandbox accounts |
+| `provider` / `model` | Binding | Provider ID and model ID (required for `pi`) |
+| `credential_env` | Binding | Host environment variable holding the API key (**must end in `_API_KEY`**; never put secrets in JSON) |
+| `key_env` | Binding | Target environment variable name injected into the subprocess (e.g., `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`) |
+| `timeout` | Binding | Per-turn timeout in seconds |
+
+#### Launch & Security Boundary
 
 ```bash
-# 在启动进程的环境中设置 MAINTAINER_API_KEY，不要写进 JSON
+# 1. Provide secrets via the host process environment, never inside JSON
+export MAINTAINER_API_KEY="..."
+
+# 2. Run from the CLI using the binding file
 trulab run RuntimeDemo --scenario openlibrary_sampled \
   --agent-runtimes /path/to/mixed.json --init-only
 trulab chat --run RuntimeDemo
 
-# Web 服务使用同一份绑定，页面展示绑定并隐藏选择器
+# 3. Reuse the same bindings in Web mode (UI displays bindings read-only and hides pickers)
 python3 -m trulab.web --port 8766 --agent-runtimes /path/to/mixed.json
 ```
 
-绑定由启动平台的操作者控制，网页不能提交任意命令或环境变量。仅接受以 `_API_KEY` 结尾的凭据变量，不提供任意环境变量透传。
+Bindings are strictly operator-owned. The browser cannot submit arbitrary commands or environment variables, and TruLab does not pass through arbitrary env vars.
 
-## 运行时类型
+---
 
-| `kind` | 执行方式 | 适用场景 |
-| --- | --- | --- |
-| `dsh` | DeepSeek 无界面模式，按轮执行并通过会话 ID 续接 | 默认路径，配置最少 |
-| `pi` | Pi CLI 的 JSON 模式。Pi 自行管理模型调用、工具循环与会话 | 需要多服务商模型与完整 Agent 能力 |
-| `command` | 任意可执行程序，通过 stdin/stdout JSONL 适配 | 接入自有 Agent、本地运行时 或远程封装 |
+## Custom Agent Protocol
 
-`dsh` 支持交互式 `key` 绑定、Web 端 DeepSeek Key 或 `--key-from` 复用既有 Run 的凭据。`--key-from` 仅应用于 `dsh` Agent。Pi 通过 `provider`、`model` 与 `key_env` 显式声明凭据来源。
-
-## 自定义 Agent 接入协议
-
-将下面的代码保存为 `agent.py`，可以先用它验证会话续接和输出格式。示例只返回 `NO_REPLY`。接入模型时，将 `answer()` 替换为自己的调用。
+Protocol identifier: `trulab-runtime-v1`. Save this minimal adapter (`agent.py`) to verify framing, session continuation, and output parsing, then replace `answer()` with your own agent call:
 
 ```python
 """Minimal JSONL adapter example. Replace answer() with your own agent call."""
@@ -105,23 +130,29 @@ def answer(request):
 request = json.load(sys.stdin)
 if request.get('protocol') != 'trulab-runtime-v1' or request.get('type') != 'turn':
     raise ValueError('Unsupported runtime protocol')
-print(json.dumps({'type': 'result', 'status': 'completed', 'text': answer(request),
-                  'session_id': request.get('session_id') or uuid4().hex}), flush=True)
+print(json.dumps({
+    'type': 'result',
+    'status': 'completed',
+    'text': answer(request),
+    'session_id': request.get('session_id') or uuid4().hex,
+}), flush=True)
 ```
 
-### 标准输入 / 输出契约
+### Standard Input / Output Contract
 
-每轮新启动一个进程，在授权工作区内执行。stdin 传入一个 JSON 对象，随后关闭。
+Each turn spawns a fresh subprocess inside the agent's authorized workspace.
+
+#### stdin (single JSON object, followed by EOF)
 
 ```json
 {
   "protocol": "trulab-runtime-v1",
   "type": "turn",
-  "agent_id": "...",
+  "agent_id": "Contributor",
   "session_id": null,
   "prompt": "...",
-  "workspace": "...",
-  "session_dir": "...",
+  "workspace": "/path/to/sandbox",
+  "session_dir": "/path/to/session_dir",
   "environment": {
     "tools_socket": ".../tools.sock",
     "authorized_directories": ["..."]
@@ -129,39 +160,58 @@ print(json.dumps({'type': 'result', 'status': 'completed', 'text': answer(reques
 }
 ```
 
-stdout 每行必须是一个 JSON 对象。可以先输出内部事件，最后必须且只能有一条结果。
+| Field | Meaning |
+| --- | --- |
+| `protocol` / `type` | Fixed `"trulab-runtime-v1"` and `"turn"` |
+| `agent_id` | Name of the acting agent |
+| `session_id` | Session ID returned by the previous turn, or `null` on first/stateless turn |
+| `prompt` | Complete assembled prompt for this turn |
+| `workspace` | Agent's sandbox working directory |
+| `session_dir` | Persistent directory for storing conversation history and local memory |
+| `environment.tools_socket` | Unix domain socket path for `WorldGateway` and collaboration tools |
+| `environment.authorized_directories` | List of directories authorized for this turn |
+
+#### stdout (line-delimited JSONL)
+
+Every line must be a valid JSON object. Emit zero or more internal events (including optional `usage` events), ending with **exactly one `result` object**:
 
 ```jsonl
 {"type": "thinking", "message": "optional internal event"}
-{"type": "result", "status": "completed", "text": "最终回复或 NO_REPLY", "session_id": "my-session-1"}
+{"type": "usage", "provider": "example", "model": "my-model", "usage": {"input": 120, "cacheRead": 30, "cacheWrite": 0, "output": 20}}
+{"type": "result", "status": "completed", "text": "Final reply or NO_REPLY", "session_id": "my-session-1"}
 ```
 
-非零退出、无结果、多结果、结果后仍有事件、畸形 JSON 均视为本轮失败。调试日志写 stderr，且不得输出密钥。
+- **Failure conditions**: Non-zero exit code, missing `result`, multiple `result` lines, trailing events after `result`, or malformed JSON all mark the turn as failed.
+- **Diagnostics**: Write debug logs to `stderr` only and never print credentials.
+- **Token reporting**: See [Custom Runtime (`command`) Reporting Contract](usage.md#custom-runtime-command-reporting-contract).
 
-`command` 可按请求输出 `usage` 事件，也可在最终 `result` 中附带本轮 Token 用量。参见 [Token 统计口径](../guide/usage.md)。
+### Session Continuation & Timeouts
 
-### 会话恢复
+- Omitting `session_id` runs statelessly; returning one echoes it back on the next turn.
+- `session_id` format: 1–128 characters (`[A-Za-z0-9][A-Za-z0-9_.-]{0,127}`).
+- Persist session memory inside `session_dir` rather than relying on a resident process.
+- On cancellation or timeout, world tool side effects already committed during the turn are **not** rolled back automatically.
 
-省略 `session_id` 表示无状态。若返回，下一轮会原样传入。允许 1–128 个字母、数字、下划线、点或短横线，首位必须是字母或数字。会话与记忆 应写入 `session_dir`，不要依赖进程常驻。取消或超时后，本轮可能已产生工具副作用，平台不会自动回滚。
+### Credential Isolation
 
-### 鉴权凭据隔离
+Secrets are never written to binding files, CLI arguments, or scenario packages. TruLab delivers keys to subprocesses through a protected temporary key file via the isolated helper and registers them for trace redaction. `command` runtimes without model keys may omit `credential_env`; when configured, keys inject as `TRULAB_API_KEY` unless overridden by `key_env`.
 
-运行时绑定、命令行参数和场景包均不保存密钥。平台通过受保护的临时密钥文件，经隔离 helper 注入子进程，并在轨迹中注册脱敏。`command` 型 Agent 若不需要模型密钥，可以不配置 `credential_env`。若需要，默认注入变量名为 `TRULAB_API_KEY`。
+### Trace Boundaries & Cross-Runtime Comparability
 
-### 轨迹边界
+Environment traces record **observed platform interactions**; runtime-emitted internal events are tagged separately by source:
 
-环境轨迹记录**平台观察到的环境交互**。运行时上报的内部事件另行标注来源。
+- `pi` model outputs and tool lifecycles map to internal events tagged `source=pi`.
+- `command` events are stored as `runtime.event` tagged with their `source`.
+- Internal events never masquerade as environment facts, and unreported internal reasoning is never fabricated.
+- Because token and step accounting can differ across runtimes, compare cross-runtime experiments primarily by world state and task acceptance outcomes.
 
-- Pi 的模型输出、工具开始与结束等事件映射为带 `source=pi` 的内部事件。
-- 自定义 Agent 的事件保存为 `runtime.event`，通过 `source` 标明来源。
-- 内部事件不能冒充环境事实；未上传的内部推理不会被推断补齐。
-- 不同运行时的 Token 与模型步骤统计口径可能不同，跨运行时比较时应以环境行为与任务结果为主。
+---
 
-## 组合与验证
+## Mixed Binding Verification
 
-上面的示例中，`Maintainer` 使用 Pi，`Contributor` 使用自定义程序，其余 Agent 默认使用 dsh。平台按 Agent 名称路由，密钥按角色隔离，轨迹按 `source` 标注。
+In `mixed.json` above, `Maintainer` runs on Pi, `Contributor` runs a custom `command` adapter, and all remaining roles default to `dsh`. TruLab routes per agent name, isolates credentials per role, and tags trace events by `source`.
 
-自动化测试覆盖协议、会话续接、密钥隔离、超时与取消、混合路由和事件来源。可选的真实 Pi 集成测试只连接本机模拟模型，不产生费用。
+Automated tests cover framing, session resume, credential isolation, timeouts/cancellation, mixed routing, and event provenance. Supplying a local `pi` binary runs integration tests against a local mock model at zero API cost:
 
 ```bash
 PI_TEST_BINARY="$(command -v pi)" python3 -m unittest discover -s tests -p test_runtimes.py -v
@@ -169,4 +219,4 @@ PI_TEST_BINARY="$(command -v pi)" python3 -m unittest discover -s tests -p test_
 
 ---
 
-[返回用户手册](../README.md) · [场景声明契约速查](scenario-contract.md) · [Token 统计口径](../guide/usage.md)
+[Back to Reference Index](README.md) · [Scenario Contract Reference](scenario-contract.md) · [Token Usage Specification](usage.md)

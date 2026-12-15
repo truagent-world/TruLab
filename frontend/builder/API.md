@@ -1,110 +1,109 @@
-# 本机运行后端
+# Local Web Backend & API
 
-在项目根目录启动本机预览服务。
+Start the local web server from the repository root:
 
 ```sh
 python3 -m trulab.web --port 8766
 ```
 
-运行自带 L2 领域处理器 `WorldHandler` 的自定义场景时，启动服务的操作者需显式启用 `--allow-custom-handler`。
+When running custom scenarios that ship an L2 `WorldHandler`, the operator launching the server must explicitly opt in with `--allow-custom-handler`:
 
 ```sh
 python3 -m trulab.web --port 8766 --allow-custom-handler
 ```
 
-打开 `http://localhost:8766/` 进入 TruLab 首页，或打开 `http://localhost:8766/quick-start.html`。普通 `python3 -m http.server` 只能预览静态页面并在浏览器本地解析 Custom Code，不提供环境检查、服务端 Custom Code 校验或运行接口。
+Open `http://localhost:8766/` for the TruLab homepage, or `http://localhost:8766/quick-start.html` for Quick Start. Plain `python3 -m http.server` can only preview static pages and run browser-local Custom Code parsing; it does not serve health checks, server-side Custom Code validation, or run endpoints.
 
-## Quick Start 五步构建器
+## Quick Start Five-Step Builder
 
-Quick Start 按 **Scenario → Agents → World → Tasks → Run** 五步组织实验。
+Quick Start organizes scenario authoring into **Scenario → Agents → World → Tasks → Run**.
 
-- 基本配置围绕 Agent（执行主体）、World（受控世界）和 Task（任务）三类正交原语展开。分组、数据库规则、文件集合、Git 分支、只读外部挂载、协作频道和定时事件可按需配置。
-- 连接本机后端时，构建器从 `GET /api/scenarios` 读取目录，展示 Open Library、Retail Operations、Scientific Research 和本地保存的场景（Scenario）及场景变体（Case）。仓库中的 `cooperbench` 和 `scenario_template` 可从 CLI 使用。
-- 离线预览仅内置 Open Library。点击 **Create Custom Scenario** 可以新建空白场景。
+- Core fields center on the three orthogonal primitives: **Agent** (execution actor), **World** (controlled environment), and **Task** (work unit). Groups, database policies, dynamic file collections, Git branches, read-only external mounts, collaboration channels, and timed events expand on demand.
+- When connected to the local backend, the catalog reads `GET /api/scenarios` to show **Open Library**, **Retail Operations**, **Scientific Research**, plus locally saved Scenarios and Cases. `cooperbench` and `scenario_template` are available via the CLI.
+- Offline preview bundles only the Open Library preset. Click **Create Custom Scenario** to start an empty three-primitive draft.
 
 ### Custom Code
 
-Quick Start 用一个可选的 `.py` 文件编辑 L1 声明式规则与 L2 领域处理器。
+Quick Start edits both L1 declarative rules and an optional L2 `WorldHandler` through a single `.py` file:
 
-1. 在 `#custom-code-dialog` 对话框点击 `Download Current .py`，浏览器会用 `buildCurrentCustomCodePy(draft, uploads)` 把当前场景的完整非 UI `OVERRIDES` 和现有 `WorldHandler` 源码重建为 `scenario_custom_code.py`，可直接在此状态上继续编辑。空场景仍可请求 `GET /api/custom-code/template?title=<scenario title>` 获取带注释的空白模板。
-2. 在本地编辑器修改该文件，再通过 `Upload .py File` 上传；前端调用 `POST /api/custom-code/parse` 做无副作用的解析，返回 `overrides`、`has_handler`、`handler_class`、`override_keys` 与结构化 `handler_summary`。
-3. L1 `OVERRIDES` 使用 `ast.literal_eval` 读取，永不执行代码，并按 key 合并进 `scenario.json`。纯 L1 文件只留下合并后的 `scenario.json`，不会把未引用的 `world/handler.py` 打进 ZIP。
-4. L2 `WorldHandler` 子类会打包为 `world/handler.py`，并在 `scenario.json` 写入 `config.world.handler = "world/handler.py"`。它只在服务以 `--allow-custom-handler` 启动时才会通过校验并执行；否则 `POST /api/runs` 返回 400 与固定的 `CUSTOM_HANDLER_DISABLED` 错误。
-5. 无冲突时直接合并。有冲突时，**Confirm Custom Code merge** 会列出待替换或删除的字段。选择 **Apply & Merge** 应用本次上传，选择 **Cancel** 保留原草稿。`world` 与 `task_templates` 递归合并，嵌套的 `None` 删除对应条目，其余字段按节替换。
-6. 合并后，表单可以表达的 L1 字段会回填到可编辑控件。后续表单修改直接更新同一份配置。其他规则可在 **Defined in Code** 或 **Rules** 中查看。点击 **Code** 可重新下载当前配置中的扩展规则与处理器。
+1. In `#custom-code-dialog`, **Download Current .py** calls `buildCurrentCustomCodePy(draft, uploads)` to generate `scenario_custom_code.py` containing all current non-UI `OVERRIDES` and existing `WorldHandler` source. Empty drafts may also request `GET /api/custom-code/template?title=<scenario title>` for a commented template.
+2. Edit locally and click **Upload .py File**. The browser posts to `POST /api/custom-code/parse` for side-effect-free AST parsing and receives `overrides`, `has_handler`, `handler_class`, `override_keys`, and structured `handler_summary`.
+3. L1 `OVERRIDES` is read strictly with `ast.literal_eval` (never executed) and merged into `scenario.json`. Pure-L1 files leave only merged `scenario.json` without packing an unused `world/handler.py`.
+4. An L2 `WorldHandler` subclass packs as `world/handler.py` with `config.world.handler = "world/handler.py"`. It validates and runs only when the server started with `--allow-custom-handler`; otherwise `POST /api/runs` returns `400` with `CUSTOM_HANDLER_DISABLED`.
+5. Non-conflicting uploads merge immediately. When keys would be replaced or deleted, **Confirm Custom Code merge** lists affected fields so you can choose **Apply & Merge** or **Cancel**. `world` and `task_templates` merge recursively (`None` deletes nested entries); all other top-level keys replace atomically.
+6. Form-supported L1 keys hydrate back into editable controls, while remaining non-form config and handler summaries show under **Defined in Code** / **Rules**.
 
-## 与当前后端保持一致
+## Staying in Sync with the Backend
 
-服务直接调用本仓库 `trulab.engine`、`trulab.scenario`、`trulab.observability`。
-`/builder/presets/openlibrary/` 直接提供当前 `scenarios/openlibrary_sampled/` 的清单和资源。静态发布前执行 `python3 tools/build_frontend.py` 刷新打包预设；不要手动维护另一套 world 权限、handler 或任务状态机。
+The web server imports `trulab.engine`, `trulab.scenario`, and `trulab.observability` directly.
+`/builder/presets/openlibrary/` mirrors `scenarios/openlibrary_sampled/`. Run `python3 tools/build_frontend.py` before static publishing — never maintain a second copy of world permissions, handlers, or task machines by hand.
 
-未修改世界配置的 Open Library 预设可提交场景清单和可选的替换数据库。修改世界配置后，前端会像其他场景和 Case 一样提交完整 ZIP。两条路径共用同一个场景加载器。
+Unmodified Open Library worlds submit the installed manifest plus an optional database replacement; modified worlds submit a complete ZIP package just like custom scenarios and Cases. Both paths go through the same scenario loader.
 
-## API
+## HTTP API
 
-所有 POST 请求带 `X-Quickstart-Request: 1`（`POST /api/custom-code/parse` 除外，它无副作用），服务只监听 127.0.0.1 并检查 Host/Origin，不开放 CORS。
+All mutating `POST` / `DELETE` requests require `X-Quickstart-Request: 1` (except side-effect-free `POST /api/custom-code/parse`). The server binds exclusively to `127.0.0.1`, validates Host/Origin, and disables CORS.
 
-- `GET /api/health?harness=pi`（或 `dsh`）：检查依赖、Raft 配置与登录、沙盒 helper、本地管理员授权和所选 harness；返回 `runtime_options`、`workspace_note`、`ready`、`checks`，以及 `capabilities`：
-  - `database_upload`：始终为 `true`。
-  - `custom_scenarios`：始终为 `true`，表示支持 `package_zip_base64` 完整场景包。
-  - `custom_handler`：仅在服务以 `--allow-custom-handler` 启动时为 `true`。
-  - `custom_code`：始终为 `true`，表示支持 `.py` Custom Code 与相关端点。
-- `GET /api/custom-code/template?title=<title>`：返回 `text/x-python` 模板附件 `scenario_custom_code.py`；模板只包含注释与空的 `OVERRIDES = {}`。
-- `POST /api/custom-code/parse`：请求体 `{"source": "<python>"}`；成功返回 `{"ok": true, "overrides": {...}, "has_handler": bool, "handler_class": str|null, "override_keys": [...], "handler_summary": {...}|null}`，其中 `handler_summary` 为 `{class_name, actions, queries, guards, invariants}`；语法、未知 key、非字面量或重复 handler 会返回 400。
-- `POST /api/runs`：支持两种互斥载荷。
-  - Open Library：`manifest` + 可选 `database`（base64），服务端只做受控编辑与固定交付集合校验。
-  - 自定义场景 / 任意 Custom Code：`package_zip_base64`（完整 ZIP，含 `scenario.json`、`world/` 资源、`events/` payload 与可选的 `world/handler.py`）。此时 `manifest` 与 `database` 不参与构建。
-  - 两种载荷都需要 `api_key`、`duration`（60–3600 秒）与可选 `runtime = {"harness": "pi", "provider": "google", "model": "gemini-2.5-flash"}`。
-- `GET /api/runs?scenario=<scenario>`：Run 列表，按 `updated_at` 从新到旧；可选 `scenario` 过滤 `GET /api/runs?scenario=<scenario>/<case>` 形式的当前 Scenario 或 Case。每项包含 `run_id`、`status`、`scenario`、`task_summary`、`size_bytes`、`updated_at`、`worker_active` 与 `files`。
-- `GET /api/runs/:id`：状态、任务、Agents、最近 200 条控制器事件、`chat_url`、`trace_url`、`trace_json_url`、`task_summary` 与 `worker_active`；页面每 1.5 秒刷新。
-- Run 列表与详情的 `usage` 返回最新用量快照，尚未生成时可能为空。字段与下载文件 `usage.json` 一致，见 [Token 统计口径](../../docs/guide/usage.md)。
-- `POST /api/runs/:id/stop`：请求 worker 停止并清理运行进程。
-- `DELETE /api/runs/:id`：删除整个 Run bundle（`runs/<id>` 与 `state/web-runs/<run_id>`），需要 `X-Quickstart-Request: 1`；worker 仍活动时返回 409。`GET /api/runs/:id/artifacts` 返回可下载文件索引（`artifacts/chat.html`、`artifacts/trace.html`、`files/...`、`report.md`、`usage.json`、`trace/merged.json`、`events.jsonl`、`state.json`）；`GET /api/runs/:id/artifact?path=...` 下载单个文件。
-- `GET /runs/:id/chat.html`：独立的 Chat 页面（频道、消息、任务活动），首次访问时按 `state.json` 与事件日志生成。
-- `GET /runs/:id/trace.html`：独立 Trace HTML 页；`GET /runs/:id/trace.json` 提供同一 Trace 的 JSON。
-- `/runs/:id/view/`：嵌入统一 viewer；支持新窗口和 JSON 下载。
+- `GET /api/health?harness=pi` (or `dsh`): Checks prerequisites, Raft config/login, sandbox helper, local admin grant, and the selected harness. Returns `runtime_options`, `workspace_note`, `ready`, `checks`, and `capabilities`:
+  - `database_upload`: always `true`.
+  - `custom_scenarios`: always `true` (supports `package_zip_base64`).
+  - `custom_handler`: `true` only when launched with `--allow-custom-handler`.
+  - `custom_code`: always `true`.
+- `GET /api/custom-code/template?title=<title>`: Returns `text/x-python` attachment `scenario_custom_code.py` with comments and empty `OVERRIDES = {}`.
+- `POST /api/custom-code/parse`: Body `{"source": "<python>"}`. Returns `{"ok": true, "overrides": {...}, "has_handler": bool, "handler_class": str|null, "override_keys": [...], "handler_summary": {...}|null}` where `handler_summary` is `{class_name, actions, queries, guards, invariants}`. Syntax errors, unknown keys, non-literals, or duplicate handlers return `400`.
+- `POST /api/runs`: Accepts two mutually exclusive payloads:
+  - Open Library unmodified: `manifest` + optional `database` (base64).
+  - Custom scenario or Custom Code: `package_zip_base64` (complete ZIP with `scenario.json`, `world/`, `events/`, and optional `world/handler.py`).
+  - Both require `api_key`, `duration` (60–3600s), and optional `runtime = {"harness": "pi", "provider": "google", "model": "gemini-2.5-flash"}`.
+- `GET /api/runs?scenario=<ref>`: Lists Runs sorted newest-first by `updated_at`, optionally filtered by `<scenario>` or `<scenario>/<case>`. Includes `run_id`, `status`, `scenario`, `task_summary`, `size_bytes`, `updated_at`, `worker_active`, and `files`.
+- `GET /api/runs/:id`: Returns live status, tasks, agents, latest 200 controller events, `chat_url`, `trace_url`, `trace_json_url`, `task_summary`, and `worker_active` (polled every 1.5s).
+- `usage` on Run list/detail returns the latest token snapshot (may be empty before generation), matching `usage.json`; see [Token Usage Specification](../../docs/reference/usage.md).
+- `POST /api/runs/:id/stop`: Requests clean worker shutdown.
+- `DELETE /api/runs/:id`: Deletes the full Run bundle (`runs/<id>` and `state/web-runs/<run_id>`); requires `X-Quickstart-Request: 1` and returns `409` if the worker is active. `GET /api/runs/:id/artifacts` lists downloadable artifacts (`artifacts/chat.html`, `artifacts/trace.html`, `files/...`, `report.md`, `usage.json`, `trace/merged.json`, `events.jsonl`, `state.json`); `GET /api/runs/:id/artifact?path=...` downloads one file.
+- `GET /runs/:id/chat.html`: Standalone Chat view generated on demand from `state.json` and event logs.
+- `GET /runs/:id/trace.html` / `GET /runs/:id/trace.json`: Standalone Trace HTML and JSON.
+- `/runs/:id/view/`: Embedded unified Trace viewer.
 
-## Scenario 与 Case Web API
+## Scenario & Case Endpoints
 
-Scenario 是 `scenarios/<name>/` 下的完整 v3 包；Case 是 `scenarios/<scenario>/cases/<case>/` 下的完整包。两者的地址都是 `<scenario>` 或 `<scenario>/<case>`。
+Scenarios live under `scenarios/<name>/`; Cases live under `scenarios/<scenario>/cases/<case>/`. Both use `<scenario>` or `<scenario>/<case>` refs:
 
-- `GET /api/scenarios`：返回 `{"scenarios": [...]}`，每项含 `name`、`id`、`title`、`description`、`version`、`agents_count`、`tasks_count`、`has_handler` 与 `cases` 数组；`cases` 每项含 `name`、`parent`、`ref`、`id`、`title`、`description`、`agents_count`、`tasks_count`、`has_handler`。目录不可用时返回 404。
-- `GET /api/scenarios/<scenario>`：返回 Scenario bundle，字段为 `kind`、`scenario`、`case`（null）、`ref`、`manifest`、`files`（包内相对路径，不含 `cases/`）、`handler_summary`。
-- `GET /api/scenarios/<scenario>/cases/<case>`：返回 Case bundle，`kind` 为 `case`，`case` 与 `ref` 指向该 Case。
-- `GET /api/scenarios/<scenario>/files/<path>` 与 `GET /api/scenarios/<scenario>/cases/<case>/files/<path>`：下载包内资源；拒绝路径穿越、`cases/` 子目录与符号链接。
-- `POST /api/scenarios/save`：请求体 `{"target_kind": "scenario"|"case", "scenario_name": "...", "case_name": "...", "overwrite": false, "editing_origin": {"kind": "scenario"|"case", "scenario": "...", "case": "..."} | null, "package_zip_base64": "..."}`，需要 `X-Quickstart-Request: 1`。`editing_origin` 指向当前打开的 Scenario/Case 时允许覆盖同一目标；其余同名目标返回 409。保存成功返回 `{"ok": true, "kind", "name", "ref", "path", "content_fingerprint", "warnings": [...]}`。Case 保存到 `scenarios/<scenario>/cases/<case>`；内容指纹与父 Scenario 或同级 Case 相同的只返回 `DUPLICATE_PARENT_CONTENT` / `DUPLICATE_CASE_CONTENT` 警告，不阻止保存。
-- `POST /api/runs` 的 `scenario_ref` 可选，取值为 `<scenario>` 或 `<scenario>/<case>`；持久化到 `state/web-runs/<run_id>/status.json` 与 Run 的 `state.json`，并用于 `GET /api/runs?scenario=` 过滤与 `runs list|show`。
+- `GET /api/scenarios`: Returns `{"scenarios": [...]}` with `name`, `id`, `title`, `description`, `version`, `agents_count`, `tasks_count`, `has_handler`, and `cases[]` (`name`, `parent`, `ref`, `id`, `title`, `description`, `agents_count`, `tasks_count`, `has_handler`). Returns `404` if catalog is unavailable.
+- `GET /api/scenarios/<scenario>` / `GET /api/scenarios/<scenario>/cases/<case>`: Returns bundle `{kind, scenario, case, ref, manifest, files, handler_summary}` (excluding `cases/`).
+- `GET /api/scenarios/<scenario>/files/<path>` and `GET /api/scenarios/<scenario>/cases/<case>/files/<path>`: Downloads package files (rejects traversal, `cases/`, and symlinks).
+- `POST /api/scenarios/save`: Body `{"target_kind": "scenario"|"case", "scenario_name": "...", "case_name": "...", "overwrite": false, "editing_origin": {"kind": "scenario"|"case", "scenario": "...", "case": "..."} | null, "package_zip_base64": "..."}` (`X-Quickstart-Request: 1` required). Allows overwriting the exact `editing_origin`; other name collisions return `409`. Success returns `{"ok": true, "kind", "name", "ref", "path", "content_fingerprint", "warnings": [...]}` (duplicate fingerprints emit non-blocking `DUPLICATE_PARENT_CONTENT` / `DUPLICATE_CASE_CONTENT` warnings).
+- Optional `scenario_ref` on `POST /api/runs` persists into `state/web-runs/<run_id>/status.json` and `runs/<run_id>/state.json` for filtering and `trulab runs list|show`.
 
-CLI 用 `trulab scenario` 管理场景，用 `trulab scenario case` 管理变体。`trulab runs list --scenario` 可按场景或变体筛选，`trulab runs show` 和 `trulab runs delete` 接受 Run ID。示例见[快速开始](../../README.md)。
+CLI equivalents use `trulab scenario`, `trulab scenario case`, and `trulab runs`; see [root README](../../README.md).
 
-`runtime` 不含密钥。仅允许 Pi/dsh 与内置服务商，不接受命令、环境变量和任意 runtime 配置。服务以 `--agent-runtimes` 启动时进入固定绑定模式，前端显示操作者绑定并隐藏选择器，后端拒绝网页覆盖。
+`runtime` never carries secrets and only permits allowlisted `pi` / `dsh` providers. When started with `--agent-runtimes`, the server enters pinned binding mode: the UI displays bindings read-only and hides pickers, while the backend rejects browser overrides.
 
-## 场景包与安全边界
+## Package Validation & Security Boundaries
 
-- ZIP 仅在内存中校验后解包到 `state/web-runs/<run_id>/scenario`，拒绝路径穿越、绝对路径、隐藏文件、符号链接、特殊文件、重复路径与超出 500 个条目/50 MiB 的包。
-- 场景包必须含根级 `scenario.json`；解包后先应用 Custom Code，再调用 `load_template` 完整校验，失败则删除整个 job 目录并返回 400。
-- L1 数据库可以只声明 `defaults.read_by`，加载器会从上传的 SQLite 文件自动 introspect 所有用户表；表名不是必填项。
-- Open Library 预设与自定义场景加载都只接受 `schema_version: "3.0"`；旧的 v2 结构、`world.documents`、`isolated_copy` 与 `outputs` 不存在回退。
+- ZIP archives are validated in memory before extraction to `state/web-runs/<run_id>/scenario`, rejecting path traversal, absolute paths, hidden files, symlinks, special files, duplicate paths, >500 entries, or >50 MiB archives.
+- Packages must contain root `scenario.json`. After unpacking and applying Custom Code, `load_template` runs full validation; failure deletes the job directory and returns `400`.
+- L1 databases need only declare `defaults.read_by`; the loader introspects all SQLite user tables automatically.
+- Only `schema_version: "3.0"` is accepted; legacy v2 schemas (`world.documents`, `isolated_copy`, `outputs`) have no fallback.
 
-## 数据与凭据
+## Storage & Credentials
 
-场景副本位于 `state/web-runs/<run_id>/scenario`，Run 产物位于 `runs/<run_id>/`。每个 Web Run 只允许一个活动 worker。重启 Web 服务不会自动恢复模型执行，失去 worker 的活动记录显示失败。
+Staged scenario copies live in `state/web-runs/<run_id>/scenario`; Run artifacts live in `runs/<run_id>/`. Each Web Run allows one active worker; restarting the web server does not resume active runs and marks orphaned jobs as failed.
 
-API Key 从请求体经标准输入传给 worker，命令行、localStorage 和持久化配置中均不保存该密钥。管理员授权由终端处理。Python 3.11+ 可以使用 `python3 -m trulab.web --session-admin --port 8766` 开启[临时授权会话](../../docs/reference/agent-runtime.md#web-快速选择)。
+API keys pass from the request body to the worker over `stdin` and are never written to CLI args, `localStorage`, or persisted config. Local admin authorization is handled in the terminal; Python 3.11+ supports `python3 -m trulab.web --session-admin --port 8766` (see [Web Quick Selection](../../docs/reference/agent-runtime.md#web-quick-selection)).
 
-## 运行与 Trace
+## Execution & Traces
 
-Web worker 与 CLI 共用 `RunController.is_quiescent` 和调度循环，网页使用 `idle_timeout=30`。任务进度 `selected_tasks` 包含计划投递的场景任务，排除 Agent 临时创建的后续任务。进度只用于展示及汇总，达到 100% 后调度仍可继续。
+Web workers share `RunController.is_quiescent` and the scheduling loop with the CLI, using `idle_timeout=30`. `selected_tasks` counts scheduled scenario tasks (excluding agent-created follow-ups) for progress display only; scheduling can continue after 100%.
 
-`exit_reason` 记录 `converged`、`duration_limit`、`manual_stop` 或 `error`。自然收敛和达到时限时，若所选任务非空且全部进入终态、没有待触发的阻塞事件，`status` 为 `completed`，其余为 `incomplete`。手动停止和异常分别为 `cancelled` 与 `failed`。
+`exit_reason` records `converged`, `duration_limit`, `manual_stop`, or `error`. On `converged` or `duration_limit`, `status` is `completed` when `selected_tasks` is non-empty, all selected tasks reached `terminal`, and no blocking events remain pending; otherwise `incomplete`. Manual stop and error map to `cancelled` and `failed`.
 
-结束后调用现有 `export_snapshot` 合并 Trace。原生日志权限不足时，现有导出器会标注 partial，查看器保留这些警告。网页提供任务状态、Agent 筛选、事件选择及 JSON 详情。完整交互图使用统一 viewer。交付下载使用当前 Run 的受控文件索引（`files/<file_id>`，文本与二进制统一）并兼容历史 output 目录，排除符号链接，单文件上限 20 MiB。
+At completion, `export_snapshot` merges traces. Missing native-log permissions mark the trace `partial` with preserved warnings. Downloads serve the Run's controlled file index (`files/<file_id>`) with fallback for legacy `output/` directories, excluding symlinks (20 MiB per-file cap).
 
-## 环境准备
+## Local Environment
 
-请按[快速开始](../../README.md)准备 Raft、Agent 运行时与沙盒环境。默认 Raft 地址为 `localhost:13051`，配置位于 `~/code/raft-source/.dev-env-trulab.json`。缺失检查项会在运行页列出。Raft 使用容器依赖时，先运行 `colima start`，再到 `~/code/raft-source` 执行 `./raftdev start trulab`，完成后在网页点击检查环境。
+Follow the [root README](../../README.md) to set up Raft (`localhost:13051`, config at `~/code/raft-source/.dev-env-trulab.json`), an Agent Runtime, and sandbox authorization. If Raft depends on containers, run `colima start` before `./raftdev start trulab`.
 
-## 验证
+## Verification
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -112,4 +111,4 @@ node --test tests/test_frontend_contract.mjs frontend/viewer/test-*.js
 python3 frontend/viewer/check.py
 ```
 
-`tests/test_web.py` 中的 Node→Python 端到端测试会用真实 `frontend/builder/model.mjs` 与 `frontend/builder/custom-code.mjs` 生成 ZIP，覆盖纯 L1 自定义场景（零手写表名、public/private files、shared/git workspaces、delivery、自动 introspect）与 L1+L2 `WorldHandler` 的默认拒绝和显式放行，并校验前端静态 `extractHandlerSummary` 与 Python `extract_handler_summary` 的逐字段一致性。`node --test tests/test_frontend_contract.mjs` 还会校验 Open Library 的 5 张表 / public/private 文件 / collections 水合、上传 Custom Code 后的 UI 水合与非 UI JSON 面板、`buildCurrentCustomCodePy` 的 Python 往返，以及清空 Custom Code 后扳手状态复位。完整真实模型运行还需要本机环境就绪和用户输入有效 Key；没有用模拟结果代替真实运行。
+Node→Python end-to-end tests in `tests/test_web.py` build real ZIPs with `frontend/builder/model.mjs` and `frontend/builder/custom-code.mjs`, verifying pure-L1 custom scenarios, default-deny vs. opt-in L2 `WorldHandler` execution, and field-for-field parity between JS `extractHandlerSummary` and Python `extract_handler_summary`. `tests/test_frontend_contract.mjs` verifies Open Library hydration, Custom Code UI hydration/residual panels, Python round-trips via `buildCurrentCustomCodePy`, and wrench state resets. Live model runs still require a ready host and valid user API keys.

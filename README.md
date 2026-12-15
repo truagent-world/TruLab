@@ -1,31 +1,31 @@
 # TruLab
 
-TruLab 是一个多 Agent 实验平台。你可以给多个 Agent 分配任务，让它们在同一个环境中协作，再通过对话和操作记录核对结果。
+**TruLab** is a multi-agent experimentation platform — **The Environment Layer for the Agentic AI Stack**. Assign tasks to multiple agents in a controlled world, vary roles, permissions, or concurrency policies across Cases, and verify collaboration outcomes from conversation logs and execution traces.
 
-[第一次运行实验](docs/guide/GUIDELINE.md) · [查看示例](docs/guide/openlibrary.md)
+[CLI Quickstart](docs/guide/quickstart.md) · [3-Minute Walkthrough](docs/guide/openlibrary-walkthrough.md) · [Custom Code Guide](docs/guide/custom-code.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-> **完整用户手册**：[docs/README.md](docs/README.md) — [01 设计理念](docs/01-design-philosophy.md) · [02 整体架构](docs/02-overall-architecture.md) · [03 内核设计](docs/03-kernel-design.md) · [04 场景构建与转换协议](docs/04-scenario-protocol.md) · [05 场景示例与模板](docs/scenarios/README.md)
+> **Documentation Index**: [docs/README.md](docs/README.md) — [Guide](docs/guide/README.md) · [Concepts](docs/concepts/README.md) · [Scenarios](docs/scenarios/README.md) · [Reference](docs/reference/README.md)
 
-## 快速开始
+## Quick Start
 
-### 1. 一键部署与环境检查
+### 1. Setup & Environment Check
 
-**前置条件**
+**Prerequisites**
 
-- **Python 3.9+**：内核是纯标准库实现，零第三方 Python 包依赖（含内置 `sqlite3`）。
-- **实时实验另需**：本地 Raft 协作服务、Git、[Agent 运行时](docs/reference/agent-runtime.md)（Pi、dsh 或自定义程序）和创建隔离账号所需的本地管理员权限。dsh 还需要 `zstd`。临时授权模式需要 Python 3.11+。
+- **Python 3.9+**: The kernel uses the Python standard library only (zero third-party Python dependencies, including built-in `sqlite3`).
+- **Additional requirements for live runs**: local Raft collaboration service, Git, an [Agent Runtime](docs/reference/agent-runtime.md) (Pi, dsh, or a custom `command` program), and local admin authorization for isolated sandbox accounts. `dsh` also requires `zstd`. The temporary admin session mode (`--session-admin`) requires Python 3.11+.
 
 ```bash
-./setup.sh                  # 创建 .venv、安装 TruLab 并输出就绪报告
-source .venv/bin/activate   # 新开终端后再次激活
+./setup.sh                            # Create .venv, install TruLab, and print a readiness report
+source .venv/bin/activate             # Re-activate in new terminals
 trulab --help
-./setup.sh --check          # 仅检查环境，不改动 .venv
-python3 tools/check_env.py --strict   # 严格检查实时运行条件，未就绪时退出码为 1
+./setup.sh --check                    # Check environment without modifying .venv
+python3 tools/check_env.py --strict   # Strict check for live runs (exits 1 if not ready)
 ```
 
-也可以在仓库根目录执行 `python3 -m trulab --help`，无需安装命令行入口。
+You can also invoke `python3 -m trulab --help` directly from the repository root without installing the CLI entrypoint.
 
-启动本地 Raft 协作服务（在 raft-source 根目录执行）。默认实例名为 `trulab`，服务端口为 `13051`。
+Start the local Raft collaboration service from the `raft-source` root directory (default instance name `trulab`, port `13051`):
 
 ```bash
 pnpm install
@@ -33,30 +33,31 @@ pnpm install
 ./raftdev ports trulab
 ```
 
-### 2. Web 前端模式（TruLab）
+### 2. Web UI Mode (TruLab)
 
 ```bash
-python3 -m trulab.web --session-admin --port 8766  # 临时授权，保持终端开启，不保存管理员密码
-python3 -m trulab.web --port 8766          # 仅预览时可用，也可运行 ./setup.sh --web
-python3 -m trulab.web --port 8766 --allow-custom-handler   # 运行自带 L2 WorldHandler 的自定义场景时追加
+python3 -m trulab.web --session-admin --port 8766  # Temporary admin grant; keep terminal open (password is never saved)
+python3 -m trulab.web --port 8766                  # Preview-only mode (or run ./setup.sh --web)
+python3 -m trulab.web --port 8766 --allow-custom-handler  # Required when running custom scenarios with an L2 WorldHandler
 ```
 
-- **TruLab 首页**：<http://localhost:8766/>
-- **Quick Start 五步构建器**：<http://localhost:8766/quick-start.html>，固定为 `Scenario → Agents → World → Tasks → Run`
+- **TruLab Home**: <http://localhost:8766/>
+- **Quick Start (5-Step Builder)**: <http://localhost:8766/quick-start.html> (`Scenario → Agents → World → Tasks → Run`)
+- **In-App Web User Guide**: <http://localhost:8766/user-guide.html>
 
-在 Web UI 中你可以：
+In the Web UI, you can:
 
-- 选择 Open Library、Retail Operations、Scientific Research 或本地保存的场景和 Case。
-- 配置 Agent、World、Task 三类正交原语，并按需展开 Groups、Database Rules、Git Branch、External Mounts、Channels、Timed Events 等高级设置。
-- 下载、本地编辑并上传单一 `Custom Code`（`.py`）文件，用 L1 规则与 L2 `WorldHandler` 扩展场景。
-- 将当前草稿保存为场景（Scenario）或场景变体（Case）。
-- 在 **Run** 页启动实验。打开 **Chat** 查看任务讨论，打开 **Trace** 查看消息交接和读写记录。运行结束后，可在 **Run History** 查看结果或下载文件。
+- Choose **Open Library**, **Retail Operations**, **Scientific Research**, or locally saved Scenarios and Cases.
+- Configure the three orthogonal primitives (`Agent`, `World`, `Task`) and expand optional panels for Groups, Database Rules, Git Branch, External Mounts, Channels, and Timed Events.
+- Download, edit locally, and upload a single **Custom Code** (`.py`) file to extend a scenario with L1 rules and an optional L2 `WorldHandler` (see [Custom Code Guide](docs/guide/custom-code.md)).
+- Save your draft as a standalone **Scenario** or a nested **Case**.
+- Launch experiments from **Run**, follow live discussions in **Chat**, inspect handoffs and mutations in **Trace** (Metro map & Detailed timeline), and review or download artifacts in **Run History**.
 
-接口、Custom Code 端点与安全边界详见 [frontend/builder/API.md](frontend/builder/API.md)。
+See [frontend/builder/API.md](frontend/builder/API.md) for local HTTP endpoints, Custom Code parsing, and security boundaries.
 
-### 3. CLI 命令行模式（`trulab`）
+### 3. CLI Mode (`trulab`)
 
-**场景与 Case 校验管理**
+**Scenario & Case Validation and Management**
 
 ```bash
 trulab validate scenarios/openlibrary_sampled --resolved
@@ -69,7 +70,7 @@ trulab scenario case save ./case_work --as my_scenario/case_two
 trulab scenario case delete my_scenario/case_two --yes
 ```
 
-**启动、恢复与批跑实验**
+**Launching, Resuming, and Batching Runs**
 
 ```bash
 trulab run TauRetailRun --scenario tau_retail_fulfillment --init-only
@@ -80,49 +81,48 @@ trulab batch plans/batch.json
 trulab delete TauRetailRun --yes
 ```
 
-**观测报告与产物管理**
+**Traces, Reports, Usage, and Artifacts**
 
-Run 页面和 `runs/<run_id>/usage.json` 按 Agent、服务商与模型、任务分别汇总 Token 用量，包括非缓存输入、缓存读取、缓存写入和输出。详见 [Token 统计口径](docs/guide/usage.md)。
+Both the Run page and `runs/<run_id>/usage.json` break down token usage by Agent, provider/model, and task (uncached input, cache reads, cache writes, and output). See [Token Usage Specification](docs/reference/usage.md).
 
 ```bash
-trulab trace OLSampledRun          # 合并原生轨迹与平台事件
+trulab trace OLSampledRun          # Merge native harness traces with controller events
 trulab view OLSampledRun --port 8771
-trulab report OLSampledRun         # 离线 report.md 摘要
+trulab report OLSampledRun         # Generate offline report.md and usage.json
 trulab runs list --scenario openlibrary_sampled
 trulab runs show OLSampledRun
 trulab runs delete OLSampledRun --yes
 ```
 
 <details>
-<summary>展开查看交互式 <code>chat</code> 控制台常用命令</summary>
+<summary>Common interactive <code>chat</code> console commands</summary>
 
-| 用途 | 命令 |
+| Category | Commands |
 | --- | --- |
-| 查看组织与成员 | `channels` · `groups` · `agents` · `who` |
-| 管理成员与绑定密钥 | `group <名字>` · `agent <名字> dsh` · `key <agent>` · `join/leave <agent> <group>` |
-| 频道与消息讨论 | `create <频道> [group...]` · `use <频道名或ID>` · `send <文本>` · `log` |
-| 任务看板与人工流转 | `tasks` · `task create "标题" "说明"` · `task schema` · `task transition <K-ID> <动作> <agent>` |
-| 调度控制与退出 | `auto on` · `auto off` · `run` · `events` · `env` · `help` · `quit` |
+| Inspect organization | `channels` · `groups` · `agents` · `who` |
+| Manage members & keys | `group <name>` · `agent <name> dsh` · `key <agent>` · `join/leave <agent> <group>` |
+| Channels & messaging | `create <channel> [group...]` · `use <name-or-id>` · `send <text>` · `log` |
+| Tasks & transitions | `tasks` · `task create "title" "instruction"` · `task schema` · `task transition <K-ID> <action> <agent>` |
+| Scheduler & exit | `auto on` · `auto off` · `run` · `events` · `env` · `help` · `quit` |
 
 </details>
 
-## 常见问题
+## Common Issues
 
-| 现象 | 处理 |
+| Symptom | Fix |
 | --- | --- |
-| 端口被占用 | 换端口：`python3 -m trulab.web --port 8790`，或 `./setup.sh --web 8790`。 |
-| 自定义场景返回 `CUSTOM_HANDLER_DISABLED` | 以 `--allow-custom-handler` 重启 Web 服务；该开关默认关闭，避免任意场景执行自带代码。 |
-| `check_env.py --strict` 退出码为 1 | 按输出补齐 Raft、Agent 运行时或沙盒授权；仅预览与校验场景时可直接忽略实时条件。 |
-| 找不到运行产物 | 每次运行写入 `runs/<run_id>/`，其中 `artifacts/chat.html` 与 `artifacts/trace.html` 可离线打开。 |
+| Port already in use | Pick another port: `python3 -m trulab.web --port 8790` or `./setup.sh --web 8790`. |
+| Custom scenario returns `CUSTOM_HANDLER_DISABLED` | Restart the web server with `--allow-custom-handler` (off by default to avoid running arbitrary package code). |
+| `check_env.py --strict` exits with code 1 | Resolve missing Raft, Agent Runtime, or sandbox items; offline preview and validation do not require live dependencies. |
+| Cannot locate run artifacts | Every Run writes to `runs/<run_id>/`, including standalone `artifacts/chat.html` and `artifacts/trace.html`. |
 
-## 延伸阅读
+For sandbox grant renewal, Raft ports/config, Pi/dsh checks, scheduled task timing, and token coverage issues, see the [Troubleshooting Guide](docs/guide/troubleshooting.md).
 
-| 章节 | 内容 |
-| --- | --- |
-| [01 设计理念](docs/01-design-philosophy.md) | 为什么需要逼真、隔离、可复现的环境层 |
-| [02 整体架构](docs/02-overall-architecture.md) | 前端交互层、场景资产层、平台内核层与实验产物层 |
-| [03 内核设计](docs/03-kernel-design.md) | 三类正交原语、两条对称管道、受控世界与两级扩展 |
-| [04 场景构建与转换协议](docs/04-scenario-protocol.md) | 五类场景输入、确定性编译与多入口共用场景包 |
-| [05 场景示例与模板](docs/scenarios/README.md) | 内置场景、Case 组织与模板复用 |
-| [场景声明契约速查](docs/reference/scenario-contract.md) | `scenario.json` 字段、展开规则与校验命令 |
-| [Web 前端接口说明](frontend/builder/API.md) | 本机后端接口、Custom Code 与安全边界 |
+## Further Reading
+
+| Section | Entrypoints | Focus |
+| --- | --- | --- |
+| **Guide** | [CLI Quickstart](docs/guide/quickstart.md) · [Walkthrough](docs/guide/openlibrary-walkthrough.md) · [Custom Code](docs/guide/custom-code.md) · [Troubleshooting](docs/guide/troubleshooting.md) | CLI controlled experiments & batching, 3-minute zero-dependency replay, L1/L2 extension workflow, and diagnostics |
+| **Concepts** | [01 Philosophy](docs/concepts/01-design-philosophy.md) · [02 Architecture](docs/concepts/02-overall-architecture.md) · [03 Kernel](docs/concepts/03-kernel-design.md) · [04 Scenario Protocol](docs/concepts/04-scenario-protocol.md) | Environment-layer philosophy, 4-layer architecture, three orthogonal primitives, L1/L2 worlds, and Core IR compilation |
+| **Scenarios** | [Scenarios & Template](docs/scenarios/README.md) | Four built-in domain scenarios (catalog, retail, research, Git collaboration) and one reference template |
+| **Reference** | [Scenario Contract](docs/reference/scenario-contract.md) · [Agent Runtimes](docs/reference/agent-runtime.md) · [Token Usage](docs/reference/usage.md) · [Web API](frontend/builder/API.md) | `scenario.json` schema v3.0, runtime bindings & custom JSONL protocol, token accounting, and HTTP API |
