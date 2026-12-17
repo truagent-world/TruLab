@@ -1,36 +1,25 @@
 # TruLab
 
-**The Core Kernel & CLI of [TruAgent](https://github.com/truagent-world) — The Environment Layer for the Agentic AI Stack.**
+**Core runtime kernel, CLI, and local web server for [TruAgent](https://github.com/truagent-world).**
 
-Single agents can reason well and still fail when they work together — overwriting each other's edits, acting on stale records, or skipping reviews. **TruLab** is the core runtime kernel behind **TruAgent**: it gives multi-agent teams a realistic, disposable world to work in so you can change one variable at a time (roles, permissions, locking, or team structure) and verify what actually happened from chat logs, execution traces, and final world state.
+Part of [TruAgent](https://github.com/truagent-world) · [Website](https://truagent-world.github.io/) · [Handbook](https://github.com/truagent-world/Handbook) · [Roadmap & Paper](https://github.com/truagent-world#roadmap)
 
-> **TruAgent Ecosystem**: **TruLab** (core kernel & CLI, this repo) · [Frontend](https://github.com/truagent-world/Frontend) (Web UI & Trace Viewer) · [Scenarios](https://github.com/truagent-world/Scenarios) (runnable v3.0 scenario packages) · [Documentation](https://github.com/truagent-world/Documentation) (guides, concepts & specs)
+TruLab compiles `schema_version: "3.0"` **Scenario** and **Case** packages into deterministic Core IR, isolates each **Run** inside its own sandboxed SQLite database, controlled files, workspaces, and optional Python `WorldHandler`, and records aligned chat logs, execution traces, and token usage (`usage.json`).
 
-## What You Can Do With TruLab
+## Install & Check
 
-- **Run controlled multi-agent experiments**: Clone a **Scenario** into independent **Cases**, tweak a single rule or role, and compare outcomes side by side.
-- **Test in realistic, isolated worlds**: Every **Run** gets its own sandboxed SQLite database, controlled files, workspaces (including Git), and optional Python domain rules (`WorldHandler`) — nothing touches production.
-- **Inspect every handoff and write**: Export chat logs, merge native harness traces, inspect conflicts and retries in Trace, and check per-agent/model/task costs in `usage.json`.
-- **Work from the CLI or pair with the Web UI**: Drive packages directly with the `trulab` CLI and batch runner, or serve [Frontend](https://github.com/truagent-world/Frontend) through `python3 -m trulab.web`.
-
----
-
-## Quick Start
-
-### 1. Install & Check Your Environment
-
-The core kernel uses the **Python 3.9+ standard library only** (zero third-party Python dependencies). Offline validation and reporting work out of the box. Live multi-agent runs also need Git, the local Raft service (`./raftdev start trulab`, port `13051`), an agent runtime (`pi`, `dsh`, or a custom `command`), and local sandbox authorization (`--session-admin` requires Python 3.11+).
+The core kernel uses the **Python 3.9+ standard library only** (zero third-party Python dependencies). Offline validation and reporting work out of the box. Live runs also require Git, the local Raft service (`./raftdev start trulab`, port `13051`), an agent runtime (`pi`, `dsh`, or a custom `command`), and sandbox authorization (`--session-admin` requires Python 3.11+). See [Environment Setup](https://github.com/truagent-world/Handbook/blob/main/guide/00-setup.md) for full steps.
 
 ```bash
 ./setup.sh                            # Create .venv, install trulab, and check readiness
 source .venv/bin/activate
-trulab --help                         # Or run: python3 -m trulab --help
+trulab --help                         # Or: python3 -m trulab --help
 python3 tools/check_env.py --strict   # Verify live-run dependencies
 ```
 
-> **Companion repos**: Place [Scenarios](https://github.com/truagent-world/Scenarios) and [Frontend](https://github.com/truagent-world/Frontend) beside `TruLab` (as sibling directories `../Scenarios` and `../Frontend`) — or configure `TRULAB_SCENARIOS_DIR` / `TRULAB_FRONTEND_DIR` (scenarios must live outside the `TruLab` repo directory).
+> **Companion repos**: Place [Scenarios](https://github.com/truagent-world/Scenarios) and [Frontend](https://github.com/truagent-world/Frontend) beside `TruLab` (`../Scenarios`, `../Frontend`), or set `TRULAB_SCENARIOS_DIR` / `TRULAB_FRONTEND_DIR`. Scenarios must live outside the `TruLab` directory.
 
-### 2. Start the Web Backend (with Frontend)
+## Web Server (with Frontend)
 
 ```bash
 # Full local run mode (temporary admin grant; password is never saved)
@@ -40,65 +29,28 @@ python3 -m trulab.web --session-admin --port 8766
 python3 -m trulab.web --port 8766
 ```
 
-Open **<http://localhost:8766/>** for the homepage, **<http://localhost:8766/quick-start.html>** for the 5-step builder (`Scenario → Agents → World → Tasks → Run`), and **<http://localhost:8766/user-guide.html>** for the in-app guide.
+Open `http://localhost:8766/` for the homepage, `http://localhost:8766/quick-start.html` for the 5-step builder, or `http://localhost:8766/handbook.html` for the offline Handbook. Add `--allow-custom-handler` only after reviewing a scenario's Python `WorldHandler`.
 
-> Running a custom scenario with a Python `WorldHandler` in Web mode? Add `--allow-custom-handler` after reviewing the code.
-
-### 3. Or Run Pure CLI Mode
+## CLI Mode
 
 ```bash
-# Built-in CLI help guide (like the Web UI '?' button)
-trulab guide
-trulab guide scenario
+trulab guide                          # Built-in CLI help
+trulab scenario list                  # Browse Scenarios in ../Scenarios
 
-# Create a minimal Scenario in sibling ../Scenarios (or $TRULAB_SCENARIOS_DIR)
-trulab scenario init my_lab --with-agent Editor --with-task "Verify the target record" --custom_code
-trulab scenario show my_lab
-trulab scenario code apply my_lab ../Scenarios/my_lab/examples/scenario_custom_code.py
-
-# Launch a controlled non-interactive run
+# Launch a controlled non-interactive Run
 trulab run OLSampledRun --scenario openlibrary_sampled \
   --non-interactive --idle-timeout 30 --duration 600
 
-# Inspect canonical Run artifacts in the terminal (or visually via Frontend)
+# Inspect canonical Run artifacts
 trulab runs show OLSampledRun
 trulab runs chat OLSampledRun
 trulab runs trace OLSampledRun
 trulab report OLSampledRun
-trulab view OLSampledRun --port 8771   # optional: requires truagent-world/Frontend
+trulab view OLSampledRun --port 8771  # Optional: requires sibling Frontend
 ```
 
-See the [CLI Quickstart](https://github.com/truagent-world/Documentation/blob/main/guide/01-quickstart.md) for Case cloning, interactive `trulab chat`, parallel `trulab batch` runs, and cleanup. Hit a setup snag? Check [Troubleshooting](https://github.com/truagent-world/Documentation/blob/main/guide/03-troubleshooting.md).
+## Handbook
 
----
-
-## Built-in Scenarios
-
-TruAgent ships with built-in multi-agent environments and a starter template — browse the runnable packages in [`truagent-world/Scenarios`](https://github.com/truagent-world/Scenarios) and their overviews and diagrams in [`Documentation/scenarios/`](https://github.com/truagent-world/Documentation/tree/main/scenarios).
-
----
-
-## To Do
-
-TruLab is under active development. Here is what we are working on next:
-
-- [ ] **More Scenarios & Cases**: Expand the catalog with richer multi-agent domains, team topologies, and reusable experiment Cases.
-- [ ] **Replay & Breakpoints**: Build out deterministic replay and checkpoint/breakpoint mechanisms so you can pause, inspect, and branch Runs mid-flight.
-- [ ] **Trace Analysis & Issue Reporting**: Streamline the Trace investigation workflow and make collaboration failures, root causes, and feedback easier to surface and share.
-
----
-
-## Documentation
-
-| Section | Start Here | What's Inside |
-| --- | --- | --- |
-| **Guide** | [01 Quickstart](https://github.com/truagent-world/Documentation/blob/main/guide/01-quickstart.md) · [02 Custom Code](https://github.com/truagent-world/Documentation/blob/main/guide/02-custom-code.md) · [03 Troubleshooting](https://github.com/truagent-world/Documentation/blob/main/guide/03-troubleshooting.md) | Running CLI & batch experiments, extending scenarios with Python, and fixing common setup issues |
-| **Concepts** | [01 Design Philosophy](https://github.com/truagent-world/Documentation/blob/main/concepts/01-design-philosophy.md) · [02 Architecture](https://github.com/truagent-world/Documentation/blob/main/concepts/02-overall-architecture.md) · [03 Kernel](https://github.com/truagent-world/Documentation/blob/main/concepts/03-kernel-design.md) · [04 Scenario Protocol](https://github.com/truagent-world/Documentation/blob/main/concepts/04-scenario-protocol.md) | Why an environment layer matters, how the kernel isolates agents, and how packages compile to Core IR |
-| **Scenarios** | [Scenarios Overview](https://github.com/truagent-world/Documentation/blob/main/scenarios/README.md) | Deep dives and diagrams for all built-in environments and the template |
-| **Reference** | [Scenario Contract](https://github.com/truagent-world/Documentation/blob/main/reference/scenario-contract.md) · [Token Usage](https://github.com/truagent-world/Documentation/blob/main/reference/usage.md) · [Web API](https://github.com/truagent-world/Frontend/blob/main/builder/API.md) | `scenario.json` v3.0 schema, `WorldHandler` SDK, token accounting, and local HTTP endpoints |
-
----
-
-## Paper
-
-Our paper introducing TruLab's design and experimental findings is currently in preparation — stay tuned: [TruLab Paper (coming soon)](#).
+- [Environment Setup](https://github.com/truagent-world/Handbook/blob/main/guide/00-setup.md) · [Web Quickstart](https://github.com/truagent-world/Handbook/blob/main/guide/01-web-quickstart.md) · [CLI Quickstart](https://github.com/truagent-world/Handbook/blob/main/guide/01-quickstart.md)
+- [Custom Code & Extensions](https://github.com/truagent-world/Handbook/blob/main/guide/02-custom-code.md) · [Troubleshooting](https://github.com/truagent-world/Handbook/blob/main/guide/03-troubleshooting.md)
+- [Kernel Design](https://github.com/truagent-world/Handbook/blob/main/concepts/03-kernel-design.md) · [Scenario Contract](https://github.com/truagent-world/Handbook/blob/main/reference/scenario-contract.md) · [Token Usage](https://github.com/truagent-world/Handbook/blob/main/reference/usage.md)
