@@ -4,8 +4,6 @@
 
 Part of [TruAgent](https://github.com/truagent-world) · [Website](https://truagent-world.github.io/) · [Handbook](https://github.com/truagent-world/Handbook) · [Roadmap & Paper](https://github.com/truagent-world#roadmap)
 
-TruLab compiles **Scenario** and **Case** packages into deterministic Core IR, isolates each **Run** inside its own sandboxed SQLite database, controlled files, workspaces, and optional Python `WorldHandler`, and records aligned chat logs, execution traces, and token usage (`usage.json`).
-
 ## Install & Check
 
 The core kernel uses the **Python 3.9+ standard library only** (zero third-party Python dependencies). Offline validation and reporting work out of the box. Live runs also require Git, the local Raft service (`./raftdev start trulab`, port `13051`), an agent runtime (`pi`, `dsh`, or a custom `command`), and sandbox authorization (`--session-admin` requires Python 3.11+). See [Environment Setup](https://github.com/truagent-world/Handbook/blob/main/guide/00-setup.md) for full steps.
