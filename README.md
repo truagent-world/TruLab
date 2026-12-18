@@ -53,4 +53,4 @@ trulab view OLSampledRun --port 8771  # Optional: requires sibling Frontend
 
 - [Environment Setup](https://github.com/truagent-world/Handbook/blob/main/guide/00-setup.md) · [Web Quickstart](https://github.com/truagent-world/Handbook/blob/main/guide/01-web-quickstart.md) · [CLI Quickstart](https://github.com/truagent-world/Handbook/blob/main/guide/01-quickstart.md)
 - [Custom Code & Extensions](https://github.com/truagent-world/Handbook/blob/main/guide/02-custom-code.md) · [Troubleshooting](https://github.com/truagent-world/Handbook/blob/main/guide/03-troubleshooting.md)
-- [Kernel Design](https://github.com/truagent-world/Handbook/blob/main/concepts/03-kernel-design.md) · [Scenario Contract](https://github.com/truagent-world/Handbook/blob/main/reference/scenario-contract.md) · [Token Usage](https://github.com/truagent-world/Handbook/blob/main/reference/usage.md)
+- [Kernel Design](https://github.com/truagent-world/Handbook/blob/main/concepts/02-kernel-design.md) · [Scenario Contract](https://github.com/truagent-world/Handbook/blob/main/reference/scenario-contract.md) · [Token Usage](https://github.com/truagent-world/Handbook/blob/main/reference/usage.md)
