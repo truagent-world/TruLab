@@ -7,6 +7,7 @@ name = "trulab"
 version = "1.0.0"
 description = "TruLab: the environment layer for the agentic AI stack"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.9"
 
 # The TruLab core is deliberately dependency-free: it imports only the
