@@ -4,7 +4,7 @@
 
 Part of [TruAgent](https://github.com/truagent-world) · [Website](https://truagent-world.github.io/) · [Handbook](https://github.com/truagent-world/Handbook) · [Roadmap & Paper](https://github.com/truagent-world#roadmap)
 
-TruLab compiles `schema_version: "3.0"` **Scenario** and **Case** packages into deterministic Core IR, isolates each **Run** inside its own sandboxed SQLite database, controlled files, workspaces, and optional Python `WorldHandler`, and records aligned chat logs, execution traces, and token usage (`usage.json`).
+TruLab compiles **Scenario** and **Case** packages into deterministic Core IR, isolates each **Run** inside its own sandboxed SQLite database, controlled files, workspaces, and optional Python `WorldHandler`, and records aligned chat logs, execution traces, and token usage (`usage.json`).
 
 ## Install & Check
 
